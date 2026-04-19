@@ -584,7 +584,7 @@ export default function FlowDebugger() {
               ],
             }}
           >
-            <Button size="small">Panels <DownOutlined /></Button>
+            <Button>Panels <DownOutlined /></Button>
           </Dropdown>
         </Space>
       </div>
