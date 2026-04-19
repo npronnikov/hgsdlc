@@ -3423,6 +3423,7 @@ body {
   height: 100%;
   gap: 12px;
   overflow: hidden;
+  padding: 12px;
 }
 
 .human-approval-summary {
