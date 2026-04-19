@@ -799,7 +799,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   }));
 
   return (
-    <div className={compact ? undefined : 'human-approval-gate-page'}>
+    <div className={compact ? 'human-approval-gate-compact' : 'human-approval-gate-page'}>
       {!compact && (
         <div className="page-header">
           <div>

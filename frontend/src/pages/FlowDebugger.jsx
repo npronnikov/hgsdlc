@@ -501,24 +501,25 @@ export default function FlowDebugger() {
           </div>
         )}
       </div>
-      {visiblePanels.includes('timeline') && (
-        <>
-          <div style={{ borderTop: '1px solid #f0f0f0', flexShrink: 0, padding: '4px 12px' }}>
-            <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
-          </div>
-          <div style={{ flex: '0 0 160px', overflowY: 'auto', padding: '8px 12px' }}>
-            <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={(exec) => {
-              const nodeId = exec.node_id;
-              const nodes = run?.flow_snapshot?.nodes || [];
-              const nodeModel = nodes.find((n) => n.id === nodeId);
-              if (nodeModel) {
-                setSelectedNode({ id: nodeId, data: nodeModel });
-              }
-            }} />
-          </div>
-        </>
-      )}
     </div>
+  );
+
+  const timelinePanel = visiblePanels.includes('timeline') && (
+    <>
+      <div style={{ borderTop: '1px solid #f0f0f0', flexShrink: 0, padding: '4px 12px' }}>
+        <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
+      </div>
+      <div style={{ flex: '0 0 160px', overflowY: 'auto', padding: '8px 12px' }}>
+        <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={(exec) => {
+          const nodeId = exec.node_id;
+          const nodes = run?.flow_snapshot?.nodes || [];
+          const nodeModel = nodes.find((n) => n.id === nodeId);
+          if (nodeModel) {
+            setSelectedNode({ id: nodeId, data: nodeModel });
+          }
+        }} />
+      </div>
+    </>
   );
 
   return (
@@ -618,32 +619,35 @@ export default function FlowDebugger() {
             ))}
           </div>
 
-          <div style={{ flex: 1, overflow: 'hidden' }}>
-            {centerTab === 'graph' && graphContent}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
+            <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
+              {centerTab === 'graph' && graphContent}
 
-            {centerTab === 'gate' && run?.current_gate && (
-              <div style={{ height: '100%', overflowY: 'auto' }}>
-                <HumanGatePanel
-                  runId={selectedRunId}
-                  gateId={run.current_gate.gate_id}
-                  onResolved={() => { refresh(); setCenterTab('graph'); }}
-                  compact
+              {centerTab === 'gate' && run?.current_gate && (
+                <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                  <HumanGatePanel
+                    runId={selectedRunId}
+                    gateId={run.current_gate.gate_id}
+                    onResolved={() => { refresh(); setCenterTab('graph'); }}
+                    compact
+                  />
+                </div>
+              )}
+
+              {centerTab === 'edit' && (
+                <DraftYamlEditor
+                  baseFlowId={baseFlowId}
+                  draftVersion={draftVersion}
+                  onSaved={loadFlow}
                 />
-              </div>
-            )}
-
-            {centerTab === 'edit' && (
-              <DraftYamlEditor
-                baseFlowId={baseFlowId}
-                draftVersion={draftVersion}
-                onSaved={loadFlow}
-              />
-            )}
+              )}
+            </div>
+            {timelinePanel}
           </div>
         </Card>
 
-        {/* Right: Information panel — only in graph tab */}
-        {centerTab === 'graph' && visiblePanels.includes('info') && (
+        {/* Right: Information panel */}
+        {visiblePanels.includes('info') && (
           <Card className="flow-debugger-side-card flow-debugger-side-card--right" size="small" title="Information">
             <NodeDetailPanel
               nodeModel={selectedNode}

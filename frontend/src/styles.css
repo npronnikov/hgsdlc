@@ -3416,6 +3416,15 @@ body {
   gap: 12px;
 }
 
+.human-approval-gate-compact {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  gap: 12px;
+  overflow: hidden;
+}
+
 .human-approval-summary {
   border-radius: var(--radius-sm);
   flex: 0 0 auto;
