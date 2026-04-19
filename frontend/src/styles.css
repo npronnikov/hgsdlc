@@ -3371,19 +3371,28 @@ body {
   color: #7dd3fc !important;
 }
 
-/* Panels dropdown — selected items match regular hover style (same as user menu) */
-.panels-dropdown-menu .ant-dropdown-menu-item-selected,
-.panels-dropdown-menu .ant-dropdown-menu-item-selected:hover {
-  background: rgba(0, 0, 0, 0.04) !important;
+/* Panels dropdown — selected: no background; hover: matches Recent Runs */
+.panels-dropdown-menu .ant-dropdown-menu-item-selected {
+  background: transparent !important;
   color: rgba(0, 0, 0, 0.88) !important;
   box-shadow: none !important;
 }
 
-:root[data-theme="dark"] .panels-dropdown-menu .ant-dropdown-menu-item-selected,
-:root[data-theme="dark"] .panels-dropdown-menu .ant-dropdown-menu-item-selected:hover {
-  background: #111f36 !important;
-  color: #f8fafc !important;
+.panels-dropdown-menu .ant-dropdown-menu-item:hover {
+  background: var(--surface-2) !important;
+  color: rgba(0, 0, 0, 0.88) !important;
+}
+
+:root[data-theme="dark"] .panels-dropdown-menu .ant-dropdown-menu-item-selected {
+  background: transparent !important;
+  color: #e2e8f0 !important;
   box-shadow: none !important;
+}
+
+:root[data-theme="dark"] .panels-dropdown-menu .ant-dropdown-menu-item:hover {
+  background: #1e293b !important;
+  box-shadow: inset 0 0 0 1px #334155 !important;
+  color: #e2e8f0 !important;
 }
 
 /* Debugger — run list selected item */
