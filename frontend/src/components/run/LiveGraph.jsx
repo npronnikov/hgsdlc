@@ -5,14 +5,7 @@ import { Button, Space } from 'antd';
 import { nodeTypes } from '../flow/FlowNode.jsx';
 import { buildFlowLayout } from '../../utils/flowLayout.js';
 
-const STATUS_CLASS = {
-  succeeded: 'node-succeeded',
-  failed: 'node-failed',
-  running: 'node-running',
-  created: 'node-created',
-};
-
-function enrichNodesWithStatus(rfNodes, nodeExecutions, activeNodeId) {
+function enrichNodesWithStatus(rfNodes, nodeExecutions) {
   if (!nodeExecutions || nodeExecutions.length === 0) return rfNodes;
 
   const latestByNodeId = {};
@@ -25,16 +18,12 @@ function enrichNodesWithStatus(rfNodes, nodeExecutions, activeNodeId) {
 
   return rfNodes.map((node) => {
     const exec = latestByNodeId[node.id];
-    const isActive = node.id === activeNodeId;
-    const statusClass = exec ? (STATUS_CLASS[exec.status] || '') : '';
     return {
       ...node,
-      className: [statusClass, isActive ? 'node-active' : ''].filter(Boolean).join(' '),
       data: {
         ...node.data,
-        executionStatus: exec?.status || null,
-        attemptNo: exec?.attempt_no ?? null,
-        errorCode: exec?.error_code || null,
+        runStatus: exec?.status ?? null,
+        errorCode: exec?.error_code ?? null,
       },
     };
   });
@@ -50,8 +39,8 @@ function LiveGraphCanvas({ flowSnapshot, nodeExecutions, activeNodeId, isActive,
   );
 
   const nodes = useMemo(
-    () => enrichNodesWithStatus(baseNodes, nodeExecutions, activeNodeId),
-    [baseNodes, nodeExecutions, activeNodeId]
+    () => enrichNodesWithStatus(baseNodes, nodeExecutions),
+    [baseNodes, nodeExecutions]
   );
 
   useEffect(() => {
