@@ -154,9 +154,9 @@ export default function AppShell() {
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isBenchmarkRunRoute = location.pathname.startsWith('/benchmark/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
+  const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
-  const searchParams = new URLSearchParams(location.search || '');
   const runIdFromQuery = searchParams.get('runId');
   const gateKindFromQuery = (searchParams.get('gateKind') || '').toLowerCase();
   const humanGateTitle = gateKindFromQuery === 'human_approval'
