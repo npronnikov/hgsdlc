@@ -60,17 +60,35 @@ function normalizePath(path) {
   return String(path || '').replaceAll('\\', '/');
 }
 
-function compactPathForHeader(path) {
+function truncateMiddle(value, maxLen) {
+  const text = String(value || '');
+  if (!text || text.length <= maxLen) {
+    return text;
+  }
+  const suffixLen = Math.max(8, Math.floor((maxLen - 3) * 0.55));
+  const prefixLen = Math.max(3, maxLen - 3 - suffixLen);
+  return `${text.slice(0, prefixLen)}...${text.slice(-suffixLen)}`;
+}
+
+function compactPathForHeader(path, maxLen = 60, compactMode = false) {
   const normalized = normalizePath(path);
-  if (!normalized || normalized.length <= 60) {
+  if (!normalized || normalized.length <= maxLen) {
     return normalized;
   }
   const parts = normalized.split('/').filter(Boolean);
+  if (parts.length === 0) {
+    return truncateMiddle(normalized, maxLen);
+  }
+  if (compactMode) {
+    const head = parts[0].replace(/[-_]+/g, ' ');
+    const tail = parts[parts.length - 1];
+    return truncateMiddle(`${head}/.../${tail}`, maxLen);
+  }
   if (parts.length <= 3) {
-    return normalized;
+    return truncateMiddle(normalized, maxLen);
   }
   const compact = `${parts[0]}/.../${parts.slice(-2).join('/')}`;
-  return compact.length < normalized.length ? compact : normalized;
+  return truncateMiddle(compact.length < normalized.length ? compact : normalized, maxLen);
 }
 
 function buildTree(changesList) {
@@ -267,6 +285,8 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const modifiedEditorRef = useRef(null);
   const reworkDecorationIdsRef = useRef([]);
   const previewFullscreenRef = useRef(null);
+  const editorTitleRef = useRef(null);
+  const [editorTitleWidth, setEditorTitleWidth] = useState(null);
 
   const isInput = gate?.gate_kind === 'human_input';
   const isApproval = gate?.gate_kind === 'human_approval';
@@ -368,7 +388,18 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const renderSideBySideDiff = isApproval && !isNewFileChange && diffMode === 'side-by-side';
   const selectedIsEditable = !!selectedEditable;
   const selectedLanguage = useMemo(() => detectLanguage(selectedPath), [selectedPath]);
-  const selectedPathForHeader = useMemo(() => compactPathForHeader(selectedPath), [selectedPath]);
+  const isCompactHeader = useMemo(() => {
+    if (typeof editorTitleWidth === 'number' && editorTitleWidth > 0) {
+      return editorTitleWidth < 760;
+    }
+    return !screens?.xl;
+  }, [editorTitleWidth, screens?.xl]);
+  const selectedPathForHeader = useMemo(
+    () => compactPathForHeader(selectedPath, isCompactHeader ? 30 : 60, isCompactHeader),
+    [selectedPath, isCompactHeader],
+  );
+  const showHeaderStatus = selectedGitStatus !== 'untracked';
+  const showCompactMarkdownSwitcher = isCompactHeader && isApproval && selectedLanguage === 'markdown';
   const useRenderedMarkdownPreview = isApproval && selectedLanguage === 'markdown';
   const showFloatingDiffModeControl = isApproval
     && !selectedIsEditable
@@ -462,6 +493,25 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     };
     loadDiff();
   }, [selectedPath, selectedGitChange, gateId]);
+
+  useEffect(() => {
+    const node = editorTitleRef.current;
+    if (!node) {
+      return undefined;
+    }
+    const updateWidth = () => {
+      const width = node.getBoundingClientRect().width;
+      setEditorTitleWidth(Number.isFinite(width) ? Math.round(width) : null);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(updateWidth);
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, [selectedPath]);
 
   useEffect(() => {
     if (!contextMenuState.open) {
@@ -931,26 +981,40 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
           <Card
             className="human-gate-main-card"
             title={selectedPath ? (
-              <div className="human-gate-editor-title">
+              <div className="human-gate-editor-title" ref={editorTitleRef}>
                 <div className="human-gate-editor-title-main">
                   <Button size="small" icon={<LeftOutlined />} disabled={currentFileIdx <= 0} onClick={goPrevFile} title="Previous file ( [ )" />
                   <span className="hg-file-counter">{currentFileIdx + 1} / {totalFiles}</span>
                   <Button size="small" icon={<RightOutlined />} disabled={currentFileIdx >= totalFiles - 1} onClick={goNextFile} title="Next file ( ] )" />
                   <span className="human-gate-editor-path" title={selectedPath}>{selectedPathForHeader}</span>
-                  <span className="human-gate-editor-status">{selectedGitStatus}</span>
+                  {showHeaderStatus && <span className="human-gate-editor-status">{selectedGitStatus}</span>}
                 </div>
                 <div className="human-gate-editor-title-actions">
                   {useRenderedMarkdownPreview && (
-                    <Tabs
-                      activeKey={markdownViewTab}
-                      onChange={setMarkdownViewTab}
-                      className="human-gate-header-tabs"
-                      items={[
-                        { key: 'source', label: 'Source' },
-                        { key: 'diff', label: 'Diff' },
-                        { key: 'preview', label: 'Preview' },
-                      ]}
-                    />
+                    showCompactMarkdownSwitcher ? (
+                      <Select
+                        size="small"
+                        value={markdownViewTab}
+                        onChange={setMarkdownViewTab}
+                        className="human-gate-header-view-select"
+                        options={[
+                          { value: 'source', label: 'Source' },
+                          { value: 'diff', label: 'Diff' },
+                          { value: 'preview', label: 'Preview' },
+                        ]}
+                      />
+                    ) : (
+                      <Tabs
+                        activeKey={markdownViewTab}
+                        onChange={setMarkdownViewTab}
+                        className="human-gate-header-tabs"
+                        items={[
+                          { key: 'source', label: 'Source' },
+                          { key: 'diff', label: 'Diff' },
+                          { key: 'preview', label: 'Preview' },
+                        ]}
+                      />
+                    )
                   )}
                 </div>
               </div>

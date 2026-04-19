@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Descriptions, Space, Spin, Tabs, Tag, Typography } from 'antd';
+import { Descriptions, Spin, Tabs, Tag, Typography } from 'antd';
 import Editor from '@monaco-editor/react';
 import AuditTab from './AuditTab.jsx';
 import { apiRequest } from '../../api/request.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 const STATUS_COLORS = {
   succeeded: 'success',
@@ -241,13 +241,6 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeE
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '8px 16px', borderBottom: '1px solid #f0f0f0' }}>
-        <Space>
-          <Title level={5} style={{ margin: 0 }}>{nodeModel.data?.title || nodeModel.id}</Title>
-          <Tag>{nodeKind}</Tag>
-          {status && <Tag color={STATUS_COLORS[status] || 'default'}>{status}</Tag>}
-        </Space>
-      </div>
       <Tabs
         style={{ flex: 1, overflow: 'auto', padding: '0 8px' }}
         items={[

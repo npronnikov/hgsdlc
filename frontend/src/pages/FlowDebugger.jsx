@@ -14,6 +14,14 @@ import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 
 const { Text, Title } = Typography;
+const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
+const NODE_EXEC_STATUS_COLORS = {
+  succeeded: 'success',
+  failed: 'error',
+  running: 'processing',
+  created: 'default',
+  skipped: 'default',
+};
 
 function runStatusColor(status) {
   if (status === 'completed') return 'success';
@@ -203,13 +211,28 @@ export default function FlowDebugger() {
   const [starting, setStarting] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
-  const [selectedNode, setSelectedNode] = useState(null);
+  const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [now, setNow] = useState(() => Date.now());
   const [runDraftForm] = Form.useForm();
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
+  const debugRunsWithLiveStatus = useMemo(() => {
+    if (!run?.run_id) {
+      return debugRuns;
+    }
+    return debugRuns.map((item) => (
+      item.run_id === run.run_id
+        ? {
+          ...item,
+          status: run.status || item.status,
+          started_at: run.started_at || item.started_at,
+          finished_at: run.finished_at || item.finished_at,
+        }
+        : item
+    ));
+  }, [debugRuns, run]);
 
   const loadFlow = useCallback(async () => {
     if (!baseFlowId) {
@@ -263,11 +286,11 @@ export default function FlowDebugger() {
   }, [loadFlow]);
 
   useEffect(() => {
-    const hasActive = debugRuns.some((r) => ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(r.status));
+    const hasActive = debugRunsWithLiveStatus.some((r) => ACTIVE_RUN_STATUSES.includes(r.status));
     if (!hasActive) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [debugRuns]);
+  }, [debugRunsWithLiveStatus]);
 
   // Auto-switch to gate tab when a gate becomes active, back to graph when resolved
   const prevGateIdRef = useRef(null);
@@ -398,7 +421,7 @@ export default function FlowDebugger() {
   };
 
   const handleNodeClick = useCallback((node) => {
-    setSelectedNode(node);
+    setSelectedNodeId(node?.id || null);
   }, []);
 
   const refreshDebugRuns = async () => {
@@ -416,7 +439,7 @@ export default function FlowDebugger() {
 
   const draftVersion = versions.find(isDraftVersion);
   const hasDraft = !!draftVersion;
-  const runIsActive = run && ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(run.status);
+  const runIsActive = run && ACTIVE_RUN_STATUSES.includes(run.status);
   const runCompleted = run?.status === 'completed';
   const runFailed = run?.status === 'failed' && run?.error_code === 'NODE_VALIDATION_FAILED';
   const isGraphPanelVisible = visiblePanels.includes('graph');
@@ -426,7 +449,7 @@ export default function FlowDebugger() {
     () => new Map(projects.map((project) => [project.id, project.name])),
     [projects],
   );
-  const selectedDebugRun = debugRuns.find((item) => item.run_id === selectedRunId) || null;
+  const selectedDebugRun = debugRunsWithLiveStatus.find((item) => item.run_id === selectedRunId) || null;
   const headerProjectId = run?.project_id || selectedDebugRun?.project_id || selectedProjectId;
   const headerProjectName = headerProjectId ? projectNameById.get(headerProjectId) : null;
 
@@ -437,7 +460,40 @@ export default function FlowDebugger() {
       latestNodeExecByNodeId[exec.node_id] = exec;
     }
   }
-  const selectedNodeExec = selectedNode ? latestNodeExecByNodeId[selectedNode.id] : null;
+  const selectedNodeExec = selectedNodeId ? latestNodeExecByNodeId[selectedNodeId] : null;
+  const selectedNode = useMemo(() => {
+    if (!selectedNodeId) {
+      return null;
+    }
+    const snapshotNodes = run?.flow_snapshot?.nodes || [];
+    const snapshotNode = snapshotNodes.find((node) => node.id === selectedNodeId);
+    if (!snapshotNode) {
+      return { id: selectedNodeId, data: { nodeKind: selectedNodeExec?.node_kind || '' } };
+    }
+    return {
+      id: snapshotNode.id,
+      data: {
+        title: snapshotNode.title || snapshotNode.id,
+        instruction: snapshotNode.instruction || '',
+        executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
+        producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
+        nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || selectedNodeExec?.node_kind || '',
+      },
+    };
+  }, [run?.flow_snapshot?.nodes, selectedNodeExec?.node_kind, selectedNodeId]);
+  const infoPanelTitle = selectedNode ? (
+    <Space size={8} wrap>
+      <Text strong style={{ fontSize: 13, lineHeight: 1.2 }}>
+        Node: {selectedNode.data?.title || selectedNode.id}
+      </Text>
+      <Tag>{selectedNode.data?.nodeKind || '—'}</Tag>
+      {selectedNodeExec?.status && (
+        <Tag color={NODE_EXEC_STATUS_COLORS[selectedNodeExec.status] || 'default'}>
+          {selectedNodeExec.status}
+        </Tag>
+      )}
+    </Space>
+  ) : 'Information';
 
   if (loading) {
     return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}><Spin size="large" /></div>;
@@ -467,12 +523,7 @@ export default function FlowDebugger() {
   ];
 
   const handleTimelineSelectExec = (exec) => {
-    const nodeId = exec.node_id;
-    const nodes = run?.flow_snapshot?.nodes || [];
-    const nodeModel = nodes.find((n) => n.id === nodeId);
-    if (nodeModel) {
-      setSelectedNode({ id: nodeId, data: nodeModel });
-    }
+    setSelectedNodeId(exec?.node_id || null);
   };
 
   const graphContent = (
@@ -560,7 +611,7 @@ export default function FlowDebugger() {
               ],
             }}
           >
-            <Button>Panels <DownOutlined /></Button>
+            <Button>Views <DownOutlined /></Button>
           </Dropdown>
         </Space>
       </div>
@@ -605,10 +656,10 @@ export default function FlowDebugger() {
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                   <List
                     size="small"
-                    dataSource={debugRuns}
+                    dataSource={debugRunsWithLiveStatus}
                     locale={{ emptyText: 'No runs yet' }}
                     renderItem={(r) => {
-                      const isRunActive = ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(r.status);
+                      const isRunActive = ACTIVE_RUN_STATUSES.includes(r.status);
                       const borderColor = ['waiting_gate', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
                       return (
                         <List.Item
@@ -692,7 +743,7 @@ export default function FlowDebugger() {
             )}
 
             {isInfoPanelVisible && (
-              <Card className="flow-debugger-bottom-card" size="small" title="Information">
+              <Card className="flow-debugger-bottom-card" size="small" title={infoPanelTitle}>
                 <NodeDetailPanel
                   nodeModel={selectedNode}
                   nodeExecution={selectedNodeExec}
