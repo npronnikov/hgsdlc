@@ -537,8 +537,7 @@ export default function FlowDebugger() {
         </Space>
         <Space>
           <Select
-            size="small"
-            style={{ width: 260 }}
+            style={{ width: 180 }}
             placeholder="Select project"
             value={selectedProjectId || undefined}
             options={projects.map((project) => ({
