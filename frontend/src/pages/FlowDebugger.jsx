@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Divider, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
+  Alert, Badge, Breadcrumb, Button, Card, Divider, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
 } from 'antd';
-import { BugOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useSearchParams } from 'react-router-dom';
+import { DownOutlined, EyeInvisibleOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Link, useSearchParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
@@ -11,7 +11,7 @@ import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
 import { apiRequest } from '../api/request.js';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 function runStatusColor(status) {
   if (status === 'completed') return 'success';
@@ -526,14 +526,13 @@ export default function FlowDebugger() {
     <div className="flow-debugger-page">
       {/* Header */}
       <div className="page-header">
-        <Space>
-          <BugOutlined />
-          <Title level={4} style={{ margin: 0 }}>
-            Flow Debugger — {flowParam}
-          </Title>
-          {run && (
-            <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
-          )}
+        <Space align="center">
+          <Breadcrumb items={[
+            { title: <Link to="/">SDLC</Link> },
+            { title: 'Debug' },
+            { title: flowParam || '…' },
+          ]} />
+          {run && <Tag color={runStatusColor(run.status)}>{run.status}</Tag>}
         </Space>
         <Space>
           <Select
