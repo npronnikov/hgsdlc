@@ -2159,6 +2159,35 @@ body {
   box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.2);
 }
 
+@keyframes node-pulse-blue {
+  0%   { box-shadow: 0 0 0 0 rgba(22, 119, 255, 0.45); }
+  70%  { box-shadow: 0 0 0 8px rgba(22, 119, 255, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(22, 119, 255, 0); }
+}
+
+@keyframes node-pulse-amber {
+  0%   { box-shadow: 0 0 0 0 rgba(250, 173, 20, 0.5); }
+  70%  { box-shadow: 0 0 0 8px rgba(250, 173, 20, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(250, 173, 20, 0); }
+}
+
+.flow-node.is-running      { border-color: #1677ff; animation: node-pulse-blue 1.6s infinite; }
+.flow-node.is-waiting-gate { border-color: #faad14; animation: node-pulse-amber 2s infinite; }
+.flow-node.is-succeeded    { border-color: #52c41a; }
+.flow-node.is-failed       { border-color: #ff4d4f; }
+
+.flow-node-run-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.flow-node-run-badge.is-running { background: #1677ff; color: #fff; }
+.flow-node-run-badge.is-waiting { background: #faad14; color: #000; }
+.flow-node-run-badge.is-failed  { background: #ff4d4f; color: #fff; }
+
 .react-flow__edge.edge-main path {
   stroke: var(--primary);
   stroke-width: 2;

@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Background, Controls, ReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { Button, Card, List, Modal, Select, Space, Typography } from 'antd';
-import { CompressOutlined, ExpandOutlined, PlayCircleOutlined } from '@ant-design/icons';
-import { useLocation, useParams } from 'react-router-dom';
+import { BugOutlined, CompressOutlined, ExpandOutlined } from '@ant-design/icons';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { nodeTypes } from '../components/flow/FlowNode.jsx';
 import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
 import { NodeEditPanel } from '../components/flow/NodeEditPanel.jsx';
 import { ImportYamlModal } from '../components/flow/ImportYamlModal.jsx';
-import { TestRunModal } from '../components/flow/TestRunModal.jsx';
 import { useFlowEditor } from '../hooks/useFlowEditor.js';
 
 const { Title, Text } = Typography;
@@ -24,6 +23,7 @@ const NODE_TYPE_OPTIONS = [
 export default function FlowEditor() {
   const { flowId } = useParams();
   const location = useLocation();
+  const navigate = useNavigate();
   const isCreateMode = flowId === 'create' || location.pathname.endsWith('/flows/create');
   const editor = useFlowEditor({ flowId, isCreateMode });
 
@@ -52,7 +52,6 @@ export default function FlowEditor() {
   } = editor;
 
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [testRunModalOpen, setTestRunModalOpen] = useState(false);
   const [isCanvasFullscreen, setIsCanvasFullscreen] = useState(false);
   const canvasCardRef = useRef(null);
 
@@ -94,13 +93,13 @@ export default function FlowEditor() {
                 <Button type="default" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
                   Request publication
                 </Button>
-                {flowMeta.canonicalName && (
+{flowMeta.flowId && currentStatus === 'draft' && (
                   <Button
                     type="default"
-                    icon={<PlayCircleOutlined />}
-                    onClick={() => setTestRunModalOpen(true)}
+                    icon={<BugOutlined />}
+                    onClick={() => navigate(`/flow-debug?flowId=${flowMeta.flowId}`)}
                   >
-                    Test Run
+                    Debug
                   </Button>
                 )}
                 {canDeleteDraft && (
@@ -389,11 +388,6 @@ export default function FlowEditor() {
         open={importModalOpen}
         onClose={() => setImportModalOpen(false)}
         onImport={importFlowYaml}
-      />
-      <TestRunModal
-        open={testRunModalOpen}
-        onClose={() => setTestRunModalOpen(false)}
-        canonicalName={flowMeta.canonicalName}
       />
     </div>
   );

@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -295,6 +297,62 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isConflict());
     }
 
+    @Test
+    void listDebugRunsReturnsOnlyDebugRunsAndRespectsLimit() throws Exception {
+        var flow = createPublishedFlow("debug-contract-flow", terminalOnlyFlowYaml("debug-contract-flow"), "complete");
+        UUID firstDebugRun = createDebugRunViaApi(token, project.getId(), flow.getCanonicalName(), "Debug run #1");
+        Project secondProject = createProject(project.getRepoUrl());
+        UUID secondDebugRun = createDebugRunViaApi(token, secondProject.getId(), flow.getCanonicalName(), "Debug run #2");
+        Project thirdProject = createProject(project.getRepoUrl());
+        createRunViaApi(token, thirdProject.getId(), flow.getCanonicalName(), "Regular run");
+
+        MvcResult listResult = mockMvc.perform(get("/api/runs/debug")
+                        .param("canonicalName", flow.getCanonicalName())
+                        .param("limit", "10")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode runs = parseJson(readBody(listResult));
+        assertEquals(2, runs.size());
+        for (JsonNode run : runs) {
+            assertTrue(run.path("debug_mode").asBoolean());
+        }
+        List<String> runIds = List.of(
+                runs.get(0).path("run_id").asText(),
+                runs.get(1).path("run_id").asText()
+        );
+        assertTrue(runIds.contains(firstDebugRun.toString()));
+        assertTrue(runIds.contains(secondDebugRun.toString()));
+
+        mockMvc.perform(get("/api/runs/debug")
+                        .param("canonicalName", flow.getCanonicalName())
+                        .param("limit", "1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].debug_mode").value(true));
+    }
+
+    @Test
+    void createRunRequiresIdempotencyHeader() throws Exception {
+        var flow = createPublishedFlow("idempotency-header-flow", terminalOnlyFlowYaml("idempotency-header-flow"), "complete");
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Missing idempotency header",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local"
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
     private String aiValidationFailureFlowYaml(String flowId) {
         return """
                 id: %s
@@ -469,5 +527,25 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private UUID createDebugRunViaApi(String authToken, UUID projectId, String flowCanonicalName, String featureRequest) throws Exception {
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", projectId,
+                "target_branch", "main",
+                "flow_canonical_name", flowCanonicalName,
+                "feature_request", featureRequest,
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "debug_mode", true
+        ));
+        MvcResult result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + authToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("run_id").asText());
     }
 }

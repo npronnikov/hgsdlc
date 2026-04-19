@@ -81,6 +81,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
+                        null,
                         null
                 ),
                 null
@@ -103,6 +104,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
+                        null,
                         null
                 ),
                 null
@@ -124,6 +126,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
+                        null,
                         null
                 ),
                 null
@@ -139,6 +142,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "Recover waiting gate run",
                         "isolated_attempt_sessions",
                         "local",
+                        null,
                         null,
                         null
                 ),
@@ -170,12 +174,12 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 "flow_canonical_name", terminalFlowCanonicalName,
                 "feature_request", "Idempotent lifecycle run",
                 "ai_session_mode", "isolated_attempt_sessions",
-                "publish_mode", "local",
-                "idempotency_key", idempotencyKey
+                "publish_mode", "local"
         ));
 
         MvcResult firstResult = mockMvc.perform(post("/api/runs")
                         .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
@@ -183,6 +187,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
 
         MvcResult secondResult = mockMvc.perform(post("/api/runs")
                         .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())
@@ -205,6 +210,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "isolated_attempt_sessions",
                         "local",
                         null,
+                        null,
                         null
                 ),
                 null
@@ -220,6 +226,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                                 "Second active run",
                                 "isolated_attempt_sessions",
                                 "local",
+                                null,
                                 null,
                                 null
                         ),

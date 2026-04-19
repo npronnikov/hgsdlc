@@ -117,6 +117,10 @@ public class RunEntity {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    @Column(name = "debug_mode", nullable = false)
+    @Builder.Default
+    private boolean debugMode = false;
+
     @Column(name = "skip_gates", nullable = false)
     @Builder.Default
     private boolean skipGates = false;

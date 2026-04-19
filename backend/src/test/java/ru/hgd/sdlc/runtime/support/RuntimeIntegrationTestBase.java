@@ -235,17 +235,18 @@ public abstract class RuntimeIntegrationTestBase {
             String featureRequest,
             String aiSessionMode
     ) throws Exception {
+        String idempotencyKey = UUID.randomUUID().toString();
         String body = objectMapper.writeValueAsString(Map.of(
                 "project_id", projectId,
                 "target_branch", "main",
                 "flow_canonical_name", flowCanonicalName,
                 "feature_request", featureRequest,
                 "ai_session_mode", aiSessionMode,
-                "publish_mode", "local",
-                "idempotency_key", UUID.randomUUID().toString()
+                "publish_mode", "local"
         ));
         MvcResult result = mockMvc.perform(post("/api/runs")
                         .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())

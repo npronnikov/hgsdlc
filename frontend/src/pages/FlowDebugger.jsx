@@ -1,0 +1,658 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Alert, Badge, Button, Divider, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
+} from 'antd';
+import { BugOutlined, DownOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useSearchParams } from 'react-router-dom';
+import Editor from '@monaco-editor/react';
+import LiveGraph from '../components/run/LiveGraph.jsx';
+import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
+import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
+import { useRunPolling } from '../hooks/useRunPolling.js';
+import { apiRequest } from '../api/request.js';
+
+const { Text, Title } = Typography;
+
+function runStatusColor(status) {
+  if (status === 'completed') return 'success';
+  if (status === 'failed') return 'error';
+  if (['running', 'created'].includes(status)) return 'processing';
+  if (['waiting_gate', 'waiting_publish'].includes(status)) return 'warning';
+  if (status === 'cancelled') return 'default';
+  return 'default';
+}
+
+function timeAgo(isoString) {
+  if (!isoString) return '';
+  const diff = Date.now() - new Date(isoString).getTime();
+  const s = Math.floor(diff / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  return `${h}h ago`;
+}
+
+function timeElapsed(isoStart, nowMs) {
+  if (!isoStart) return '';
+  const s = Math.max(0, Math.floor((nowMs - new Date(isoStart).getTime()) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${s % 60}s`;
+}
+
+function isDraftVersion(version) {
+  return version?.status === 'DRAFT' || version?.status === 'draft';
+}
+
+function DraftYamlEditor({ baseFlowId, draftVersion, onSaved }) {
+  const [flowData, setFlowData] = useState(null);
+  const [yaml, setYaml] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!baseFlowId || !draftVersion) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    apiRequest(`/flows/${baseFlowId}/versions/${draftVersion.version}`)
+      .then((data) => {
+        setFlowData(data);
+        setYaml(data.flow_yaml || '');
+      })
+      .catch((err) => message.error(err.message || 'Failed to load draft'))
+      .finally(() => setLoading(false));
+  }, [baseFlowId, draftVersion?.version]);
+
+  const save = async () => {
+    if (!flowData) return;
+    setSaving(true);
+    try {
+      await apiRequest(`/flows/${baseFlowId}/save`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({
+          flow_id: flowData.flow_id,
+          flow_yaml: yaml,
+          coding_agent: flowData.coding_agent,
+          platform_code: flowData.platform_code,
+          scope: flowData.scope,
+          flow_kind: flowData.flow_kind,
+          lifecycle_status: flowData.lifecycle_status,
+          resource_version: flowData.resource_version,
+          publish: false,
+        }),
+      });
+      message.success('Draft saved');
+      onSaved?.();
+    } catch (err) {
+      message.error(err.message || 'Failed to save draft');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!draftVersion) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+        <Text type="secondary">No draft version — create a new version in Flow Editor first</Text>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+        <Spin />
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '6px 12px', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+        <Button type="primary" size="small" onClick={save} loading={saving} disabled={!flowData}>
+          Save draft
+        </Button>
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <Editor
+          height="100%"
+          language="yaml"
+          value={yaml}
+          onChange={(v) => setYaml(v || '')}
+          options={{ minimap: { enabled: false }, wordWrap: 'on', scrollBeyondLastLine: false }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ExecutionTimeline({ nodeExecutions, onSelectExec }) {
+  if (!nodeExecutions || nodeExecutions.length === 0) {
+    return <Text type="secondary" style={{ fontSize: 12 }}>No executions yet</Text>;
+  }
+
+  const statusColor = {
+    succeeded: '#52c41a',
+    failed: '#ff4d4f',
+    running: '#1677ff',
+    created: '#d9d9d9',
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {[...nodeExecutions].reverse().map((exec) => (
+        <div
+          key={exec.node_execution_id}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '4px 8px',
+            borderRadius: 4,
+            background: '#fafafa',
+            cursor: 'pointer',
+            border: '1px solid #f0f0f0',
+          }}
+          onClick={() => onSelectExec(exec)}
+        >
+          <div style={{ width: 8, height: 8, borderRadius: '50%', background: statusColor[exec.status] || '#d9d9d9', flexShrink: 0 }} />
+          <Text style={{ fontSize: 12, flex: 1 }} ellipsis>{exec.node_id}</Text>
+          <Tag style={{ margin: 0, fontSize: 10 }}>{exec.node_kind}</Tag>
+          <Text type="secondary" style={{ fontSize: 11 }}>#{exec.attempt_no}</Text>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function FlowDebugger() {
+  const [searchParams] = useSearchParams();
+  const flowParam = searchParams.get('flowId');
+  const baseFlowId = flowParam?.split('@')[0];
+  const flowIdIsCanonical = flowParam?.includes('@');
+
+  const [flow, setFlow] = useState(null);
+  const [versions, setVersions] = useState([]);
+  const [debugRuns, setDebugRuns] = useState([]);
+  const [selectedRunId, setSelectedRunId] = useState(null);
+  const [projects, setProjects] = useState([]);
+  const [selectedProjectId, setSelectedProjectId] = useState(null);
+  const [debugCanonicalName, setDebugCanonicalName] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [starting, setStarting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [selectedNode, setSelectedNode] = useState(null);
+  const [centerTab, setCenterTab] = useState('graph');
+  const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'timeline', 'info']);
+  const [now, setNow] = useState(() => Date.now());
+
+  const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
+
+  const loadFlow = useCallback(async () => {
+    if (!baseFlowId) {
+      setLoading(false);
+      setLoadError('flowId query parameter is required');
+      return;
+    }
+    setLoadError(null);
+    setLoading(true);
+    try {
+      const [flowData, versionsData, projectsData] = await Promise.all([
+        apiRequest(`/flows/${baseFlowId}`),
+        apiRequest(`/flows/${baseFlowId}/versions`),
+        apiRequest('/projects'),
+      ]);
+      const nextVersions = versionsData || [];
+      const draftVersion = nextVersions.find(isDraftVersion);
+      const resolvedCanonicalName = draftVersion?.canonical_name
+        || (flowIdIsCanonical ? flowParam : flowData?.canonical_name || null);
+      const runsData = resolvedCanonicalName
+        ? await apiRequest(`/runs/debug?canonicalName=${encodeURIComponent(resolvedCanonicalName)}&limit=50`)
+        : [];
+
+      setFlow(flowData);
+      setVersions(nextVersions);
+      setDebugRuns(runsData || []);
+      setProjects(projectsData || []);
+      setDebugCanonicalName(resolvedCanonicalName);
+      setSelectedProjectId((prev) => {
+        if (!prev) return null;
+        return (projectsData || []).some((project) => project.id === prev) ? prev : null;
+      });
+      setSelectedRunId((prev) => {
+        if (runsData?.length === 0) {
+          return null;
+        }
+        if (prev && runsData.some((item) => item.run_id === prev)) {
+          return prev;
+        }
+        return runsData[0].run_id;
+      });
+    } catch (err) {
+      setLoadError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [baseFlowId, flowIdIsCanonical, flowParam]);
+
+  useEffect(() => {
+    loadFlow();
+  }, [loadFlow]);
+
+  useEffect(() => {
+    const hasActive = debugRuns.some((r) => ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(r.status));
+    if (!hasActive) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [debugRuns]);
+
+  // Auto-switch to gate tab when a gate becomes active, back to graph when resolved
+  const prevGateIdRef = useRef(null);
+  useEffect(() => {
+    const gateId = run?.current_gate?.gate_id;
+    if (gateId && gateId !== prevGateIdRef.current) {
+      setCenterTab('gate');
+    } else if (!gateId && prevGateIdRef.current) {
+      setCenterTab('graph');
+    }
+    prevGateIdRef.current = gateId ?? null;
+  }, [run?.current_gate?.gate_id]);
+
+  const runDraft = async () => {
+    if (!flow || !selectedProjectId) {
+      message.error('Select project before starting debug run');
+      return;
+    }
+    if (!debugCanonicalName) {
+      message.error('Draft canonical flow name is unavailable');
+      return;
+    }
+    setStarting(true);
+    try {
+      const selectedProject = projects.find((project) => project.id === selectedProjectId);
+      if (!selectedProject) {
+        message.error('Selected project is not available');
+        return;
+      }
+      const idempotencyKey = crypto.randomUUID();
+      const created = await apiRequest('/runs', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          project_id: selectedProject.id,
+          target_branch: selectedProject.default_branch || 'main',
+          flow_canonical_name: debugCanonicalName,
+          feature_request: `Debug run for ${debugCanonicalName}`,
+          ai_session_mode: 'isolated_attempt_sessions',
+          publish_mode: 'local',
+          work_branch: `debug/${Date.now()}`,
+          debug_mode: true,
+        }),
+      });
+      const newRunId = created.run_id;
+      const runsData = await apiRequest(`/runs/debug?canonicalName=${encodeURIComponent(debugCanonicalName)}&limit=50`);
+      setDebugRuns(runsData || []);
+      setSelectedRunId(newRunId);
+      setCenterTab('graph');
+      message.success('Debug run started');
+    } catch (err) {
+      message.error(err.message);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const publishDraft = async () => {
+    if (!flow || !draftVersion) {
+      message.error('No draft version to publish');
+      return;
+    }
+    setPublishing(true);
+    try {
+      const draftFlow = await apiRequest(`/flows/${baseFlowId}/versions/${draftVersion.version}`);
+      await apiRequest(`/flows/${baseFlowId}/save`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({
+          flow_id: draftFlow.flow_id,
+          flow_yaml: draftFlow.flow_yaml,
+          coding_agent: draftFlow.coding_agent,
+          platform_code: draftFlow.platform_code,
+          scope: draftFlow.scope,
+          flow_kind: draftFlow.flow_kind,
+          lifecycle_status: draftFlow.lifecycle_status,
+          resource_version: draftFlow.resource_version,
+          publish: true,
+        }),
+      });
+      message.success('Draft published');
+      loadFlow();
+    } catch (err) {
+      message.error(err.message);
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const retryRun = async () => {
+    if (!selectedRunId) return;
+    try {
+      await apiRequest(`/runs/${selectedRunId}/retry`, { method: 'POST' });
+      refresh();
+    } catch (err) {
+      message.error(err.message);
+    }
+  };
+
+  const handleNodeClick = useCallback((node) => {
+    setSelectedNode(node);
+  }, []);
+
+  const refreshDebugRuns = async () => {
+    if (!debugCanonicalName) {
+      setDebugRuns([]);
+      return;
+    }
+    try {
+      const runsData = await apiRequest(`/runs/debug?canonicalName=${encodeURIComponent(debugCanonicalName)}&limit=50`);
+      setDebugRuns(runsData || []);
+    } catch {
+      // ignore
+    }
+  };
+
+  const draftVersion = versions.find(isDraftVersion);
+  const hasDraft = !!draftVersion;
+  const runIsActive = run && ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(run.status);
+  const runCompleted = run?.status === 'completed';
+  const runFailed = run?.status === 'failed' && run?.error_code === 'NODE_VALIDATION_FAILED';
+
+  const latestNodeExecByNodeId = {};
+  for (const exec of nodeExecutions) {
+    const prev = latestNodeExecByNodeId[exec.node_id];
+    if (!prev || new Date(exec.started_at) > new Date(prev.started_at)) {
+      latestNodeExecByNodeId[exec.node_id] = exec;
+    }
+  }
+  const selectedNodeExec = selectedNode ? latestNodeExecByNodeId[selectedNode.id] : null;
+
+  if (loading) {
+    return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}><Spin size="large" /></div>;
+  }
+
+  if (loadError) {
+    return <Alert type="error" message={loadError} style={{ margin: 24 }} />;
+  }
+
+  const leftPanel = (
+    <div style={{ width: 220, minWidth: 180, borderRight: '1px solid #f0f0f0', display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0 }}>
+      {visiblePanels.includes('versions') && (
+        <>
+          <div style={{ padding: '8px 12px', borderBottom: '1px solid #f0f0f0' }}>
+            <Text strong style={{ fontSize: 12 }}>Versions</Text>
+          </div>
+          <List
+            size="small"
+            dataSource={versions}
+            locale={{ emptyText: 'No versions' }}
+            renderItem={(v) => (
+              <List.Item style={{ padding: '4px 12px' }}>
+                <Space direction="vertical" size={0}>
+                  <Space size={4}>
+                    <Tag color={v.status === 'DRAFT' || v.status === 'draft' ? 'orange' : 'green'} style={{ margin: 0, fontSize: 11 }}>
+                      {v.status?.toUpperCase()}
+                    </Tag>
+                    <Text style={{ fontSize: 12 }}>v{v.version}</Text>
+                  </Space>
+                  <Text type="secondary" style={{ fontSize: 11 }}>{timeAgo(v.saved_at || v.created_at)}</Text>
+                </Space>
+              </List.Item>
+            )}
+          />
+          {visiblePanels.includes('runs') && <Divider style={{ margin: '4px 0' }} />}
+        </>
+      )}
+      {visiblePanels.includes('runs') && (
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          <div style={{ padding: '4px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+            <Text strong style={{ fontSize: 12 }}>Runs</Text>
+            <Button size="small" type="text" icon={<ReloadOutlined />} onClick={refreshDebugRuns} />
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto' }}>
+            <List
+              size="small"
+              dataSource={debugRuns}
+              locale={{ emptyText: 'No runs yet' }}
+              renderItem={(r) => {
+                const isRunActive = ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(r.status);
+                const borderColor = ['waiting_gate', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
+                return (
+                  <List.Item
+                    style={{
+                      padding: '4px 12px 4px 9px',
+                      cursor: 'pointer',
+                      background: r.run_id === selectedRunId ? '#e6f4ff' : undefined,
+                      borderLeft: isRunActive ? `3px solid ${borderColor}` : '3px solid transparent',
+                    }}
+                    onClick={() => setSelectedRunId(r.run_id)}
+                  >
+                    <Space direction="vertical" size={0} style={{ width: '100%' }}>
+                      <Space size={4}>
+                        <Badge status={runStatusColor(r.status)} />
+                        <Text style={{ fontSize: 12 }} ellipsis>#{r.run_id?.slice(-6)}</Text>
+                      </Space>
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                        {isRunActive ? `running ${timeElapsed(r.created_at, now)}` : timeAgo(r.created_at)}
+                      </Text>
+                    </Space>
+                  </List.Item>
+                );
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  // Center tab definitions
+  const gateTab = run?.current_gate
+    ? {
+      key: 'gate',
+      label: (
+        <Space size={4}>
+          <Badge status="processing" />
+          <span>Gate</span>
+          <Tag color="orange" style={{ margin: 0, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>
+            {run.current_gate.gate_kind?.replace('_', ' ')}
+          </Tag>
+        </Space>
+      ),
+    }
+    : null;
+
+  const tabs = [
+    { key: 'graph', label: 'Graph' },
+    ...(gateTab ? [gateTab] : []),
+    { key: 'edit', label: 'Edit Draft' },
+  ];
+
+  const graphContent = (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ flex: visiblePanels.includes('timeline') ? 3 : 1, minHeight: 0 }}>
+        {run?.flow_snapshot ? (
+          <LiveGraph
+            flowSnapshot={run.flow_snapshot}
+            nodeExecutions={nodeExecutions}
+            activeNodeId={run.current_node_id}
+            isActive={isActive}
+            onNodeClick={handleNodeClick}
+          />
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+            <Text type="secondary">
+              {selectedRunId ? 'Loading run...' : 'Select a project above and click Run Draft to begin'}
+            </Text>
+          </div>
+        )}
+      </div>
+      {visiblePanels.includes('timeline') && (
+        <>
+          <div style={{ borderTop: '1px solid #f0f0f0', flexShrink: 0, padding: '4px 12px' }}>
+            <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
+          </div>
+          <div style={{ flex: 2, minHeight: 0, overflowY: 'auto', padding: '8px 12px' }}>
+            <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={(exec) => {
+              const nodeId = exec.node_id;
+              const nodes = run?.flow_snapshot?.nodes || [];
+              const nodeModel = nodes.find((n) => n.id === nodeId);
+              if (nodeModel) {
+                setSelectedNode({ id: nodeId, data: nodeModel });
+              }
+            }} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+      {/* Header */}
+      <div style={{ padding: '8px 16px', borderBottom: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+        <Space>
+          <BugOutlined />
+          <Title level={5} style={{ margin: 0 }}>
+            Flow Debugger — {flowParam}
+          </Title>
+          {run && (
+            <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
+          )}
+        </Space>
+        <Space>
+          <Select
+            size="small"
+            style={{ width: 260 }}
+            placeholder="Select project"
+            value={selectedProjectId || undefined}
+            options={projects.map((project) => ({
+              value: project.id,
+              label: `${project.name} (${project.default_branch || 'main'})`,
+            }))}
+            onChange={setSelectedProjectId}
+          />
+          {hasDraft && (
+            <Button
+              type="primary"
+              icon={<PlayCircleOutlined />}
+              onClick={runDraft}
+              loading={starting}
+              disabled={starting || !!runIsActive || !selectedProjectId || !debugCanonicalName}
+            >
+              Run Draft
+            </Button>
+          )}
+          {runCompleted && hasDraft && (
+            <Button onClick={publishDraft} loading={publishing} disabled={publishing}>
+              Publish Draft
+            </Button>
+          )}
+          {runFailed && (
+            <Button danger onClick={retryRun}>
+              Retry AI node
+            </Button>
+          )}
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              selectable: true,
+              multiple: true,
+              selectedKeys: visiblePanels,
+              onSelect: ({ key }) => setVisiblePanels((prev) => [...prev, key]),
+              onDeselect: ({ key }) => setVisiblePanels((prev) => prev.filter((k) => k !== key)),
+              items: [
+                { key: 'versions', label: 'Versions' },
+                { key: 'runs', label: 'Runs' },
+                { key: 'timeline', label: 'Execution Timeline' },
+                { key: 'info', label: 'Information' },
+              ],
+            }}
+          >
+            <Button size="small">Panels <DownOutlined /></Button>
+          </Dropdown>
+        </Space>
+      </div>
+
+      {/* Body */}
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+        {(visiblePanels.includes('versions') || visiblePanels.includes('runs')) && leftPanel}
+
+        {/* Center: custom tab bar + content */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <div style={{ display: 'flex', borderBottom: '1px solid #f0f0f0', padding: '0 4px', flexShrink: 0 }}>
+            {tabs.map((tab) => (
+              <div
+                key={tab.key}
+                style={{
+                  padding: '8px 12px',
+                  cursor: 'pointer',
+                  fontSize: 13,
+                  borderBottom: centerTab === tab.key ? '2px solid #1677ff' : '2px solid transparent',
+                  color: centerTab === tab.key ? '#1677ff' : undefined,
+                  userSelect: 'none',
+                }}
+                onClick={() => setCenterTab(tab.key)}
+              >
+                {tab.label}
+              </div>
+            ))}
+          </div>
+
+          <div style={{ flex: 1, overflow: 'hidden' }}>
+            {centerTab === 'graph' && graphContent}
+
+            {centerTab === 'gate' && run?.current_gate && (
+              <div style={{ height: '100%', overflowY: 'auto' }}>
+                <HumanGatePanel
+                  runId={selectedRunId}
+                  gateId={run.current_gate.gate_id}
+                  onResolved={() => { refresh(); setCenterTab('graph'); }}
+                  compact
+                />
+              </div>
+            )}
+
+            {centerTab === 'edit' && (
+              <DraftYamlEditor
+                baseFlowId={baseFlowId}
+                draftVersion={draftVersion}
+                onSaved={loadFlow}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Right: Information panel — only in graph tab */}
+        {centerTab === 'graph' && visiblePanels.includes('info') && (
+          <div style={{ width: 340, minWidth: 280, borderLeft: '1px solid #f0f0f0', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+            <div style={{ padding: '4px 12px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
+              <Text strong style={{ fontSize: 12 }}>Information</Text>
+            </div>
+            <div style={{ flex: 1, overflow: 'hidden' }}>
+              <NodeDetailPanel
+                nodeModel={selectedNode}
+                nodeExecution={selectedNodeExec}
+                runId={selectedRunId}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

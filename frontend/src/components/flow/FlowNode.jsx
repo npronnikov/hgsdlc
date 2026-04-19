@@ -23,10 +23,18 @@ export const NODE_KIND_META = {
   },
 };
 
+const RUN_STATUS_CLASS = {
+  running: 'is-running',
+  waiting_gate: 'is-waiting-gate',
+  succeeded: 'is-succeeded',
+  failed: 'is-failed',
+};
+
 export function FlowNode({ data, selected }) {
   const visuals = NODE_KIND_META[data.nodeKind] || {};
+  const statusClass = RUN_STATUS_CLASS[data.runStatus] || '';
   return (
-    <div className={`flow-node ${visuals.variant || data.variant || ''} ${selected ? 'is-selected' : ''}`}>
+    <div className={`flow-node ${visuals.variant || data.variant || ''} ${statusClass} ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
       <div className="flow-node-header">
         <div>
@@ -34,6 +42,15 @@ export function FlowNode({ data, selected }) {
           <div className="flow-node-meta">{visuals.label || data.typeLabel}</div>
         </div>
         {data.isStart && <span className="flow-node-start">Start</span>}
+        {data.runStatus === 'running' && (
+          <span className="flow-node-run-badge is-running">running</span>
+        )}
+        {data.runStatus === 'waiting_gate' && (
+          <span className="flow-node-run-badge is-waiting">waiting</span>
+        )}
+        {data.runStatus === 'failed' && (
+          <span className="flow-node-run-badge is-failed">{data.errorCode || 'failed'}</span>
+        )}
       </div>
       <div className="flow-node-id">{data.id}</div>
       {data.isTerminal && <span className="flow-node-stop">Stop</span>}
