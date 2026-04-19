@@ -570,6 +570,7 @@ export default function FlowDebugger() {
           <Dropdown
             trigger={['click']}
             menu={{
+              className: 'panels-dropdown-menu',
               selectable: true,
               multiple: true,
               selectedKeys: visiblePanels,

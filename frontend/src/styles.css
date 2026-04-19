@@ -3371,16 +3371,18 @@ body {
   color: #7dd3fc !important;
 }
 
-/* Panels dropdown — selected items: match regular menu hover style */
-.ant-dropdown-menu-item.ant-dropdown-menu-item-selected,
-.ant-dropdown-menu-item.ant-dropdown-menu-item-selected:hover {
+/* Panels dropdown — selected items match regular hover style (same as user menu) */
+.panels-dropdown-menu .ant-dropdown-menu-item-selected,
+.panels-dropdown-menu .ant-dropdown-menu-item-selected:hover {
   background: rgba(0, 0, 0, 0.04) !important;
+  color: rgba(0, 0, 0, 0.88) !important;
   box-shadow: none !important;
 }
 
-:root[data-theme="dark"] .ant-dropdown-menu-item.ant-dropdown-menu-item-selected,
-:root[data-theme="dark"] .ant-dropdown-menu-item.ant-dropdown-menu-item-selected:hover {
+:root[data-theme="dark"] .panels-dropdown-menu .ant-dropdown-menu-item-selected,
+:root[data-theme="dark"] .panels-dropdown-menu .ant-dropdown-menu-item-selected:hover {
   background: #111f36 !important;
+  color: #f8fafc !important;
   box-shadow: none !important;
 }
 
@@ -3393,10 +3395,6 @@ body {
   background: rgba(20, 184, 166, 0.12) !important;
 }
 
-:root[data-theme="dark"] .ant-dropdown .ant-dropdown-menu-item-selected {
-  background: #16314f !important;
-  color: #7dd3fc !important;
-}
 
 :root[data-theme="dark"] .ant-dropdown .ant-dropdown-menu-item-divider {
   background: #334155 !important;
