@@ -905,7 +905,7 @@ body {
   overflow: hidden;
 }
 
-.flow-debugger-side-card {
+.flow-debugger-left-column {
   width: 220px;
   min-width: 180px;
   flex-shrink: 0;
@@ -913,17 +913,92 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+.flow-debugger-side-card {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-debugger-left-column .flow-debugger-side-card:only-child {
+  flex: 1 1 auto;
+}
+
+.flow-debugger-side-card--versions {
+  flex: 0 0 34%;
+}
+
+.flow-debugger-side-card--runs {
+  flex: 1 1 auto;
 }
 
 .flow-debugger-side-card--right {
   width: 340px;
   min-width: 280px;
+  flex-shrink: 0;
+  height: 100%;
+}
+
+.flow-debugger-right-column {
+  width: 340px;
+  min-width: 280px;
+  flex-shrink: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.flow-debugger-right-card {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .flow-debugger-center-card {
   flex: 1;
   min-width: 0;
   height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-debugger-center-column {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.flow-debugger-center-column .flow-debugger-center-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.flow-debugger-center-column--info-only {
+  gap: 0;
+}
+
+.flow-debugger-center-column--info-only .flow-debugger-bottom-card {
+  flex: 1 1 auto;
+  height: 100%;
+}
+
+.flow-debugger-timeline-card,
+.flow-debugger-bottom-card {
+  flex: 0 0 30vh;
+  height: 30vh;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -940,6 +1015,25 @@ body {
 
 .flow-debugger-side-card--right .ant-card-body {
   overflow-y: auto;
+}
+
+.flow-debugger-right-card .ant-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-debugger-timeline-card .ant-card-body,
+.flow-debugger-bottom-card .ant-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .flow-editor-layout {

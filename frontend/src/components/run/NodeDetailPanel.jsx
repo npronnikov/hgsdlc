@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Descriptions, Space, Spin, Tabs, Tag, Typography } from 'antd';
 import Editor from '@monaco-editor/react';
 import { apiRequest } from '../../api/request.js';
+import { useThemeMode } from '../../theme/ThemeContext.jsx';
+import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 
 const { Text, Title } = Typography;
 
@@ -13,7 +15,7 @@ const STATUS_COLORS = {
   skipped: 'default',
 };
 
-function LogViewer({ runId, nodeExecutionId }) {
+function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   const [content, setContent] = useState('');
   const [running, setRunning] = useState(true);
   const timerRef = useRef(null);
@@ -53,6 +55,8 @@ function LogViewer({ runId, nodeExecutionId }) {
         height="100%"
         language="plaintext"
         value={content || (running ? 'Waiting for log...' : '(no log)')}
+        beforeMount={configureMonacoThemes}
+        theme={monacoTheme}
         options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
       />
       {running && (
@@ -65,6 +69,9 @@ function LogViewer({ runId, nodeExecutionId }) {
 }
 
 export default function NodeDetailPanel({ nodeModel, nodeExecution, runId }) {
+  const { isDark } = useThemeMode();
+  const monacoTheme = getMonacoThemeName(isDark);
+
   if (!nodeModel) {
     return (
       <div style={{ padding: 24, color: '#888' }}>
@@ -88,6 +95,8 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId }) {
             height="180px"
             language="markdown"
             value={instruction}
+            beforeMount={configureMonacoThemes}
+            theme={monacoTheme}
             options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
             style={{ marginTop: 4 }}
           />
@@ -100,6 +109,8 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId }) {
             height="80px"
             language="json"
             value={JSON.stringify(executionContext, null, 2)}
+            beforeMount={configureMonacoThemes}
+            theme={monacoTheme}
             options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false }}
             style={{ marginTop: 4 }}
           />
@@ -122,7 +133,7 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId }) {
   );
 
   const logTab = nodeExecution ? (
-    <LogViewer runId={runId} nodeExecutionId={nodeExecution.node_execution_id} />
+    <LogViewer runId={runId} nodeExecutionId={nodeExecution.node_execution_id} monacoTheme={monacoTheme} />
   ) : (
     <Text type="secondary">No execution yet</Text>
   );

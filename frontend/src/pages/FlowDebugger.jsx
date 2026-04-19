@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Divider, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
+  Alert, Badge, Button, Card, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
 } from 'antd';
 import { BugOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
@@ -10,6 +10,8 @@ import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
 import { apiRequest } from '../api/request.js';
+import { useThemeMode } from '../theme/ThemeContext.jsx';
+import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 
 const { Text, Title } = Typography;
 
@@ -45,7 +47,12 @@ function isDraftVersion(version) {
   return version?.status === 'DRAFT' || version?.status === 'draft';
 }
 
-function DraftYamlEditor({ baseFlowId, draftVersion, onSaved }) {
+function DraftYamlEditor({
+  baseFlowId,
+  draftVersion,
+  monacoTheme,
+  onSaved,
+}) {
   const [flowData, setFlowData] = useState(null);
   const [yaml, setYaml] = useState('');
   const [saving, setSaving] = useState(false);
@@ -123,7 +130,14 @@ function DraftYamlEditor({ baseFlowId, draftVersion, onSaved }) {
           language="yaml"
           value={yaml}
           onChange={(v) => setYaml(v || '')}
+          onMount={(_, monaco) => {
+            if (monaco) {
+              configureMonacoThemes(monaco);
+              monaco.editor.setTheme(monacoTheme);
+            }
+          }}
           options={{ minimap: { enabled: false }, wordWrap: 'on', scrollBeyondLastLine: false }}
+          theme={monacoTheme}
         />
       </div>
     </div>
@@ -170,6 +184,8 @@ function ExecutionTimeline({ nodeExecutions, onSelectExec }) {
 }
 
 export default function FlowDebugger() {
+  const { isDark } = useThemeMode();
+  const monacoTheme = getMonacoThemeName(isDark);
   const [searchParams] = useSearchParams();
   const flowParam = searchParams.get('flowId');
   const baseFlowId = flowParam?.split('@')[0];
@@ -188,7 +204,7 @@ export default function FlowDebugger() {
   const [publishing, setPublishing] = useState(false);
   const [selectedNode, setSelectedNode] = useState(null);
   const [centerTab, setCenterTab] = useState('graph');
-  const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'timeline', 'info']);
+  const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [now, setNow] = useState(() => Date.now());
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
@@ -371,6 +387,9 @@ export default function FlowDebugger() {
   const runIsActive = run && ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(run.status);
   const runCompleted = run?.status === 'completed';
   const runFailed = run?.status === 'failed' && run?.error_code === 'NODE_VALIDATION_FAILED';
+  const isGraphPanelVisible = visiblePanels.includes('graph');
+  const isInfoPanelVisible = visiblePanels.includes('info');
+  const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
 
   const latestNodeExecByNodeId = {};
   for (const exec of nodeExecutions) {
@@ -388,77 +407,6 @@ export default function FlowDebugger() {
   if (loadError) {
     return <Alert type="error" message={loadError} style={{ margin: 24 }} />;
   }
-
-  const leftPanel = (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {visiblePanels.includes('versions') && (
-        <>
-          <div style={{ padding: '8px 12px', borderBottom: '1px solid #f0f0f0' }}>
-            <Text strong style={{ fontSize: 12 }}>Versions</Text>
-          </div>
-          <List
-            size="small"
-            dataSource={versions}
-            locale={{ emptyText: 'No versions' }}
-            renderItem={(v) => (
-              <List.Item style={{ padding: '4px 12px' }}>
-                <Space direction="vertical" size={0}>
-                  <Space size={4}>
-                    <Tag color={v.status === 'DRAFT' || v.status === 'draft' ? 'orange' : 'green'} style={{ margin: 0, fontSize: 11 }}>
-                      {v.status?.toUpperCase()}
-                    </Tag>
-                    <Text style={{ fontSize: 12 }}>v{v.version}</Text>
-                  </Space>
-                  <Text type="secondary" style={{ fontSize: 11 }}>{timeAgo(v.saved_at || v.created_at)}</Text>
-                </Space>
-              </List.Item>
-            )}
-          />
-          {visiblePanels.includes('runs') && <Divider style={{ margin: '4px 0' }} />}
-        </>
-      )}
-      {visiblePanels.includes('runs') && (
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <div style={{ padding: '4px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
-            <Text strong style={{ fontSize: 12 }}>Runs</Text>
-            <Button size="small" type="text" icon={<ReloadOutlined />} onClick={refreshDebugRuns} />
-          </div>
-          <div style={{ flex: 1, overflowY: 'auto' }}>
-            <List
-              size="small"
-              dataSource={debugRuns}
-              locale={{ emptyText: 'No runs yet' }}
-              renderItem={(r) => {
-                const isRunActive = ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(r.status);
-                const borderColor = ['waiting_gate', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
-                return (
-                  <List.Item
-                    className={r.run_id === selectedRunId ? 'debugger-run-item--selected' : undefined}
-                    style={{
-                      padding: '4px 12px 4px 9px',
-                      cursor: 'pointer',
-                      borderLeft: isRunActive ? `3px solid ${borderColor}` : '3px solid transparent',
-                    }}
-                    onClick={() => setSelectedRunId(r.run_id)}
-                  >
-                    <Space direction="vertical" size={0} style={{ width: '100%' }}>
-                      <Space size={4}>
-                        <Badge status={runStatusColor(r.status)} />
-                        <Text style={{ fontSize: 12 }} ellipsis>#{r.run_id?.slice(-6)}</Text>
-                      </Space>
-                      <Text type="secondary" style={{ fontSize: 11 }}>
-                        {isRunActive ? `running ${timeElapsed(r.created_at, now)}` : timeAgo(r.created_at)}
-                      </Text>
-                    </Space>
-                  </List.Item>
-                );
-              }}
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  );
 
   // Center tab definitions
   const gateTab = run?.current_gate
@@ -482,6 +430,15 @@ export default function FlowDebugger() {
     { key: 'edit', label: 'Edit Draft' },
   ];
 
+  const handleTimelineSelectExec = (exec) => {
+    const nodeId = exec.node_id;
+    const nodes = run?.flow_snapshot?.nodes || [];
+    const nodeModel = nodes.find((n) => n.id === nodeId);
+    if (nodeModel) {
+      setSelectedNode({ id: nodeId, data: nodeModel });
+    }
+  };
+
   const graphContent = (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <div style={{ flex: 1, minHeight: 0 }}>
@@ -502,24 +459,6 @@ export default function FlowDebugger() {
         )}
       </div>
     </div>
-  );
-
-  const timelinePanel = visiblePanels.includes('timeline') && (
-    <>
-      <div style={{ borderTop: '1px solid #f0f0f0', flexShrink: 0, padding: '4px 12px' }}>
-        <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
-      </div>
-      <div style={{ flex: '0 0 160px', overflowY: 'auto', padding: '8px 12px' }}>
-        <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={(exec) => {
-          const nodeId = exec.node_id;
-          const nodes = run?.flow_snapshot?.nodes || [];
-          const nodeModel = nodes.find((n) => n.id === nodeId);
-          if (nodeModel) {
-            setSelectedNode({ id: nodeId, data: nodeModel });
-          }
-        }} />
-      </div>
-    </>
   );
 
   return (
@@ -579,6 +518,7 @@ export default function FlowDebugger() {
               items: [
                 { key: 'versions', label: 'Versions', icon: visiblePanels.includes('versions') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
                 { key: 'runs', label: 'Runs', icon: visiblePanels.includes('runs') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
+                { key: 'graph', label: 'Graph', icon: visiblePanels.includes('graph') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
                 { key: 'timeline', label: 'Execution Timeline', icon: visiblePanels.includes('timeline') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
                 { key: 'info', label: 'Information', icon: visiblePanels.includes('info') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
               ],
@@ -592,68 +532,152 @@ export default function FlowDebugger() {
       {/* Body */}
       <div className="flow-debugger-body">
         {(visiblePanels.includes('versions') || visiblePanels.includes('runs')) && (
-          <Card className="flow-debugger-side-card">
-            {leftPanel}
-          </Card>
-        )}
-
-        {/* Center: custom tab bar + content */}
-        <Card className="flow-debugger-center-card">
-          <div style={{ display: 'flex', borderBottom: '1px solid #f0f0f0', padding: '0 4px', flexShrink: 0 }}>
-            {tabs.map((tab) => (
-              <div
-                key={tab.key}
-                style={{
-                  padding: '8px 12px',
-                  cursor: 'pointer',
-                  fontSize: 13,
-                  borderBottom: centerTab === tab.key ? '2px solid #1677ff' : '2px solid transparent',
-                  color: centerTab === tab.key ? '#1677ff' : undefined,
-                  userSelect: 'none',
-                }}
-                onClick={() => setCenterTab(tab.key)}
-              >
-                {tab.label}
-              </div>
-            ))}
-          </div>
-
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
-            <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
-              {centerTab === 'graph' && graphContent}
-
-              {centerTab === 'gate' && run?.current_gate && (
-                <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                  <HumanGatePanel
-                    runId={selectedRunId}
-                    gateId={run.current_gate.gate_id}
-                    onResolved={() => { refresh(); setCenterTab('graph'); }}
-                    compact
+          <div className="flow-debugger-left-column">
+            {visiblePanels.includes('versions') && (
+              <Card className="flow-debugger-side-card flow-debugger-side-card--versions">
+                <div style={{ padding: '8px 12px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
+                  <Text strong style={{ fontSize: 12 }}>Versions</Text>
+                </div>
+                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+                  <List
+                    size="small"
+                    dataSource={versions}
+                    locale={{ emptyText: 'No versions' }}
+                    renderItem={(v) => (
+                      <List.Item style={{ padding: '4px 12px' }}>
+                        <Space direction="vertical" size={0}>
+                          <Space size={4}>
+                            <Tag color={v.status === 'DRAFT' || v.status === 'draft' ? 'orange' : 'green'} style={{ margin: 0, fontSize: 11 }}>
+                              {v.status?.toUpperCase()}
+                            </Tag>
+                            <Text style={{ fontSize: 12 }}>v{v.version}</Text>
+                          </Space>
+                          <Text type="secondary" style={{ fontSize: 11 }}>{timeAgo(v.saved_at || v.created_at)}</Text>
+                        </Space>
+                      </List.Item>
+                    )}
                   />
                 </div>
-              )}
-
-              {centerTab === 'edit' && (
-                <DraftYamlEditor
-                  baseFlowId={baseFlowId}
-                  draftVersion={draftVersion}
-                  onSaved={loadFlow}
-                />
-              )}
-            </div>
-            {timelinePanel}
+              </Card>
+            )}
+            {visiblePanels.includes('runs') && (
+              <Card className="flow-debugger-side-card flow-debugger-side-card--runs">
+                <div style={{ padding: '4px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+                  <Text strong style={{ fontSize: 12 }}>Runs</Text>
+                  <Button size="small" type="text" icon={<ReloadOutlined />} onClick={refreshDebugRuns} />
+                </div>
+                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+                  <List
+                    size="small"
+                    dataSource={debugRuns}
+                    locale={{ emptyText: 'No runs yet' }}
+                    renderItem={(r) => {
+                      const isRunActive = ['created', 'running', 'waiting_gate', 'waiting_publish'].includes(r.status);
+                      const borderColor = ['waiting_gate', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
+                      return (
+                        <List.Item
+                          className={r.run_id === selectedRunId ? 'debugger-run-item--selected' : undefined}
+                          style={{
+                            padding: '4px 12px 4px 9px',
+                            cursor: 'pointer',
+                            borderLeft: isRunActive ? `3px solid ${borderColor}` : '3px solid transparent',
+                          }}
+                          onClick={() => setSelectedRunId(r.run_id)}
+                        >
+                          <Space direction="vertical" size={0} style={{ width: '100%' }}>
+                            <Space size={4}>
+                              <Badge status={runStatusColor(r.status)} />
+                              <Text style={{ fontSize: 12 }} ellipsis>#{r.run_id?.slice(-6)}</Text>
+                            </Space>
+                            <Text type="secondary" style={{ fontSize: 11 }}>
+                              {isRunActive ? `running ${timeElapsed(r.created_at, now)}` : timeAgo(r.created_at)}
+                            </Text>
+                          </Space>
+                        </List.Item>
+                      );
+                    }}
+                  />
+                </div>
+              </Card>
+            )}
           </div>
-        </Card>
+        )}
 
-        {/* Right: Information panel */}
-        {visiblePanels.includes('info') && (
-          <Card className="flow-debugger-side-card flow-debugger-side-card--right" size="small" title="Information">
-            <NodeDetailPanel
-              nodeModel={selectedNode}
-              nodeExecution={selectedNodeExec}
-              runId={selectedRunId}
-            />
-          </Card>
+        {/* Center: tab section + information */}
+        {(isGraphPanelVisible || isInfoPanelVisible) && (
+          <div className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}`}>
+            {isGraphPanelVisible && (
+              <Card className="flow-debugger-center-card">
+                <div style={{ display: 'flex', borderBottom: '1px solid #f0f0f0', padding: '0 4px', flexShrink: 0 }}>
+                  {tabs.map((tab) => (
+                    <div
+                      key={tab.key}
+                      style={{
+                        padding: '8px 12px',
+                        cursor: 'pointer',
+                        fontSize: 13,
+                        borderBottom: centerTab === tab.key ? '2px solid #1677ff' : '2px solid transparent',
+                        color: centerTab === tab.key ? '#1677ff' : undefined,
+                        userSelect: 'none',
+                      }}
+                      onClick={() => setCenterTab(tab.key)}
+                    >
+                      {tab.label}
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
+                  <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
+                    {centerTab === 'graph' && graphContent}
+
+                    {centerTab === 'gate' && run?.current_gate && (
+                      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                        <HumanGatePanel
+                          runId={selectedRunId}
+                          gateId={run.current_gate.gate_id}
+                          onResolved={() => { refresh(); setCenterTab('graph'); }}
+                          compact
+                        />
+                      </div>
+                    )}
+
+                    {centerTab === 'edit' && (
+                      <DraftYamlEditor
+                        baseFlowId={baseFlowId}
+                        draftVersion={draftVersion}
+                        monacoTheme={monacoTheme}
+                        onSaved={loadFlow}
+                      />
+                    )}
+                  </div>
+                </div>
+              </Card>
+            )}
+
+            {isInfoPanelVisible && (
+              <Card className="flow-debugger-bottom-card" size="small" title="Information">
+                <NodeDetailPanel
+                  nodeModel={selectedNode}
+                  nodeExecution={selectedNodeExec}
+                  runId={selectedRunId}
+                />
+              </Card>
+            )}
+          </div>
+        )}
+
+        {/* Right: standalone panels */}
+        {visiblePanels.includes('timeline') && (
+          <div className="flow-debugger-right-column">
+            {visiblePanels.includes('timeline') && (
+              <Card className="flow-debugger-right-card" size="small" title="Execution Timeline">
+                <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 12px' }}>
+                  <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={handleTimelineSelectExec} />
+                </div>
+              </Card>
+            )}
+          </div>
         )}
       </div>
     </div>

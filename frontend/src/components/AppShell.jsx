@@ -340,9 +340,15 @@ export default function AppShell() {
                 <>
                   <button type="button" onClick={() => navigate('/flows')}>Flows</button>
                   <span>/</span>
-                  <button type="button" onClick={() => navigate(location.pathname + location.search)}>
-                    {flowDebugId || 'Debug'}
-                  </button>
+                  {flowDebugId ? (
+                    <>
+                      <button type="button" onClick={() => navigate(`/flows/${flowDebugId}`)}>
+                        {flowDebugId}
+                      </button>
+                      <span>/</span>
+                    </>
+                  ) : null}
+                  <button type="button" onClick={() => navigate(location.pathname + location.search)}>debug</button>
                 </>
               ) : isHumanGateRoute ? (
                 <>
