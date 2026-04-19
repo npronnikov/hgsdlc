@@ -73,6 +73,7 @@ const routeMeta = {
   '/artifacts': { title: 'Artifacts', menuKey: '/run-console' },
   '/delta-summary': { title: 'Delta Summary', menuKey: '/run-console' },
   '/users': { title: 'Users', menuKey: '/users' },
+  '/flow-debug': { title: 'Debug', menuKey: '/flows' },
 };
 
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish'];
@@ -153,6 +154,8 @@ export default function AppShell() {
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isBenchmarkRunRoute = location.pathname.startsWith('/benchmark/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
+  const isFlowDebugRoute = location.pathname === '/flow-debug';
+  const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
   const searchParams = new URLSearchParams(location.search || '');
   const runIdFromQuery = searchParams.get('runId');
   const gateKindFromQuery = (searchParams.get('gateKind') || '').toLowerCase();
@@ -333,7 +336,15 @@ export default function AppShell() {
             <div className="hg-breadcrumbs">
               <button type="button" onClick={() => navigate('/overview')}>SDLC</button>
               <span>/</span>
-              {isHumanGateRoute ? (
+              {isFlowDebugRoute ? (
+                <>
+                  <button type="button" onClick={() => navigate('/flows')}>Flows</button>
+                  <span>/</span>
+                  <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+                    {flowDebugId || 'Debug'}
+                  </button>
+                </>
+              ) : isHumanGateRoute ? (
                 <>
                   <button
                     type="button"
