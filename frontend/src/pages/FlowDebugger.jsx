@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Badge, Button, Card, Divider, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
 } from 'antd';
-import { BugOutlined, DownOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { BugOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import LiveGraph from '../components/run/LiveGraph.jsx';
@@ -577,10 +577,10 @@ export default function FlowDebugger() {
               onSelect: ({ key }) => setVisiblePanels((prev) => [...prev, key]),
               onDeselect: ({ key }) => setVisiblePanels((prev) => prev.filter((k) => k !== key)),
               items: [
-                { key: 'versions', label: 'Versions' },
-                { key: 'runs', label: 'Runs' },
-                { key: 'timeline', label: 'Execution Timeline' },
-                { key: 'info', label: 'Information' },
+                { key: 'versions', label: 'Versions', icon: visiblePanels.includes('versions') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
+                { key: 'runs', label: 'Runs', icon: visiblePanels.includes('runs') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
+                { key: 'timeline', label: 'Execution Timeline', icon: visiblePanels.includes('timeline') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
+                { key: 'info', label: 'Information', icon: visiblePanels.includes('info') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
               ],
             }}
           >
