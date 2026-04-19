@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
+  Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Select, Space, Spin, Tag, Typography, message,
 } from 'antd';
 import { BugOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
@@ -202,10 +202,12 @@ export default function FlowDebugger() {
   const [loadError, setLoadError] = useState(null);
   const [starting, setStarting] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
   const [selectedNode, setSelectedNode] = useState(null);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [now, setNow] = useState(() => Date.now());
+  const [runDraftForm] = Form.useForm();
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
 
@@ -279,21 +281,21 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async () => {
+  const runDraft = async (featureRequest) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
-      return;
+      return false;
     }
     if (!debugCanonicalName) {
       message.error('Draft canonical flow name is unavailable');
-      return;
+      return false;
     }
     setStarting(true);
     try {
       const selectedProject = projects.find((project) => project.id === selectedProjectId);
       if (!selectedProject) {
         message.error('Selected project is not available');
-        return;
+        return false;
       }
       const idempotencyKey = crypto.randomUUID();
       const created = await apiRequest('/runs', {
@@ -303,7 +305,7 @@ export default function FlowDebugger() {
           project_id: selectedProject.id,
           target_branch: selectedProject.default_branch || 'main',
           flow_canonical_name: debugCanonicalName,
-          feature_request: `Debug run for ${debugCanonicalName}`,
+          feature_request: featureRequest.trim(),
           ai_session_mode: 'isolated_attempt_sessions',
           publish_mode: 'local',
           work_branch: `debug/${Date.now()}`,
@@ -316,10 +318,40 @@ export default function FlowDebugger() {
       setSelectedRunId(newRunId);
       setCenterTab('graph');
       message.success('Debug run started');
+      return true;
     } catch (err) {
       message.error(err.message);
+      return false;
     } finally {
       setStarting(false);
+    }
+  };
+
+  const openRunDraftDialog = () => {
+    if (!flow || !selectedProjectId) {
+      message.error('Select project before starting debug run');
+      return;
+    }
+    if (!debugCanonicalName) {
+      message.error('Draft canonical flow name is unavailable');
+      return;
+    }
+    runDraftForm.setFieldsValue({ feature_request: '' });
+    setRunDraftModalOpen(true);
+  };
+
+  const confirmRunDraft = async () => {
+    try {
+      const values = await runDraftForm.validateFields();
+      const started = await runDraft(values.feature_request);
+      if (started) {
+        setRunDraftModalOpen(false);
+        runDraftForm.resetFields();
+      }
+    } catch (err) {
+      if (!err?.errorFields) {
+        message.error(err.message || 'Failed to start debug run');
+      }
     }
   };
 
@@ -390,6 +422,13 @@ export default function FlowDebugger() {
   const isGraphPanelVisible = visiblePanels.includes('graph');
   const isInfoPanelVisible = visiblePanels.includes('info');
   const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
+  const projectNameById = useMemo(
+    () => new Map(projects.map((project) => [project.id, project.name])),
+    [projects],
+  );
+  const selectedDebugRun = debugRuns.find((item) => item.run_id === selectedRunId) || null;
+  const headerProjectId = run?.project_id || selectedDebugRun?.project_id || selectedProjectId;
+  const headerProjectName = headerProjectId ? projectNameById.get(headerProjectId) : null;
 
   const latestNodeExecByNodeId = {};
   for (const exec of nodeExecutions) {
@@ -416,9 +455,6 @@ export default function FlowDebugger() {
         <Space size={4}>
           <Badge status="processing" />
           <span>Gate</span>
-          <Tag color="orange" style={{ margin: 0, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>
-            {run.current_gate.gate_kind?.replace('_', ' ')}
-          </Tag>
         </Space>
       ),
     }
@@ -468,7 +504,7 @@ export default function FlowDebugger() {
         <Space>
           <BugOutlined />
           <Title level={4} style={{ margin: 0 }}>
-            Flow Debugger — {flowParam}
+            Flow Debugger — {flowParam}{headerProjectName ? `: on project "${headerProjectName}"` : ''}
           </Title>
           {run && (
             <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
@@ -489,7 +525,7 @@ export default function FlowDebugger() {
             <Button
               type="primary"
               icon={<PlayCircleOutlined />}
-              onClick={runDraft}
+              onClick={openRunDraftDialog}
               loading={starting}
               disabled={starting || !!runIsActive || !selectedProjectId || !debugCanonicalName}
             >
@@ -661,6 +697,7 @@ export default function FlowDebugger() {
                   nodeModel={selectedNode}
                   nodeExecution={selectedNodeExec}
                   runId={selectedRunId}
+                  nodeExecutions={nodeExecutions}
                 />
               </Card>
             )}
@@ -680,6 +717,30 @@ export default function FlowDebugger() {
           </div>
         )}
       </div>
+
+      <Modal
+        title="Run Draft"
+        open={runDraftModalOpen}
+        okText="Run Draft"
+        cancelText="Cancel"
+        confirmLoading={starting}
+        onOk={confirmRunDraft}
+        onCancel={() => setRunDraftModalOpen(false)}
+        destroyOnClose
+      >
+        <Form form={runDraftForm} layout="vertical">
+          <Form.Item
+            label="Feature request"
+            name="feature_request"
+            rules={[{ required: true, message: 'Describe feature request' }]}
+          >
+            <Input.TextArea
+              rows={6}
+              placeholder="Describe the requested change"
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 }

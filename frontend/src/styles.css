@@ -3532,9 +3532,14 @@ body {
   gap: 12px;
 }
 
+.human-approval-summary-row > .ant-space:first-child {
+  padding-left: 8px;
+}
+
 .human-approval-file-list {
   max-height: 70vh;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: auto;
 }
 
 .human-approval-tree-leaf {
@@ -3548,17 +3553,34 @@ body {
   background: transparent;
 }
 
+.human-approval-file-list .ant-tree-list {
+  overflow-x: auto;
+}
+
+.human-approval-file-list .ant-tree-list-holder {
+  overflow-x: auto !important;
+}
+
+.human-approval-file-list .ant-tree-list-holder-inner {
+  min-width: max-content;
+}
+
+.human-approval-file-list .ant-tree-node-content-wrapper {
+  width: max-content;
+  max-width: none;
+}
+
 /* File tree node layout */
 .hg-tree-node {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  min-width: max-content;
   font-size: 13px;
 }
 .hg-tree-node-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap;
 }
 .hg-tree-node-meta {
@@ -3686,7 +3708,7 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
   position: relative;
 }
 
@@ -3717,7 +3739,9 @@ body {
   font-size: 13px;
   line-height: 1.2;
   color: var(--text);
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .human-gate-editor-status {
@@ -3969,7 +3993,7 @@ body {
   color: var(--text);
   background: transparent;
   border: 0;
-  padding: 0;
+  padding: 8px 10px;
 }
 
 :root[data-theme="dark"] .human-gate-node-instruction-card {

@@ -99,6 +99,14 @@ function shortId(value, length = 8) {
   return String(value).slice(0, length);
 }
 
+function formatRunIdLabel(run, length = 8) {
+  const value = shortId(run?.run_id, length);
+  if (run?.debug_mode && value !== '—') {
+    return `debug: ${value}`;
+  }
+  return value;
+}
+
 function normalizeSearch(value) {
   return String(value || '').trim().toLowerCase();
 }
@@ -663,7 +671,7 @@ function RunListView({ navigate }) {
       key: 'run',
       render: (_, run) => (
         <div className="run-console-run-cell">
-          <div className="run-console-run-main mono">{shortId(run.run_id, 12)}</div>
+          <div className="run-console-run-main mono">{formatRunIdLabel(run, 12)}</div>
           <div className="run-console-run-meta">
             <span className="mono">{run.flow_canonical_name || '—'}</span>
             <span>{run.project_name}</span>
@@ -1135,7 +1143,7 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
         <div className="run-console-title-block">
           <Title level={3} style={{ margin: 0 }}>Run Console</Title>
           <Text type="secondary">
-            Run <span className="mono">{shortId(run.run_id, 12)}</span> · started {formatDate(run.created_at)}
+            Run <span className="mono">{formatRunIdLabel(run, 12)}</span> · started {formatDate(run.created_at)}
           </Text>
         </div>
         <Space wrap>

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
   Card,
-  Checkbox,
   Col,
   Collapse,
   Drawer,
@@ -59,6 +58,19 @@ function pathSegments(path) {
 
 function normalizePath(path) {
   return String(path || '').replaceAll('\\', '/');
+}
+
+function compactPathForHeader(path) {
+  const normalized = normalizePath(path);
+  if (!normalized || normalized.length <= 60) {
+    return normalized;
+  }
+  const parts = normalized.split('/').filter(Boolean);
+  if (parts.length <= 3) {
+    return normalized;
+  }
+  const compact = `${parts[0]}/.../${parts.slice(-2).join('/')}`;
+  return compact.length < normalized.length ? compact : normalized;
 }
 
 function buildTree(changesList) {
@@ -295,14 +307,24 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const treeData = useMemo(() => buildTree(filteredChanges), [filteredChanges]);
 
   const viewedCount = useMemo(() => viewFiles.filter((f) => viewedFiles.has(f)).length, [viewFiles, viewedFiles]);
-  const toggleViewed = useCallback((filePath) => {
+
+  useEffect(() => {
+    if (!selectedPath) {
+      return;
+    }
+    const selectedExists = viewFiles.some((path) => normalizePath(path) === normalizePath(selectedPath));
+    if (!selectedExists) {
+      return;
+    }
     setViewedFiles((prev) => {
+      if (prev.has(selectedPath)) {
+        return prev;
+      }
       const next = new Set(prev);
-      if (next.has(filePath)) next.delete(filePath);
-      else next.add(filePath);
+      next.add(selectedPath);
       return next;
     });
-  }, []);
+  }, [selectedPath, viewFiles]);
 
   const currentFileIdx = useMemo(() => {
     if (!selectedPath) return -1;
@@ -346,6 +368,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const renderSideBySideDiff = isApproval && !isNewFileChange && diffMode === 'side-by-side';
   const selectedIsEditable = !!selectedEditable;
   const selectedLanguage = useMemo(() => detectLanguage(selectedPath), [selectedPath]);
+  const selectedPathForHeader = useMemo(() => compactPathForHeader(selectedPath), [selectedPath]);
   const useRenderedMarkdownPreview = isApproval && selectedLanguage === 'markdown';
   const showFloatingDiffModeControl = isApproval
     && !selectedIsEditable
@@ -913,7 +936,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   <Button size="small" icon={<LeftOutlined />} disabled={currentFileIdx <= 0} onClick={goPrevFile} title="Previous file ( [ )" />
                   <span className="hg-file-counter">{currentFileIdx + 1} / {totalFiles}</span>
                   <Button size="small" icon={<RightOutlined />} disabled={currentFileIdx >= totalFiles - 1} onClick={goNextFile} title="Next file ( ] )" />
-                  <span className="human-gate-editor-path">{selectedPath}</span>
+                  <span className="human-gate-editor-path" title={selectedPath}>{selectedPathForHeader}</span>
                   <span className="human-gate-editor-status">{selectedGitStatus}</span>
                 </div>
                 <div className="human-gate-editor-title-actions">
@@ -929,12 +952,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                       ]}
                     />
                   )}
-                  <Checkbox
-                    checked={viewedFiles.has(selectedPath)}
-                    onChange={() => toggleViewed(selectedPath)}
-                  >
-                    Viewed
-                  </Checkbox>
                 </div>
               </div>
             ) : 'Diff viewer'}
@@ -985,7 +1002,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                     options={{
                       readOnly: false,
                       minimap: { enabled: false },
-                      wordWrap: 'on',
+                      wordWrap: 'off',
                       mouseWheelScrollSensitivity: 0.6,
                       fastScrollSensitivity: 1,
                       automaticLayout: true,
@@ -1025,7 +1042,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                           contextmenu: false,
                           glyphMargin: true,
                           minimap: { enabled: false },
-                          wordWrap: 'on',
+                          wordWrap: 'off',
                           mouseWheelScrollSensitivity: 0.6,
                           fastScrollSensitivity: 1,
                           automaticLayout: true,
@@ -1047,7 +1064,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                           renderSideBySide: diffMode === 'side-by-side',
                           useInlineViewWhenSpaceIsLimited: false,
                           minimap: { enabled: false },
-                          wordWrap: 'on',
+                          wordWrap: 'off',
                           automaticLayout: true,
                         }}
                       />
@@ -1146,7 +1163,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                       contextmenu: false,
                       glyphMargin: true,
                       minimap: { enabled: false },
-                      wordWrap: 'on',
+                      wordWrap: 'off',
                       mouseWheelScrollSensitivity: 0.6,
                       fastScrollSensitivity: 1,
                       automaticLayout: true,
