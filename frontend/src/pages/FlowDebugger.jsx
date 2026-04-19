@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Divider, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
+  Alert, Badge, Button, Card, Divider, Dropdown, List, Select, Space, Spin, Tag, Typography, message,
 } from 'antd';
 import { BugOutlined, DownOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
@@ -153,9 +153,9 @@ function ExecutionTimeline({ nodeExecutions, onSelectExec }) {
             gap: 8,
             padding: '4px 8px',
             borderRadius: 4,
-            background: '#fafafa',
+            background: 'var(--surface-2)',
             cursor: 'pointer',
-            border: '1px solid #f0f0f0',
+            border: '1px solid var(--border)',
           }}
           onClick={() => onSelectExec(exec)}
         >
@@ -390,7 +390,7 @@ export default function FlowDebugger() {
   }
 
   const leftPanel = (
-    <div style={{ width: 220, minWidth: 180, borderRight: '1px solid #f0f0f0', display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {visiblePanels.includes('versions') && (
         <>
           <div style={{ padding: '8px 12px', borderBottom: '1px solid #f0f0f0' }}>
@@ -433,10 +433,10 @@ export default function FlowDebugger() {
                 const borderColor = ['waiting_gate', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
                 return (
                   <List.Item
+                    className={r.run_id === selectedRunId ? 'debugger-run-item--selected' : undefined}
                     style={{
                       padding: '4px 12px 4px 9px',
                       cursor: 'pointer',
-                      background: r.run_id === selectedRunId ? '#e6f4ff' : undefined,
                       borderLeft: isRunActive ? `3px solid ${borderColor}` : '3px solid transparent',
                     }}
                     onClick={() => setSelectedRunId(r.run_id)}
@@ -484,7 +484,7 @@ export default function FlowDebugger() {
 
   const graphContent = (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ flex: visiblePanels.includes('timeline') ? 3 : 1, minHeight: 0 }}>
+      <div style={{ flex: 1, minHeight: 0 }}>
         {run?.flow_snapshot ? (
           <LiveGraph
             flowSnapshot={run.flow_snapshot}
@@ -506,7 +506,7 @@ export default function FlowDebugger() {
           <div style={{ borderTop: '1px solid #f0f0f0', flexShrink: 0, padding: '4px 12px' }}>
             <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
           </div>
-          <div style={{ flex: 2, minHeight: 0, overflowY: 'auto', padding: '8px 12px' }}>
+          <div style={{ flex: '0 0 160px', overflowY: 'auto', padding: '8px 12px' }}>
             <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={(exec) => {
               const nodeId = exec.node_id;
               const nodes = run?.flow_snapshot?.nodes || [];
@@ -522,12 +522,12 @@ export default function FlowDebugger() {
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+    <div className="flow-debugger-page">
       {/* Header */}
-      <div style={{ padding: '8px 16px', borderBottom: '1px solid #f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+      <div className="page-header">
         <Space>
           <BugOutlined />
-          <Title level={5} style={{ margin: 0 }}>
+          <Title level={4} style={{ margin: 0 }}>
             Flow Debugger — {flowParam}
           </Title>
           {run && (
@@ -589,11 +589,15 @@ export default function FlowDebugger() {
       </div>
 
       {/* Body */}
-      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-        {(visiblePanels.includes('versions') || visiblePanels.includes('runs')) && leftPanel}
+      <div className="flow-debugger-body">
+        {(visiblePanels.includes('versions') || visiblePanels.includes('runs')) && (
+          <Card className="flow-debugger-side-card">
+            {leftPanel}
+          </Card>
+        )}
 
         {/* Center: custom tab bar + content */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <Card className="flow-debugger-center-card">
           <div style={{ display: 'flex', borderBottom: '1px solid #f0f0f0', padding: '0 4px', flexShrink: 0 }}>
             {tabs.map((tab) => (
               <div
@@ -635,22 +639,17 @@ export default function FlowDebugger() {
               />
             )}
           </div>
-        </div>
+        </Card>
 
         {/* Right: Information panel — only in graph tab */}
         {centerTab === 'graph' && visiblePanels.includes('info') && (
-          <div style={{ width: 340, minWidth: 280, borderLeft: '1px solid #f0f0f0', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
-            <div style={{ padding: '4px 12px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
-              <Text strong style={{ fontSize: 12 }}>Information</Text>
-            </div>
-            <div style={{ flex: 1, overflow: 'hidden' }}>
-              <NodeDetailPanel
-                nodeModel={selectedNode}
-                nodeExecution={selectedNodeExec}
-                runId={selectedRunId}
-              />
-            </div>
-          </div>
+          <Card className="flow-debugger-side-card flow-debugger-side-card--right" size="small" title="Information">
+            <NodeDetailPanel
+              nodeModel={selectedNode}
+              nodeExecution={selectedNodeExec}
+              runId={selectedRunId}
+            />
+          </Card>
         )}
       </div>
     </div>
