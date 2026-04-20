@@ -88,8 +88,24 @@ public class BenchmarkController {
                 request.instructionOverride(),
                 request.projectIdOverride(),
                 request.codingAgent(),
+                request.artifactVersionIdOverride(),
+                request.artifactVersionIdBOverride(),
                 actor
         );
+        return ResponseEntity.status(HttpStatus.CREATED).body(RunResponse.from(entity));
+    }
+
+    @PostMapping("/runs/{runId}/rerun")
+    public ResponseEntity<RunResponse> rerunBenchmark(
+            @PathVariable UUID runId,
+            @RequestBody(required = false) RerunRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        String actor = user != null ? user.getUsername() : "system";
+        RerunRequest req = request != null ? request : new RerunRequest(null, null, null, null, null);
+        BenchmarkRunEntity entity = benchmarkService.rerun(runId, req.instructionOverride(),
+                req.projectIdOverride(), req.codingAgent(),
+                req.artifactVersionIdOverride(), req.artifactVersionIdBOverride(), actor);
         return ResponseEntity.status(HttpStatus.CREATED).body(RunResponse.from(entity));
     }
 
@@ -159,7 +175,17 @@ public class BenchmarkController {
             @JsonProperty("case_id") UUID caseId,
             @JsonProperty("instruction_override") String instructionOverride,
             @JsonProperty("project_id_override") UUID projectIdOverride,
-            @JsonProperty("coding_agent") String codingAgent
+            @JsonProperty("coding_agent") String codingAgent,
+            @JsonProperty("artifact_version_id_override") UUID artifactVersionIdOverride,
+            @JsonProperty("artifact_version_id_b_override") UUID artifactVersionIdBOverride
+    ) {}
+
+    public record RerunRequest(
+            @JsonProperty("instruction_override") String instructionOverride,
+            @JsonProperty("project_id_override") UUID projectIdOverride,
+            @JsonProperty("coding_agent") String codingAgent,
+            @JsonProperty("artifact_version_id_override") UUID artifactVersionIdOverride,
+            @JsonProperty("artifact_version_id_b_override") UUID artifactVersionIdBOverride
     ) {}
 
     public record VerdictRequest(
@@ -250,6 +276,7 @@ public class BenchmarkController {
             @JsonProperty("created_by") String createdBy,
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("completed_at") Instant completedAt,
+            @JsonProperty("source_run_id") UUID sourceRunId,
             @JsonProperty("resource_version") long resourceVersion
     ) {
         static RunResponse from(BenchmarkRunEntity e) {
@@ -276,6 +303,7 @@ public class BenchmarkController {
                     e.getCreatedBy(),
                     e.getCreatedAt(),
                     e.getCompletedAt(),
+                    e.getSourceRunId(),
                     e.getResourceVersion()
             );
         }

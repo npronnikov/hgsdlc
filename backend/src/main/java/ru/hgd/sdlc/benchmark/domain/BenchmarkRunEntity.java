@@ -98,6 +98,9 @@ public class BenchmarkRunEntity {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @Column(name = "source_run_id")
+    private UUID sourceRunId;
+
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;

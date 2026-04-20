@@ -89,3 +89,5 @@ databaseChangeLog:
       file: db/changelog/049-runtime-debug-mode.sql
   - include:
       file: db/changelog/050-runtime-debug-runs-index.sql
+  - include:
+      file: db/changelog/051-benchmark-rerun.sql

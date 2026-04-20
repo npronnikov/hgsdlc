@@ -75,26 +75,43 @@ function DraftYamlEditor({
   draftVersion,
   monacoTheme,
   onSaved,
+  onDirtyChange,
 }) {
   const [flowData, setFlowData] = useState(null);
   const [yaml, setYaml] = useState('');
+  const [savedYaml, setSavedYaml] = useState('');
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!baseFlowId || !draftVersion) {
       setLoading(false);
+      setFlowData(null);
+      setYaml('');
+      setSavedYaml('');
+      onDirtyChange?.(false);
       return;
     }
     setLoading(true);
     apiRequest(`/flows/${baseFlowId}/versions/${draftVersion.version}`)
       .then((data) => {
+        const nextYaml = data.flow_yaml || '';
         setFlowData(data);
-        setYaml(data.flow_yaml || '');
+        setYaml(nextYaml);
+        setSavedYaml(nextYaml);
+        onDirtyChange?.(false);
       })
       .catch((err) => message.error(err.message || 'Failed to load draft'))
       .finally(() => setLoading(false));
-  }, [baseFlowId, draftVersion?.version]);
+  }, [baseFlowId, draftVersion?.version, onDirtyChange]);
+
+  useEffect(() => {
+    onDirtyChange?.(yaml !== savedYaml);
+  }, [onDirtyChange, savedYaml, yaml]);
+
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
 
   const save = async () => {
     if (!flowData) return;
@@ -115,6 +132,8 @@ function DraftYamlEditor({
           publish: false,
         }),
       });
+      setSavedYaml(yaml);
+      onDirtyChange?.(false);
       message.success('Draft saved');
       onSaved?.();
     } catch (err) {
@@ -226,9 +245,11 @@ export default function FlowDebugger() {
   const [loadError, setLoadError] = useState(null);
   const [starting, setStarting] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [applyingVersion, setApplyingVersion] = useState(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState(null);
+  const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [now, setNow] = useState(() => Date.now());
@@ -384,6 +405,11 @@ export default function FlowDebugger() {
       message.error('Draft canonical flow name is unavailable');
       return;
     }
+    if (isDraftDirty) {
+      setCenterTab('edit');
+      message.warning('Save draft before run');
+      return;
+    }
     runDraftForm.setFieldsValue({ feature_request: '' });
     setRunDraftModalOpen(true);
   };
@@ -519,6 +545,76 @@ export default function FlowDebugger() {
   const headerProjectId = run?.project_id || selectedDebugRun?.project_id || selectedProjectId;
   const headerProjectName = headerProjectId ? projectNameById.get(headerProjectId) : null;
 
+  const applyVersionToDraft = useCallback(async (versionValue) => {
+    if (!baseFlowId) return;
+    if (!draftVersion?.version) {
+      message.error('No draft version — create a draft first');
+      return;
+    }
+    if (!versionValue || versionValue === draftVersion.version) {
+      setCenterTab('edit');
+      return;
+    }
+    setApplyingVersion(versionValue);
+    try {
+      const [sourceFlow, draftFlow] = await Promise.all([
+        apiRequest(`/flows/${baseFlowId}/versions/${versionValue}`),
+        apiRequest(`/flows/${baseFlowId}/versions/${draftVersion.version}`),
+      ]);
+      await apiRequest(`/flows/${baseFlowId}/save`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({
+          flow_id: draftFlow.flow_id,
+          flow_yaml: sourceFlow.flow_yaml,
+          coding_agent: sourceFlow.coding_agent || draftFlow.coding_agent,
+          team_code: sourceFlow.team_code ?? draftFlow.team_code,
+          platform_code: sourceFlow.platform_code || draftFlow.platform_code,
+          tags: sourceFlow.tags ?? draftFlow.tags ?? [],
+          flow_kind: sourceFlow.flow_kind || draftFlow.flow_kind,
+          risk_level: sourceFlow.risk_level ?? draftFlow.risk_level,
+          scope: sourceFlow.scope || draftFlow.scope,
+          lifecycle_status: sourceFlow.lifecycle_status || draftFlow.lifecycle_status,
+          forked_from: sourceFlow.forked_from ?? draftFlow.forked_from,
+          source_ref: sourceFlow.source_ref ?? draftFlow.source_ref,
+          source_path: sourceFlow.source_path ?? draftFlow.source_path,
+          resource_version: draftFlow.resource_version,
+          publish: false,
+        }),
+      });
+      setIsDraftDirty(false);
+      setCenterTab('edit');
+      await loadFlow();
+      message.success(`Draft updated from v${versionValue}`);
+    } catch (err) {
+      message.error(err.message || 'Failed to apply version to draft');
+    } finally {
+      setApplyingVersion(null);
+    }
+  }, [baseFlowId, draftVersion?.version, loadFlow]);
+
+  const handleVersionClick = useCallback((versionItem) => {
+    if (!versionItem) return;
+    if (isDraftVersion(versionItem)) {
+      setCenterTab('edit');
+      return;
+    }
+    if (!draftVersion?.version) {
+      message.error('No draft version — create a draft first');
+      return;
+    }
+    Modal.confirm({
+      title: `Apply v${versionItem.version} to draft?`,
+      content: isDraftDirty
+        ? 'Current unsaved draft changes will be lost.'
+        : 'Selected version content will replace current draft content.',
+      okText: 'Apply',
+      okButtonProps: { danger: isDraftDirty },
+      cancelText: 'Cancel',
+      onOk: () => applyVersionToDraft(versionItem.version),
+    });
+  }, [applyVersionToDraft, draftVersion?.version, isDraftDirty]);
+
   const latestNodeExecByNodeId = {};
   for (const exec of nodeExecutions) {
     const prev = latestNodeExecByNodeId[exec.node_id];
@@ -603,13 +699,16 @@ export default function FlowDebugger() {
         type: 'group',
         label: 'Show',
         children: DEBUG_VIEW_PANELS.map((panel) => {
-          const hidden = !visiblePanels.includes(panel.key);
+          const visible = visiblePanels.includes(panel.key);
           return {
             key: panel.key,
-            disabled: !hidden,
-            icon: <EyeOutlined />,
+            icon: (
+              <span className={`flow-debugger-view-menu-icon ${visible ? 'is-visible' : 'is-hidden'}`}>
+                {visible ? <EyeOutlined /> : <EyeInvisibleOutlined />}
+              </span>
+            ),
             label: (
-              <span className={`flow-debugger-view-menu-label ${hidden ? 'is-hidden' : ''}`}>
+              <span className={`flow-debugger-view-menu-label ${visible ? 'is-visible' : 'is-hidden'}`}>
                 {panel.label}
               </span>
             ),
@@ -618,7 +717,11 @@ export default function FlowDebugger() {
       },
     ],
     onClick: ({ key }) => {
-      showPanel(key);
+      if (visiblePanels.includes(key)) {
+        hidePanel(key);
+      } else {
+        showPanel(key);
+      }
     },
   };
 
@@ -738,19 +841,33 @@ export default function FlowDebugger() {
                     size="small"
                     dataSource={versions}
                     locale={{ emptyText: 'No versions' }}
-                    renderItem={(v) => (
-                      <List.Item style={{ padding: '4px 12px' }}>
+                    renderItem={(v) => {
+                      const isDraft = isDraftVersion(v);
+                      const isApplying = applyingVersion === v.version;
+                      return (
+                        <List.Item
+                          style={{ padding: '4px 12px', cursor: isApplying ? 'wait' : 'pointer' }}
+                          onClick={() => {
+                            if (!isApplying) {
+                              handleVersionClick(v);
+                            }
+                          }}
+                        >
                         <Space direction="vertical" size={0}>
                           <Space size={4}>
-                            <Tag color={v.status === 'DRAFT' || v.status === 'draft' ? 'orange' : 'green'} style={{ margin: 0, fontSize: 11 }}>
+                            <Tag color={isDraft ? 'orange' : 'green'} style={{ margin: 0, fontSize: 11 }}>
                               {v.status?.toUpperCase()}
                             </Tag>
                             <Text style={{ fontSize: 12 }}>v{v.version}</Text>
+                            {isApplying && <Spin size="small" />}
                           </Space>
-                          <Text type="secondary" style={{ fontSize: 11 }}>{timeAgo(v.saved_at || v.created_at)}</Text>
+                          <Text type="secondary" style={{ fontSize: 11 }}>
+                            {isDraft ? 'Current draft' : 'Click to apply to draft'} · {timeAgo(v.saved_at || v.created_at)}
+                          </Text>
                         </Space>
-                      </List.Item>
-                    )}
+                        </List.Item>
+                      );
+                    }}
                   />
                 </div>
               </Card>
@@ -780,6 +897,7 @@ export default function FlowDebugger() {
                     renderItem={(r) => {
                       const isRunActive = ACTIVE_RUN_STATUSES.includes(r.status);
                       const borderColor = ['waiting_gate', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
+                      const runProjectName = r.project_id ? projectNameById.get(r.project_id) : null;
                       return (
                         <List.Item
                           className={r.run_id === selectedRunId ? 'debugger-run-item--selected' : undefined}
@@ -793,7 +911,10 @@ export default function FlowDebugger() {
                           <Space direction="vertical" size={0} style={{ width: '100%' }}>
                             <Space size={4}>
                               <Badge status={runStatusColor(r.status)} />
-                              <Text style={{ fontSize: 12 }} ellipsis>#{r.run_id?.slice(-6)}</Text>
+                              <Text style={{ fontSize: 12 }} ellipsis>
+                                #{r.run_id?.slice(-6)}
+                                {runProjectName ? ` · ${runProjectName}` : ''}
+                              </Text>
                             </Space>
                             <Text type="secondary" style={{ fontSize: 11 }}>
                               {isRunActive ? `running ${timeElapsed(r.created_at, now)}` : timeAgo(r.created_at)}
@@ -866,6 +987,7 @@ export default function FlowDebugger() {
                         draftVersion={draftVersion}
                         monacoTheme={monacoTheme}
                         onSaved={loadFlow}
+                        onDirtyChange={setIsDraftDirty}
                       />
                     )}
                   </div>

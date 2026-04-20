@@ -197,6 +197,8 @@ public class BenchmarkService {
             String instructionOverride,
             UUID projectIdOverride,
             String codingAgent,
+            UUID artifactVersionIdOverride,
+            UUID artifactVersionIdBOverride,
             String createdBy
     ) {
         BenchmarkCaseEntity benchCase = caseRepository.findById(caseId)
@@ -212,13 +214,13 @@ public class BenchmarkService {
         }
 
         ArtifactType typeA = parseArtifactType(benchCase.getArtifactType());
-        String canonicalNameA = resolveArtifactCanonicalName(typeA, artifactRefA, null);
-        log.debug("startRun: resolved canonicalNameA='{}' for artifactRefA='{}'", canonicalNameA, artifactRefA);
+        ResolvedArtifact resolvedA = resolveArtifact(typeA, artifactRefA, artifactVersionIdOverride);
+        log.debug("startRun: resolved canonicalNameA='{}' for artifactRefA='{}'", resolvedA.canonicalName(), artifactRefA);
 
         String artifactRefB = normalizeOptional(benchCase.getArtifactBId());
         String artifactTypeBRaw = normalizeOptional(benchCase.getArtifactBType());
         ArtifactType typeB = null;
-        String canonicalNameB = null;
+        ResolvedArtifact resolvedB = null;
         if (artifactRefB != null || artifactTypeBRaw != null) {
             if (artifactRefB == null) {
                 throw new ValidationException("Benchmark case has invalid artifact_id_b");
@@ -227,8 +229,8 @@ public class BenchmarkService {
             if (typeA != typeB) {
                 throw new ValidationException("artifact B type must match artifact A type");
             }
-            canonicalNameB = resolveArtifactCanonicalName(typeB, artifactRefB, null);
-            log.debug("startRun: resolved canonicalNameB='{}' for artifactRefB='{}'", canonicalNameB, artifactRefB);
+            resolvedB = resolveArtifact(typeB, artifactRefB, artifactVersionIdBOverride);
+            log.debug("startRun: resolved canonicalNameB='{}' for artifactRefB='{}'", resolvedB.canonicalName(), artifactRefB);
         }
 
         UUID effectiveProjectId = projectIdOverride != null ? projectIdOverride : benchCase.getProjectId();
@@ -242,8 +244,9 @@ public class BenchmarkService {
         UUID benchmarkRunId = UUID.randomUUID();
 
         // Build flow snapshots
-        FlowModel flowA = buildFlow(benchmarkRunId, "a", instruction, typeA, canonicalNameA, effectiveCodingAgent);
-        FlowModel flowB = buildFlow(benchmarkRunId, "b", instruction, typeB, canonicalNameB, effectiveCodingAgent);
+        FlowModel flowA = buildFlow(benchmarkRunId, "a", instruction, typeA, resolvedA.canonicalName(), effectiveCodingAgent);
+        FlowModel flowB = buildFlow(benchmarkRunId, "b", instruction, typeB,
+                resolvedB != null ? resolvedB.canonicalName() : null, effectiveCodingAgent);
 
         String flowAJson = toJson(flowA);
         String flowBJson = toJson(flowB);
@@ -313,10 +316,10 @@ public class BenchmarkService {
                 .caseId(caseId)
                 .artifactType(typeA)
                 .artifactId(artifactRefA)
-                .artifactVersionId(null)
+                .artifactVersionId(resolvedA.versionId())
                 .artifactBType(typeB)
                 .artifactBId(artifactRefB)
-                .artifactBVersionId(null)
+                .artifactBVersionId(resolvedB != null ? resolvedB.versionId() : null)
                 .codingAgent(effectiveCodingAgent)
                 .runAId(runAId)
                 .runBId(runBId)
@@ -438,7 +441,53 @@ public class BenchmarkService {
         return diffService.compareRunFiles(runA, runB);
     }
 
+    @Transactional
+    public BenchmarkRunEntity rerun(
+            UUID sourceRunId,
+            String instructionOverride,
+            UUID projectIdOverride,
+            String codingAgent,
+            UUID artifactVersionIdOverride,
+            UUID artifactVersionIdBOverride,
+            String actor
+    ) {
+        BenchmarkRunEntity src = runRepository.findById(sourceRunId)
+                .orElseThrow(() -> new NotFoundException("BenchmarkRun not found: " + sourceRunId));
+        UUID effectiveVersionA = artifactVersionIdOverride != null ? artifactVersionIdOverride : src.getArtifactVersionId();
+        UUID effectiveVersionB = artifactVersionIdBOverride != null ? artifactVersionIdBOverride : src.getArtifactBVersionId();
+        BenchmarkRunEntity next = startRun(
+                src.getCaseId(),
+                instructionOverride,
+                projectIdOverride,
+                codingAgent,
+                effectiveVersionA,
+                effectiveVersionB,
+                actor
+        );
+        next.setSourceRunId(sourceRunId);
+        return runRepository.save(next);
+    }
+
     // --- internal ---
+
+    private record ResolvedArtifact(String canonicalName, UUID versionId) {}
+
+    private ResolvedArtifact resolveArtifact(ArtifactType type, String artifactRef, UUID versionIdOverride) {
+        String normalizedRef = normalizeOptional(artifactRef);
+        if (type == ArtifactType.SKILL) {
+            SkillVersion skill = versionIdOverride != null
+                    ? skillVersionRepository.findById(versionIdOverride)
+                            .orElseThrow(() -> new NotFoundException("SkillVersion not found: " + versionIdOverride))
+                    : resolveSkillByReference(normalizedRef);
+            return new ResolvedArtifact(skill.getCanonicalName(), skill.getId());
+        } else {
+            RuleVersion rule = versionIdOverride != null
+                    ? ruleVersionRepository.findById(versionIdOverride)
+                            .orElseThrow(() -> new NotFoundException("RuleVersion not found: " + versionIdOverride))
+                    : resolveRuleByReference(normalizedRef);
+            return new ResolvedArtifact(rule.getCanonicalName(), rule.getId());
+        }
+    }
 
     private void checkAndTransitionToWaitingComparison(BenchmarkRunEntity br) {
         if (br.getRunAId() == null || br.getRunBId() == null) {

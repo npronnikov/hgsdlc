@@ -57,6 +57,7 @@ const routeMeta = {
   '/skills': { title: 'Skills', menuKey: '/skills' },
   '/skill-editor': { title: 'Skill Editor', menuKey: '/skills' },
   '/benchmark': { title: 'Benchmark', menuKey: '/benchmark' },
+  '/benchmark/lab': { title: 'Benchmark', menuKey: '/benchmark' },
   '/requests': { title: 'Requests', menuKey: '/requests' },
   '/product-pipeline': { title: 'Idea to Dev', menuKey: '/product-pipeline' },
   '/run-launch': { title: 'Run Launch', menuKey: '/run-launch' },
@@ -148,11 +149,13 @@ export default function AppShell() {
   const ruleIdFromPath = location.pathname.startsWith('/rules/') ? location.pathname.split('/')[2] : null;
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
-  const benchmarkRunIdFromPath = location.pathname.startsWith('/benchmark/') ? location.pathname.split('/')[2] : null;
+  const benchmarkPathParts = location.pathname.startsWith('/benchmark/') ? location.pathname.split('/') : [];
+  const isBenchmarkLabRoute = benchmarkPathParts[2] === 'lab';
+  const benchmarkRunIdFromPath = !isBenchmarkLabRoute && location.pathname.startsWith('/benchmark/') ? location.pathname.split('/')[2] : null;
   const isRuleEditorRoute = location.pathname.startsWith('/rules/');
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
-  const isBenchmarkRunRoute = location.pathname.startsWith('/benchmark/');
+  const isBenchmarkRunRoute = !isBenchmarkLabRoute && location.pathname.startsWith('/benchmark/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
@@ -336,7 +339,13 @@ export default function AppShell() {
             <div className="hg-breadcrumbs">
               <button type="button" onClick={() => navigate('/overview')}>SDLC</button>
               <span>/</span>
-              {isFlowDebugRoute ? (
+              {isBenchmarkLabRoute ? (
+                <>
+                  <button type="button" onClick={() => navigate('/benchmark')}>Benchmark</button>
+                  <span>/</span>
+                  <button type="button" onClick={() => navigate(location.pathname)}>Lab</button>
+                </>
+              ) : isFlowDebugRoute ? (
                 <>
                   <button type="button" onClick={() => navigate('/flows')}>Flows</button>
                   <span>/</span>

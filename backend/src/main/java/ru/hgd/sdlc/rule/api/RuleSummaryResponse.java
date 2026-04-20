@@ -3,6 +3,7 @@ package ru.hgd.sdlc.rule.api;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import ru.hgd.sdlc.rule.domain.RuleVersion;
 
 public record RuleSummaryResponse(
@@ -25,7 +26,8 @@ public record RuleSummaryResponse(
         @JsonProperty("status") String status,
         @JsonProperty("saved_by") String savedBy,
         @JsonProperty("saved_at") Instant savedAt,
-        @JsonProperty("resource_version") long resourceVersion
+        @JsonProperty("resource_version") long resourceVersion,
+        @JsonProperty("version_id") UUID versionId
 ) {
     public static RuleSummaryResponse from(RuleVersion version) {
         return new RuleSummaryResponse(
@@ -48,7 +50,8 @@ public record RuleSummaryResponse(
                 version.getStatus().name().toLowerCase(),
                 version.getSavedBy(),
                 version.getSavedAt(),
-                version.getResourceVersion()
+                version.getResourceVersion(),
+                version.getId()
         );
     }
 }

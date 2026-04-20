@@ -429,7 +429,8 @@ export default function Benchmark() {
           tableLayout="fixed"
           scroll={{ x: 800 }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No benchmark cases" /> }}
-          rowClassName={() => 'benchmark-table-row'}
+          rowClassName={() => 'benchmark-table-row benchmark-table-row--clickable'}
+          onRow={(bc) => ({ onClick: () => navigate(`/benchmark/lab/${bc.id}`) })}
         />
       </Card>
 

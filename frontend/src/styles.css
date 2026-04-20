@@ -1064,7 +1064,7 @@ body {
   border-radius: 999px !important;
   border: 1px solid var(--border) !important;
   background: var(--surface-2) !important;
-  color: #b42318 !important;
+  color: var(--text-muted) !important;
   min-height: 20px !important;
   height: 20px !important;
   font-size: 11px !important;
@@ -1072,19 +1072,48 @@ body {
   padding-inline: 6px !important;
 }
 
+.flow-debugger-hide-btn.ant-btn .anticon {
+  color: inherit !important;
+}
+
 .flow-debugger-hide-btn.ant-btn:hover,
 .flow-debugger-hide-btn.ant-btn:focus {
-  border-color: #fda29b !important;
-  background: #fef3f2 !important;
-  color: #912018 !important;
+  border-color: var(--border-strong) !important;
+  background: var(--surface-3) !important;
+  color: var(--text-secondary) !important;
 }
 
 .flow-debugger-view-menu-label {
-  opacity: 0.92;
+  display: inline-flex;
+  align-items: center;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.flow-debugger-view-menu-label.is-visible {
+  opacity: 1;
+  color: var(--text);
 }
 
 .flow-debugger-view-menu-label.is-hidden {
   opacity: 0.45;
+  color: var(--text-muted);
+}
+
+.flow-debugger-view-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.flow-debugger-view-menu-icon.is-visible {
+  opacity: 1;
+  color: var(--text);
+}
+
+.flow-debugger-view-menu-icon.is-hidden {
+  opacity: 0.45;
+  color: var(--text-muted);
 }
 
 .flow-editor-layout {
@@ -3369,19 +3398,23 @@ body {
 }
 
 :root[data-theme="dark"] .flow-debugger-hide-btn.ant-btn {
-  border-color: #4b1f1f !important;
-  background: #2a1515 !important;
-  color: #fca5a5 !important;
+  border-color: var(--border) !important;
+  background: var(--surface-2) !important;
+  color: var(--text-muted) !important;
 }
 
 :root[data-theme="dark"] .flow-debugger-hide-btn.ant-btn:hover,
 :root[data-theme="dark"] .flow-debugger-hide-btn.ant-btn:focus {
-  border-color: #7f1d1d !important;
-  background: #3b1515 !important;
-  color: #fecaca !important;
+  border-color: var(--border-strong) !important;
+  background: var(--surface-3) !important;
+  color: var(--text-secondary) !important;
 }
 
 :root[data-theme="dark"] .flow-debugger-view-menu-label.is-hidden {
+  opacity: 0.5;
+}
+
+:root[data-theme="dark"] .flow-debugger-view-menu-icon.is-hidden {
   opacity: 0.5;
 }
 
@@ -4436,6 +4469,10 @@ body {
 
 .benchmark-table-row td {
   transition: background-color 0.18s ease;
+}
+
+.benchmark-table-row--clickable {
+  cursor: pointer;
 }
 
 .benchmark-table-card .ant-table-tbody > tr.benchmark-table-row:hover > td {
@@ -5851,4 +5888,382 @@ body {
   .benchmark-editor-wrap {
     height: clamp(260px, calc(100dvh - 440px), 900px);
   }
+}
+
+/* ── Benchmark Lab ─────────────────────────────────────────────────── */
+
+.bench-lab-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bench-lab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.bench-lab-left {
+  width: 280px;
+  min-width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.bench-lab-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bench-lab-right {
+  width: 280px;
+  min-width: 240px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bench-lab-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bench-lab-card .ant-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+
+.bench-lab-card--form {
+  flex: 0 0 auto;
+}
+
+.bench-lab-card--runs {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.bench-lab-card--center {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.bench-lab-card--center .ant-card-body {
+  overflow: hidden;
+  padding: 0;
+}
+
+.bench-lab-card--info {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.bench-lab-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bench-lab-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bench-lab-form-label {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.bench-lab-artifact-badge {
+  font-family: 'Fira Code', monospace;
+  font-size: 10px;
+  background: var(--surface-2);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.bench-lab-instruction {
+  width: 100%;
+  resize: vertical;
+  min-height: 64px;
+  max-height: 200px;
+  padding: 6px 8px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.2s;
+  box-sizing: border-box;
+}
+
+.bench-lab-instruction:focus {
+  border-color: var(--accent);
+}
+
+.bench-lab-runs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bench-lab-run-item {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+  user-select: none;
+}
+
+.bench-lab-run-item:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.bench-lab-run-item--selected {
+  background: rgba(15, 118, 110, 0.08);
+  border-color: var(--accent);
+}
+
+.bench-lab-run-item-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+
+.bench-lab-run-item-num {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.bench-lab-run-item-versions {
+  font-size: 11px;
+  font-family: 'Fira Code', monospace;
+  color: var(--text-primary);
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bench-lab-run-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.bench-lab-tabs {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.bench-lab-tabs .ant-tabs-content-holder {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bench-lab-tabs .ant-tabs-content {
+  height: 100%;
+}
+
+.bench-lab-tabs .ant-tabs-tabpane {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.bench-lab-tab-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bench-lab-diff-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+}
+
+.bench-lab-diff-tree {
+  width: 220px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  padding: 8px 4px;
+}
+
+.bench-lab-diff-editor {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.bench-lab-file--diff {
+  color: #e67e22;
+  font-weight: 500;
+}
+
+.bench-lab-file-tree .ant-tree-node-content-wrapper {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bench-lab-graph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 32px 16px;
+  flex-wrap: wrap;
+}
+
+.bench-lab-graph-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface-1);
+  min-width: 90px;
+  transition: border-color 0.3s, background 0.3s;
+}
+
+.bench-lab-graph-node--running {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.06);
+  animation: bench-node-pulse 1.5s ease-in-out infinite;
+}
+
+.bench-lab-graph-node--succeeded {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.06);
+}
+
+.bench-lab-graph-node--failed {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.bench-lab-graph-node-icon {
+  font-size: 22px;
+}
+
+.bench-lab-graph-node-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bench-lab-graph-node-status {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.bench-lab-graph-arrow {
+  font-size: 20px;
+  color: var(--text-secondary);
+  opacity: 0.5;
+}
+
+@keyframes bench-node-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4); }
+  50% { box-shadow: 0 0 0 6px rgba(59, 130, 246, 0); }
+}
+
+.bench-lab-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bench-lab-info-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bench-lab-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.bench-lab-info-row .ant-typography {
+  font-size: 12px;
+}
+
+.bench-lab-info-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+.bench-lab-version-pin {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+:root[data-theme="dark"] .bench-lab-instruction {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+:root[data-theme="dark"] .bench-lab-instruction:focus {
+  border-color: #14b8a6;
+}
+
+:root[data-theme="dark"] .bench-lab-run-item--selected {
+  background: rgba(20, 184, 166, 0.12);
+  border-color: #14b8a6;
+}
+
+:root[data-theme="dark"] .bench-lab-artifact-badge {
+  background: #1e293b;
+}
+
+:root[data-theme="dark"] .bench-lab-file--diff {
+  color: #f59e0b;
 }
