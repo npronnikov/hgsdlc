@@ -165,7 +165,7 @@ public class PublicationService {
 
         requireApprover(approver);
         String approverId = approver.getUsername();
-        if (isSelfApprovalBlocked(skill.getScope(), approverId, request.getAuthor())) {
+        if (approverId != null && approverId.equalsIgnoreCase(request.getAuthor())) {
             throw new ValidationException("Self-approval is not allowed");
         }
         if (request.getStatus() != PublicationStatus.PENDING_APPROVAL) {
@@ -252,7 +252,7 @@ public class PublicationService {
                 .orElseThrow(() -> new NotFoundException("Rule version not found: " + ruleId + "@" + version));
         requireApprover(approver);
         String approverId = approver.getUsername();
-        if (isSelfApprovalBlocked(rule.getScope(), approverId, request.getAuthor())) {
+        if (approverId != null && approverId.equalsIgnoreCase(request.getAuthor())) {
             throw new ValidationException("Self-approval is not allowed");
         }
         if (request.getStatus() != PublicationStatus.PENDING_APPROVAL) {
@@ -337,7 +337,7 @@ public class PublicationService {
                 .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
         requireApprover(approver);
         String approverId = approver.getUsername();
-        if (isSelfApprovalBlocked(flow.getScope(), approverId, request.getAuthor())) {
+        if (approverId != null && approverId.equalsIgnoreCase(request.getAuthor())) {
             throw new ValidationException("Self-approval is not allowed");
         }
         if (request.getStatus() != PublicationStatus.PENDING_APPROVAL) {
@@ -1135,19 +1135,6 @@ public class PublicationService {
         if (user == null || !user.hasAnyRole(Role.TECH_APPROVER, Role.ADMIN)) {
             throw new ValidationException("Approver role is required");
         }
-    }
-
-    private boolean isSelfApprovalBlocked(String scope, String approverId, String author) {
-        if (approverId == null || author == null || !approverId.equalsIgnoreCase(author)) {
-            return false;
-        }
-        // Team scope publishes via local DB finalize and should not require a second actor.
-        if (isTeamScope(scope)) {
-            return false;
-        }
-        // For catalog local mode (no remote PR), self-approval is allowed.
-        String publishMode = valueOrDefault(SettingsService.CATALOG_PUBLISH_MODE_KEY, "pr");
-        return !"local".equalsIgnoreCase(publishMode);
     }
 
     public record PublicationDashboard(

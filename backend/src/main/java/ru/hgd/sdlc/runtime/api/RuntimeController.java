@@ -577,7 +577,6 @@ public class RuntimeController {
             @JsonProperty("checkpoint_commit_sha") String checkpointCommitSha,
             @JsonProperty("checkpoint_created_at") Instant checkpointCreatedAt,
             @JsonProperty("agent_session_id") String agentSessionId,
-            @JsonProperty("step_summary_json") String stepSummaryJson,
             @JsonProperty("resource_version") long resourceVersion
     ) {
         static NodeExecutionResponse from(ru.hgd.sdlc.runtime.domain.NodeExecutionEntity execution) {
@@ -596,7 +595,6 @@ public class RuntimeController {
                     execution.getCheckpointCommitSha(),
                     execution.getCheckpointCreatedAt(),
                     execution.getAgentSessionId(),
-                    execution.getStepSummaryJson(),
                     execution.getResourceVersion()
             );
         }
