@@ -27,6 +27,7 @@ import Users from './pages/Users.jsx';
 import ProductPipelineMvp from './pages/ProductPipelineMvp.jsx';
 import Benchmark from './pages/Benchmark.jsx';
 import BenchmarkRun from './pages/BenchmarkRun.jsx';
+import FlowDebugger from './pages/FlowDebugger.jsx';
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
 
 function RequireAuth({ children }) {
@@ -128,6 +129,7 @@ export default function App() {
             <Route path="product-pipeline" element={<ProductPipelineMvp />} />
             <Route path="benchmark" element={<Benchmark />} />
             <Route path="benchmark/:runId" element={<BenchmarkRun />} />
+            <Route path="flow-debug" element={<FlowDebugger />} />
             <Route
               path="users"
               element={

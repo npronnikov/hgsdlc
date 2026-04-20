@@ -3,6 +3,7 @@ package ru.hgd.sdlc.runtime.infrastructure;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import ru.hgd.sdlc.runtime.domain.RunEntity;
 import ru.hgd.sdlc.runtime.domain.RunStatus;
@@ -21,4 +22,10 @@ public interface RunRepository extends JpaRepository<RunEntity, UUID> {
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
+
+    List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
+            String flowCanonicalName,
+            boolean debugMode,
+            Pageable pageable
+    );
 }

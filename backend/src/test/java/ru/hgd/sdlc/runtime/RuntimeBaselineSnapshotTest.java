@@ -46,6 +46,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
     @Test
     void runtimeApiBaselineSnapshots() throws Exception {
         var flow = createPublishedFlow("baseline-flow", baselineFlowYaml("baseline-flow"), "implement-change");
+        String idempotencyKey = UUID.randomUUID().toString();
 
         String createBody = objectMapper.writeValueAsString(Map.of(
                 "project_id", project.getId(),
@@ -53,12 +54,12 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Snapshot baseline request",
                 "ai_session_mode", "isolated_attempt_sessions",
-                "publish_mode", "local",
-                "idempotency_key", UUID.randomUUID().toString()
+                "publish_mode", "local"
         ));
 
         MvcResult createResult = mockMvc.perform(post("/api/runs")
                         .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createBody))
                 .andExpect(status().isCreated())

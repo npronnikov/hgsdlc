@@ -1,0 +1,82 @@
+import { MarkerType } from 'reactflow';
+import dagre from 'dagre';
+import { toNodeData } from './flowSerializer.js';
+
+const NODE_WIDTH = 220;
+const NODE_HEIGHT = 90;
+
+function buildEdgesFromSnapshot(nodes) {
+  const edges = [];
+  const nodeIds = new Set(nodes.map((n) => n.id));
+
+  const addEdge = (source, target, label, routeType) => {
+    if (!source || !target || !nodeIds.has(target)) return;
+    edges.push({
+      id: `${source}-${target}-${label}`,
+      source,
+      target,
+      label,
+      type: 'smoothstep',
+      markerEnd: { type: MarkerType.ArrowClosed },
+      className: `edge-${routeType}`,
+      data: { routeType },
+    });
+  };
+
+  nodes.forEach((node) => {
+    const d = node.data || {};
+    if (d.onSuccess) addEdge(node.id, d.onSuccess, 'on_success', 'main');
+    if (d.onFailure) addEdge(node.id, d.onFailure, 'on_failure', 'outcome');
+    if (d.onSubmit) addEdge(node.id, d.onSubmit, 'on_submit', 'main');
+    if (d.onApprove) addEdge(node.id, d.onApprove, 'on_approve', 'main');
+    if (d.onRework?.nextNode) addEdge(node.id, d.onRework.nextNode, 'on_rework', 'rework');
+  });
+
+  return edges;
+}
+
+function layoutWithDagre(nodes, edges, direction = 'LR') {
+  const graph = new dagre.graphlib.Graph();
+  graph.setDefaultEdgeLabel(() => ({}));
+  graph.setGraph({ rankdir: direction, nodesep: 80, ranksep: 140 });
+
+  nodes.forEach((node) => {
+    graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
+  });
+  edges.forEach((edge) => {
+    graph.setEdge(edge.source, edge.target);
+  });
+  dagre.layout(graph);
+
+  return nodes.map((node) => {
+    const layout = graph.node(node.id);
+    return {
+      ...node,
+      position: {
+        x: layout.x - NODE_WIDTH / 2,
+        y: layout.y - NODE_HEIGHT / 2,
+      },
+    };
+  });
+}
+
+export function buildFlowLayout(flowSnapshot, direction = 'LR') {
+  if (!flowSnapshot || !Array.isArray(flowSnapshot.nodes)) {
+    return { nodes: [], edges: [] };
+  }
+
+  const startNodeId = flowSnapshot.start_node_id || flowSnapshot.startNodeId || '';
+  const rawNodes = flowSnapshot.nodes;
+
+  const rfNodes = rawNodes.map((node, index) => ({
+    id: node.id || `node-${index}`,
+    type: 'flowNode',
+    position: { x: index * 240, y: 0 },
+    data: toNodeData(node, node.id === startNodeId),
+  }));
+
+  const edges = buildEdgesFromSnapshot(rfNodes);
+  const laidOutNodes = rfNodes.length > 0 ? layoutWithDagre(rfNodes, edges, direction) : rfNodes;
+
+  return { nodes: laidOutNodes, edges };
+}

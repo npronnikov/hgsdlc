@@ -124,8 +124,12 @@ public class RunLifecycleService {
         }
         FlowVersion flowVersion = flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
+        boolean debugMode = Boolean.TRUE.equals(command.debugMode());
         if (flowVersion.getStatus() != FlowStatus.PUBLISHED) {
-            throw new ValidationException("Flow is not published: " + command.flowCanonicalName());
+            boolean draftDebugOk = debugMode && flowVersion.getStatus() == FlowStatus.DRAFT;
+            if (!draftDebugOk) {
+                throw new ValidationException("Flow is not published: " + command.flowCanonicalName());
+            }
         }
         if (flowVersion.getLifecycleStatus() != null && flowVersion.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
@@ -187,7 +191,8 @@ public class RunLifecycleService {
                 runWorkspaceRoot.toString(),
                 identityPort.resolveActorId(user),
                 clockPort.now(),
-                resolveSkipGates(user)
+                resolveSkipGates(user),
+                debugMode
         );
     }
 

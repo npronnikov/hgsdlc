@@ -606,6 +606,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     private UUID createPrRunViaApi(String authToken, UUID projectId, String flowCanonicalName, String featureRequest) throws Exception {
+        String idempotencyKey = UUID.randomUUID().toString();
         String body = objectMapper.writeValueAsString(Map.of(
                 "project_id", projectId,
                 "target_branch", "main",
@@ -613,11 +614,11 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 "feature_request", featureRequest,
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "pr",
-                "pr_commit_strategy", "squash",
-                "idempotency_key", UUID.randomUUID().toString()
+                "pr_commit_strategy", "squash"
         ));
         MvcResult result = mockMvc.perform(post("/api/runs")
                         .header("Authorization", "Bearer " + authToken)
+                        .header("Idempotency-Key", idempotencyKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isCreated())

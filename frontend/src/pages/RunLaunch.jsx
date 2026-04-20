@@ -325,8 +325,10 @@ export default function RunLaunch() {
         return;
       }
       setLaunching(true);
+      const idempotencyKey = uuidv4();
       const response = await apiRequest('/runs', {
         method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({
           project_id: values.project_id,
           target_branch: values.target_branch,
@@ -336,7 +338,6 @@ export default function RunLaunch() {
           publish_mode: values.publish_mode,
           work_branch: values.work_branch?.trim() || undefined,
           pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
-          idempotency_key: uuidv4(),
         }),
       });
       localStorage.setItem('lastRunId', response.run_id);

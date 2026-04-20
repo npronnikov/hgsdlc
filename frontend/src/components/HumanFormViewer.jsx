@@ -3,10 +3,16 @@ import { Checkbox, Form, Input, InputNumber, Radio, Select, Typography } from 'a
 
 const { Text, Title } = Typography;
 
-export function isHumanForm(jsonString) {
-  if (!jsonString) return null;
+export function isHumanForm(payload) {
+  if (!payload) return null;
+  if (typeof payload === 'object') {
+    return payload?.kind === 'human-form' ? payload : null;
+  }
+  if (typeof payload !== 'string') {
+    return null;
+  }
   try {
-    const parsed = JSON.parse(jsonString);
+    const parsed = JSON.parse(payload);
     return parsed?.kind === 'human-form' ? parsed : null;
   } catch {
     return null;

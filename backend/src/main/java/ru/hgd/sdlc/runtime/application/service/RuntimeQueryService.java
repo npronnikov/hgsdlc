@@ -82,6 +82,16 @@ public class RuntimeQueryService {
     }
 
     @Transactional(readOnly = true)
+    public List<RunEntity> findDebugRuns(String canonicalName, int limit) {
+        int effectiveLimit = Math.min(Math.max(limit, 1), 200);
+        return runRepository.findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
+                canonicalName,
+                true,
+                PageRequest.of(0, effectiveLimit)
+        );
+    }
+
+    @Transactional(readOnly = true)
     public List<RunEntity> findRunsByProject(UUID projectId, int limit) {
         List<RunEntity> runs = runRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
         if (limit <= 0 || runs.size() <= limit) {
@@ -124,6 +134,11 @@ public class RuntimeQueryService {
     @Transactional(readOnly = true)
     public GateDiffResult findGateDiff(UUID gateId, String path, User user) {
         return gitReviewService.buildGateDiff(gateId, path, user);
+    }
+
+    @Transactional(readOnly = true)
+    public List<GateInstanceEntity> findGatesByRunId(UUID runId) {
+        return gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId);
     }
 
     @Transactional(readOnly = true)

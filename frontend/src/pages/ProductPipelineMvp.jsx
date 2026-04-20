@@ -541,10 +541,12 @@ export default function ProductPipelineMvp() {
     try {
       const project = projects.find((item) => item.id === selectedProject);
       const targetBranch = String(project?.default_branch || 'main').trim() || 'main';
+      const idempotencyKey = uuidv4();
       const [flowDetails, runResponse] = await Promise.all([
         apiRequest(`/flows/${selectedFlow}`),
         apiRequest('/runs', {
           method: 'POST',
+          headers: { 'Idempotency-Key': idempotencyKey },
           body: JSON.stringify({
             project_id: selectedProject,
             target_branch: targetBranch,
@@ -552,7 +554,6 @@ export default function ProductPipelineMvp() {
             feature_request: task.trim(),
             ai_session_mode: 'isolated_attempt_sessions',
             publish_mode: 'branch',
-            idempotency_key: uuidv4(),
           }),
         }),
       ]);

@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -68,14 +69,12 @@ public class RuntimeController {
 
     @PostMapping("/runs")
     public ResponseEntity<RunCreateResponse> createRun(
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody RunCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
         if (request == null) {
             throw new ValidationException("Request body is required");
-        }
-        if (request.idempotencyKey() == null || request.idempotencyKey().isBlank()) {
-            throw new ValidationException("idempotency_key is required");
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("request", request);
@@ -83,7 +82,7 @@ public class RuntimeController {
         String requestHash = idempotencyService.hashPayload(payload);
 
         RunCreateResponse response = idempotencyService.execute(
-                request.idempotencyKey(),
+                idempotencyKey,
                 "runs.create",
                 requestHash,
                 RunCreateResponse.class,
@@ -97,7 +96,8 @@ public class RuntimeController {
                                     request.aiSessionMode(),
                                     request.publishMode(),
                                     request.workBranch(),
-                                    request.prCommitStrategy()
+                                    request.prCommitStrategy(),
+                                    request.debugMode()
                             ),
                             user
                     );
@@ -130,13 +130,26 @@ public class RuntimeController {
     public RunResponse getRun(@PathVariable UUID runId) {
         RunEntity run = runtimeQueryService.findRun(runId);
         GateSummaryResponse currentGate = runtimeQueryService.findCurrentGate(runId).map(this::toGateSummary).orElse(null);
-        return RunResponse.from(run, currentGate);
+        return RunResponse.from(run, currentGate, parseJson(run.getFlowSnapshotJson()));
     }
 
     @GetMapping("/runs")
     public List<RunResponse> listRuns(@RequestParam(name = "limit", defaultValue = "20") int limit) {
         return runtimeQueryService.findRuns(limit).stream()
                 .map((run) -> RunResponse.from(
+                        run,
+                        runtimeQueryService.findCurrentGate(run.getId()).map(this::toGateSummary).orElse(null)
+                ))
+                .toList();
+    }
+
+    @GetMapping("/runs/debug")
+    public List<RunResponse> listDebugRuns(
+            @RequestParam String canonicalName,
+            @RequestParam(name = "limit", defaultValue = "50") int limit
+    ) {
+        return runtimeQueryService.findDebugRuns(canonicalName, limit).stream()
+                .map(run -> RunResponse.from(
                         run,
                         runtimeQueryService.findCurrentGate(run.getId()).map(this::toGateSummary).orElse(null)
                 ))
@@ -203,6 +216,12 @@ public class RuntimeController {
                 result.artifact().getPath(),
                 result.content()
         );
+    }
+
+    @GetMapping("/runs/{runId}/gates")
+    public List<GateSummaryResponse> listGates(@PathVariable UUID runId) {
+        return runtimeQueryService.findGatesByRunId(runId).stream()
+                .map(this::toGateSummary).toList();
     }
 
     @GetMapping("/runs/{runId}/gates/current")
@@ -459,7 +478,7 @@ public class RuntimeController {
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
-            @JsonProperty("idempotency_key") String idempotencyKey
+            @JsonProperty("debug_mode") Boolean debugMode
     ) {}
 
     public record RunCreateResponse(
@@ -499,9 +518,15 @@ public class RuntimeController {
             @JsonProperty("started_at") Instant startedAt,
             @JsonProperty("finished_at") Instant finishedAt,
             @JsonProperty("resource_version") long resourceVersion,
-            @JsonProperty("current_gate") GateSummaryResponse currentGate
+            @JsonProperty("current_gate") GateSummaryResponse currentGate,
+            @JsonProperty("debug_mode") boolean debugMode,
+            @JsonProperty("flow_snapshot") Object flowSnapshot
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
+            return from(run, currentGate, null);
+        }
+
+        static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
             return new RunResponse(
                     run.getId(),
                     run.getProjectId(),
@@ -530,7 +555,9 @@ public class RuntimeController {
                     run.getStartedAt(),
                     run.getFinishedAt(),
                     run.getResourceVersion(),
-                    currentGate
+                    currentGate,
+                    run.isDebugMode(),
+                    flowSnapshot
             );
         }
     }
