@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Badge, Button, Card, Dropdown, Empty, List, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
+  Button, Card, Dropdown, Empty, List, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
 } from 'antd';
 import {
   DownOutlined, EyeInvisibleOutlined, EyeOutlined, ExperimentOutlined,
@@ -1151,6 +1151,7 @@ export default function BenchmarkLab() {
                       const isSelected = run.id === selectedRunId;
                       const normalizedStatus = String(run.status || '').toUpperCase();
                       const isRunActive = ACTIVE_BENCHMARK_RUN_STATUSES.includes(normalizedStatus);
+                      const isCompleted = normalizedStatus === 'COMPLETED';
                       const borderColor = ['WAITING_COMPARISON', 'WAITING_GATE', 'WAITING_PUBLISH'].includes(normalizedStatus)
                         ? '#fa8c16'
                         : '#1677ff';
@@ -1166,16 +1167,12 @@ export default function BenchmarkLab() {
                         >
                           <Space direction="vertical" size={0} style={{ width: '100%' }}>
                             <Space size={4}>
-                              <Badge status={benchmarkRunStatusColor(run.status)} />
                               <Text style={{ fontSize: 12 }} ellipsis>
                                 #{runs.length - idx}
                               </Text>
-                              <StatusTag value={String(run.status || '').toLowerCase()} />
-                              {run.human_verdict && (
-                                <Tag color={verdictColor(run.human_verdict)} style={{ margin: 0, fontSize: 10 }}>
-                                  {formatStatus(run.human_verdict)}
-                                </Tag>
-                              )}
+                              <Tag color={isCompleted ? 'success' : 'default'} style={{ margin: 0, fontSize: 10 }}>
+                                {isCompleted ? 'Completed' : 'Not completed'}
+                              </Tag>
                               {run.source_run_id && (
                                 <Tag color="purple" style={{ margin: 0, fontSize: 10 }}>rerun</Tag>
                               )}
