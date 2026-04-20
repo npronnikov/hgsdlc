@@ -114,20 +114,6 @@ export default function Login() {
             </Button>
           </Form>
         </Card>
-        <Alert
-          type="info"
-          showIcon
-          className="login-test-users"
-          message="Test users"
-          description={(
-            <div className="login-test-users-list">
-              <div className="login-test-user-row"><b>admin</b> / <code>admin</code> <span className="login-test-user-role">(ADMIN)</span></div>
-              <div className="login-test-user-row"><b>flow_configurator</b> / <code>admin</code> <span className="login-test-user-role">(FLOW_CONFIGURATOR)</span></div>
-              <div className="login-test-user-row"><b>product_owner</b> / <code>admin</code> <span className="login-test-user-role">(PRODUCT_OWNER)</span></div>
-              <div className="login-test-user-row"><b>tech_approver</b> / <code>admin</code> <span className="login-test-user-role">(TECH_APPROVER)</span></div>
-            </div>
-          )}
-        />
       </div>
       <div className="login-bg">
         <div className="login-grid"></div>

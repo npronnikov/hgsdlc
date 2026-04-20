@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Descriptions, Empty, List, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Button, Card, Descriptions, Empty, List, Segmented, Select, Space, Table, Tag, Typography, message } from 'antd';
 import StatusTag from '../StatusTag.jsx';
 import { apiRequest } from '../../api/request.js';
 
@@ -263,6 +263,7 @@ export default function AuditTab({
 }) {
   const [events, setEvents] = useState([]);
   const [filterNodeExecutionId, setFilterNodeExecutionId] = useState(undefined);
+  const [scopeMode, setScopeMode] = useState(preFilterNodeExecutionId ? 'selected' : 'all');
   const [filterEventType, setFilterEventType] = useState(undefined);
   const [filterActorType, setFilterActorType] = useState(undefined);
   const [expandedEventKeys, setExpandedEventKeys] = useState([]);
@@ -284,8 +285,17 @@ export default function AuditTab({
   }, [nodeExecutions]);
 
   useEffect(() => {
+    if (hideNodeExecutionFilter) {
+      setScopeMode(preFilterNodeExecutionId ? 'selected' : 'all');
+      setFilterNodeExecutionId(undefined);
+      return;
+    }
     setFilterNodeExecutionId(preFilterNodeExecutionId || undefined);
-  }, [preFilterNodeExecutionId, runId]);
+  }, [preFilterNodeExecutionId, runId, hideNodeExecutionFilter]);
+
+  const effectiveNodeExecutionId = hideNodeExecutionFilter
+    ? (scopeMode === 'selected' ? preFilterNodeExecutionId : undefined)
+    : filterNodeExecutionId;
 
   const fetchEvents = async (cursor) => {
     if (!runId) {
@@ -297,7 +307,7 @@ export default function AuditTab({
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (filterNodeExecutionId) params.set('nodeExecutionId', filterNodeExecutionId);
+      if (effectiveNodeExecutionId) params.set('nodeExecutionId', effectiveNodeExecutionId);
       if (filterEventType) params.set('eventType', filterEventType);
       if (filterActorType) params.set('actorType', filterActorType);
       if (cursor) params.set('cursor', String(cursor));
@@ -319,11 +329,11 @@ export default function AuditTab({
 
   useEffect(() => {
     fetchEvents(null);
-  }, [runId, filterNodeExecutionId, filterEventType, filterActorType]);
+  }, [runId, effectiveNodeExecutionId, filterEventType, filterActorType]);
 
   useEffect(() => {
     setExpandedEventKeys([]);
-  }, [runId, filterNodeExecutionId, filterEventType, filterActorType]);
+  }, [runId, effectiveNodeExecutionId, filterEventType, filterActorType]);
 
   const columns = [
     {
@@ -359,6 +369,17 @@ export default function AuditTab({
   return (
     <div>
       <Space wrap style={{ marginBottom: 12 }}>
+        {hideNodeExecutionFilter && preFilterNodeExecutionId && (
+          <Segmented
+            size="small"
+            value={scopeMode}
+            onChange={(value) => setScopeMode(value)}
+            options={[
+              { value: 'selected', label: 'Selected node' },
+              { value: 'all', label: 'All events' },
+            ]}
+          />
+        )}
         {!hideNodeExecutionFilter && (
           <Select
             allowClear
