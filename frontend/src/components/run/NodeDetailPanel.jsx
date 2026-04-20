@@ -80,7 +80,7 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeE
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
   const producedArtifacts = nodeModel?.data?.producedArtifacts || nodeModel?.producedArtifacts || [];
   const status = nodeExecution?.status;
-  const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
+  const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || nodeExecution?.node_kind || '';
   const isAiNode = String(nodeKind || '').toLowerCase() === 'ai';
 
   useEffect(() => {
@@ -197,6 +197,35 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeE
     <Text type="secondary">Prompt is not available for this execution.</Text>
   );
 
+  const summaryTab = !isAiNode ? (
+    <Text type="secondary">Summary is available only for AI nodes.</Text>
+  ) : !nodeExecution ? (
+    <Text type="secondary">No execution yet</Text>
+  ) : nodeExecution.step_summary_json ? (() => {
+    const raw = String(nodeExecution.step_summary_json || '');
+    let value = raw;
+    let language = 'plaintext';
+    try {
+      const parsed = JSON.parse(raw);
+      value = JSON.stringify(parsed, null, 2);
+      language = 'json';
+    } catch {
+      // keep raw summary as plaintext
+    }
+    return (
+      <Editor
+        height="320px"
+        language={language}
+        value={value}
+        beforeMount={configureMonacoThemes}
+        theme={monacoTheme}
+        options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+      />
+    );
+  })() : (
+    <Text type="secondary">step-summary.json is not available for this execution.</Text>
+  );
+
   const logTab = nodeExecution ? (
     <LogViewer runId={runId} nodeExecutionId={nodeExecution.node_execution_id} monacoTheme={monacoTheme} />
   ) : (
@@ -246,6 +275,7 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeE
         items={[
           { key: 'config', label: 'Node Instruction', children: configTab },
           { key: 'prompt', label: 'Prompt', children: promptTab },
+          ...(isAiNode ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
           { key: 'log', label: 'Log', children: logTab },
           { key: 'info', label: 'Info', children: infoTab },
           { key: 'audit', label: 'Audit', children: auditTab },

@@ -236,6 +236,43 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
         assertTrue(ex.getMessage().contains("Active run already exists"));
     }
 
+    @Test
+    void createRunAllowsDebugRunWhenActiveRunExistsForSameProjectAndBranch() {
+        runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "First active run",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+
+        RunEntity debugRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Debug run should bypass active-run check",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        true
+                ),
+                null
+        );
+
+        assertEquals(project.getId(), debugRun.getProjectId());
+        assertTrue(debugRun.isDebugMode());
+        assertEquals(2, runRepository.findByProjectIdOrderByCreatedAtDesc(project.getId()).size());
+    }
+
     private long countRunRecoveredEvents(UUID runId) {
         return auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .filter((event) -> "run_recovered".equals(event.getEventType()))

@@ -143,13 +143,15 @@ public class RunLifecycleService {
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
 
-        boolean activeRunExists = runRepository.existsByProjectIdAndTargetBranchAndStatusIn(
-                project.getId(),
-                normalizeBranch(command.targetBranch()),
-                ACTIVE_RUN_STATUSES
-        );
-        if (activeRunExists) {
-            throw new ConflictException("Active run already exists for project and target branch");
+        if (!debugMode) {
+            boolean activeRunExists = runRepository.existsByProjectIdAndTargetBranchAndStatusIn(
+                    project.getId(),
+                    normalizeBranch(command.targetBranch()),
+                    ACTIVE_RUN_STATUSES
+            );
+            if (activeRunExists) {
+                throw new ConflictException("Active run already exists for project and target branch");
+            }
         }
 
         UUID runId = UUID.randomUUID();

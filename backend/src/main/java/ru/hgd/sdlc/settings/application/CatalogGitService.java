@@ -8,13 +8,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.common.ValidationException;
 
 @Service
 public class CatalogGitService {
+    private final ConcurrentHashMap<String, ReentrantLock> mirrorLocks = new ConcurrentHashMap<>();
 
     /**
      * Resolves the local mirror path and syncs it with the remote repository.
@@ -27,7 +31,13 @@ public class CatalogGitService {
     public Path syncAndGetMirrorPath(String repoUrl, String branch, String workspaceRoot)
             throws IOException, InterruptedException {
         Path mirrorPath = resolveCatalogMirrorPath(workspaceRoot, repoUrl);
-        syncMirror(repoUrl, branch, mirrorPath);
+        ReentrantLock lock = mirrorLocks.computeIfAbsent(mirrorPath.toString(), (key) -> new ReentrantLock());
+        lock.lock();
+        try {
+            syncMirror(repoUrl, branch, mirrorPath);
+        } finally {
+            lock.unlock();
+        }
         return mirrorPath;
     }
 
@@ -39,7 +49,7 @@ public class CatalogGitService {
 
     private void syncMirror(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
         try {
-            syncMirrorInternal(repoUrl, branch, mirrorPath);
+            syncMirrorWithRecovery(repoUrl, branch, mirrorPath);
             return;
         } catch (ValidationException ex) {
             if (!isGitAuthorizationError(ex.getMessage())) {
@@ -50,7 +60,18 @@ public class CatalogGitService {
         if (anonymousRepoUrl.equals(repoUrl)) {
             throw new ValidationException("Git authorization failed for repository: " + repoUrl);
         }
-        syncMirrorInternal(anonymousRepoUrl, branch, mirrorPath);
+        syncMirrorWithRecovery(anonymousRepoUrl, branch, mirrorPath);
+    }
+
+    private void syncMirrorWithRecovery(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
+        try {
+            syncMirrorInternal(repoUrl, branch, mirrorPath);
+        } catch (ValidationException ex) {
+            if (!isGitRepositoryCorruptionError(ex.getMessage())) {
+                throw ex;
+            }
+            recreateMirror(repoUrl, branch, mirrorPath);
+        }
     }
 
     private void syncMirrorInternal(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
@@ -81,6 +102,39 @@ public class CatalogGitService {
                 || normalized.contains("unauthorized")
                 || normalized.contains("authentication failed")
                 || normalized.contains("access denied");
+    }
+
+    private boolean isGitRepositoryCorruptionError(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String normalized = message.toLowerCase(Locale.ROOT);
+        return normalized.contains("unable to read sha1 file")
+                || normalized.contains("missing blob")
+                || normalized.contains("missing tree")
+                || normalized.contains("bad object")
+                || normalized.contains("object file")
+                || normalized.contains("loose object")
+                || normalized.contains("index file corrupt")
+                || normalized.contains("not a git repository")
+                || normalized.contains("corrupt");
+    }
+
+    private void recreateMirror(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
+        deleteMirrorDirectory(mirrorPath);
+        syncMirrorInternal(repoUrl, branch, mirrorPath);
+    }
+
+    private void deleteMirrorDirectory(Path mirrorPath) throws IOException {
+        if (!Files.exists(mirrorPath)) {
+            return;
+        }
+        try (var stream = Files.walk(mirrorPath)) {
+            List<Path> paths = stream.sorted(Comparator.reverseOrder()).toList();
+            for (Path path : paths) {
+                Files.deleteIfExists(path);
+            }
+        }
     }
 
     private String toAnonymousRepoUrl(String repoUrl) {

@@ -1,182 +1,187 @@
 # План реализации
 
 ## Краткое резюме
-Реализуем retry для уже упавшего `run` при валидации AI-ноды: тот же `run_id`, новая попытка (`attempt_no + 1`) на той же ноде, без изменения instruction и входов. План состоит из 6 шагов (backend API/logic, frontend диалог, тесты, документация). Основной риск: повторный запуск из «грязного» workspace может снова падать по тем же причинам; в MVP фиксируем поведение как in-place retry и явно покрываем это тестами.
+Нужен упрощенный и линейный workflow для автора артефакта: работать в `team`-черновике, быстро гонять benchmark против базы, дорабатывать черновик и затем промотировать его в `organization`-черновик с последующим publication request и PR.  
+План состоит из 7 шагов: сначала фиксируем корректный benchmark по версии черновика, затем упрощаем UX вердикта, добавляем цикл итераций из редактора, после этого вводим явный promote-оператор и связываем его с текущим publication pipeline.  
+Главный риск: сейчас benchmark чаще резолвит `published` по `skill_id/rule_id`, поэтому “тестирую именно текущий draft” может работать не так, как ожидает пользователь.
 
 ## Архитектурные решения
-- **Решение 1**: Не создаем новый `run`, используем тот же `run_id`, а новую попытку выражаем через новый `node_execution` с увеличенным `attempt_no`.
-  Причина: это уже встроено в модель runtime (`node_executions.attempt_no`) и сохраняет сквозной аудит в рамках одного запуска.
-- **Решение 2**: Добавляем отдельный endpoint `POST /api/runs/{runId}/retry`.
-  Причина: не перегружаем `resume` (другая семантика) и не смешиваем с `publish/retry`.
-- **Решение 3**: В MVP retry не меняет instruction/input и не открывает форму редактирования.
-  Причина: соответствует текущему требованию «просто другая попытка» и минимизирует UI/контракт.
-- **Решение 4**: Строгий backend guard: retry разрешен только при `run.status=FAILED`, `run.error_code=NODE_VALIDATION_FAILED`, и последняя failed execution для текущей ноды — `node_kind=ai`.
-  Причина: кнопка должна работать только для целевого сценария и быть защищена сервером.
+- **Решение 1**: основной сценарий запускать из `SkillEditor`/`RuleEditor`, а не через общий экран benchmark.
+Почему: пользовательский сценарий начинается из черновика; меньше ручных полей, меньше ошибок выбора версии.
+- **Решение 2**: в benchmark хранить и использовать version-pinned ссылку (`artifact_version_id` + canonical).
+Почему: исключаем ситуацию “сравнили не тот draft/не ту публикацию”.
+- **Решение 3**: `Promote to organization` делать отдельной серверной операцией (clone draft), а не “ручным переименованием id”.
+Почему: валидация scope/id уже строгая, id поля в редакторе после создания блокируются; нужен безопасный атомарный путь.
+- **Решение 4**: не ломать существующий publication pipeline, а только подать в него правильный org-draft.
+Почему: approve/reject/retry + PR + poll merge уже реализованы и работают.
 
 ---
 
 ## Шаги реализации
 
-### Шаг 1 — Добавить backend-команду retry failed validation (сложность: medium)
-**Цель**: Добавить серверный use-case «перезапустить run с той же AI-ноды после validation failure».
+### Шаг 1 — Зафиксировать benchmark на нужной версии draft (сложность: high)
+**Цель**: гарантировать, что benchmark сравнивает именно выбранный черновик, а не “последний published по id”.
 
 **Файлы**:
-- `backend/src/main/java/ru/hgd/sdlc/runtime/api/RuntimeController.java` — добавить endpoint `POST /runs/{runId}/retry`.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RuntimeCommandService.java` — добавить метод `retryRun(UUID runId, User user)`.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunLifecycleService.java` — добавить orchestration-метод retry.
+- `backend/src/main/java/ru/hgd/sdlc/benchmark/application/BenchmarkService.java` — сохранять `artifactVersionId/artifactBVersionId` при старте, резолвить через них.
+- `backend/src/main/java/ru/hgd/sdlc/benchmark/api/BenchmarkController.java` — расширить request/response для version-aware запуска.
+- `backend/src/test/java/ru/hgd/sdlc/benchmark/application/BenchmarkServiceTest.java` — тесты на приоритет draft version и на fallback.
 
 **Детали реализации**:
 ```java
-@PostMapping("/runs/{runId}/retry")
-public RunResponse retryRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-    RunEntity run = runtimeCommandService.retryRun(runId, user);
-    runtimeCommandService.dispatchProcessRunStep(runId);
-    return RunResponse.from(run, runtimeQueryService.findCurrentGate(runId).map(this::toGateSummary).orElse(null));
-}
+// Идея: резолвер возвращает не только canonical, но и versionId.
+record ResolvedArtifact(UUID versionId, String canonicalName, String codingAgent) {}
+
+ResolvedArtifact a = resolveArtifact(typeA, artifactRefA, requestedVersionA);
+ResolvedArtifact b = resolveArtifact(typeB, artifactRefB, requestedVersionB);
+
+benchmarkRun.setArtifactVersionId(a.versionId());
+benchmarkRun.setArtifactBVersionId(b.versionId());
 ```
 
 **Зависит от**: нет зависимостей
 
 **Проверка**:
-- `cd backend && ./gradlew compileJava` — компиляция без ошибок.
-- `POST /api/runs/{runId}/retry` возвращает `200` и `run.status=running` для валидного кейса.
+- `./gradlew test --tests ru.hgd.sdlc.benchmark.application.BenchmarkServiceTest`
+- Ручная проверка: при существовании и `published`, и `draft` для одного id run A использует выбранный draft version.
 
 ---
 
-### Шаг 2 — Реализовать серверные preconditions и перевод run в RUNNING (сложность: high)
-**Цель**: Безопасно переводить только подходящий failed run обратно в выполнение и запускать новую attempt.
+### Шаг 2 — Упростить вердикт benchmark (сложность: low)
+**Цель**: убрать лишний барьер “заполни все manual score”, оставить быстрый цикл решения.
 
 **Файлы**:
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/RuntimeStepTxService.java` — добавить транзакционный метод reset для retry + audit событие.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/infrastructure/NodeExecutionRepository.java` — добавить query для последней failed AI execution по run/node.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunLifecycleService.java` — проверка условий и вызов tx-метода.
+- `frontend/src/pages/BenchmarkRun.jsx` — сделать `decisionScores` опциональными (валидировать только при включенном advanced режиме).
 
 **Детали реализации**:
-```java
-// RunLifecycleService
-if (run.getStatus() != RunStatus.FAILED || !"NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
-    throw new ConflictException("Retry is allowed only for failed AI node validation");
-}
-NodeExecutionEntity failedAi = nodeExecutionRepository
-    .findFirstByRunIdAndNodeIdAndNodeKindAndStatusAndErrorCodeOrderByAttemptNoDesc(
-        run.getId(), run.getCurrentNodeId(), "ai", NodeExecutionStatus.FAILED, "NODE_VALIDATION_FAILED")
-    .orElseThrow(() -> new ConflictException("No failed AI validation execution found for retry"));
-
-runtimeStepTxService.resetRunForValidationRetry(run.getId(), failedAi.getNodeId(), actorId, failedAi.getAttemptNo());
+```javascript
+const submitVerdict = async (verdict) => {
+  // manual scorecard optional for MVP
+  await apiRequest(`/benchmark/runs/${runId}/verdict`, { ... });
+};
 ```
 
-```java
-// RuntimeStepTxService
-run.setStatus(RunStatus.RUNNING);
-run.setCurrentNodeId(nodeId);
-run.setErrorCode(null);
-run.setErrorMessage(null);
-run.setFinishedAt(null);
-appendAuditInternal(runId, null, null, "run_retry_requested", ActorType.HUMAN, actorId,
-    Map.of("reason", "node_validation_failed", "node_id", nodeId, "previous_attempt_no", previousAttemptNo));
+**Зависит от**: нет зависимостей
+
+**Проверка**:
+- Ручная: можно отправить `SKILL_USEFUL` без заполнения всех score-полей.
+- Проверить, что existing completed runs со score продолжают отображаться.
+
+---
+
+### Шаг 3 — Добавить быстрый запуск benchmark из редактора draft (сложность: medium)
+**Цель**: сценарий “редактирую черновик → сразу бенчу” без перехода в общий конструктор кейсов.
+
+**Файлы**:
+- `frontend/src/pages/SkillEditor.jsx` — кнопка `Benchmark draft`.
+- `frontend/src/pages/RuleEditor.jsx` — кнопка `Benchmark draft`.
+- `frontend/src/pages/Benchmark.jsx` (опционально) — поддержка предзаполнения/редиректа по query.
+- `backend/src/main/java/ru/hgd/sdlc/benchmark/api/BenchmarkController.java` (опционально) — endpoint fast-start.
+
+**Детали реализации**:
+```javascript
+// Editor side flow:
+// 1) save draft
+// 2) create benchmark case with artifact A = current canonical draft version
+// 3) artifact B = latest org published (same base id) or control
+// 4) start run and navigate /benchmark/:runId
 ```
 
 **Зависит от**: шаг 1
 
 **Проверка**:
-- Повторный `POST /retry` на уже запущенном run получает `409`.
-- После retry создается новый `node_execution` с `attempt_no = previous + 1`.
+- Из `SkillEditor` и `RuleEditor` benchmark запускается в 1-2 клика.
+- В `BenchmarkRun` видно корректные artifact A/B и version ids.
 
 ---
 
-### Шаг 3 — Добавить кнопку и confirm-диалог в Run Console (сложность: medium)
-**Цель**: Дать пользователю простой UX для retry без редактирования instruction/input.
+### Шаг 4 — Реализовать “Save draft + rerun benchmark” цикл (сложность: medium)
+**Цель**: повторяемая итерация без ручной пересборки кейса.
 
 **Файлы**:
-- `frontend/src/pages/RunConsole.jsx` — вычислить `canRetryAiValidation`, добавить кнопку и `Modal.confirm`, вызвать новый endpoint.
-
-**Детали реализации**:
-```jsx
-const canRetryAiValidation = run.status === 'failed'
-  && run.error_code === 'NODE_VALIDATION_FAILED'
-  && latestFailedNode?.node_kind === 'ai';
-
-Modal.confirm({
-  title: 'Retry AI node attempt?',
-  content: 'Runtime will start a new attempt with the same instruction and inputs.',
-  okText: 'Retry',
-  cancelText: 'Cancel',
-  onOk: retryAiValidation,
-});
-```
-
-**Зависит от**: шаги 1-2
-
-**Проверка**:
-- Кнопка видна только в целевом состоянии (`FAILED + NODE_VALIDATION_FAILED + failed AI node`).
-- Диалог не содержит полей редактирования.
-- После подтверждения UI обновляется и run переходит в `running`.
-
----
-
-### Шаг 4 — Интеграционные тесты retry сценария (сложность: high)
-**Цель**: Зафиксировать поведение retry на уровне runtime API и state transitions.
-
-**Файлы**:
-- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeRegressionFlowTest.java` — добавить тест retry после AI validation failure.
-- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeApiContractTest.java` — добавить контрактные проверки нового endpoint (успех + отказ).
+- `frontend/src/pages/BenchmarkRun.jsx` — кнопка `Rerun with current draft`.
+- `backend/src/main/java/ru/hgd/sdlc/benchmark/application/BenchmarkService.java` — helper для повторного старта по case с обновленным A.
 
 **Детали реализации**:
 ```java
-// 1) Создать flow, где AI нода стабильно падает на validateNodeOutputs (required expected_mutation)
-// 2) Дождаться FAILED + NODE_VALIDATION_FAILED
-// 3) POST /api/runs/{runId}/retry
-// 4) Проверить, что появился новый execution той же node_id с attempt_no=2
-// 5) Проверить audit event run_retry_requested
+// Повторный запуск: case сохраняется, A обновляется до текущего draft version
+BenchmarkRunEntity rerun = benchmarkService.startRun(caseId, null, null, codingAgent, actor);
 ```
 
-**Зависит от**: шаги 1-2
+**Зависит от**: шаги 1, 3
 
 **Проверка**:
-- `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeRegressionFlowTest`
-- `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeApiContractTest`
+- После правки черновика можно быстро запустить новый run.
+- История runs в case сохраняется и читается последовательно.
 
 ---
 
-### Шаг 5 — Минимальная синхронизация документации runtime (сложность: low)
-**Цель**: Обновить описание state machine и API с новым retry-переходом для failed validation.
+### Шаг 5 — Добавить server-side promote: team draft -> organization draft (сложность: high)
+**Цель**: формализовать промоушн, который сейчас нельзя надежно сделать через обычный edit-id flow.
 
 **Файлы**:
-- `docs/developer-onboarding.md` — добавить переход `FAILED -> RUNNING : retry (only NODE_VALIDATION_FAILED on AI node)` и endpoint `/api/runs/{runId}/retry`.
+- `backend/src/main/java/ru/hgd/sdlc/skill/application/SkillService.java` — `promoteToOrganizationDraft(...)`.
+- `backend/src/main/java/ru/hgd/sdlc/rule/application/RuleService.java` — `promoteToOrganizationDraft(...)`.
+- `backend/src/main/java/ru/hgd/sdlc/skill/api/SkillController.java` — POST endpoint promote.
+- `backend/src/main/java/ru/hgd/sdlc/rule/api/RuleController.java` — POST endpoint promote.
 
 **Детали реализации**:
-```markdown
-FAILED --> RUNNING : POST /api/runs/{runId}/retry
-note right of FAILED: only when error_code == NODE_VALIDATION_FAILED and failed node is AI
+```java
+// Проверка source scope=team, target scope=organization, target id без team- prefix
+// Копируем контент и метаданные в org draft, ставим forked_from=sourceCanonical
+// publication_status = DRAFT
 ```
 
-**Зависит от**: шаги 1-3
+**Зависит от**: шаг 3
 
 **Проверка**:
-- Документация отражает фактический API и ограничения retry.
+- Team draft промотируется в org draft без нарушения валидаций scope/id.
+- `forked_from` заполнен, контент идентичен источнику.
 
 ---
 
-### Шаг 6 — Финальная проверка end-to-end (сложность: medium)
-**Цель**: Убедиться, что backend+frontend работают согласованно и без регрессий publish retry.
+### Шаг 6 — Включить promote + request publication в UI (сложность: medium)
+**Цель**: пользовательский путь до PR целиком из UI.
 
 **Файлы**:
-- `backend/src/main/java/ru/hgd/sdlc/runtime/api/RuntimeController.java`
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunLifecycleService.java`
-- `frontend/src/pages/RunConsole.jsx`
+- `frontend/src/pages/SkillEditor.jsx` — кнопка `Promote to organization`.
+- `frontend/src/pages/RuleEditor.jsx` — кнопка `Promote to organization`.
+- `frontend/src/pages/Requests.jsx` — показать ссылку на benchmark run/report в строке request (если есть).
 
 **Детали реализации**:
-```bash
-cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeRegressionFlowTest
-cd frontend && npm run build
+```javascript
+// Team draft:
+// Promote -> opens/loads org draft
+// Then Request publication (existing flow)
 ```
 
-**Зависит от**: шаги 1-5
+**Зависит от**: шаг 5
 
 **Проверка**:
-- Retry publish (`/publish/retry`) не сломан.
-- Retry failed validation работает только для нужного кейса.
-- Run history показывает attempts (`#1`, `#2`, ...).
+- После promote пользователь может сразу `Request publication`.
+- В `Requests` появляется заявка `pending_approval`.
+
+---
+
+### Шаг 7 — Подтвердить end-to-end публикацию через PR (сложность: medium)
+**Цель**: убедиться, что для org scope сохраняется текущий pipeline approve -> publish job -> PR -> merged -> published.
+
+**Файлы**:
+- `backend/src/main/java/ru/hgd/sdlc/publication/application/PublicationService.java` — использовать как есть, добавить только linkage поля (если нужно).
+- `backend/src/main/java/ru/hgd/sdlc/publication/application/PublicationPrPollService.java` — проверить обновление статусов после merge.
+- `frontend/src/pages/Requests.jsx` — мониторинг статусов и PR ссылки.
+
+**Детали реализации**:
+```java
+// approve -> runPublish*Job -> create PR
+// poller -> merged => PUBLISHED
+```
+
+**Зависит от**: шаг 6
+
+**Проверка**:
+- Approver может approve/reject/retry.
+- Для organization scope формируется PR и после merge request становится `published`.
 
 ---
 
@@ -184,24 +189,22 @@ cd frontend && npm run build
 
 | Риск | Вероятность | Воздействие | Способ снижения |
 |------|-------------|-------------|-----------------|
-| Ложноположительный показ кнопки в UI | med | med | Дублировать проверку на backend; в UI проверять и `run.error_code`, и `latestFailedNode.node_kind`. |
-| Двойной клик по retry создаст гонку | med | med | Проверка `run.status==FAILED` в tx + optimistic locking; возвращать `409` при повторе. |
-| Retry в «грязном» workspace снова фейлится | high | med | Явно задокументировать MVP-поведение (in-place retry), добавить аудит и диагностику по attempt. |
-| Регрессия в существующем publish retry | low | high | Отдельные endpoint-и, отдельные тесты на оба сценария. |
-| Отсутствует `requirements.md` как единый источник требований | high | low | Зафиксировать допущения из диалога в этом плане и подтвердить их перед реализацией. |
+| Benchmark всё ещё сравнивает published вместо draft | med | high | Version pinning в шаге 1 + тесты на mixed published/draft |
+| Поломка существующего publication flow | low | high | Не менять pipeline-логику, только подать корректный org draft |
+| Непрозрачный promote (какой target id?) | med | med | Явный wizard: suggested target id (без `team-`) + валидация на backend |
+| Пользовательский UX перегружен | med | med | Вынести advanced scorecard в опциональный режим, быстрый verdict по умолчанию |
 
 ## Критические точки
 
-- Корректный backend guard для retry: это главный барьер от неконсистентных state transitions.
-- Точка запуска после retry: обязательно триггерить `dispatchProcessRunStep`, иначе run останется в `RUNNING` без прогресса.
-- Тестовый сценарий validation failure должен быть детерминированным, иначе тесты будут flaky.
+- Шаг 1: без version pinning весь workflow “debug draft through benchmark” недостоверен.
+- Шаг 5: promote должен быть атомарным и не ломать ограничения `scope`/`id`.
+- Шаг 7: проверка org-scope публикации через PR обязательна, иначе цепочка не завершена.
 
 ## Итоговые критерии готовности
 
-- [ ] `POST /api/runs/{runId}/retry` реализован и документирован.
-- [ ] Retry доступен только для `FAILED + NODE_VALIDATION_FAILED` и только когда упала AI-нода.
-- [ ] Новый retry создает новую `attempt_no` для той же ноды, `run_id` не меняется.
-- [ ] В UI есть confirm-диалог retry без полей редактирования instruction/input.
-- [ ] `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeRegressionFlowTest` проходит.
-- [ ] `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeApiContractTest` проходит.
-- [ ] `cd frontend && npm run build` проходит.
+- [ ] Benchmark из редактора сравнивает текущий draft, а не случайную latest-версию.
+- [ ] Вердикт можно отправить без обязательного полного scorecard.
+- [ ] Доступен цикл: `Save draft -> Benchmark -> Edit -> Rerun`.
+- [ ] Доступен promote: `team draft -> organization draft`.
+- [ ] `Request publication` для org draft создаёт request и даёт PR после approve.
+- [ ] В `Requests` видно pipeline/PR состояние и итоговый `published`.
