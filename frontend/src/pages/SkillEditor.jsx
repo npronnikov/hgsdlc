@@ -926,7 +926,7 @@ export default function SkillEditor() {
           {isEditing ? (
             <div className="editor-split">
               <div className="editor-pane">
-                <Text className="muted">{selectedFilePath}</Text>
+                <Text strong>Source</Text>
                 <div className="editor-pane-body">
                   <Editor
                     height="100%"
@@ -974,7 +974,7 @@ export default function SkillEditor() {
                 </div>
               </div>
               <div className="editor-pane">
-                <Text className="muted">Preview</Text>
+                <Text strong>Preview</Text>
                 <div
                   className="editor-pane-body markdown-preview"
                   ref={previewRef}

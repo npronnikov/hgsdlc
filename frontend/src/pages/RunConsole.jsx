@@ -92,19 +92,23 @@ function formatDate(value) {
   }).format(new Date(value));
 }
 
-function shortId(value, length = 8) {
-  if (!value) {
-    return '—';
+function resolveRunType(run) {
+  if (String(run?.flow_canonical_name || '').startsWith('benchmark:')) {
+    return 'benchmark';
   }
-  return String(value).slice(0, length);
+  if (run?.debug_mode) {
+    return 'debug';
+  }
+  return 'production';
 }
 
-function formatRunIdLabel(run, length = 8) {
-  const value = shortId(run?.run_id, length);
-  if (run?.debug_mode && value !== '—') {
-    return `debug: ${value}`;
-  }
-  return value;
+function formatRunIdLabel(run) {
+  const runId = run?.run_id || '—';
+  return `[${resolveRunType(run)}]: ${runId}`;
+}
+
+function resolveRunProjectName(run, projectName) {
+  return projectName || run?.project_name || run?.project_id || '—';
 }
 
 function normalizeSearch(value) {
@@ -669,15 +673,18 @@ function RunListView({ navigate }) {
     {
       title: 'Run',
       key: 'run',
-      render: (_, run) => (
-        <div className="run-console-run-cell">
-          <div className="run-console-run-main mono">{formatRunIdLabel(run, 12)}</div>
-          <div className="run-console-run-meta">
-            <span className="mono">{run.flow_canonical_name || '—'}</span>
-            <span>{run.project_name}</span>
+      render: (_, run) => {
+        const projectName = resolveRunProjectName(run);
+        return (
+          <div className="run-console-run-cell">
+            <div className="run-console-run-main mono">{formatRunIdLabel(run)}</div>
+            <div className="run-console-run-meta">
+              <span className="mono">{run.flow_canonical_name || '—'}</span>
+              <span>{projectName}</span>
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       title: 'Started',
@@ -803,7 +810,13 @@ function RunListView({ navigate }) {
             pagination={{ pageSize: 20, showSizeChanger: false }}
             rowClassName={(record) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record) => ({
-              onClick: () => navigate(`/run-console?runId=${record.run_id}`),
+              onClick: () => {
+                if (record.debug_mode && record.flow_canonical_name) {
+                  navigate(`/flow-debug?flowId=${encodeURIComponent(record.flow_canonical_name)}&runId=${record.run_id}`);
+                  return;
+                }
+                navigate(`/run-console?runId=${record.run_id}`);
+              },
               style: { cursor: 'pointer' },
             })}
           />
@@ -901,6 +914,7 @@ function NodeLogTab({ runId, nodeExecutionId }) {
 function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
   const [run, setRun] = useState(null);
   const [nodes, setNodes] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [runtimeSettings, setRuntimeSettings] = useState(null);
   const [auditEventsCount, setAuditEventsCount] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -967,6 +981,20 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
     notificationPermissionRequestedRef.current = false;
     load();
   }, [runId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest('/projects')
+      .then((data) => {
+        if (!cancelled) {
+          setProjects(data || []);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const gate = run?.current_gate;
@@ -1038,6 +1066,17 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
     const active = nodes.find((n) => n.status === 'running');
     return active?.node_execution_id || null;
   }, [selectedNodeId, nodes]);
+  const projectNamesById = useMemo(() => {
+    const next = new Map();
+    for (const project of projects) {
+      next.set(project.id, project.name);
+    }
+    return next;
+  }, [projects]);
+  const runProjectName = resolveRunProjectName(
+    run,
+    run?.project_id ? projectNamesById.get(run.project_id) : null,
+  );
   const currentGate = run?.current_gate || null;
   const gateGitSummary = currentGate?.payload?.git_summary || null;
   const gateGitChanges = Array.isArray(currentGate?.payload?.git_changes)
@@ -1143,7 +1182,10 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
         <div className="run-console-title-block">
           <Title level={3} style={{ margin: 0 }}>Run Console</Title>
           <Text type="secondary">
-            Run <span className="mono">{formatRunIdLabel(run, 12)}</span> · started {formatDate(run.created_at)}
+            <span className="mono">{formatRunIdLabel(run)}</span>
+          </Text>
+          <Text type="secondary">
+            <span className="mono">{run.flow_canonical_name || '—'}</span> · {runProjectName}
           </Text>
         </div>
         <Space wrap>

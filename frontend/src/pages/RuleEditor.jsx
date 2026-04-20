@@ -587,7 +587,7 @@ export default function RuleEditor() {
           {isEditing ? (
             <div className="editor-split">
               <div className="editor-pane">
-                <Text className="muted">Markdown</Text>
+                <Text strong>Source</Text>
                 <div className="editor-pane-body">
                   <Editor
                     height="100%"
@@ -635,7 +635,7 @@ export default function RuleEditor() {
                 </div>
               </div>
               <div className="editor-pane">
-                <Text className="muted">Preview</Text>
+                <Text strong>Preview</Text>
                 <div
                   className="editor-pane-body markdown-preview"
                   ref={previewRef}

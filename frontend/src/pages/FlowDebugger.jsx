@@ -12,9 +12,24 @@ import { useRunPolling } from '../hooks/useRunPolling.js';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
+import {
+  DEFAULT_VERSION,
+  parseMajorMinor,
+  getLatestVersion,
+  getMaxPublishedMajor,
+  getMaxPublishedMinorForMajor,
+  getDraftForMajor,
+} from '../utils/flowVersionUtils.js';
 
 const { Text, Title } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
+const DEBUG_VIEW_PANELS = [
+  { key: 'versions', label: 'Versions' },
+  { key: 'runs', label: 'Runs' },
+  { key: 'graph', label: 'Graph' },
+  { key: 'timeline', label: 'Execution Timeline' },
+  { key: 'info', label: 'Information' },
+];
 const NODE_EXEC_STATUS_COLORS = {
   succeeded: 'success',
   failed: 'error',
@@ -127,7 +142,7 @@ function DraftYamlEditor({
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '6px 12px', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+      <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
         <Button type="primary" size="small" onClick={save} loading={saving} disabled={!flowData}>
           Save draft
         </Button>
@@ -196,6 +211,7 @@ export default function FlowDebugger() {
   const monacoTheme = getMonacoThemeName(isDark);
   const [searchParams] = useSearchParams();
   const flowParam = searchParams.get('flowId');
+  const preferredRunId = searchParams.get('runId');
   const baseFlowId = flowParam?.split('@')[0];
   const flowIdIsCanonical = flowParam?.includes('@');
 
@@ -212,6 +228,7 @@ export default function FlowDebugger() {
   const [publishing, setPublishing] = useState(false);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
+  const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState(null);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [now, setNow] = useState(() => Date.now());
@@ -269,6 +286,9 @@ export default function FlowDebugger() {
         if (runsData?.length === 0) {
           return null;
         }
+        if (preferredRunId && runsData.some((item) => item.run_id === preferredRunId)) {
+          return preferredRunId;
+        }
         if (prev && runsData.some((item) => item.run_id === prev)) {
           return prev;
         }
@@ -279,7 +299,7 @@ export default function FlowDebugger() {
     } finally {
       setLoading(false);
     }
-  }, [baseFlowId, flowIdIsCanonical, flowParam]);
+  }, [baseFlowId, flowIdIsCanonical, flowParam, preferredRunId]);
 
   useEffect(() => {
     loadFlow();
@@ -291,6 +311,11 @@ export default function FlowDebugger() {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [debugRunsWithLiveStatus]);
+
+  useEffect(() => {
+    setSelectedNodeId(null);
+    setSelectedNodeExecutionId(null);
+  }, [selectedRunId]);
 
   // Auto-switch to gate tab when a gate becomes active, back to graph when resolved
   const prevGateIdRef = useRef(null);
@@ -378,7 +403,7 @@ export default function FlowDebugger() {
     }
   };
 
-  const publishDraft = async () => {
+  const publishDraft = async ({ release = false } = {}) => {
     if (!flow || !draftVersion) {
       message.error('No draft version to publish');
       return;
@@ -396,12 +421,20 @@ export default function FlowDebugger() {
           platform_code: draftFlow.platform_code,
           scope: draftFlow.scope,
           flow_kind: draftFlow.flow_kind,
+          team_code: draftFlow.team_code,
+          tags: draftFlow.tags || [],
+          risk_level: draftFlow.risk_level,
           lifecycle_status: draftFlow.lifecycle_status,
+          forked_from: draftFlow.forked_from,
+          source_ref: draftFlow.source_ref,
+          source_path: draftFlow.source_path,
           resource_version: draftFlow.resource_version,
           publish: true,
+          release,
+          base_version: draftFlow.version,
         }),
       });
-      message.success('Draft published');
+      message.success('Publication requested');
       loadFlow();
     } catch (err) {
       message.error(err.message);
@@ -422,6 +455,13 @@ export default function FlowDebugger() {
 
   const handleNodeClick = useCallback((node) => {
     setSelectedNodeId(node?.id || null);
+    setSelectedNodeExecutionId(null);
+  }, []);
+  const hidePanel = useCallback((panelKey) => {
+    setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
+  }, []);
+  const showPanel = useCallback((panelKey) => {
+    setVisiblePanels((prev) => (prev.includes(panelKey) ? prev : [...prev, panelKey]));
   }, []);
 
   const refreshDebugRuns = async () => {
@@ -439,6 +479,32 @@ export default function FlowDebugger() {
 
   const draftVersion = versions.find(isDraftVersion);
   const hasDraft = !!draftVersion;
+  const normalizedVersionOptions = useMemo(
+    () => versions.map((item) => ({
+      value: item.version,
+      status: String(item.status || '').toLowerCase(),
+      resourceVersion: item.resource_version,
+    })),
+    [versions],
+  );
+  const latestPublishedVersion = getLatestVersion(normalizedVersionOptions, 'published');
+  const currentParsed = parseMajorMinor(draftVersion?.version || latestPublishedVersion || DEFAULT_VERSION);
+  const currentMajor = currentParsed.valid ? currentParsed.major : parseMajorMinor(DEFAULT_VERSION).major;
+  const maxMinorForMajor = getMaxPublishedMinorForMajor(normalizedVersionOptions, currentMajor);
+  const nextDraftVersion = maxMinorForMajor !== null
+    ? `${currentMajor}.${maxMinorForMajor + 1}`
+    : (currentMajor === parseMajorMinor(DEFAULT_VERSION).major && !latestPublishedVersion
+      ? DEFAULT_VERSION
+      : `${currentMajor}.0`);
+  const draftForMajor = getDraftForMajor(normalizedVersionOptions, currentMajor);
+  const publishVersion = draftForMajor ? draftForMajor.value : nextDraftVersion;
+  const publishLabel = `Publish version -> ${publishVersion}`;
+  const maxPublishedMajor = getMaxPublishedMajor(normalizedVersionOptions);
+  const releaseMajor = maxPublishedMajor === null ? 1 : maxPublishedMajor + 1;
+  const releaseVersion = `${releaseMajor}.0`;
+  const releaseLabel = `Breaking update (major) -> ${releaseVersion}`;
+  const draftPublicationStatus = String(draftVersion?.publication_status || '').toLowerCase();
+  const hasPublicationRequest = ['pending_approval', 'approved', 'publishing', 'published'].includes(draftPublicationStatus);
   const runIsActive = run && ACTIVE_RUN_STATUSES.includes(run.status);
   const runCompleted = run?.status === 'completed';
   const runFailed = run?.status === 'failed' && run?.error_code === 'NODE_VALIDATION_FAILED';
@@ -460,7 +526,10 @@ export default function FlowDebugger() {
       latestNodeExecByNodeId[exec.node_id] = exec;
     }
   }
-  const selectedNodeExec = selectedNodeId ? latestNodeExecByNodeId[selectedNodeId] : null;
+  const selectedNodeExecById = selectedNodeExecutionId
+    ? nodeExecutions.find((exec) => exec.node_execution_id === selectedNodeExecutionId) || null
+    : null;
+  const selectedNodeExec = selectedNodeExecById || (selectedNodeId ? latestNodeExecByNodeId[selectedNodeId] : null);
   const selectedNode = useMemo(() => {
     if (!selectedNodeId) {
       return null;
@@ -524,6 +593,33 @@ export default function FlowDebugger() {
 
   const handleTimelineSelectExec = (exec) => {
     setSelectedNodeId(exec?.node_id || null);
+    setSelectedNodeExecutionId(exec?.node_execution_id || null);
+  };
+  const viewsMenu = {
+    className: 'panels-dropdown-menu',
+    items: [
+      {
+        key: 'show',
+        type: 'group',
+        label: 'Show',
+        children: DEBUG_VIEW_PANELS.map((panel) => {
+          const hidden = !visiblePanels.includes(panel.key);
+          return {
+            key: panel.key,
+            disabled: !hidden,
+            icon: <EyeOutlined />,
+            label: (
+              <span className={`flow-debugger-view-menu-label ${hidden ? 'is-hidden' : ''}`}>
+                {panel.label}
+              </span>
+            ),
+          };
+        }),
+      },
+    ],
+    onClick: ({ key }) => {
+      showPanel(key);
+    },
   };
 
   const graphContent = (
@@ -584,9 +680,26 @@ export default function FlowDebugger() {
             </Button>
           )}
           {runCompleted && hasDraft && (
-            <Button onClick={publishDraft} loading={publishing} disabled={publishing}>
-              Publish Draft
-            </Button>
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  { key: 'minor', label: publishLabel },
+                  { key: 'major', label: releaseLabel },
+                ],
+                onClick: ({ key }) => {
+                  publishDraft({ release: key === 'major' });
+                },
+              }}
+              disabled={publishing || hasPublicationRequest}
+            >
+              <Button
+                loading={publishing}
+                disabled={publishing || hasPublicationRequest}
+              >
+                {hasPublicationRequest ? 'Publication requested' : 'Publish Draft'} <DownOutlined />
+              </Button>
+            </Dropdown>
           )}
           {runFailed && (
             <Button danger onClick={retryRun}>
@@ -595,21 +708,7 @@ export default function FlowDebugger() {
           )}
           <Dropdown
             trigger={['click']}
-            menu={{
-              className: 'panels-dropdown-menu',
-              selectable: true,
-              multiple: true,
-              selectedKeys: visiblePanels,
-              onSelect: ({ key }) => setVisiblePanels((prev) => [...prev, key]),
-              onDeselect: ({ key }) => setVisiblePanels((prev) => prev.filter((k) => k !== key)),
-              items: [
-                { key: 'versions', label: 'Versions', icon: visiblePanels.includes('versions') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
-                { key: 'runs', label: 'Runs', icon: visiblePanels.includes('runs') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
-                { key: 'graph', label: 'Graph', icon: visiblePanels.includes('graph') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
-                { key: 'timeline', label: 'Execution Timeline', icon: visiblePanels.includes('timeline') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
-                { key: 'info', label: 'Information', icon: visiblePanels.includes('info') ? <EyeOutlined /> : <EyeInvisibleOutlined /> },
-              ],
-            }}
+            menu={viewsMenu}
           >
             <Button>Views <DownOutlined /></Button>
           </Dropdown>
@@ -622,8 +721,17 @@ export default function FlowDebugger() {
           <div className="flow-debugger-left-column">
             {visiblePanels.includes('versions') && (
               <Card className="flow-debugger-side-card flow-debugger-side-card--versions">
-                <div style={{ padding: '8px 12px', borderBottom: '1px solid #f0f0f0', flexShrink: 0 }}>
+                <div className="flow-debugger-panel-head">
                   <Text strong style={{ fontSize: 12 }}>Versions</Text>
+                  <Button
+                    className="flow-debugger-hide-btn"
+                    type="text"
+                    size="small"
+                    icon={<EyeInvisibleOutlined />}
+                    onClick={() => hidePanel('versions')}
+                  >
+                    Hide
+                  </Button>
                 </div>
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                   <List
@@ -649,9 +757,20 @@ export default function FlowDebugger() {
             )}
             {visiblePanels.includes('runs') && (
               <Card className="flow-debugger-side-card flow-debugger-side-card--runs">
-                <div style={{ padding: '4px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+                <div className="flow-debugger-panel-head">
                   <Text strong style={{ fontSize: 12 }}>Runs</Text>
-                  <Button size="small" type="text" icon={<ReloadOutlined />} onClick={refreshDebugRuns} />
+                  <Space size={4}>
+                    <Button size="small" type="text" icon={<ReloadOutlined />} onClick={refreshDebugRuns} />
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<EyeInvisibleOutlined />}
+                      onClick={() => hidePanel('runs')}
+                    >
+                      Hide
+                    </Button>
+                  </Space>
                 </div>
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                   <List
@@ -695,7 +814,19 @@ export default function FlowDebugger() {
           <div className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}`}>
             {isGraphPanelVisible && (
               <Card className="flow-debugger-center-card">
-                <div style={{ display: 'flex', borderBottom: '1px solid #f0f0f0', padding: '0 4px', flexShrink: 0 }}>
+                <div className="flow-debugger-panel-head">
+                  <Text strong style={{ fontSize: 12 }}>Graph</Text>
+                  <Button
+                    className="flow-debugger-hide-btn"
+                    type="text"
+                    size="small"
+                    icon={<EyeInvisibleOutlined />}
+                    onClick={() => hidePanel('graph')}
+                  >
+                    Hide
+                  </Button>
+                </div>
+                <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '0 4px', flexShrink: 0 }}>
                   {tabs.map((tab) => (
                     <div
                       key={tab.key}
@@ -743,7 +874,24 @@ export default function FlowDebugger() {
             )}
 
             {isInfoPanelVisible && (
-              <Card className="flow-debugger-bottom-card" size="small" title={infoPanelTitle}>
+              <Card
+                className="flow-debugger-bottom-card"
+                size="small"
+                title={(
+                  <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                    <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<EyeInvisibleOutlined />}
+                      onClick={() => hidePanel('info')}
+                    >
+                      Hide
+                    </Button>
+                  </div>
+                )}
+              >
                 <NodeDetailPanel
                   nodeModel={selectedNode}
                   nodeExecution={selectedNodeExec}
@@ -759,7 +907,24 @@ export default function FlowDebugger() {
         {visiblePanels.includes('timeline') && (
           <div className="flow-debugger-right-column">
             {visiblePanels.includes('timeline') && (
-              <Card className="flow-debugger-right-card" size="small" title="Execution Timeline">
+              <Card
+                className="flow-debugger-right-card"
+                size="small"
+                title={(
+                  <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                    <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<EyeInvisibleOutlined />}
+                      onClick={() => hidePanel('timeline')}
+                    >
+                      Hide
+                    </Button>
+                  </div>
+                )}
+              >
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 12px' }}>
                   <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={handleTimelineSelectExec} />
                 </div>
