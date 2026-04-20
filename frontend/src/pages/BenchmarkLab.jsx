@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Button, Card, Empty, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
 } from 'antd';
@@ -132,7 +132,6 @@ export default function BenchmarkLab() {
   const { caseId } = useParams();
   const navigate = useNavigate();
   const { isDark } = useThemeMode();
-  const monacoRef = useRef(null);
 
   const [benchCase, setBenchCase] = useState(null);
   const [runs, setRuns] = useState([]);
@@ -159,8 +158,7 @@ export default function BenchmarkLab() {
 
   const monacoTheme = getMonacoThemeName(isDark);
 
-  function handleEditorMount(editor, monaco) {
-    monacoRef.current = { editor, monaco };
+  function handleEditorMount(_editor, monaco) {
     configureMonacoThemes(monaco);
     monaco.editor.setTheme(monacoTheme);
   }
@@ -259,7 +257,7 @@ export default function BenchmarkLab() {
   // Load skill content for Edit A/B tabs
   useEffect(() => {
     if (!benchCase) return;
-    async function fetchContent(type, id, versionId, setter) {
+    async function fetchContent(type, id, _versionId, setter) {
       if (!type || !id) { setter(null); return; }
       try {
         const endpoint = type === 'SKILL' ? `/skills/${encodeURIComponent(id)}` : `/rules/${encodeURIComponent(id)}`;
@@ -391,7 +389,7 @@ export default function BenchmarkLab() {
                       fontSize: 12,
                       wordWrap: 'on',
                     }}
-                    onMount={(editor, monaco) => {
+                    onMount={(_editor, monaco) => {
                       configureMonacoThemes(monaco);
                       monaco.editor.setTheme(monacoTheme);
                     }}
@@ -611,7 +609,7 @@ export default function BenchmarkLab() {
 
         {/* ── Center: Tabs ── */}
         <div className="bench-lab-center">
-          <Card className="bench-lab-card bench-lab-card--center" size="small" bodyStyle={{ padding: 0, display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
+          <Card className="bench-lab-card bench-lab-card--center" size="small" styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 } }}>
             <Tabs
               activeKey={centerTab}
               onChange={setCenterTab}
