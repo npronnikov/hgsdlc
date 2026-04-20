@@ -2356,6 +2356,22 @@ body {
   fill: #0f172a;
 }
 
+.react-flow__attribution {
+  background: color-mix(in srgb, var(--surface) 92%, transparent) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text-muted) !important;
+  border-radius: 6px 0 0 0;
+}
+
+.react-flow__attribution a {
+  color: var(--text-secondary) !important;
+}
+
+:root[data-theme="dark"] .react-flow__attribution {
+  background: color-mix(in srgb, var(--surface-2) 88%, transparent) !important;
+  border-color: var(--border-strong) !important;
+}
+
 .rule-editor-page {
   height: calc(100vh - 64px - 48px);
   display: flex;
