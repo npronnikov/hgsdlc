@@ -26,6 +26,9 @@ import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.application.RuntimeStepTxService;
 import ru.hgd.sdlc.runtime.application.command.CreateRunCommand;
 import ru.hgd.sdlc.runtime.application.service.RuntimeCommandService;
+import ru.hgd.sdlc.runtime.domain.AiSessionMode;
+import ru.hgd.sdlc.runtime.domain.RunPublishMode;
+import ru.hgd.sdlc.runtime.domain.RunPublishStatus;
 import ru.hgd.sdlc.runtime.domain.RunEntity;
 import ru.hgd.sdlc.runtime.domain.RunStatus;
 import ru.hgd.sdlc.runtime.infrastructure.AuditEventRepository;
@@ -234,6 +237,50 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 )
         );
         assertTrue(ex.getMessage().contains("Active run already exists"));
+    }
+
+    @Test
+    void createRunIgnoresActiveBenchmarkRunsForConflictCheck() {
+        runtimeStepTxService.createRun(
+                UUID.randomUUID(),
+                project.getId(),
+                "main",
+                "benchmark:" + UUID.randomUUID() + ":a",
+                "{}",
+                AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
+                null,
+                RunPublishMode.LOCAL,
+                "benchmark-work-branch",
+                null,
+                RunPublishStatus.SKIPPED,
+                RunPublishStatus.SKIPPED,
+                RunPublishStatus.SKIPPED,
+                "complete",
+                "Benchmark arm",
+                "[]",
+                tempDir.resolve("workspace").resolve("benchmark-arm").toString(),
+                "benchmark-system",
+                Instant.now(),
+                false,
+                false
+        );
+
+        RunEntity run = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Regular production run should still launch",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+
+        assertEquals(RunStatus.CREATED, run.getStatus());
     }
 
     private long countRunRecoveredEvents(UUID runId) {

@@ -143,7 +143,7 @@ public class RunLifecycleService {
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
 
-        boolean activeRunExists = runRepository.existsByProjectIdAndTargetBranchAndStatusIn(
+        boolean activeRunExists = runRepository.existsActiveNonBenchmarkRunByProjectBranchAndStatuses(
                 project.getId(),
                 normalizeBranch(command.targetBranch()),
                 ACTIVE_RUN_STATUSES

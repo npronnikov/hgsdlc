@@ -8,7 +8,6 @@ import {
   Drawer,
   Empty,
   Input,
-  InputNumber,
   List,
   Modal,
   Row,
@@ -492,12 +491,6 @@ function calculateOverallScore(scores, side) {
   return Math.round(overall * 10) / 10;
 }
 
-function isDecisionScoresComplete(scores) {
-  return SCORE_FIELD_DEFS.every((field) => (
-    Number.isFinite(scores?.[field.key]?.a) && Number.isFinite(scores?.[field.key]?.b)
-  ));
-}
-
 function formatScoreForReport(value) {
   return Number.isFinite(value) ? Number(value).toFixed(1) : '—';
 }
@@ -821,11 +814,6 @@ export default function BenchmarkRun() {
     () => calculateOverallScore(normalizedDecisionScores, 'b'),
     [normalizedDecisionScores],
   );
-  const decisionScoresComplete = useMemo(
-    () => isDecisionScoresComplete(normalizedDecisionScores),
-    [normalizedDecisionScores],
-  );
-
   const reportMarkdown = useMemo(() => {
     if (!run) return '';
     const caseName = normalizeInlineText(benchmarkCase?.name || 'Untitled');
@@ -1118,27 +1106,7 @@ export default function BenchmarkRun() {
     }
   }, []);
 
-  const updateDecisionScore = useCallback((key, side, value) => {
-    setDecisionScores((prev) => {
-      const next = normalizeDecisionScores(prev);
-      if (!next[key]) {
-        return next;
-      }
-      const normalized = normalizeScoreValue(value);
-      if (side === 'b') {
-        next[key] = { ...next[key], b: normalized };
-      } else {
-        next[key] = { ...next[key], a: normalized };
-      }
-      return next;
-    });
-  }, []);
-
   const submitVerdict = async (verdict) => {
-    if (!decisionScoresComplete) {
-      message.error('Fill all manual score fields before submitting verdict');
-      return;
-    }
     setSubmitting(true);
     try {
       const data = await apiRequest(`/benchmark/runs/${runId}/verdict`, {
@@ -1717,47 +1685,6 @@ export default function BenchmarkRun() {
               placeholder="Overall conclusion and important observations"
               disabled={!canEditComments}
             />
-
-            <Text className="muted">Manual scorecard (0-100)</Text>
-            <div style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 84px 84px',
-              gap: 8,
-              alignItems: 'center',
-            }}
-            >
-              <Text type="secondary">Criterion</Text>
-              <Text type="secondary">Run A</Text>
-              <Text type="secondary">Run B</Text>
-              {SCORE_FIELD_DEFS.map((field) => (
-                <React.Fragment key={field.key}>
-                  <Text>{field.label}</Text>
-                  <InputNumber
-                    min={0}
-                    max={100}
-                    precision={1}
-                    style={{ width: '100%' }}
-                    value={normalizedDecisionScores[field.key].a}
-                    onChange={(value) => updateDecisionScore(field.key, 'a', value)}
-                    disabled={!canEditComments}
-                  />
-                  <InputNumber
-                    min={0}
-                    max={100}
-                    precision={1}
-                    style={{ width: '100%' }}
-                    value={normalizedDecisionScores[field.key].b}
-                    onChange={(value) => updateDecisionScore(field.key, 'b', value)}
-                    disabled={!canEditComments}
-                  />
-                </React.Fragment>
-              ))}
-            </div>
-            {!decisionScoresComplete && canEditComments && (
-              <Text type="secondary">
-                Fill all score fields before submitting verdict.
-              </Text>
-            )}
 
 
             {isCompleted && (

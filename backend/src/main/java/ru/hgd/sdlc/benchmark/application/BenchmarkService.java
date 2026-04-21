@@ -453,13 +453,31 @@ public class BenchmarkService {
     ) {
         BenchmarkRunEntity src = runRepository.findById(sourceRunId)
                 .orElseThrow(() -> new NotFoundException("BenchmarkRun not found: " + sourceRunId));
+        RunEntity sourceRuntimeRun = src.getRunAId() != null
+                ? runtimeRunRepository.findById(src.getRunAId()).orElse(null)
+                : null;
+
+        String effectiveInstruction = normalizeOptional(instructionOverride);
+        if (effectiveInstruction == null && sourceRuntimeRun != null) {
+            effectiveInstruction = normalizeOptional(sourceRuntimeRun.getFeatureRequest());
+        }
+
+        UUID effectiveProjectId = projectIdOverride != null
+                ? projectIdOverride
+                : (sourceRuntimeRun != null ? sourceRuntimeRun.getProjectId() : null);
+
+        String effectiveCodingAgent = normalizeOptional(codingAgent);
+        if (effectiveCodingAgent == null) {
+            effectiveCodingAgent = normalizeOptional(src.getCodingAgent());
+        }
+
         UUID effectiveVersionA = artifactVersionIdOverride != null ? artifactVersionIdOverride : src.getArtifactVersionId();
         UUID effectiveVersionB = artifactVersionIdBOverride != null ? artifactVersionIdBOverride : src.getArtifactBVersionId();
         BenchmarkRunEntity next = startRun(
                 src.getCaseId(),
-                instructionOverride,
-                projectIdOverride,
-                codingAgent,
+                effectiveInstruction,
+                effectiveProjectId,
+                effectiveCodingAgent,
                 effectiveVersionA,
                 effectiveVersionB,
                 actor

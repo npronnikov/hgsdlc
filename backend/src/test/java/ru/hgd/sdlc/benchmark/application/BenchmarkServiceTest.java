@@ -106,7 +106,7 @@ class BenchmarkServiceTest {
         Mockito.when(benchmarkRunRepository.save(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
-        BenchmarkRunEntity run = service.startRun(caseId, null, null, null, "tester");
+        BenchmarkRunEntity run = service.startRun(caseId, null, null, null, null, null, "tester");
 
         Assertions.assertEquals("gigacode", run.getCodingAgent());
     }
@@ -192,9 +192,150 @@ class BenchmarkServiceTest {
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
-                () -> service.startRun(caseId, null, null, null, "tester")
+                () -> service.startRun(caseId, null, null, null, null, null, "tester")
         );
         Assertions.assertEquals("artifact A and B must use the same coding_agent", ex.getMessage());
+    }
+
+    @Test
+    void rerunUsesSourceRunParametersWhenOverridesAreMissing() {
+        BenchmarkCaseRepository caseRepository = Mockito.mock(BenchmarkCaseRepository.class);
+        BenchmarkRunRepository benchmarkRunRepository = Mockito.mock(BenchmarkRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        SkillVersionRepository skillVersionRepository = Mockito.mock(SkillVersionRepository.class);
+        RuleVersionRepository ruleVersionRepository = Mockito.mock(RuleVersionRepository.class);
+        RunRepository runtimeRunRepository = Mockito.mock(RunRepository.class);
+        GateInstanceRepository gateInstanceRepository = Mockito.mock(GateInstanceRepository.class);
+        RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
+        GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
+        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
+        BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        TaskExecutor taskExecutor = Runnable::run;
+        BenchmarkService service = new BenchmarkService(
+                caseRepository,
+                benchmarkRunRepository,
+                projectRepository,
+                skillVersionRepository,
+                ruleVersionRepository,
+                runtimeRunRepository,
+                gateInstanceRepository,
+                runtimeStepTxService,
+                runLifecycleService,
+                gateDecisionService,
+                runtimeCommandService,
+                diffService,
+                settingsService,
+                new ObjectMapper(),
+                taskExecutor
+        );
+
+        UUID sourceRunId = UUID.randomUUID();
+        UUID caseId = UUID.randomUUID();
+        UUID caseProjectId = UUID.randomUUID();
+        UUID sourceProjectId = UUID.randomUUID();
+        UUID sourceRunAId = UUID.randomUUID();
+        UUID sourceVersionA = UUID.randomUUID();
+        UUID sourceVersionB = UUID.randomUUID();
+
+        BenchmarkRunEntity sourceRun = BenchmarkRunEntity.builder()
+                .id(sourceRunId)
+                .caseId(caseId)
+                .artifactType(ru.hgd.sdlc.benchmark.domain.ArtifactType.RULE)
+                .artifactId("rule-a")
+                .artifactVersionId(sourceVersionA)
+                .artifactBType(ru.hgd.sdlc.benchmark.domain.ArtifactType.RULE)
+                .artifactBId("rule-b")
+                .artifactBVersionId(sourceVersionB)
+                .codingAgent("gigacode")
+                .runAId(sourceRunAId)
+                .status(BenchmarkStatus.COMPLETED)
+                .createdBy("tester")
+                .createdAt(Instant.now())
+                .build();
+
+        BenchmarkCaseEntity benchCase = BenchmarkCaseEntity.builder()
+                .id(caseId)
+                .instruction("Case default instruction")
+                .projectId(caseProjectId)
+                .artifactType("RULE")
+                .artifactId("rule-a")
+                .artifactBType("RULE")
+                .artifactBId("rule-b")
+                .createdBy("tester")
+                .createdAt(Instant.now())
+                .build();
+
+        RunEntity sourceRuntimeRun = RunEntity.builder()
+                .id(sourceRunAId)
+                .projectId(sourceProjectId)
+                .featureRequest("Source instruction")
+                .build();
+
+        Project sourceProject = Project.builder()
+                .id(sourceProjectId)
+                .name("source-project")
+                .repoUrl("https://example.com/repo.git")
+                .defaultBranch("main")
+                .build();
+
+        RuleVersion ruleA = RuleVersion.builder()
+                .id(sourceVersionA)
+                .ruleId("rule-a")
+                .canonicalName("rule-a@1.0")
+                .codingAgent(RuleProvider.GIGACODE)
+                .status(RuleStatus.PUBLISHED)
+                .build();
+        RuleVersion ruleB = RuleVersion.builder()
+                .id(sourceVersionB)
+                .ruleId("rule-b")
+                .canonicalName("rule-b@1.0")
+                .codingAgent(RuleProvider.GIGACODE)
+                .status(RuleStatus.PUBLISHED)
+                .build();
+
+        Mockito.when(benchmarkRunRepository.findById(sourceRunId)).thenReturn(Optional.of(sourceRun));
+        Mockito.when(runtimeRunRepository.findById(sourceRunAId)).thenReturn(Optional.of(sourceRuntimeRun));
+        Mockito.when(caseRepository.findById(caseId)).thenReturn(Optional.of(benchCase));
+        Mockito.when(projectRepository.findById(sourceProjectId)).thenReturn(Optional.of(sourceProject));
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
+        Mockito.when(ruleVersionRepository.findById(sourceVersionA)).thenReturn(Optional.of(ruleA));
+        Mockito.when(ruleVersionRepository.findById(sourceVersionB)).thenReturn(Optional.of(ruleB));
+        Mockito.when(benchmarkRunRepository.save(Mockito.any(BenchmarkRunEntity.class)))
+                .thenAnswer((inv) -> inv.getArgument(0));
+
+        BenchmarkRunEntity rerun = service.rerun(sourceRunId, null, null, null, null, null, "tester");
+
+        Assertions.assertEquals("gigacode", rerun.getCodingAgent());
+        Assertions.assertEquals(sourceVersionA, rerun.getArtifactVersionId());
+        Assertions.assertEquals(sourceVersionB, rerun.getArtifactBVersionId());
+        Assertions.assertEquals(sourceRunId, rerun.getSourceRunId());
+        Mockito.verify(projectRepository).findById(sourceProjectId);
+        Mockito.verify(projectRepository, Mockito.never()).findById(caseProjectId);
+        Mockito.verify(runtimeStepTxService, Mockito.times(2)).createRun(
+                Mockito.any(UUID.class),
+                Mockito.eq(sourceProjectId),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.anyString(),
+                Mockito.eq("Source instruction"),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.eq("tester"),
+                Mockito.any(Instant.class),
+                Mockito.eq(false),
+                Mockito.eq(false)
+        );
     }
 
     @Test

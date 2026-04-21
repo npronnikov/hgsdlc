@@ -1,15 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Button, Card, Dropdown, Empty, List, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
+  Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
 } from 'antd';
 import {
+  CheckCircleOutlined, CloseCircleOutlined,
   DownOutlined, EyeInvisibleOutlined, EyeOutlined, ExperimentOutlined,
-  PlayCircleOutlined, RedoOutlined, ReloadOutlined,
+  MinusCircleOutlined, PlayCircleOutlined, RedoOutlined, ReloadOutlined,
 } from '@ant-design/icons';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import { apiRequest } from '../api/request.js';
-import StatusTag from '../components/StatusTag.jsx';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 import { toRussianError } from '../utils/errorMessages.js';
@@ -17,16 +17,12 @@ import LiveGraph from '../components/run/LiveGraph.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
 
 const { Text, Title } = Typography;
-const CODING_AGENT_OPTIONS = [
-  { value: 'qwen', label: 'qwen' },
-  { value: 'gigacode', label: 'gigacode' },
-  { value: 'claude', label: 'claude' },
-];
 const BENCHMARK_LAB_PANELS = [
-  { key: 'config', label: 'Run Configuration' },
+  { key: 'versions', label: 'Versions' },
   { key: 'runs', label: 'Runs' },
   { key: 'workbench', label: 'Workbench' },
   { key: 'info', label: 'Run Info' },
+  { key: 'verdict', label: 'Review Verdict' },
 ];
 const FILE_FILTER_OPTIONS = [
   { label: 'Different', value: 'different' },
@@ -34,6 +30,19 @@ const FILE_FILTER_OPTIONS = [
   { label: 'Same', value: 'same' },
 ];
 const ACTIVE_BENCHMARK_RUN_STATUSES = ['CREATED', 'RUNNING', 'WAITING_COMPARISON', 'WAITING_GATE', 'WAITING_PUBLISH', 'PUBLISH_FAILED'];
+const BENCH_LAB_RUN_CHIP_COLORS = {
+  completed: '#16a34a',
+  pending: '#94a3b8',
+  rerun: '#4f46e5',
+};
+
+function formatBenchmarkVerdictLabel(verdict, run) {
+  const hasArtifactB = Boolean(run?.artifact_id_b);
+  if (verdict === 'SKILL_USEFUL') return hasArtifactB ? `Run A better (${run?.artifact_id || 'A'})` : 'Skill useful';
+  if (verdict === 'SKILL_NOT_HELPFUL') return hasArtifactB ? `Run B better (${run?.artifact_id_b || 'B'})` : 'Skill not helpful';
+  if (verdict === 'NEUTRAL') return hasArtifactB ? 'Tie / Skip' : 'Neutral / Skip';
+  return verdict || '—';
+}
 
 function formatDate(value) {
   if (!value) return '—';
@@ -68,6 +77,75 @@ function benchmarkRunStatusColor(status) {
 function shortId(id) {
   if (!id) return '—';
   return String(id).slice(0, 8);
+}
+
+function formatWithoutArtifactShort(artifactType) {
+  if (artifactType === 'SKILL') return 'w/o skill';
+  if (artifactType === 'RULE') return 'w/o rule';
+  return 'w/o artifact';
+}
+
+function formatNoArtifactLabel(artifactType) {
+  if (artifactType === 'SKILL') return 'no skill';
+  if (artifactType === 'RULE') return 'no rule';
+  return 'no artifact';
+}
+
+function normalizeId(value) {
+  const text = String(value || '').trim();
+  return text ? text.toLowerCase() : null;
+}
+
+function isCommentForRun(commentRunId, runRef, benchmarkRunId) {
+  const commentId = normalizeId(commentRunId);
+  if (!commentId) return true;
+  const runId = normalizeId(runRef);
+  const benchId = normalizeId(benchmarkRunId);
+  if (runId && commentId === runId) return true;
+  if (benchId && commentId === benchId) return true;
+  return false;
+}
+
+function normalizeLineComments(value) {
+  if (!Array.isArray(value)) return [];
+  return value.reduce((acc, item) => {
+    const path = String(item?.path || '').trim();
+    const side = String(item?.side || '').toUpperCase();
+    const benchmarkRunId = normalizeId(item?.benchmark_run_id);
+    const runIdRaw = normalizeId(item?.run_id);
+    const runId = runIdRaw && runIdRaw !== benchmarkRunId ? runIdRaw : null;
+    const line = Number(item?.line || 0);
+    const text = String(item?.text || '').trim();
+    if (!path || (side !== 'A' && side !== 'B') || !Number.isInteger(line) || line < 1 || !text) {
+      return acc;
+    }
+    acc.push({
+      id: item?.id ? String(item.id) : `${benchmarkRunId || 'benchmark'}:${runId || side}:${path}:${line}`,
+      benchmark_run_id: benchmarkRunId,
+      run_id: runId,
+      path,
+      side,
+      line,
+      text,
+      created_at: item?.created_at || new Date().toISOString(),
+    });
+    return acc;
+  }, []);
+}
+
+function parseLineCommentsJson(raw) {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return [];
+  }
+  try {
+    return normalizeLineComments(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function toLineCommentsJson(comments) {
+  return JSON.stringify(normalizeLineComments(comments));
 }
 
 function parseMajor(version) {
@@ -177,7 +255,6 @@ function isFileDifferent(file) {
 
 export default function BenchmarkLab() {
   const { caseId } = useParams();
-  const navigate = useNavigate();
   const { isDark } = useThemeMode();
 
   const [benchCase, setBenchCase] = useState(null);
@@ -203,9 +280,24 @@ export default function BenchmarkLab() {
   const [starting, setStarting] = useState(false);
   const [centerTab, setCenterTab] = useState('graph');
   const [graphArm, setGraphArm] = useState('A');
-  const [visiblePanels, setVisiblePanels] = useState(['config', 'runs', 'workbench', 'info']);
+  const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'workbench', 'info', 'verdict']);
+  const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [resultsSelectedFilePath, setResultsSelectedFilePath] = useState(null);
   const [resultsFileFilter, setResultsFileFilter] = useState('different');
+  const [runVersionSelections, setRunVersionSelections] = useState({});
+  const [reviewPanelOpen, setReviewPanelOpen] = useState(false);
+  const [submittingVerdict, setSubmittingVerdict] = useState(false);
+  const [reviewComment, setReviewComment] = useState('');
+  const [lineComments, setLineComments] = useState([]);
+  const [lineCommentDraft, setLineCommentDraft] = useState(null);
+  const [contextMenuState, setContextMenuState] = useState({
+    open: false,
+    x: 0,
+    y: 0,
+    side: null,
+    line: null,
+    path: null,
+  });
 
   // Form state
   const [instruction, setInstruction] = useState('');
@@ -213,6 +305,14 @@ export default function BenchmarkLab() {
   const [versionBId, setVersionBId] = useState(null);
   const [projectId, setProjectId] = useState(null);
   const [codingAgent, setCodingAgent] = useState(null);
+
+  const editorRefs = useRef({ A: null, B: null });
+  const monacoRefs = useRef({ A: null, B: null });
+  const decorationIdsRef = useRef({ A: [], B: [] });
+  const contextMenuListenerRef = useRef({ A: null, B: null });
+  const mouseDownListenerRef = useRef({ A: null, B: null });
+  const selectedFilePathRef = useRef(null);
+  const runStatusRef = useRef(null);
 
   const monacoTheme = getMonacoThemeName(isDark);
   const selectedRuntimeRunId = useMemo(() => {
@@ -226,9 +326,12 @@ export default function BenchmarkLab() {
     isActive: graphRunIsActive,
   } = useRunPolling(selectedRuntimeRunId);
 
-  function handleEditorMount(_editor, monaco) {
+  function handleEditorMount(editor, monaco) {
     configureMonacoThemes(monaco);
     monaco.editor.setTheme(monacoTheme);
+    editor.onKeyDown((event) => {
+      event.stopPropagation();
+    });
   }
 
   const loadVersions = useCallback(async (bc) => {
@@ -306,6 +409,7 @@ export default function BenchmarkLab() {
     setResourceVersionB(0);
     setResultsSelectedFilePath(null);
     setResultsFileFilter('different');
+    setRunVersionSelections({});
     load();
   }, [caseId]);
 
@@ -350,6 +454,18 @@ export default function BenchmarkLab() {
     const timer = setInterval(() => loadRun(selectedRunId), 5000);
     return () => clearInterval(timer);
   }, [selectedRunId, selectedRun?.status, loadRun]);
+
+  useEffect(() => {
+    runStatusRef.current = String(selectedRun?.status || '').toUpperCase();
+    setReviewComment(String(selectedRun?.review_comment || ''));
+    setLineComments(parseLineCommentsJson(selectedRun?.line_comments_json));
+    setContextMenuState((prev) => (prev.open ? { ...prev, open: false } : prev));
+    setLineCommentDraft(null);
+  }, [selectedRun?.id, selectedRun?.status, selectedRun?.review_comment, selectedRun?.line_comments_json]);
+
+  useEffect(() => {
+    selectedFilePathRef.current = resultsSelectedFilePath || null;
+  }, [resultsSelectedFilePath]);
 
   const loadArtifactContent = useCallback(async ({
     type,
@@ -448,8 +564,10 @@ export default function BenchmarkLab() {
       message.success('Run started');
       setRuns((prev) => [run, ...prev]);
       setSelectedRunId(run.id);
+      return true;
     } catch (err) {
       message.error(err.message || 'Failed to start run');
+      return false;
     } finally {
       setStarting(false);
     }
@@ -602,6 +720,75 @@ export default function BenchmarkLab() {
     })),
   ];
 
+  const versionEntries = useCallback((versions) => ([
+    ...(versions || []).map((v) => ({
+      key: v.version_id || '',
+      label: String(v.version || ''),
+      status: String(v.status || '').toUpperCase(),
+    })),
+  ]), []);
+
+  useEffect(() => {
+    if (!selectedRunId) return;
+    const byRun = runVersionSelections[selectedRunId];
+    const nextA = byRun?.a ?? selectedRun?.artifact_version_id ?? null;
+    const nextB = byRun?.b ?? selectedRun?.artifact_version_id_b ?? null;
+    setVersionAId(nextA);
+    setVersionBId(nextB);
+  }, [
+    selectedRunId,
+    selectedRun?.artifact_version_id,
+    selectedRun?.artifact_version_id_b,
+    runVersionSelections,
+  ]);
+
+  const applyVersionSelection = useCallback((side, nextVersionId, nextLabel) => {
+    const isA = side === 'A';
+    const currentId = isA ? (versionAId || '') : (versionBId || '');
+    if (currentId === (nextVersionId || '')) {
+      return;
+    }
+    const isDirty = isA ? dirtyA : dirtyB;
+    Modal.confirm({
+      title: `Apply ${isA ? 'A' : 'B'} version ${nextLabel}?`,
+      content: isDirty
+        ? 'Current unsaved changes in editor will be replaced.'
+        : 'Selected version content will replace current editor content.',
+      okText: 'Apply',
+      okButtonProps: { danger: isDirty },
+      cancelText: 'Cancel',
+      onOk: () => {
+        if (isA) {
+          setVersionAId(nextVersionId || null);
+          setCenterTab('edit-a');
+        } else {
+          setVersionBId(nextVersionId || null);
+          setCenterTab('edit-b');
+        }
+        if (selectedRunId) {
+          setRunVersionSelections((prev) => {
+            const previous = prev[selectedRunId] || {};
+            return {
+              ...prev,
+              [selectedRunId]: {
+                a: isA ? (nextVersionId || null) : (previous.a ?? selectedRun?.artifact_version_id ?? null),
+                b: isA ? (previous.b ?? selectedRun?.artifact_version_id_b ?? null) : (nextVersionId || null),
+              },
+            };
+          });
+        }
+      },
+    });
+  }, [
+    dirtyA,
+    dirtyB,
+    versionAId,
+    versionBId,
+    selectedRunId,
+    selectedRun?.artifact_version_id,
+    selectedRun?.artifact_version_id_b,
+  ]);
+
   const hidePanel = useCallback((panelKey) => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
   }, []);
@@ -649,14 +836,22 @@ export default function BenchmarkLab() {
   const headerProjectName = headerProjectId ? projectName(headerProjectId) : null;
   const headerCaseTitle = benchCase?.name || `${benchCase?.artifact_id || 'Artifact A'} vs ${benchCase?.artifact_id_b || 'Control'}`;
   const hasAnyPanelVisible = visiblePanels.length > 0;
-  const showLeftColumn = visiblePanels.includes('config') || visiblePanels.includes('runs');
+  const showLeftColumn = visiblePanels.includes('versions') || visiblePanels.includes('runs');
   const showCenterColumn = visiblePanels.includes('workbench');
-  const showRightColumn = visiblePanels.includes('info');
+  const showRightColumn = visiblePanels.includes('info') || visiblePanels.includes('verdict');
+
+  const verdictLineCommentsCount = lineComments.length;
 
   const diffFiles = useMemo(
     () => fileComparison.filter((f) => isFileDifferent(f)),
     [fileComparison],
   );
+  const runIdBySide = useMemo(() => ({
+    A: selectedRun?.run_a_id ? String(selectedRun.run_a_id) : null,
+    B: selectedRun?.run_b_id ? String(selectedRun.run_b_id) : null,
+  }), [selectedRun?.run_a_id, selectedRun?.run_b_id]);
+  const canOpenReviewPanel = Boolean(selectedRun) && ['WAITING_COMPARISON', 'COMPLETED'].includes(String(selectedRun?.status || '').toUpperCase());
+  const canEditReview = String(selectedRun?.status || '').toUpperCase() === 'WAITING_COMPARISON';
   const isResultsReady = selectedRun && (selectedRun.status === 'WAITING_COMPARISON' || selectedRun.status === 'COMPLETED');
 
   const filesWithMeta = useMemo(
@@ -679,6 +874,77 @@ export default function BenchmarkLab() {
     [resultFileByPath, resultsSelectedFilePath],
   );
   const selectedResultLanguage = detectLanguage(selectedResultFile?.path || '');
+  const lineCommentsSorted = useMemo(() => [...lineComments].sort((a, b) => {
+    if ((a.run_id || '') !== (b.run_id || '')) return (a.run_id || '').localeCompare(b.run_id || '');
+    if (a.path !== b.path) return a.path.localeCompare(b.path);
+    if (a.side !== b.side) return a.side.localeCompare(b.side);
+    return a.line - b.line;
+  }), [lineComments]);
+  const commentGroups = useMemo(() => {
+    const groups = new Map();
+    lineCommentsSorted.forEach((item) => {
+      const sideRunId = item.side === 'A' ? runIdBySide.A : runIdBySide.B;
+      const runRef = isCommentForRun(item.run_id, sideRunId, selectedRun?.id) && item.run_id
+        ? item.run_id
+        : sideRunId || item.run_id || 'unknown';
+      const key = `${runRef}::${item.path}::${item.side}`;
+      if (!groups.has(key)) {
+        groups.set(key, {
+          key,
+          side: item.side,
+          path: item.path,
+          runRef,
+          comments: [],
+        });
+      }
+      groups.get(key).comments.push(item);
+    });
+    return Array.from(groups.values()).sort((a, b) => a.key.localeCompare(b.key));
+  }, [lineCommentsSorted, runIdBySide, selectedRun?.id]);
+
+  const closeContextMenu = useCallback(() => {
+    setContextMenuState((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
+
+  const handleResultEditorMount = useCallback((side) => (editor, monaco) => {
+    editorRefs.current[side] = editor;
+    monacoRefs.current[side] = monaco;
+    configureMonacoThemes(monaco);
+    monaco.editor.setTheme(monacoTheme);
+
+    if (contextMenuListenerRef.current[side]) {
+      contextMenuListenerRef.current[side].dispose();
+    }
+    if (mouseDownListenerRef.current[side]) {
+      mouseDownListenerRef.current[side].dispose();
+    }
+
+    contextMenuListenerRef.current[side] = editor.onContextMenu((event) => {
+      if (runStatusRef.current !== 'WAITING_COMPARISON') {
+        return;
+      }
+      const position = event?.target?.position || editor.getPosition();
+      if (!position) return;
+      const browserEvent = event?.event?.browserEvent;
+      if (browserEvent?.preventDefault) {
+        browserEvent.preventDefault();
+      }
+      const path = selectedFilePathRef.current;
+      if (!path) return;
+      setContextMenuState({
+        open: true,
+        x: Number(browserEvent?.clientX || 0),
+        y: Number(browserEvent?.clientY || 0),
+        side,
+        line: position.lineNumber,
+        path,
+      });
+    });
+
+    mouseDownListenerRef.current[side] = editor.onMouseDown(() => {
+      closeContextMenu();
+    });
+  }, [closeContextMenu, monacoTheme]);
 
   useEffect(() => {
     if (!filteredResultFiles.length) {
@@ -696,6 +962,192 @@ export default function BenchmarkLab() {
       setCenterTab('graph');
     }
   }, [centerTab, isResultsReady]);
+
+  useEffect(() => {
+    if (!canEditReview) {
+      closeContextMenu();
+    }
+  }, [canEditReview, closeContextMenu]);
+
+  useEffect(() => {
+    closeContextMenu();
+  }, [resultsSelectedFilePath, closeContextMenu]);
+
+  useEffect(() => {
+    if (!contextMenuState.open) {
+      return undefined;
+    }
+    const onClick = () => closeContextMenu();
+    const onEsc = (event) => {
+      if (event.key === 'Escape') {
+        closeContextMenu();
+      }
+    };
+    window.addEventListener('click', onClick);
+    window.addEventListener('scroll', onClick, true);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('click', onClick);
+      window.removeEventListener('scroll', onClick, true);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [contextMenuState.open, closeContextMenu]);
+
+  useEffect(() => {
+    ['A', 'B'].forEach((side) => {
+      const editor = editorRefs.current[side];
+      const monaco = monacoRefs.current[side];
+      if (!editor || !monaco) return;
+      const path = selectedResultFile?.path;
+      const runRef = runIdBySide[side] || null;
+      const relevant = path
+        ? lineComments.filter((item) => item.path === path
+          && item.side === side
+          && isCommentForRun(item.run_id, runRef, selectedRun?.id))
+        : [];
+      const decorations = relevant.map((comment) => ({
+        range: new monaco.Range(comment.line, 1, comment.line, 1),
+        options: {
+          isWholeLine: true,
+          glyphMarginClassName: 'benchmark-line-comment-glyph',
+          className: 'benchmark-line-comment-line',
+          glyphMarginHoverMessage: [{ value: comment.text }],
+        },
+      }));
+      decorationIdsRef.current[side] = editor.deltaDecorations(
+        decorationIdsRef.current[side] || [],
+        decorations,
+      );
+    });
+  }, [lineComments, selectedResultFile?.path, runIdBySide, selectedRun?.id]);
+
+  useEffect(() => () => {
+    ['A', 'B'].forEach((side) => {
+      if (contextMenuListenerRef.current[side]) {
+        contextMenuListenerRef.current[side].dispose();
+      }
+      if (mouseDownListenerRef.current[side]) {
+        mouseDownListenerRef.current[side].dispose();
+      }
+    });
+  }, []);
+
+  const contextMenuCommentExists = useMemo(() => {
+    if (!contextMenuState.open || !contextMenuState.path || !contextMenuState.side || !contextMenuState.line) {
+      return false;
+    }
+    const runRef = contextMenuState.side ? runIdBySide[contextMenuState.side] : null;
+    return lineComments.some((item) => item.path === contextMenuState.path
+      && item.side === contextMenuState.side
+      && isCommentForRun(item.run_id, runRef, selectedRun?.id)
+      && item.line === contextMenuState.line);
+  }, [contextMenuState, lineComments, runIdBySide, selectedRun?.id]);
+
+  const openLineCommentDraft = useCallback((side, line, path) => {
+    const runRef = runIdBySide[side] || null;
+    const existing = lineComments.find((item) => item.path === path
+      && item.side === side
+      && item.line === line
+      && isCommentForRun(item.run_id, runRef, selectedRun?.id));
+    setLineCommentDraft({
+      id: existing?.id || null,
+      benchmark_run_id: selectedRun?.id || null,
+      run_id: runRef,
+      path,
+      side,
+      line,
+      text: existing?.text || '',
+    });
+  }, [lineComments, runIdBySide, selectedRun?.id]);
+
+  const saveLineCommentDraft = useCallback(() => {
+    if (!lineCommentDraft || !canEditReview) return;
+    const text = String(lineCommentDraft.text || '').trim();
+    const keyMatch = (item) => (
+      item.benchmark_run_id === lineCommentDraft.benchmark_run_id
+      && item.run_id === lineCommentDraft.run_id
+      && item.path === lineCommentDraft.path
+      && item.side === lineCommentDraft.side
+      && item.line === lineCommentDraft.line
+    );
+    setLineComments((prev) => {
+      const idx = prev.findIndex(keyMatch);
+      if (!text) {
+        if (idx === -1) return prev;
+        const next = [...prev];
+        next.splice(idx, 1);
+        return next;
+      }
+      const nextItem = {
+        id: idx >= 0
+          ? prev[idx].id
+          : `${lineCommentDraft.benchmark_run_id || selectedRun?.id}:${lineCommentDraft.run_id || lineCommentDraft.side}:${lineCommentDraft.path}:${lineCommentDraft.line}`,
+        benchmark_run_id: lineCommentDraft.benchmark_run_id || selectedRun?.id,
+        run_id: lineCommentDraft.run_id || null,
+        path: lineCommentDraft.path,
+        side: lineCommentDraft.side,
+        line: lineCommentDraft.line,
+        text,
+        created_at: idx >= 0 ? prev[idx].created_at : new Date().toISOString(),
+      };
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = nextItem;
+        return next;
+      }
+      return [...prev, nextItem];
+    });
+    setLineCommentDraft(null);
+  }, [lineCommentDraft, canEditReview, selectedRun?.id]);
+
+  const removeLineComment = useCallback((comment) => {
+    if (!canEditReview) return;
+    setLineComments((prev) => prev.filter((item) => !(item.benchmark_run_id === comment.benchmark_run_id
+      && item.run_id === comment.run_id
+      && item.path === comment.path
+      && item.side === comment.side
+      && item.line === comment.line)));
+  }, [canEditReview]);
+
+  const focusLineComment = useCallback((comment, attempt = 0) => {
+    if (selectedFilePathRef.current !== comment.path) {
+      setCenterTab('results');
+      setResultsSelectedFilePath(comment.path);
+    }
+    const editor = editorRefs.current[comment.side];
+    if (!editor) {
+      if (attempt < 8) {
+        setTimeout(() => focusLineComment(comment, attempt + 1), 80);
+      }
+      return;
+    }
+    editor.revealLineInCenter(comment.line);
+    editor.setPosition({ lineNumber: comment.line, column: 1 });
+    editor.focus();
+  }, []);
+
+  const submitVerdict = useCallback(async (verdict) => {
+    if (!selectedRun?.id) return;
+    setSubmittingVerdict(true);
+    try {
+      const data = await apiRequest(`/benchmark/runs/${selectedRun.id}/verdict`, {
+        method: 'POST',
+        body: JSON.stringify({
+          verdict,
+          review_comment: reviewComment.trim() || null,
+          line_comments_json: toLineCommentsJson(lineComments),
+          decision_scores_json: selectedRun.decision_scores_json || null,
+        }),
+      });
+      setSelectedRun(data);
+      setRuns((prev) => prev.map((item) => (item.id === data.id ? data : item)));
+      message.success('Verdict and comments saved');
+    } catch (err) {
+      message.error(err.message || 'Failed to submit verdict');
+    } finally {
+      setSubmittingVerdict(false);
+    }
+  }, [selectedRun, reviewComment, lineComments]);
 
   const renderResultPane = (side) => {
     if (!selectedResultFile) {
@@ -724,14 +1176,16 @@ export default function BenchmarkLab() {
           theme={monacoTheme}
           options={{
             readOnly: true,
+            contextmenu: false,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
             wordWrap: 'off',
+            glyphMargin: true,
             fontSize: 13,
             automaticLayout: true,
             scrollbar: { vertical: 'auto', horizontal: 'auto', verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
           }}
-          onMount={handleEditorMount}
+          onMount={handleResultEditorMount(side)}
         />
       </div>
     );
@@ -911,7 +1365,14 @@ export default function BenchmarkLab() {
                   defaultLanguage="markdown"
                   value={skillContentA}
                   theme={monacoTheme}
-                  options={{ readOnly: false, minimap: { enabled: false }, fontSize: 12, wordWrap: 'on' }}
+                  options={{
+                    readOnly: false,
+                    minimap: { enabled: false },
+                    fontSize: 12,
+                    wordWrap: 'on',
+                    scrollBeyondLastLine: false,
+                    acceptSuggestionOnCommitCharacter: false,
+                  }}
                   onMount={handleEditorMount}
                   onChange={(value) => {
                     setSkillContentA(value ?? '');
@@ -962,7 +1423,14 @@ export default function BenchmarkLab() {
                   defaultLanguage="markdown"
                   value={skillContentB}
                   theme={monacoTheme}
-                  options={{ readOnly: false, minimap: { enabled: false }, fontSize: 12, wordWrap: 'on' }}
+                  options={{
+                    readOnly: false,
+                    minimap: { enabled: false },
+                    fontSize: 12,
+                    wordWrap: 'on',
+                    scrollBeyondLastLine: false,
+                    acceptSuggestionOnCommitCharacter: false,
+                  }}
                   onMount={handleEditorMount}
                   onChange={(value) => {
                     setSkillContentB(value ?? '');
@@ -1010,6 +1478,13 @@ export default function BenchmarkLab() {
           )}
         </Space>
         <Space>
+          <Button
+            type="primary"
+            icon={<PlayCircleOutlined />}
+            onClick={() => setConfigDialogOpen(true)}
+          >
+            Run Configuration
+          </Button>
           <Dropdown trigger={['click']} menu={viewsMenu}>
             <Button>
               Views <DownOutlined />
@@ -1020,19 +1495,19 @@ export default function BenchmarkLab() {
       <div className="bench-lab-body">
         {showLeftColumn && (
           <div className="bench-lab-left">
-            {visiblePanels.includes('config') && (
+            {visiblePanels.includes('versions') && (
               <Card
-                className="bench-lab-card bench-lab-card--form"
+                className="bench-lab-card bench-lab-card--versions"
                 size="small"
                 title={(
                   <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-                    <Text strong style={{ fontSize: 12 }}>Run Configuration</Text>
+                    <Text strong style={{ fontSize: 12 }}>Versions</Text>
                     <Button
                       className="flow-debugger-hide-btn"
                       type="text"
                       size="small"
                       icon={<EyeInvisibleOutlined />}
-                      onClick={() => hidePanel('config')}
+                      onClick={() => hidePanel('versions')}
                     >
                       Hide
                     </Button>
@@ -1040,79 +1515,65 @@ export default function BenchmarkLab() {
                 )}
               >
                 <div className="bench-lab-card-content">
-                  <div className="bench-lab-form">
-                    <div className="bench-lab-form-row">
-                      <Text type="secondary" className="bench-lab-form-label">Instruction</Text>
-                      <textarea
-                        className="bench-lab-instruction"
-                        value={instruction}
-                        onChange={(e) => setInstruction(e.target.value)}
-                        rows={4}
-                        placeholder="Task for the coding agent…"
-                      />
-                    </div>
-                    {benchCase?.artifact_type && benchCase?.artifact_id && (
-                      <div className="bench-lab-form-row">
-                        <Text type="secondary" className="bench-lab-form-label">
-                          Version A
-                          {' '}
-                          <span className="bench-lab-artifact-badge">{benchCase.artifact_id}</span>
-                        </Text>
-                        <Select
-                          value={versionAId || ''}
-                          onChange={(v) => setVersionAId(v || null)}
-                          options={versionOptions(versionsA)}
-                          size="small"
-                          style={{ width: '100%' }}
-                        />
-                      </div>
-                    )}
-                    {benchCase?.artifact_type && benchCase?.artifact_id_b && (
-                      <div className="bench-lab-form-row">
-                        <Text type="secondary" className="bench-lab-form-label">
-                          Version B
-                          {' '}
-                          <span className="bench-lab-artifact-badge">{benchCase.artifact_id_b}</span>
-                        </Text>
-                        <Select
-                          value={versionBId || ''}
-                          onChange={(v) => setVersionBId(v || null)}
-                          options={versionOptions(versionsB)}
-                          size="small"
-                          style={{ width: '100%' }}
-                        />
-                      </div>
-                    )}
-                    <div className="bench-lab-form-row">
-                      <Text type="secondary" className="bench-lab-form-label">Project</Text>
-                      <Select
-                        value={projectId}
-                        onChange={setProjectId}
-                        options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                  {(() => {
+                    const artifactTypeForLabels = selectedRun?.artifact_type || benchCase?.artifact_type;
+                    const artifactALabel = selectedRun?.artifact_id || benchCase?.artifact_id || formatNoArtifactLabel(artifactTypeForLabels);
+                    const artifactBLabel = selectedRun?.artifact_id_b || benchCase?.artifact_id_b || formatNoArtifactLabel(artifactTypeForLabels);
+                    const selectedAKey = versionAId || '';
+                    const selectedBKey = versionBId || '';
+                    return (
+                  <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                    <div>
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                            A · {artifactALabel}
+                      </Text>
+                      <List
                         size="small"
-                        style={{ width: '100%' }}
+                        dataSource={versionEntries(versionsA)}
+                        locale={{ emptyText: 'No versions' }}
+                        renderItem={(item) => (
+                          <List.Item
+                                className={selectedAKey === item.key ? 'debugger-run-item--selected' : undefined}
+                            style={{ padding: '4px 8px', cursor: 'pointer' }}
+                            onClick={() => applyVersionSelection('A', item.key, item.label)}
+                          >
+                            <Space size={6}>
+                                  <Tag color={item.status === 'DRAFT' ? 'orange' : 'green'} style={{ margin: 0, fontSize: 10 }}>
+                                {item.status}
+                              </Tag>
+                              <Text style={{ fontSize: 12 }}>{item.label}</Text>
+                            </Space>
+                          </List.Item>
+                        )}
                       />
                     </div>
-                    <div className="bench-lab-form-row">
-                      <Text type="secondary" className="bench-lab-form-label">Agent</Text>
-                      <Select
-                        value={codingAgent || runtimeCodingAgent}
-                        onChange={setCodingAgent}
-                        options={CODING_AGENT_OPTIONS}
+                    <div>
+                      <Text type="secondary" style={{ fontSize: 11 }}>
+                            B · {artifactBLabel}
+                      </Text>
+                      <List
                         size="small"
-                        style={{ width: '100%' }}
+                        dataSource={versionEntries(versionsB)}
+                        locale={{ emptyText: 'No versions' }}
+                        renderItem={(item) => (
+                          <List.Item
+                                className={selectedBKey === item.key ? 'debugger-run-item--selected' : undefined}
+                            style={{ padding: '4px 8px', cursor: 'pointer' }}
+                            onClick={() => applyVersionSelection('B', item.key, item.label)}
+                          >
+                            <Space size={6}>
+                                  <Tag color={item.status === 'DRAFT' ? 'orange' : 'green'} style={{ margin: 0, fontSize: 10 }}>
+                                {item.status}
+                              </Tag>
+                              <Text style={{ fontSize: 12 }}>{item.label}</Text>
+                            </Space>
+                          </List.Item>
+                        )}
                       />
                     </div>
-                    <Button
-                      type="primary"
-                      icon={<PlayCircleOutlined />}
-                      loading={starting}
-                      onClick={handleStartRun}
-                      style={{ width: '100%', marginTop: 4 }}
-                    >
-                      Run Comparison
-                    </Button>
-                  </div>
+                  </Space>
+                    );
+                  })()}
                 </div>
               </Card>
             )}
@@ -1123,10 +1584,7 @@ export default function BenchmarkLab() {
                 size="small"
                 title={(
                   <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-                    <Space size={4}>
-                      <Text strong style={{ fontSize: 12 }}>Runs</Text>
-                      <Tag style={{ marginLeft: 2 }}>{runs.length}</Tag>
-                    </Space>
+                    <Text strong style={{ fontSize: 12 }}>Runs</Text>
                     <Space size={4}>
                       <Button size="small" icon={<ReloadOutlined />} onClick={load} loading={loading} type="text" />
                       <Button
@@ -1170,11 +1628,11 @@ export default function BenchmarkLab() {
                               <Text style={{ fontSize: 12 }} ellipsis>
                                 #{runs.length - idx}
                               </Text>
-                              <Tag color={isCompleted ? 'success' : 'default'} style={{ margin: 0, fontSize: 10 }}>
+                              <Tag color={isCompleted ? BENCH_LAB_RUN_CHIP_COLORS.completed : BENCH_LAB_RUN_CHIP_COLORS.pending} style={{ margin: 0, fontSize: 10 }}>
                                 {isCompleted ? 'Completed' : 'Not completed'}
                               </Tag>
                               {run.source_run_id && (
-                                <Tag color="purple" style={{ margin: 0, fontSize: 10 }}>rerun</Tag>
+                                <Tag color={BENCH_LAB_RUN_CHIP_COLORS.rerun} style={{ margin: 0, fontSize: 10 }}>rerun</Tag>
                               )}
                             </Space>
                             <Text type="secondary" style={{ fontSize: 11 }} ellipsis>
@@ -1243,123 +1701,154 @@ export default function BenchmarkLab() {
 
         {showRightColumn && (
           <div className="bench-lab-right">
-            <Card
-              className="bench-lab-card bench-lab-card--info"
-              size="small"
-              title={(
-                <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-                  <Text strong style={{ fontSize: 12 }}>Run Info</Text>
-                  <Button
-                    className="flow-debugger-hide-btn"
-                    type="text"
-                    size="small"
-                    icon={<EyeInvisibleOutlined />}
-                    onClick={() => hidePanel('info')}
-                  >
-                    Hide
-                  </Button>
-                </div>
-              )}
-            >
-              <div className="bench-lab-card-content">
-                {!selectedRun ? (
-                  <Empty description="Select a run" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-                ) : (
-                  <div className="bench-lab-info">
-                  <div className="bench-lab-info-section">
-                    <div className="bench-lab-info-row">
-                      <Text type="secondary">Status</Text>
-                      <StatusTag value={String(selectedRun.status || '').toLowerCase()} />
-                    </div>
-                    {selectedRun.human_verdict && (
-                      <div className="bench-lab-info-row">
-                        <Text type="secondary">Verdict</Text>
-                        <Tag color={verdictColor(selectedRun.human_verdict)}>
-                          {formatStatus(selectedRun.human_verdict)}
-                        </Tag>
-                      </div>
-                    )}
-                    <div className="bench-lab-info-row">
-                      <Text type="secondary">Agent</Text>
-                      <Text>{selectedRun.coding_agent || '—'}</Text>
-                    </div>
-                    <div className="bench-lab-info-row">
-                      <Text type="secondary">Project</Text>
-                      <Text>{headerProjectName || '—'}</Text>
-                    </div>
-                  </div>
-                  <div className="bench-lab-info-divider" />
-                  <div className="bench-lab-info-section">
-                    <Text type="secondary" strong style={{ fontSize: 11, textTransform: 'uppercase' }}>Artifacts</Text>
-                    <div className="bench-lab-info-row">
-                      <Text type="secondary">Run A</Text>
-                      <Text className="mono" style={{ fontSize: 11 }}>
-                        {selectedRun.artifact_id || '—'}
-                        {selectedRun.artifact_version_id && (
-                          <span className="bench-lab-version-pin"> @{shortId(selectedRun.artifact_version_id)}</span>
-                        )}
-                      </Text>
-                    </div>
-                    <div className="bench-lab-info-row">
-                      <Text type="secondary">Run B</Text>
-                      <Text className="mono" style={{ fontSize: 11 }}>
-                        {selectedRun.artifact_id_b || 'control'}
-                        {selectedRun.artifact_version_id_b && (
-                          <span className="bench-lab-version-pin"> @{shortId(selectedRun.artifact_version_id_b)}</span>
-                        )}
-                      </Text>
-                    </div>
-                    {selectedRun.source_run_id && (
-                      <div className="bench-lab-info-row">
-                        <Text type="secondary">Source run</Text>
-                        <Text className="mono" style={{ fontSize: 11 }}>{shortId(selectedRun.source_run_id)}</Text>
-                      </div>
-                    )}
-                  </div>
-                  <div className="bench-lab-info-divider" />
-                  <div className="bench-lab-info-section">
-                    <Text type="secondary" strong style={{ fontSize: 11, textTransform: 'uppercase' }}>Timing</Text>
-                    <div className="bench-lab-info-row">
-                      <Text type="secondary">Created</Text>
-                      <Text style={{ fontSize: 11 }}>{formatDate(selectedRun.created_at)}</Text>
-                    </div>
-                    {selectedRun.completed_at && (
-                      <div className="bench-lab-info-row">
-                        <Text type="secondary">Completed</Text>
-                        <Text style={{ fontSize: 11 }}>{formatDate(selectedRun.completed_at)}</Text>
-                      </div>
-                    )}
-                  </div>
-                  {fileComparison.length > 0 && (
-                    <>
-                      <div className="bench-lab-info-divider" />
-                      <div className="bench-lab-info-section">
-                        <Text type="secondary" strong style={{ fontSize: 11, textTransform: 'uppercase' }}>Files</Text>
-                        <div className="bench-lab-info-row">
-                          <Text type="secondary">Total</Text>
-                          <Text>{fileComparison.length}</Text>
-                        </div>
-                        <div className="bench-lab-info-row">
-                          <Text type="secondary">Changed</Text>
-                          <Tag color="orange">{diffFiles.length}</Tag>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                  <div className="bench-lab-info-divider" />
-                  <div className="bench-lab-info-section">
+            {visiblePanels.includes('info') && (
+              <Card
+                className="bench-lab-card bench-lab-card--info"
+                size="small"
+                title={(
+                  <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                    <Text strong style={{ fontSize: 12 }}>Run Info</Text>
                     <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
                       size="small"
-                      style={{ width: '100%' }}
-                      onClick={() => navigate(`/benchmark/${selectedRun.id}`)}
+                      icon={<EyeInvisibleOutlined />}
+                      onClick={() => hidePanel('info')}
                     >
-                      Open Full Review
+                      Hide
                     </Button>
                   </div>
-                </div>
                 )}
-              </div>
-            </Card>
+              >
+                <div className="bench-lab-card-content">
+                  {!selectedRun ? (
+                    <Empty description="Select a run" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                  ) : (
+                    <div className="bench-lab-info">
+                      <div className="bench-lab-info-section">
+                        <div className="bench-lab-info-row">
+                          <Text type="secondary">Status</Text>
+                          <Tag color={benchmarkRunStatusColor(selectedRun.status)}>
+                            {String(selectedRun.status || '').toLowerCase()}
+                          </Tag>
+                        </div>
+                        <div className="bench-lab-info-row">
+                          <Text type="secondary">Project</Text>
+                          <Text>{headerProjectName || '—'}</Text>
+                        </div>
+                        <div className="bench-lab-info-row">
+                          <Text type="secondary">Agent</Text>
+                          <Text>{selectedRun.coding_agent || '—'}</Text>
+                        </div>
+                        <div className="bench-lab-info-row">
+                          <Text type="secondary">Instruction</Text>
+                          <Text ellipsis style={{ maxWidth: 180 }}>{benchCase?.instruction || instruction || '—'}</Text>
+                        </div>
+                      </div>
+                      <div className="bench-lab-info-divider" />
+                      <div className="bench-lab-info-section">
+                        <Text type="secondary" strong style={{ fontSize: 11, textTransform: 'uppercase' }}>Launch Parameters</Text>
+                        <div className="bench-lab-info-row">
+                          <Text type="secondary">Run A artifact</Text>
+                          <Text className="mono" style={{ fontSize: 11 }}>
+                            {selectedRun.artifact_id || '—'}
+                            {selectedRun.artifact_version_id && (
+                              <span className="bench-lab-version-pin"> @{shortId(selectedRun.artifact_version_id)}</span>
+                            )}
+                          </Text>
+                        </div>
+                        <div className="bench-lab-info-row">
+                          <Text type="secondary">Run B artifact</Text>
+                          <Text className="mono" style={{ fontSize: 11 }}>
+                            {selectedRun.artifact_id_b || formatWithoutArtifactShort(selectedRun.artifact_type)}
+                            {selectedRun.artifact_version_id_b && (
+                              <span className="bench-lab-version-pin"> @{shortId(selectedRun.artifact_version_id_b)}</span>
+                            )}
+                          </Text>
+                        </div>
+                        {selectedRun.source_run_id && (
+                          <div className="bench-lab-info-row">
+                            <Text type="secondary">Source run</Text>
+                            <Text className="mono" style={{ fontSize: 11 }}>{shortId(selectedRun.source_run_id)}</Text>
+                          </div>
+                        )}
+                      </div>
+                      <div className="bench-lab-info-divider" />
+                      <div className="bench-lab-info-section">
+                        <div className="bench-lab-info-row">
+                          <Text type="secondary">Created</Text>
+                          <Text style={{ fontSize: 11 }}>{formatDate(selectedRun.created_at)}</Text>
+                        </div>
+                        {selectedRun.completed_at && (
+                          <div className="bench-lab-info-row">
+                            <Text type="secondary">Completed</Text>
+                            <Text style={{ fontSize: 11 }}>{formatDate(selectedRun.completed_at)}</Text>
+                          </div>
+                        )}
+                      </div>
+                      <div className="bench-lab-info-divider" />
+                      <div className="bench-lab-info-section">
+                        <Button
+                          style={{ width: '100%' }}
+                          onClick={() => setReviewPanelOpen(true)}
+                          disabled={!canOpenReviewPanel}
+                        >
+                          {String(selectedRun.status || '').toUpperCase() === 'COMPLETED' ? 'Review Report' : 'Review Panel'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            )}
+
+            {visiblePanels.includes('verdict') && (
+              <Card
+                className="bench-lab-card bench-lab-card--review"
+                size="small"
+                title={(
+                  <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                    <Text strong style={{ fontSize: 12 }}>Review Verdict</Text>
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<EyeInvisibleOutlined />}
+                      onClick={() => hidePanel('verdict')}
+                    >
+                      Hide
+                    </Button>
+                  </div>
+                )}
+              >
+                <div className="bench-lab-card-content">
+                  {!selectedRun ? (
+                    <Empty description="Select a run" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                  ) : (
+                    <div className="bench-lab-info">
+                      <div className="bench-lab-info-section">
+                        <Text type="secondary">Verdict</Text>
+                        {selectedRun.human_verdict ? (
+                          <Text style={{ whiteSpace: 'normal', lineHeight: 1.35 }}>
+                            {formatBenchmarkVerdictLabel(selectedRun.human_verdict, selectedRun)}
+                          </Text>
+                        ) : (
+                          <Text>No verdict yet</Text>
+                        )}
+                      </div>
+                      <div className="bench-lab-info-row">
+                        <Text type="secondary">Review comment</Text>
+                        <Text>{selectedRun.review_comment || '—'}</Text>
+                      </div>
+                      <div className="bench-lab-info-row">
+                        <Text type="secondary">Line comments</Text>
+                        <Text>{verdictLineCommentsCount}</Text>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            )}
           </div>
         )}
 
@@ -1372,6 +1861,267 @@ export default function BenchmarkLab() {
           </div>
         )}
       </div>
+
+      {contextMenuState.open && canEditReview && (
+        <div
+          className="benchmark-editor-context-menu"
+          style={{
+            position: 'fixed',
+            left: contextMenuState.x,
+            top: contextMenuState.y,
+            zIndex: 1500,
+          }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <Button
+            type="text"
+            onClick={() => {
+              closeContextMenu();
+              openLineCommentDraft(contextMenuState.side, contextMenuState.line, contextMenuState.path);
+            }}
+          >
+            {contextMenuCommentExists ? 'Edit line comment' : 'Add line comment'}
+          </Button>
+        </div>
+      )}
+
+      <Modal
+        title="Line comment"
+        open={!!lineCommentDraft}
+        onCancel={() => setLineCommentDraft(null)}
+        onOk={saveLineCommentDraft}
+        okText="Save"
+        okButtonProps={{ disabled: !canEditReview }}
+      >
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          <Text>
+            {lineCommentDraft?.path || '—'} • {lineCommentDraft?.side}:{lineCommentDraft?.line}
+          </Text>
+          <Input.TextArea
+            rows={4}
+            value={lineCommentDraft?.text || ''}
+            onChange={(event) => setLineCommentDraft((prev) => (prev ? { ...prev, text: event.target.value } : prev))}
+            disabled={!canEditReview}
+            placeholder="Describe issue or note"
+          />
+          <Text type="secondary">Leave empty and save to remove comment.</Text>
+        </Space>
+      </Modal>
+
+      <Drawer
+        title="Review & Verdict"
+        placement="right"
+        width={460}
+        open={reviewPanelOpen}
+        onClose={() => setReviewPanelOpen(false)}
+        footer={canEditReview ? (
+          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            <Text className="muted">Verdict</Text>
+            <div className="benchmark-verdict-actions">
+              <Button
+                type="primary"
+                icon={<CheckCircleOutlined />}
+                onClick={() => submitVerdict('SKILL_USEFUL')}
+                loading={submittingVerdict}
+                style={{ background: '#52c41a', borderColor: '#52c41a' }}
+              >
+                Skill useful
+              </Button>
+              <Button
+                danger
+                icon={<CloseCircleOutlined />}
+                onClick={() => submitVerdict('SKILL_NOT_HELPFUL')}
+                loading={submittingVerdict}
+              >
+                Skill not helpful
+              </Button>
+              <Button
+                icon={<MinusCircleOutlined />}
+                onClick={() => submitVerdict('NEUTRAL')}
+                loading={submittingVerdict}
+              >
+                Neutral
+              </Button>
+            </div>
+          </Space>
+        ) : null}
+      >
+        {canOpenReviewPanel ? (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Text className="muted">Review comments</Text>
+            {canEditReview && (
+              <Text type="secondary">Right click in Results editor and choose "Add line comment".</Text>
+            )}
+            {commentGroups.length === 0 ? (
+              <List
+                size="small"
+                bordered
+                locale={{ emptyText: 'No line comments yet.' }}
+                dataSource={[]}
+              />
+            ) : (
+              <Collapse
+                className="benchmark-comments-collapse"
+                items={commentGroups.map((group) => ({
+                  key: group.key,
+                  label: `${group.side} • ${group.path}`,
+                  extra: <Text type="secondary" className="mono">{group.runRef}</Text>,
+                  children: (
+                    <List
+                      size="small"
+                      dataSource={group.comments}
+                      renderItem={(item) => (
+                        <List.Item
+                          actions={[
+                            <Button key="jump" type="link" size="small" onClick={() => focusLineComment(item)}>
+                              Jump
+                            </Button>,
+                            canEditReview ? (
+                              <Button
+                                key="edit"
+                                type="link"
+                                size="small"
+                                onClick={() => openLineCommentDraft(item.side, item.line, item.path)}
+                              >
+                                Edit
+                              </Button>
+                            ) : null,
+                            canEditReview ? (
+                              <Button
+                                key="delete"
+                                type="link"
+                                danger
+                                size="small"
+                                onClick={() => removeLineComment(item)}
+                              >
+                                Delete
+                              </Button>
+                            ) : null,
+                          ].filter(Boolean)}
+                        >
+                          <List.Item.Meta
+                            title={`${item.side}:${item.line}`}
+                            description={item.text}
+                          />
+                        </List.Item>
+                      )}
+                    />
+                  ),
+                }))}
+              />
+            )}
+
+            <Text className="muted">General comment</Text>
+            <Input.TextArea
+              rows={5}
+              value={reviewComment}
+              onChange={(event) => setReviewComment(event.target.value)}
+              placeholder="Overall conclusion and important observations"
+              disabled={!canEditReview}
+            />
+
+            {String(selectedRun?.status || '').toUpperCase() === 'COMPLETED' && (
+              <>
+                <Text className="muted">Saved verdict</Text>
+                {selectedRun?.human_verdict ? (
+                  <Tag
+                    color={verdictColor(selectedRun.human_verdict)}
+                    style={{ fontSize: 14, padding: '4px 12px' }}
+                  >
+                    {formatBenchmarkVerdictLabel(selectedRun.human_verdict, selectedRun)}
+                  </Tag>
+                ) : (
+                  <Text>No verdict submitted.</Text>
+                )}
+              </>
+            )}
+          </Space>
+        ) : (
+          <Text type="secondary">Verdict becomes available after run comparison is ready.</Text>
+        )}
+      </Drawer>
+
+      <Modal
+        title="Run Configuration"
+        open={configDialogOpen}
+        onCancel={() => setConfigDialogOpen(false)}
+        width={560}
+        footer={(
+          <Space>
+            <Button onClick={() => setConfigDialogOpen(false)}>Cancel</Button>
+            <Button
+              type="primary"
+              icon={<PlayCircleOutlined />}
+              loading={starting}
+              disabled={starting || !projectId}
+              onClick={async () => {
+                const started = await handleStartRun();
+                if (started) {
+                  setConfigDialogOpen(false);
+                }
+              }}
+            >
+              Run Comparison
+            </Button>
+          </Space>
+        )}
+      >
+        <div className="bench-lab-form">
+          <div className="bench-lab-form-row">
+            <Text type="secondary" className="bench-lab-form-label">Project</Text>
+            <Select
+              placeholder="Select project"
+              value={projectId || undefined}
+              options={projects.map((project) => ({
+                value: project.id,
+                label: `${project.name}${project.default_branch ? ` (${project.default_branch})` : ''}`,
+              }))}
+              onChange={setProjectId}
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div className="bench-lab-form-row">
+            <Text type="secondary" className="bench-lab-form-label">Instruction</Text>
+            <textarea
+              className="bench-lab-instruction"
+              value={instruction}
+              onChange={(e) => setInstruction(e.target.value)}
+              rows={4}
+              placeholder="Task for the coding agent…"
+            />
+          </div>
+          {benchCase?.artifact_type && benchCase?.artifact_id && (
+            <div className="bench-lab-form-row">
+              <Text type="secondary" className="bench-lab-form-label">
+                Version A
+                {' '}
+                <span className="bench-lab-artifact-badge">{benchCase.artifact_id}</span>
+              </Text>
+              <Select
+                value={versionAId || ''}
+                onChange={(v) => setVersionAId(v || null)}
+                options={versionOptions(versionsA)}
+                style={{ width: '100%' }}
+              />
+            </div>
+          )}
+          {benchCase?.artifact_type && benchCase?.artifact_id_b && (
+            <div className="bench-lab-form-row">
+              <Text type="secondary" className="bench-lab-form-label">
+                Version B
+                {' '}
+                <span className="bench-lab-artifact-badge">{benchCase.artifact_id_b}</span>
+              </Text>
+              <Select
+                value={versionBId || ''}
+                onChange={(v) => setVersionBId(v || null)}
+                options={versionOptions(versionsB)}
+                style={{ width: '100%' }}
+              />
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }
