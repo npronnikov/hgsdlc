@@ -7,6 +7,7 @@ import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.PathMatcher;
 import java.util.Comparator;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -77,6 +78,20 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
     public List<Path> listDescendantsReverse(Path root) throws IOException {
         try (var stream = Files.walk(root)) {
             return stream.sorted(Comparator.reverseOrder()).filter((path) -> !path.equals(root)).toList();
+        }
+    }
+
+    @Override
+    public List<Path> glob(Path base, String pattern) throws IOException {
+        if (!Files.isDirectory(base)) {
+            return List.of();
+        }
+        PathMatcher matcher = base.getFileSystem().getPathMatcher("glob:" + pattern);
+        try (var stream = Files.walk(base)) {
+            return stream
+                    .filter(Files::isRegularFile)
+                    .filter(p -> matcher.matches(base.relativize(p)))
+                    .toList();
         }
     }
 

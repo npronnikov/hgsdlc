@@ -32,6 +32,8 @@ public interface WorkspacePort {
 
     List<Path> listDescendantsReverse(Path root) throws IOException;
 
+    List<Path> glob(Path base, String pattern) throws IOException;
+
     ReadChunkResult readChunk(Path path, long offset, int maxBytes) throws IOException;
 
     record ReadChunkResult(

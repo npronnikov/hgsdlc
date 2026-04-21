@@ -929,23 +929,27 @@ public class RunStepService {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
                 continue;
             }
-            Path path = resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
-            boolean exists = workspacePort.exists(path);
-            if (Boolean.TRUE.equals(requirement.getRequired()) && !exists) {
-                throw new NodeFailureException(
-                        "NODE_VALIDATION_FAILED",
-                        "Required produced artifact missing: " + requirement.getPath(),
-                        true);
-            }
-            if (exists) {
-                recordArtifactVersion(
-                        run,
-                        execution.getNodeId(),
-                        artifactKeyForPath(requirement.getPath()),
-                        path,
-                        toArtifactScope(requirement.getScope()),
-                        ArtifactKind.PRODUCED,
-                        null);
+            if (isGlobPattern(requirement.getPath())) {
+                validateGlobArtifact(run, execution, requirement);
+            } else {
+                Path path = resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
+                boolean exists = workspacePort.exists(path);
+                if (Boolean.TRUE.equals(requirement.getRequired()) && !exists) {
+                    throw new NodeFailureException(
+                            "NODE_VALIDATION_FAILED",
+                            "Required produced artifact missing: " + requirement.getPath(),
+                            true);
+                }
+                if (exists) {
+                    recordArtifactVersion(
+                            run,
+                            execution.getNodeId(),
+                            artifactKeyForPath(requirement.getPath()),
+                            path,
+                            toArtifactScope(requirement.getScope()),
+                            ArtifactKind.PRODUCED,
+                            null);
+                }
             }
         }
 
@@ -1483,6 +1487,38 @@ public class RunStepService {
             throw new NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes root: " + value, false);
         }
         return resolved;
+    }
+
+    private boolean isGlobPattern(String path) {
+        return path.contains("*");
+    }
+
+    private Path resolveGlobBase(RunEntity run, NodeExecutionEntity execution, String scopeRaw) {
+        if ("project".equals(defaultScope(scopeRaw))) {
+            return resolveProjectRoot(run);
+        }
+        return resolveNodeExecutionRoot(run, execution);
+    }
+
+    private void validateGlobArtifact(RunEntity run, NodeExecutionEntity execution, PathRequirement requirement) {
+        Path base = resolveGlobBase(run, execution, requirement.getScope());
+        List<Path> matches;
+        try {
+            matches = workspacePort.glob(base, requirement.getPath());
+        } catch (IOException e) {
+            throw new NodeFailureException("NODE_VALIDATION_FAILED",
+                    "Glob evaluation failed for: " + requirement.getPath(), true);
+        }
+        if (Boolean.TRUE.equals(requirement.getRequired()) && matches.isEmpty()) {
+            throw new NodeFailureException("NODE_VALIDATION_FAILED",
+                    "Required produced artifact missing (glob): " + requirement.getPath(), true);
+        }
+        for (Path match : matches) {
+            String relPath = base.relativize(match).toString().replace('\\', '/');
+            recordArtifactVersion(run, execution.getNodeId(),
+                    artifactKeyForPath(relPath), match,
+                    toArtifactScope(requirement.getScope()), ArtifactKind.PRODUCED, null);
+        }
     }
 
     private Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw,
