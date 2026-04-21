@@ -25,6 +25,7 @@ import {
   ClockCircleOutlined,
   CloudUploadOutlined,
   CloseCircleOutlined,
+  DeploymentUnitOutlined,
   LinkOutlined,
   LoadingOutlined,
   MinusCircleOutlined,
@@ -738,7 +739,10 @@ function RunListView({ navigate }) {
     <div className="cards-page run-console-page">
       <div className="page-header run-console-header">
         <div className="run-console-title-block">
-          <Title level={3} style={{ margin: 0 }}>Run Console</Title>
+          <Title level={3} style={{ margin: 0 }}>
+            <DeploymentUnitOutlined style={{ marginRight: 8 }} />
+            Run Console
+          </Title>
           <Text type="secondary">Monitor execution progress, gates, and publication state across runs.</Text>
         </div>
         <Space wrap className="run-console-list-controls">
@@ -1180,7 +1184,10 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
     <div className="run-console-page run-console-detail-page">
       <div className="page-header run-console-header">
         <div className="run-console-title-block">
-          <Title level={3} style={{ margin: 0 }}>Run Console</Title>
+          <Title level={3} style={{ margin: 0 }}>
+            <DeploymentUnitOutlined style={{ marginRight: 8 }} />
+            Run Console
+          </Title>
           <Text type="secondary">
             <span className="mono">{formatRunIdLabel(run)}</span>
           </Text>

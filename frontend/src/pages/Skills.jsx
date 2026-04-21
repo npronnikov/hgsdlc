@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Drawer, Dropdown, Input, Modal, Select, Space, Typography, message } from 'antd';
-import { FilterOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import { FilterOutlined, MoreOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -165,7 +165,10 @@ export default function Skills() {
   return (
     <div className="cards-page">
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Skills</Title>
+        <Title level={3} style={{ margin: 0 }}>
+          <RobotOutlined style={{ marginRight: 8 }} />
+          Skills
+        </Title>
         <Space>
           {canManageCatalog ? (
             <Button type="default" icon={<PlusOutlined />} onClick={() => navigate('/skills/create')}>New Skill</Button>

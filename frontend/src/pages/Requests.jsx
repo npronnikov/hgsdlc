@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
-import { CheckOutlined, CloseOutlined, RedoOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { CheckOutlined, CloseOutlined, GithubOutlined, RedoOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
@@ -181,7 +181,10 @@ export default function Requests() {
     return (
       <div className="cards-page requests-page">
         <div className="page-header">
-          <Title level={3} style={{ margin: 0 }}>Requests</Title>
+          <Title level={3} style={{ margin: 0 }}>
+            <GithubOutlined style={{ marginRight: 8 }} />
+            Requests
+          </Title>
         </div>
         <Alert
           type="warning"
@@ -258,7 +261,10 @@ export default function Requests() {
     <div className="cards-page requests-page">
       <div className="page-header requests-header">
         <div>
-          <Title level={3} style={{ margin: 0 }}>Publication Requests</Title>
+          <Title level={3} style={{ margin: 0 }}>
+            <GithubOutlined style={{ marginRight: 8 }} />
+            Publication Requests
+          </Title>
           <Text type="secondary">Review, approve, reject, and monitor publication pipeline state.</Text>
         </div>
         <Space wrap>

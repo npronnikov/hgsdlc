@@ -77,7 +77,6 @@ Save as `story-questions.md`:
 ## Q1: [Question title]
 **Category**: User Personas / Story Format / etc.
 **Context**: [why this decision matters]
-**Options**:
 A) [Option A]
 B) [Option B]
 C) [Option C]
@@ -102,3 +101,4 @@ X) Other (describe after [Answer]:)
 - Do NOT generate stories yet — only planning questions.
 - Do NOT proceed to story generation until all `[Answer]:` tags are filled.
 - Keep questions focused on story structure decisions, not technical implementation.
+- Every question MUST end with `[Answer]:` on its own line — never omit it.

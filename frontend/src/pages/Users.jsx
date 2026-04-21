@@ -19,6 +19,7 @@ import {
   KeyOutlined,
   MoreOutlined,
   PlusOutlined,
+  TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -241,7 +242,10 @@ export default function Users() {
   return (
     <div className="cards-page">
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Users</Title>
+        <Title level={3} style={{ margin: 0 }}>
+          <TeamOutlined style={{ marginRight: 8 }} />
+          Users
+        </Title>
         <Button type="default" icon={<PlusOutlined />} onClick={openCreate}>
           New user
         </Button>

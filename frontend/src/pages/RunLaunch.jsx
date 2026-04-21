@@ -365,7 +365,10 @@ export default function RunLaunch() {
   return (
     <div className="run-launch-page">
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Launch Run</Title>
+        <Title level={3} style={{ margin: 0 }}>
+          <PlayCircleOutlined style={{ marginRight: 8 }} />
+          Launch Run
+        </Title>
         <Button
           type="default"
           icon={<PlayCircleOutlined />}

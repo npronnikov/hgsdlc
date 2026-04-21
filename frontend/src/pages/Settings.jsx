@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Collapse, Form, Input, InputNumber, Modal, Select, Space, Switch, Typography, message } from 'antd';
+import { SettingOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
@@ -288,7 +289,10 @@ export default function Settings() {
   return (
     <div>
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Settings</Title>
+        <Title level={3} style={{ margin: 0 }}>
+          <SettingOutlined style={{ marginRight: 8 }} />
+          Settings
+        </Title>
         <Space>
           <Button onClick={load} loading={loading}>Refresh</Button>
           <Button type="default" onClick={handleSave} loading={saving}>Save</Button>

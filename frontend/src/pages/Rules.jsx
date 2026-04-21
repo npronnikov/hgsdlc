@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Drawer, Dropdown, Input, Modal, Select, Space, Typography, message } from 'antd';
-import { FilterOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import { AuditOutlined, FilterOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -174,7 +174,10 @@ export default function Rules() {
   return (
     <div className="cards-page">
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Rules</Title>
+        <Title level={3} style={{ margin: 0 }}>
+          <AuditOutlined style={{ marginRight: 8 }} />
+          Rules
+        </Title>
         <Space>
           {canManageCatalog ? (
             <Button type="default" icon={<PlusOutlined />} onClick={() => navigate('/rules/create')}>New Rule</Button>
