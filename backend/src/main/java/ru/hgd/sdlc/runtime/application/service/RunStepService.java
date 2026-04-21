@@ -1536,6 +1536,9 @@ public class RunStepService {
 
     private Path resolveArtifactRefPath(RunEntity run, String sourceNodeId, String scopeRaw, String fileName) {
         if ("project".equals(defaultScope(scopeRaw))) {
+            if (isGlobPattern(fileName)) {
+                return resolveArtifactRefGlobMatch(resolveProjectRoot(run), fileName);
+            }
             return resolvePath(run, "project", fileName);
         }
         if (sourceNodeId == null || sourceNodeId.isBlank()) {
@@ -1553,7 +1556,36 @@ public class RunStepService {
                 .resolve("nodes")
                 .resolve(sourceExecution.getNodeId())
                 .resolve("attempt-" + sourceExecution.getAttemptNo());
+        if (isGlobPattern(fileName)) {
+            return resolveArtifactRefGlobMatch(nodeDir, fileName);
+        }
         return nodeDir.resolve(fileName).normalize();
+    }
+
+    private Path resolveArtifactRefGlobMatch(Path base, String pattern) {
+        List<Path> matches;
+        try {
+            matches = workspacePort.glob(base, pattern).stream()
+                    .map((path) -> path.toAbsolutePath().normalize())
+                    .filter((path) -> path.startsWith(base))
+                    .sorted((left, right) -> left.toString().compareTo(right.toString()))
+                    .toList();
+        } catch (IOException ex) {
+            throw new NodeFailureException(
+                    "MISSING_EXECUTION_CONTEXT",
+                    "Failed to resolve artifact_ref glob: " + pattern,
+                    false);
+        }
+        if (matches.isEmpty()) {
+            return null;
+        }
+        if (matches.size() > 1) {
+            throw new NodeFailureException(
+                    "MISSING_EXECUTION_CONTEXT",
+                    "artifact_ref glob is ambiguous: " + pattern + " (matches: " + matches.size() + ")",
+                    false);
+        }
+        return matches.getFirst();
     }
 
     private String relativizePath(Path root, Path path) {

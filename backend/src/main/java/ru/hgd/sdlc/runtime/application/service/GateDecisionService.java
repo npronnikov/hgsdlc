@@ -803,6 +803,9 @@ public class GateDecisionService {
 
     private Path resolveArtifactRefPath(RunEntity run, String sourceNodeId, String scopeRaw, String fileName) {
         if ("project".equals(defaultScope(scopeRaw))) {
+            if (isGlobPattern(fileName)) {
+                return resolveArtifactRefGlobMatch(resolveProjectScopeRoot(resolveRunWorkspaceRoot(run)), fileName);
+            }
             return resolvePath(run, "project", fileName);
         }
         if (sourceNodeId == null || sourceNodeId.isBlank()) {
@@ -819,7 +822,35 @@ public class GateDecisionService {
                 .resolve("nodes")
                 .resolve(sourceExecution.getNodeId())
                 .resolve("attempt-" + sourceExecution.getAttemptNo());
+        if (isGlobPattern(fileName)) {
+            return resolveArtifactRefGlobMatch(nodeDir, fileName);
+        }
         return nodeDir.resolve(fileName).normalize();
+    }
+
+    private boolean isGlobPattern(String path) {
+        return path != null && path.contains("*");
+    }
+
+    private Path resolveArtifactRefGlobMatch(Path base, String pattern) {
+        List<Path> matches;
+        try {
+            matches = workspacePort.glob(base, pattern).stream()
+                    .map((path) -> path.toAbsolutePath().normalize())
+                    .filter((path) -> path.startsWith(base))
+                    .sorted((left, right) -> left.toString().compareTo(right.toString()))
+                    .toList();
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to resolve artifact_ref glob: " + pattern);
+        }
+        if (matches.isEmpty()) {
+            return null;
+        }
+        if (matches.size() > 1) {
+            throw new ValidationException(
+                    "artifact_ref glob is ambiguous: " + pattern + " (matches: " + matches.size() + ")");
+        }
+        return matches.getFirst();
     }
 
     private byte[] decodeBase64(String value) {
