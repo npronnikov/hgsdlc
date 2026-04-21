@@ -642,6 +642,7 @@ export default function FlowDebugger() {
         instruction: snapshotNode.instruction || '',
         executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
         producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
+        skillRefs: snapshotNode.skill_refs || snapshotNode.skillRefs || [],
         nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || selectedNodeExec?.node_kind || '',
       },
     };
