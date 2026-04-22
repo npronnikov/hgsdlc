@@ -2,7 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Select, Space, Spin, Tag, Typography, message,
 } from 'antd';
-import { BugOutlined, DownOutlined, EyeInvisibleOutlined, EyeOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import {
+  BugOutlined,
+  DownOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
+  PlayCircleOutlined,
+  ReloadOutlined,
+  StopOutlined,
+} from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import LiveGraph from '../components/run/LiveGraph.jsx';
@@ -244,6 +252,7 @@ export default function FlowDebugger() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [applyingVersion, setApplyingVersion] = useState(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
@@ -350,7 +359,7 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async (featureRequest) => {
+  const runDraft = async (featureRequest, targetBranch) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return false;
@@ -367,12 +376,13 @@ export default function FlowDebugger() {
         return false;
       }
       const idempotencyKey = crypto.randomUUID();
+      const normalizedTargetBranch = (targetBranch || selectedProject.default_branch || 'main').trim();
       const created = await apiRequest('/runs', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({
           project_id: selectedProject.id,
-          target_branch: selectedProject.default_branch || 'main',
+          target_branch: normalizedTargetBranch,
           flow_canonical_name: debugCanonicalName,
           feature_request: featureRequest.trim(),
           ai_session_mode: 'isolated_attempt_sessions',
@@ -410,14 +420,18 @@ export default function FlowDebugger() {
       message.warning('Save draft before run');
       return;
     }
-    runDraftForm.setFieldsValue({ feature_request: '' });
+    const selectedProject = projects.find((project) => project.id === selectedProjectId);
+    runDraftForm.setFieldsValue({
+      feature_request: '',
+      target_branch: selectedProject?.default_branch || 'main',
+    });
     setRunDraftModalOpen(true);
   };
 
   const confirmRunDraft = async () => {
     try {
       const values = await runDraftForm.validateFields();
-      const started = await runDraft(values.feature_request);
+      const started = await runDraft(values.feature_request, values.target_branch);
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
@@ -476,6 +490,21 @@ export default function FlowDebugger() {
       refresh();
     } catch (err) {
       message.error(err.message);
+    }
+  };
+
+  const stopRun = async () => {
+    if (!selectedRunId) return;
+    setStopping(true);
+    try {
+      await apiRequest(`/runs/${selectedRunId}/cancel`, { method: 'POST' });
+      message.success('Run stopped');
+      refresh();
+      refreshDebugRuns();
+    } catch (err) {
+      message.error(err.message || 'Failed to stop run');
+    } finally {
+      setStopping(false);
     }
   };
 
@@ -772,16 +801,28 @@ export default function FlowDebugger() {
             }))}
             onChange={setSelectedProjectId}
           />
-          {hasDraft && (
+          {runIsActive ? (
             <Button
-              type="primary"
-              icon={<PlayCircleOutlined />}
-              onClick={openRunDraftDialog}
-              loading={starting}
-              disabled={starting || !!runIsActive || !selectedProjectId || !debugCanonicalName}
+              danger
+              icon={<StopOutlined />}
+              onClick={stopRun}
+              loading={stopping}
+              disabled={stopping || !selectedRunId}
             >
-              Run Draft
+              Stop
             </Button>
+          ) : (
+            hasDraft && (
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                onClick={openRunDraftDialog}
+                loading={starting}
+                disabled={starting || !selectedProjectId || !debugCanonicalName}
+              >
+                Run Draft
+              </Button>
+            )
           )}
           {runCompleted && hasDraft && (
             <Dropdown
@@ -1068,6 +1109,13 @@ export default function FlowDebugger() {
         destroyOnClose
       >
         <Form form={runDraftForm} layout="vertical">
+          <Form.Item
+            label="Target branch (branch to work with)"
+            name="target_branch"
+            rules={[{ required: true, message: 'Specify target branch' }]}
+          >
+            <Input placeholder="main" />
+          </Form.Item>
           <Form.Item
             label="Feature request"
             name="feature_request"

@@ -21,9 +21,7 @@ nodes:
     title: Generate user story planning questions
     type: ai
     checkpoint_before_run: false
-    execution_context:
-      - type: user_request
-        required: true
+    execution_context: []
     instruction: |
       Analyse the requirements and existing codebase context to generate user
       story planning questions.
