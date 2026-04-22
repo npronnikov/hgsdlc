@@ -155,9 +155,48 @@ function parseMajor(version) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function isUuidLike(value) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(value || '').trim());
+}
+
+function resolveReadableVersion(artifactVersion) {
+  if (!artifactVersion) return '';
+  const direct = String(
+    artifactVersion.version_display
+    || artifactVersion.version_label
+    || artifactVersion.version
+    || '',
+  ).trim();
+  if (direct && !isUuidLike(direct)) {
+    return direct;
+  }
+  const canonical = String(artifactVersion.canonical_name || '').trim();
+  if (canonical.includes('@')) {
+    const fromCanonical = canonical.split('@').pop()?.trim();
+    if (fromCanonical) {
+      return fromCanonical;
+    }
+  }
+  return direct || '';
+}
+
 function resolveVersionLabelById(versions, versionId) {
   if (!versionId) return null;
-  return (versions || []).find((item) => item.version_id === versionId)?.version || null;
+  const normalizedId = String(versionId);
+  const version = (versions || []).find((item) => String(item.version_id || '') === normalizedId);
+  return resolveReadableVersion(version) || null;
+}
+
+function resolveEffectiveVersionId(selectedVersionId, versions) {
+  const normalizedSelected = selectedVersionId ? String(selectedVersionId) : null;
+  if (normalizedSelected) {
+    const exists = (versions || []).some((item) => String(item.version_id || '') === normalizedSelected);
+    if (exists) {
+      return normalizedSelected;
+    }
+  }
+  const latest = (versions || []).find((item) => item?.version_id);
+  return latest?.version_id || null;
 }
 
 function createIdempotencyKey() {
@@ -539,8 +578,8 @@ export default function BenchmarkLab() {
     instruction_override: (instruction && instruction !== benchCase?.instruction) ? instruction : null,
     project_id_override: (projectId && projectId !== benchCase?.project_id) ? projectId : null,
     coding_agent: codingAgent || runtimeCodingAgent || null,
-    artifact_version_id_override: versionAId || null,
-    artifact_version_id_b_override: versionBId || null,
+    artifact_version_id_override: resolveEffectiveVersionId(versionAId, versionsA),
+    artifact_version_id_b_override: resolveEffectiveVersionId(versionBId, versionsB),
   }), [
     instruction,
     benchCase?.instruction,
@@ -550,6 +589,8 @@ export default function BenchmarkLab() {
     runtimeCodingAgent,
     versionAId,
     versionBId,
+    versionsA,
+    versionsB,
   ]);
 
   const handleStartRun = async () => {
@@ -712,18 +753,17 @@ export default function BenchmarkLab() {
     }
   };
 
-  const versionOptions = (versions) => [
-    { value: '', label: 'Latest (auto)' },
-    ...(versions || []).map((v) => ({
+  const versionOptions = (versions) => (
+    (versions || []).map((v) => ({
       value: v.version_id || '',
-      label: `${v.version} (${v.status})`,
-    })),
-  ];
+      label: `${resolveReadableVersion(v) || 'Unknown version'} (${String(v.status || 'unknown')})`,
+    })).filter((option) => option.value)
+  );
 
   const versionEntries = useCallback((versions) => ([
     ...(versions || []).map((v) => ({
       key: v.version_id || '',
-      label: String(v.version || ''),
+      label: resolveReadableVersion(v) || 'Unknown version',
       status: String(v.status || '').toUpperCase(),
     })),
   ]), []);
@@ -744,7 +784,9 @@ export default function BenchmarkLab() {
 
   const applyVersionSelection = useCallback((side, nextVersionId, nextLabel) => {
     const isA = side === 'A';
-    const currentId = isA ? (versionAId || '') : (versionBId || '');
+    const currentId = isA
+      ? (resolveEffectiveVersionId(versionAId, versionsA) || '')
+      : (resolveEffectiveVersionId(versionBId, versionsB) || '');
     if (currentId === (nextVersionId || '')) {
       return;
     }
@@ -787,6 +829,8 @@ export default function BenchmarkLab() {
     selectedRunId,
     selectedRun?.artifact_version_id,
     selectedRun?.artifact_version_id_b,
+    versionsA,
+    versionsB,
   ]);
 
   const hidePanel = useCallback((panelKey) => {
@@ -1519,8 +1563,8 @@ export default function BenchmarkLab() {
                     const artifactTypeForLabels = selectedRun?.artifact_type || benchCase?.artifact_type;
                     const artifactALabel = selectedRun?.artifact_id || benchCase?.artifact_id || formatNoArtifactLabel(artifactTypeForLabels);
                     const artifactBLabel = selectedRun?.artifact_id_b || benchCase?.artifact_id_b || formatNoArtifactLabel(artifactTypeForLabels);
-                    const selectedAKey = versionAId || '';
-                    const selectedBKey = versionBId || '';
+                    const selectedAKey = resolveEffectiveVersionId(versionAId, versionsA) || '';
+                    const selectedBKey = resolveEffectiveVersionId(versionBId, versionsB) || '';
                     return (
                   <Space direction="vertical" size={10} style={{ width: '100%' }}>
                     <div>
@@ -2098,7 +2142,7 @@ export default function BenchmarkLab() {
                 <span className="bench-lab-artifact-badge">{benchCase.artifact_id}</span>
               </Text>
               <Select
-                value={versionAId || ''}
+                value={resolveEffectiveVersionId(versionAId, versionsA) || undefined}
                 onChange={(v) => setVersionAId(v || null)}
                 options={versionOptions(versionsA)}
                 style={{ width: '100%' }}
@@ -2113,7 +2157,7 @@ export default function BenchmarkLab() {
                 <span className="bench-lab-artifact-badge">{benchCase.artifact_id_b}</span>
               </Text>
               <Select
-                value={versionBId || ''}
+                value={resolveEffectiveVersionId(versionBId, versionsB) || undefined}
                 onChange={(v) => setVersionBId(v || null)}
                 options={versionOptions(versionsB)}
                 style={{ width: '100%' }}
