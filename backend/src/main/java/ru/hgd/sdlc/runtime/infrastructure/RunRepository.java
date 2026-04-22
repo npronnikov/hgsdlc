@@ -28,8 +28,9 @@ public interface RunRepository extends JpaRepository<RunEntity, UUID> {
               and r.targetBranch = :targetBranch
               and r.status in :statuses
               and r.flowCanonicalName not like 'benchmark:%'
+              and r.debugMode = false
             """)
-    boolean existsActiveNonBenchmarkRunByProjectBranchAndStatuses(
+    boolean existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
             @Param("projectId") UUID projectId,
             @Param("targetBranch") String targetBranch,
             @Param("statuses") Collection<RunStatus> statuses

@@ -283,6 +283,42 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
         assertEquals(RunStatus.CREATED, run.getStatus());
     }
 
+    @Test
+    void createRunIgnoresActiveDebugRunsForConflictCheck() {
+        RunEntity debugRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Debug run",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        true
+                ),
+                null
+        );
+        assertTrue(debugRun.isDebugMode());
+
+        RunEntity run = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Regular production run should still launch",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+
+        assertEquals(RunStatus.CREATED, run.getStatus());
+    }
+
     private long countRunRecoveredEvents(UUID runId) {
         return auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .filter((event) -> "run_recovered".equals(event.getEventType()))
