@@ -168,6 +168,19 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       }
     }
 
+    const hasMaxReworkIterations = data.maxReworkIterations !== undefined
+      && data.maxReworkIterations !== null
+      && `${data.maxReworkIterations}`.trim() !== '';
+    const parsedMaxReworkIterations = Number(data.maxReworkIterations);
+    if (hasMaxReworkIterations && kind !== 'ai') {
+      errors.push(`max_rework_iterations is allowed only for ai nodes: ${node.id}`);
+    }
+    if (kind === 'ai' && hasMaxReworkIterations) {
+      if (!Number.isInteger(parsedMaxReworkIterations) || parsedMaxReworkIterations < 1) {
+        errors.push(`max_rework_iterations must be >= 1 for ai node: ${node.id}`);
+      }
+    }
+
     const transitions = [];
     if (data.onSuccess) transitions.push(['on_success', data.onSuccess]);
     if (data.onFailure) transitions.push(['on_failure', data.onFailure]);
@@ -181,6 +194,9 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
         errors.push(`Invalid transition ${label} from ${node.id} -> ${target}`);
       }
     });
+    if (data.onRework?.nextNode && !['ai', 'human_approval'].includes(kind)) {
+      errors.push(`on_rework is allowed only for ai and human_approval nodes: ${node.id}`);
+    }
 
     if (kind === 'terminal') {
       if (transitions.length > 0) {
@@ -195,6 +211,15 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       }
       if (data.checkpointBeforeRun !== undefined && data.checkpointBeforeRun !== null && typeof data.checkpointBeforeRun !== 'boolean') {
         errors.push(`checkpoint_before_run must be boolean: ${node.id}`);
+      }
+      if (kind === 'ai' && data.onRework?.nextNode && !data.onFailure) {
+        errors.push(`AI node with on_rework requires on_failure: ${node.id}`);
+      }
+      if (kind === 'ai' && data.onRework?.nextNode && !hasMaxReworkIterations) {
+        errors.push(`AI node with on_rework requires max_rework_iterations: ${node.id}`);
+      }
+      if (kind === 'ai' && hasMaxReworkIterations && !data.onRework?.nextNode) {
+        errors.push(`AI node max_rework_iterations requires on_rework: ${node.id}`);
       }
     } else if (data.checkpointBeforeRun) {
       errors.push(`checkpoint_before_run is allowed only for ai/command: ${node.id}`);

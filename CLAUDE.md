@@ -1,4 +1,6 @@
-# Human Guided SDLC — CLAUDE.md
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Проект
 
@@ -11,7 +13,7 @@
 ## Стек
 
 - **Backend**: Spring Boot 3.3 / Java 21, JPA (Hibernate), Liquibase, PostgreSQL (профиль `postgres`) / H2 (дефолт)
-- **Frontend**: React + Vite, JSX, без TypeScript
+- **Frontend**: React + Vite, JSX, без TypeScript; библиотеки — Ant Design, ReactFlow
 - **Build**: Gradle (backend), npm (frontend)
 - **Auth**: токен-сессии, seed-пользователь `admin / admin`
 
@@ -22,10 +24,46 @@
 docker compose -f deploy/compose.dev.yaml up -d
 cd backend && SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
 
+# H2 (без Docker)
+cd backend && ./gradlew bootRun
+
 # Frontend
 cd frontend && npm run dev
 # → http://localhost:5173, API → http://localhost:8080
 ```
+
+## Тесты
+
+```bash
+# Все тесты backend (H2 in-memory, профиль test)
+cd backend && ./gradlew test
+
+# Один тест-класс
+./gradlew test --tests "ru.hgd.sdlc.auth.AuthControllerTest"
+
+# Один метод
+./gradlew test --tests "ru.hgd.sdlc.auth.AuthControllerTest.loginSuccess"
+
+# Обновить snapshot для regression-тестов
+./gradlew test -Druntime.snapshot.update=true
+```
+
+Тесты используют `@SpringBootTest` + `MockMvc` + H2 в режиме PostgreSQL. Тестовый пользователь: `test / test` (роль `FLOW_CONFIGURATOR`). TestContainers не используется — только embedded H2.
+
+## Архитектура выполнения Flow
+
+`RunStepService` — ядро исполнения; итерирует граф пошагово (максимум 128 итераций по умолчанию).  
+Маршрутизация нод: `NodeExecutionRouter` диспетчеризует выполнение по стратегии на основе `node.kind`:
+
+| kind | исполнитель |
+|------|-------------|
+| `ai` | `CodingAgentNodeExecutor` → стратегии `ClaudeCodingAgentStrategy` / `QwenCodingAgentStrategy` / `GigacodeCodingAgentStrategy` |
+| `command` | `CommandNodeExecutor` |
+| `human_approval` | `HumanApprovalNodeExecutor` (создаёт гейт, ждёт решения) |
+| `human_input` | `HumanInputNodeExecutor` (создаёт гейт, ждёт данных) |
+| `terminal` | завершение flow |
+
+Flow в YAML → `FlowYamlParser` → `FlowModel`. Артефакты и аудит пишутся в `runtime/` пакет.
 
 ## Структура пакетов backend
 
@@ -47,7 +85,7 @@ ru.hgd.sdlc.
 **Каждый новый SQL-файл миграции надо регистрировать в:**
 `backend/src/main/resources/db/changelog/db.changelog-master.yaml`
 
-Файлы нумеруются по порядку: `NNN-description.sql`. Текущий максимум — `042`.
+Файлы нумеруются по порядку: `NNN-description.sql`. Текущий максимум — `051`.
 Формат файла:
 ```sql
 --liquibase formatted sql
@@ -64,10 +102,9 @@ Hibernate работает в режиме `validate` — если таблиц�
 - Исключения из `ru.hgd.sdlc.common.*` (NotFoundException, ValidationException, ConflictException, ForbiddenException)
 - `@ExceptionHandler` локально в контроллере, не глобальный `@ControllerAdvice`
 - Frontend: компоненты в `frontend/src/components/`, страницы в `frontend/src/pages/`
+- Frontend API-запросы идут через `apiRequest()` из `frontend/src/api/request.js` — добавляет Bearer-токен автоматически
 
 ## Частые проблемы
 
 - `Schema-validation: missing table [X]` → SQL-миграция не добавлена в `db.changelog-master.yaml`
 - Приложение не стартует на профиле `postgres` без запущенного Docker-контейнера с PG
-
-Чудо будет если это заработает!

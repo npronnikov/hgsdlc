@@ -74,6 +74,7 @@ public class RunStepService {
     private static final String REWORK_REASON_TARGET_CHECKPOINT_DISABLED = "rework_target_checkpoint_disabled";
     private static final String REWORK_REASON_TARGET_CHECKPOINT_NOT_FOUND = "target_checkpoint_not_found";
     private static final String STEP_SUMMARY_FILE_NAME = "step-summary.json";
+    private static final String STEP_SUMMARY_VERDICT_REWORK = "rework";
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
 
     private final RunRepository runRepository;
@@ -370,9 +371,67 @@ public class RunStepService {
                             "node_id", node.getId(),
                             "step_summary_path", resolveStepSummaryPath(run, execution).toString()));
         }
+        AiReworkDecision aiReworkDecision = resolveAiReworkDecision(stepSummaryJson);
         runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
         if (pendingReworkInstruction != null) {
             runtimeStepTxService.consumePendingReworkInstruction(run.getId(), execution.getId(), node.getId());
+        }
+        if (isAiReworkRequested(node, aiReworkDecision)) {
+            int completedIterations = nodeExecutionRepository
+                    .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
+            int maxReworkIterations = node.getMaxReworkIterations();
+            if (completedIterations >= maxReworkIterations) {
+                runtimeStepTxService.appendAudit(
+                        run.getId(),
+                        execution.getId(),
+                        null,
+                        "ai_rework_loop_exhausted",
+                        ActorType.SYSTEM,
+                        "runtime",
+                        mapOf(
+                                "node_id", node.getId(),
+                                "completed_iterations", completedIterations,
+                                "max_rework_iterations", maxReworkIterations,
+                                "transition", "on_failure"
+                        )
+                );
+                applyTransition(run, execution, null, node.getOnFailure(), "on_failure");
+                return true;
+            }
+
+            String reworkTargetNodeId = node.getOnRework().getNextNode();
+            runtimeStepTxService.replacePendingReworkInstruction(
+                    run.getId(),
+                    null,
+                    aiReworkDecision.reworkInstruction()
+            );
+            if (canResumePreviousSession(run.getId(), reworkTargetNodeId)) {
+                runtimeStepTxService.stagePendingReworkSessionPolicy(
+                        run.getId(),
+                        null,
+                        true,
+                        ReworkSessionPolicy.RESUME_PREVIOUS_SESSION.apiValue(),
+                        ReworkSessionPolicy.RESUME_PREVIOUS_SESSION,
+                        true
+                );
+            }
+            runtimeStepTxService.appendAudit(
+                    run.getId(),
+                    execution.getId(),
+                    null,
+                    "ai_rework_requested",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    mapOf(
+                            "node_id", node.getId(),
+                            "target_node_id", reworkTargetNodeId,
+                            "completed_iterations", completedIterations,
+                            "max_rework_iterations", maxReworkIterations,
+                            "instruction", aiReworkDecision.reworkInstruction()
+                    )
+            );
+            applyTransition(run, execution, null, reworkTargetNodeId, "on_rework");
+            return true;
         }
         applyTransition(run, execution, null, node.getOnSuccess(), "on_success");
         return true;
@@ -2153,11 +2212,61 @@ public class RunStepService {
         }
     }
 
+    private AiReworkDecision resolveAiReworkDecision(String stepSummaryJson) {
+        if (stepSummaryJson == null) {
+            return AiReworkDecision.notRequested();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(stepSummaryJson);
+            String verdict = normalize(trimToNull(root.path("verdict").asText(null)));
+            if (!STEP_SUMMARY_VERDICT_REWORK.equals(verdict)) {
+                return AiReworkDecision.notRequested();
+            }
+            String instruction = trimToNull(root.path("rework_instruction").asText(null));
+            if (instruction == null) {
+                return AiReworkDecision.notRequested();
+            }
+            return new AiReworkDecision(true, instruction);
+        } catch (Exception ignored) {
+            return AiReworkDecision.notRequested();
+        }
+    }
+
+    private boolean isAiReworkRequested(NodeModel node, AiReworkDecision aiReworkDecision) {
+        if (node == null || aiReworkDecision == null || !aiReworkDecision.requested()) {
+            return false;
+        }
+        if (node.getOnRework() == null || trimToNull(node.getOnRework().getNextNode()) == null) {
+            return false;
+        }
+        Integer maxReworkIterations = node.getMaxReworkIterations();
+        return maxReworkIterations != null && maxReworkIterations > 0;
+    }
+
+    private boolean canResumePreviousSession(UUID runId, String targetNodeId) {
+        String normalizedTarget = trimToNull(targetNodeId);
+        if (normalizedTarget == null) {
+            return false;
+        }
+        return nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(runId, normalizedTarget)
+                .isPresent();
+    }
+
     private record AgentSessionSelection(
             AiSessionMode sessionMode,
             AgentSessionCommandMode commandMode,
             String sessionId
     ) {}
+
+    private record AiReworkDecision(
+            boolean requested,
+            String reworkInstruction
+    ) {
+        private static AiReworkDecision notRequested() {
+            return new AiReworkDecision(false, null);
+        }
+    }
 
     private static class RunCancelledException extends RuntimeException {
         private RunCancelledException(String message) {

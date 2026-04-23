@@ -125,6 +125,10 @@ public class FlowValidator {
             List<String> errors
     ) {
         boolean hasOnSuccess = node.getOnSuccess() != null && !node.getOnSuccess().isBlank();
+        NodeModel.OnRework onRework = node.getOnRework();
+        String reworkTarget = onRework == null ? null : onRework.getNextNode();
+        boolean hasOnRework = reworkTarget != null && !reworkTarget.isBlank();
+
         if (!hasOnSuccess) {
             errors.add("Executor node requires on_success: " + node.getId());
         }
@@ -146,6 +150,31 @@ public class FlowValidator {
             } else {
                 assertTarget(node.getId(), "on_failure", node.getOnFailure(), nodesById, errors);
             }
+        }
+        if (onRework != null && !hasOnRework) {
+            errors.add("Invalid transition target for on_rework on node: " + node.getId());
+        }
+        if (onRework != null && !"ai".equals(nodeKind)) {
+            errors.add("on_rework only supported for AI nodes: " + node.getId());
+        }
+        Integer maxReworkIterations = node.getMaxReworkIterations();
+        if (maxReworkIterations != null && !"ai".equals(nodeKind)) {
+            errors.add("max_rework_iterations only supported for AI nodes: " + node.getId());
+        }
+        if ("ai".equals(nodeKind) && maxReworkIterations != null && maxReworkIterations <= 0) {
+            errors.add("max_rework_iterations must be >= 1 for AI node: " + node.getId());
+        }
+        if ("ai".equals(nodeKind) && hasOnRework) {
+            assertTarget(node.getId(), "on_rework", reworkTarget, nodesById, errors);
+            if (maxReworkIterations == null) {
+                errors.add("AI node with on_rework requires max_rework_iterations: " + node.getId());
+            }
+            if (node.getOnFailure() == null || node.getOnFailure().isBlank()) {
+                errors.add("AI node with on_rework requires on_failure: " + node.getId());
+            }
+        }
+        if ("ai".equals(nodeKind) && maxReworkIterations != null && !hasOnRework) {
+            errors.add("AI node max_rework_iterations requires on_rework: " + node.getId());
         }
     }
 

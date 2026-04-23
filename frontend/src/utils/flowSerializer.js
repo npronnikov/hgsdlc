@@ -47,6 +47,11 @@ export function buildEdges(nodes) {
 
 export function toNodeData(node, isStart) {
   const kind = node.node_kind || node.nodeKind || node.type || '';
+  const rawMaxReworkIterations = node.max_rework_iterations ?? node.maxReworkIterations;
+  const parsedMaxReworkIterations = Number(rawMaxReworkIterations);
+  const maxReworkIterations = Number.isInteger(parsedMaxReworkIterations) && parsedMaxReworkIterations > 0
+    ? parsedMaxReworkIterations
+    : null;
   const rawProducedArtifacts = node.produced_artifacts || node.producedArtifacts || [];
   const producedArtifacts = rawProducedArtifacts.map((artifact) => ({
     ...artifact,
@@ -90,6 +95,7 @@ export function toNodeData(node, isStart) {
     onSubmit: node.on_submit || node.onSubmit || '',
     onApprove: node.on_approve || node.onApprove || '',
     onRework: onRework || { ...DEFAULT_REWORK },
+    maxReworkIterations,
     isStart: !!isStart,
     isTerminal: kind === 'terminal',
   };

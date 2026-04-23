@@ -78,6 +78,9 @@ public class NodeModel {
     @JsonProperty("max_failure_transitions")
     private Integer maxFailureTransitions;
 
+    @JsonProperty("max_rework_iterations")
+    private Integer maxReworkIterations;
+
     @JsonProperty("retry_policy")
     private JsonNode retryPolicy;
 

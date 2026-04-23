@@ -187,6 +187,77 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void aiCriticReworkLoopsBackToWriterAndCompletes() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-critic-rework-flow",
+                aiCriticReworkFlowYaml("ai-critic-rework-flow", false),
+                "ai-write"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement with critic loop");
+        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
+
+        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        long writerAttempts = executions.stream().filter((exec) -> "ai-write".equals(exec.getNodeId())).count();
+        long criticAttempts = executions.stream().filter((exec) -> "ai-critic".equals(exec.getNodeId())).count();
+        Assertions.assertEquals(2, writerAttempts, "Writer should run twice after one rework");
+        Assertions.assertEquals(2, criticAttempts, "Critic should run twice (rework then approve)");
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult));
+        boolean hasAiReworkRequested = false;
+        boolean hasOnReworkTransition = false;
+        for (JsonNode event : events) {
+            if ("ai_rework_requested".equals(event.path("event_type").asText())) {
+                hasAiReworkRequested = true;
+            }
+            if ("transition_applied".equals(event.path("event_type").asText())
+                    && "on_rework".equals(event.path("payload").path("transition").asText())) {
+                hasOnReworkTransition = true;
+            }
+        }
+        Assertions.assertTrue(hasAiReworkRequested, "Expected ai_rework_requested event");
+        Assertions.assertTrue(hasOnReworkTransition, "Expected on_rework transition");
+    }
+
+    @Test
+    void aiCriticReworkLoopExhaustionUsesOnFailureTransition() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-critic-rework-exhausted-flow",
+                aiCriticReworkFlowYaml("ai-critic-rework-exhausted-flow", true),
+                "ai-write"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Loop until exhausted");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult));
+        boolean hasLoopExhausted = false;
+        boolean hasOnFailureTransition = false;
+        for (JsonNode event : events) {
+            if ("ai_rework_loop_exhausted".equals(event.path("event_type").asText())) {
+                hasLoopExhausted = true;
+            }
+            if ("transition_applied".equals(event.path("event_type").asText())
+                    && "on_failure".equals(event.path("payload").path("transition").asText())) {
+                hasOnFailureTransition = true;
+            }
+        }
+        Assertions.assertTrue(hasLoopExhausted, "Expected ai_rework_loop_exhausted event");
+        Assertions.assertTrue(hasOnFailureTransition, "Expected on_failure transition after loop exhaustion");
+    }
+
+    @Test
     void terminalFlowCompletesImmediately() throws Exception {
         var flow = createPublishedFlow("terminal-flow", terminalOnlyFlowYaml("terminal-flow"), "complete");
 
@@ -603,6 +674,67 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private String aiCriticReworkFlowYaml(String flowId, boolean alwaysRework) {
+        String criticInstructionMarker = alwaysRework ? "[[CRITIC_ALWAYS_REWORK]]" : "[[CRITIC_REWORK_ONCE]]";
+        int maxReworkIterations = alwaysRework ? 2 : 3;
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Critic Rework Flow
+                description: Runtime AI critic loop flow
+                status: published
+                start_node_id: ai-write
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-write
+                    title: AI Writer
+                    type: ai
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      Write implementation draft.
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: ai-critic
+                    on_failure: terminal-fail
+
+                  - id: ai-critic
+                    title: AI Critic
+                    type: ai
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      %s
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: terminal-done
+                    on_failure: terminal-fail
+                    max_rework_iterations: %d
+                    on_rework:
+                      next_node: ai-write
+
+                  - id: terminal-done
+                    title: Terminal Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Fail
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, criticInstructionMarker, maxReworkIterations);
     }
 
     private UUID createPrRunViaApi(String authToken, UUID projectId, String flowCanonicalName, String featureRequest) throws Exception {

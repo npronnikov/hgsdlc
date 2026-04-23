@@ -313,11 +313,17 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const getRouteOptions = (node) => {
     const data = node?.data || {};
     const kind = data.nodeKind || data.type;
+    const parsedMaxReworkIterations = Number(data.maxReworkIterations);
+    const aiReworkEnabled = Number.isInteger(parsedMaxReworkIterations) && parsedMaxReworkIterations > 0;
     if (kind === 'ai') {
-      return [
+      const options = [
         { value: 'on_success', label: 'on_success' },
         { value: 'on_failure', label: 'on_failure' },
       ];
+      if (aiReworkEnabled) {
+        options.push({ value: 'on_rework', label: 'on_rework' });
+      }
+      return options;
     }
     if (kind === 'command') {
       return [
@@ -419,6 +425,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       onSubmit: '',
       onApprove: '',
       onRework: { ...DEFAULT_REWORK },
+      maxReworkIterations: null,
     };
   };
 
@@ -688,6 +695,13 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       if (nodeKind === 'ai' || nodeKind === 'command') {
         lines.push(`    checkpoint_before_run: ${!!data.checkpointBeforeRun}`);
       }
+      const parsedMaxReworkIterations = Number(data.maxReworkIterations);
+      const hasAiReworkLimit = nodeKind === 'ai'
+        && Number.isInteger(parsedMaxReworkIterations)
+        && parsedMaxReworkIterations > 0;
+      if (hasAiReworkLimit) {
+        lines.push(`    max_rework_iterations: ${parsedMaxReworkIterations}`);
+      }
       if (data.skillRefs && data.skillRefs.length > 0) {
         lines.push('    skill_refs:');
         data.skillRefs.forEach((ref) => lines.push(`      - ${ref}`));
@@ -735,7 +749,13 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       if (data.onApprove) {
         lines.push(`    on_approve: ${data.onApprove}`);
       }
-      if (data.onRework && data.onRework.nextNode) {
+      const shouldSerializeOnRework = data.onRework
+        && data.onRework.nextNode
+        && (
+          nodeKind === 'human_approval'
+          || (nodeKind === 'ai' && hasAiReworkLimit)
+        );
+      if (shouldSerializeOnRework) {
         lines.push('    on_rework:');
         lines.push(`      next_node: ${data.onRework.nextNode}`);
       }

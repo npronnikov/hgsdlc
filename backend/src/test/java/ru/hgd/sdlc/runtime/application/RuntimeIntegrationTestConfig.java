@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,6 +36,8 @@ public class RuntimeIntegrationTestConfig {
 
     private static final class StubCodingAgentStrategy extends CodingAgentStrategy {
         private static final String FAIL_MARKER = "[[FAIL]]";
+        private static final String REWORK_ONCE_MARKER = "[[CRITIC_REWORK_ONCE]]";
+        private static final String ALWAYS_REWORK_MARKER = "[[CRITIC_ALWAYS_REWORK]]";
 
         public StubCodingAgentStrategy(RuleVersionRepository ruleVersionRepository, SkillVersionRepository skillVersionRepository, SkillFileRepository skillFileRepository, RuntimeStepTxService runtimeStepTxService, AgentPromptBuilder agentPromptBuilder, CatalogContentResolver catalogContentResolver, WorkspacePort workspacePort, SettingsService settingsService) {
             super(ruleVersionRepository, skillVersionRepository, skillFileRepository, runtimeStepTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
@@ -92,6 +95,7 @@ public class RuntimeIntegrationTestConfig {
                 writeFile(rulesPath, "# Stub rules\n\nRuntime integration test strategy\n");
                 writeFile(promptPath, prompt);
                 materializeDeclaredArtifacts(request);
+                writeStepSummaryIfNeeded(request, nodeExecutionRoot);
 
                 boolean shouldFail = shouldFail(request.node().getInstruction());
                 String script = shouldFail
@@ -171,6 +175,43 @@ public class RuntimeIntegrationTestConfig {
             return "project".equals(normalized) ? "project" : "run";
         }
 
+        private void writeStepSummaryIfNeeded(MaterializationRequest request, Path nodeExecutionRoot) throws IOException {
+            StepSummaryDirective directive = resolveStepSummaryDirective(
+                    request.node().getInstruction(),
+                    request.execution().getAttemptNo()
+            );
+            if (directive == null) {
+                return;
+            }
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("step_id", request.node().getId());
+            summary.put("attempt", request.execution().getAttemptNo());
+            summary.put("status", "completed");
+            summary.put("actions", List.of("stub ai output"));
+            summary.put("verdict", directive.verdict());
+            if (directive.reworkInstruction() != null) {
+                summary.put("rework_instruction", directive.reworkInstruction());
+            }
+            Path stepSummaryPath = nodeExecutionRoot.resolve("step-summary.json");
+            writeFile(stepSummaryPath, new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(summary));
+        }
+
+        private StepSummaryDirective resolveStepSummaryDirective(String instruction, int attemptNo) {
+            if (instruction == null) {
+                return null;
+            }
+            if (instruction.contains(ALWAYS_REWORK_MARKER)) {
+                return new StepSummaryDirective("rework", "Fix critical issues and rerun checks.");
+            }
+            if (instruction.contains(REWORK_ONCE_MARKER)) {
+                if (attemptNo <= 1) {
+                    return new StepSummaryDirective("rework", "Apply critic changes and retry.");
+                }
+                return new StepSummaryDirective("approve", null);
+            }
+            return null;
+        }
+
         private boolean shouldFail(String instruction) {
             return instruction != null && instruction.contains(FAIL_MARKER);
         }
@@ -184,6 +225,12 @@ public class RuntimeIntegrationTestConfig {
             if (path != null) {
                 Files.createDirectories(path);
             }
+        }
+
+        private record StepSummaryDirective(
+                String verdict,
+                String reworkInstruction
+        ) {
         }
     }
 }

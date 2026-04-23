@@ -402,4 +402,81 @@ class FlowValidatorTest {
         List<String> errors = validator.validate(flow);
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
     }
+
+    @Test
+    void aiNodeWithOnReworkRequiresMaxReworkIterations() {
+        NodeModel writer = NodeModel.builder()
+                .id("writer")
+                .type("ai")
+                .executionContext(List.of())
+                .instruction("write")
+                .onSuccess("critic")
+                .onFailure("end")
+                .build();
+        NodeModel critic = NodeModel.builder()
+                .id("critic")
+                .type("ai")
+                .executionContext(List.of())
+                .instruction("review")
+                .onSuccess("end")
+                .onFailure("writer")
+                .onRework(NodeModel.OnRework.builder().nextNode("writer").build())
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("writer")
+                .nodes(List.of(writer, critic, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("requires max_rework_iterations")));
+    }
+
+    @Test
+    void aiNodeWithOnReworkAndMaxReworkIterationsPassesValidation() {
+        NodeModel writer = NodeModel.builder()
+                .id("writer")
+                .type("ai")
+                .executionContext(List.of())
+                .instruction("write")
+                .onSuccess("critic")
+                .onFailure("end")
+                .build();
+        NodeModel critic = NodeModel.builder()
+                .id("critic")
+                .type("ai")
+                .executionContext(List.of())
+                .instruction("review")
+                .onSuccess("end")
+                .onFailure("writer")
+                .onRework(NodeModel.OnRework.builder().nextNode("writer").build())
+                .maxReworkIterations(3)
+                .build();
+        NodeModel end = NodeModel.builder()
+                .id("end")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("writer")
+                .nodes(List.of(writer, critic, end))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
 }

@@ -1,4 +1,4 @@
-import { Button, Card, Divider, Input, List, Modal, Select, Switch, Typography } from 'antd';
+import { Button, Card, Divider, Input, InputNumber, List, Modal, Select, Switch, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import { configureMonacoThemes } from '../../utils/monacoTheme.js';
@@ -43,6 +43,10 @@ export function NodeEditPanel({ editor }) {
   const outputsAutoManaged = selectedNodeKind === 'human_input';
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
+  const parsedMaxReworkIterations = Number(selectedNode?.data?.maxReworkIterations);
+  const aiReworkEnabled = selectedNodeKind === 'ai'
+    && Number.isInteger(parsedMaxReworkIterations)
+    && parsedMaxReworkIterations > 0;
 
   const renderVersionSelector = () => {
     if (flowMeta.flowId) {
@@ -136,8 +140,12 @@ export function NodeEditPanel({ editor }) {
                   onSubmit: value === 'human_input' ? selectedNode.data.onSubmit || '' : '',
                   onApprove: value === 'human_approval' ? selectedNode.data.onApprove || '' : '',
                   onRework: value === 'human_approval'
+                    || value === 'ai'
                     ? selectedNode.data.onRework || { ...DEFAULT_REWORK }
                     : { ...DEFAULT_REWORK },
+                  maxReworkIterations: value === 'ai'
+                    ? (selectedNode.data.maxReworkIterations ?? null)
+                    : null,
                   executionContext: value === 'command' ? [] : (selectedNode.data.executionContext || []),
                   responseSchema: value === 'command' ? '' : (selectedNode.data.responseSchema || ''),
                   onSuccess: value === 'terminal' ? '' : selectedNode.data.onSuccess || '',
@@ -302,6 +310,31 @@ export function NodeEditPanel({ editor }) {
                   disabled={isReadOnly}
                   title="Instruction for the AI node."
                   onChange={(event) => updateSelectedNode({ instruction: event.target.value })}
+                />
+              </div>
+            </div>
+            <div>
+              <Text className="muted">Max rework iterations (optional)</Text>
+              <div className="field-control">
+                <InputNumber
+                  min={1}
+                  step={1}
+                  precision={0}
+                  value={selectedNode.data.maxReworkIterations ?? null}
+                  disabled={isReadOnly}
+                  style={{ width: '100%' }}
+                  placeholder="Disabled"
+                  title="If set, enables on_rework transition for AI critic loop."
+                  onChange={(value) => {
+                    const normalized = Number.isInteger(value) && value > 0 ? value : null;
+                    const currentRework = selectedNode.data.onRework || { ...DEFAULT_REWORK };
+                    updateSelectedNode({
+                      maxReworkIterations: normalized,
+                      onRework: normalized
+                        ? currentRework
+                        : { ...currentRework, nextNode: '' },
+                    });
+                  }}
                 />
               </div>
             </div>
@@ -592,6 +625,30 @@ export function NodeEditPanel({ editor }) {
                       />
                     </div>
                   </div>
+                  {selectedNodeKind === 'ai' && aiReworkEnabled && (
+                    <div className="transition-block">
+                      <Text className="muted mono">on_rework</Text>
+                      <div className="field-control">
+                        <Select
+                          value={(selectedNode.data.onRework || DEFAULT_REWORK).nextNode || undefined}
+                          disabled={isReadOnly}
+                          allowClear
+                          options={nodeIdOptions}
+                          placeholder="Select node"
+                          title="Transition node on AI rework verdict."
+                          onChange={(value) => {
+                            const current = selectedNode.data.onRework || DEFAULT_REWORK;
+                            updateSelectedNode({
+                              onRework: {
+                                ...current,
+                                nextNode: value || '',
+                              },
+                            });
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
               {selectedNodeKind === 'human_input' && (

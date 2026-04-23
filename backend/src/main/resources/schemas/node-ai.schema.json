@@ -37,6 +37,14 @@
     },
     "on_success": { "type": "string" },
     "on_failure": { "type": "string" },
+    "on_rework": {
+      "type": "object",
+      "properties": {
+        "next_node": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": true
+    },
+    "max_rework_iterations": { "type": "integer", "minimum": 1 },
     "allow_retry": { "type": "boolean" }
   },
   "$defs": {
