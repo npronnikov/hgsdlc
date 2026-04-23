@@ -5,6 +5,9 @@ import App from './App.jsx';
 import 'antd/dist/reset.css';
 import './styles.css';
 import { ThemeModeProvider, useThemeMode } from './theme/ThemeContext.jsx';
+import { ensureCryptoRandomUUID } from './utils/ensureCryptoRandomUUID.js';
+
+ensureCryptoRandomUUID();
 
 function ThemedApp() {
   const { isDark } = useThemeMode();

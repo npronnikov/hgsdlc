@@ -1,0 +1,475 @@
+// HGSDLC — Human Guided SDLC
+// Схема базы данных. Сгенерировано по миграциям 001–048 и JPA-сущностям.
+
+// ─────────────────────────────────────────────
+// ГРУППА: Аутентификация и пользователи
+// ─────────────────────────────────────────────
+
+Table users {
+  id uuid [pk]
+  username varchar(128) [not null, unique]
+  display_name varchar(255) [not null]
+  role varchar(64) [not null, note: 'Основная роль (legacy). Актуальные роли — в user_roles']
+  password_hash varchar(255) [not null]
+  enabled boolean [not null, default: true]
+  created_at timestamptz [not null]
+
+  Note: 'Пользователи платформы. Единственный seed-пользователь — admin/admin'
+}
+
+Table user_roles {
+  user_id uuid [not null, ref: > users.id]
+  role varchar(64) [not null]
+
+  indexes {
+    (user_id, role) [pk]
+    role
+  }
+
+  Note: 'Множество ролей пользователя (ADMIN, OPERATOR, REVIEWER и др.). Введено в миграции 026 для поддержки нескольких ролей'
+}
+
+Table sessions {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  token varchar(255) [not null, unique, note: 'Bearer-токен для авторизации запросов']
+  expires_at timestamptz [not null]
+  created_at timestamptz [not null]
+
+  Note: 'Активные пользовательские сессии. Токен передаётся в заголовке Authorization'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Каталог — Rules
+// ─────────────────────────────────────────────
+
+Table rules {
+  id uuid [pk, note: 'Первичный ключ версии (не rule_id)']
+  rule_id varchar(255) [not null, note: 'Логический идентификатор правила; одинаков для всех версий']
+  version varchar(32) [not null, note: 'Semver-версия, например 1.0.0']
+  canonical_name varchar(255) [not null, unique, note: 'rule_id@version — уникальный ключ для ссылок']
+  status varchar(32) [not null, note: 'DRAFT | PUBLISHED']
+  title varchar(255)
+  description varchar(1024)
+  coding_agent varchar(64) [not null, note: 'Целевой агент: claude | qwen | cursor | gigacode']
+  rule_markdown text [not null, note: 'Тело правила в Markdown']
+  checksum varchar(128) [note: 'SHA-256 от rule_markdown']
+  team_code varchar(128) [note: 'Код команды-владельца']
+  platform_code varchar(32) [note: 'Код платформы (iOS, Android, backend …)']
+  tags_json text [note: 'JSON-массив строковых тегов']
+  rule_kind varchar(64) [note: 'Категория правила (style, security, architecture …)']
+  scope varchar(32) [note: 'PUBLIC | PRIVATE | TEAM']
+  approval_status varchar(32) [note: 'DRAFT | PENDING_APPROVAL | PUBLISHED | REJECTED']
+  approved_by varchar(128)
+  approved_at timestamptz
+  published_at timestamptz
+  source_ref varchar(128) [note: 'Git-ветка или тег источника']
+  source_path varchar(512) [note: 'Путь к файлу в git-репозитории каталога']
+  lifecycle_status varchar(32) [note: 'ACTIVE | DEPRECATED | ARCHIVED']
+  publication_status varchar(32) [note: 'DRAFT | PENDING_APPROVAL | PUBLISHED | FAILED']
+  published_commit_sha varchar(64)
+  published_pr_url varchar(1024)
+  last_publish_error text
+  forked_from varchar(255) [note: 'canonical_name родительской версии (при форке)']
+  forked_by varchar(128)
+  saved_by varchar(128) [not null]
+  saved_at timestamptz [not null]
+  resource_version bigint [not null, default: 0, note: 'Optimistic lock (JPA @Version)']
+
+  Note: 'Версии правил для кодинг-агента. Каждая запись — отдельная неизменяемая версия после публикации'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Каталог — Skills
+// ─────────────────────────────────────────────
+
+Table skills {
+  id uuid [pk, note: 'Первичный ключ версии (не skill_id)']
+  skill_id varchar(255) [not null, note: 'Логический идентификатор скилла']
+  version varchar(32) [not null]
+  canonical_name varchar(255) [not null, unique]
+  status varchar(32) [not null, note: 'DRAFT | PUBLISHED']
+  name varchar(255) [not null]
+  description varchar(512) [not null]
+  coding_agent varchar(64) [not null, note: 'Целевой агент: claude | qwen | cursor | gigacode']
+  skill_markdown text [not null, note: 'Legacy-тело скилла; актуальный контент — в skill_files']
+  checksum varchar(128)
+  team_code varchar(128)
+  platform_code varchar(32)
+  tags_json text [note: 'JSON-массив строковых тегов']
+  skill_kind varchar(64)
+  scope varchar(32) [note: 'PUBLIC | PRIVATE | TEAM']
+  approval_status varchar(32) [note: 'DRAFT | PENDING_APPROVAL | PUBLISHED | REJECTED']
+  approved_by varchar(128)
+  approved_at timestamptz
+  published_at timestamptz
+  source_ref varchar(128)
+  source_path varchar(512)
+  lifecycle_status varchar(32) [note: 'ACTIVE | DEPRECATED | ARCHIVED']
+  publication_status varchar(32) [note: 'DRAFT | PENDING_APPROVAL | PUBLISHED | FAILED']
+  published_commit_sha varchar(64)
+  published_pr_url varchar(1024)
+  last_publish_error text
+  forked_from varchar(255)
+  forked_by varchar(128)
+  saved_by varchar(128) [not null]
+  saved_at timestamptz [not null]
+  resource_version bigint [not null, default: 0]
+
+  Note: 'Версии скиллов — наборов инструкций и скриптов для кодинг-агента'
+}
+
+Table skill_files {
+  id uuid [pk]
+  skill_version_id uuid [not null, ref: > skills.id]
+  path varchar(1024) [not null, note: 'Относительный путь файла внутри пакета скилла, например SKILL.md, scripts/run.sh']
+  role varchar(32) [not null, note: 'instruction | script | template | asset']
+  media_type varchar(128) [not null]
+  is_executable boolean [not null, default: false, note: 'Только для файлов в scripts/']
+  text_content text [not null]
+  size_bytes bigint [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (skill_version_id, path) [unique]
+    (skill_version_id, role)
+  }
+
+  Note: 'Файлы пакета скилла v1.1. Заменяют монолитный skill_markdown для многофайловых скиллов'
+}
+
+Table tags {
+  code varchar(128) [pk, note: 'Slug-идентификатор тега, например backend, security']
+  name varchar(255) [not null, note: 'Отображаемое название']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+
+  Note: 'Справочник тегов каталога. Теги хранятся строками в tags_json полях сущностей'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Каталог — Flows
+// ─────────────────────────────────────────────
+
+Table flows {
+  id uuid [pk]
+  flow_id varchar(255) [not null, note: 'Логический идентификатор флоу']
+  version varchar(32) [not null]
+  canonical_name varchar(255) [not null, unique]
+  status varchar(32) [not null, note: 'DRAFT | PUBLISHED']
+  title varchar(255) [not null]
+  description varchar(1024)
+  start_node_id varchar(255) [not null, note: 'ID стартовой ноды из flow_yaml']
+  rule_refs text [note: 'JSON-массив canonical_name правил, используемых флоу']
+  coding_agent varchar(64) [not null]
+  flow_yaml text [not null, note: 'Исходный YAML флоу — граф нод']
+  checksum varchar(128)
+  team_code varchar(128)
+  platform_code varchar(32)
+  tags_json text
+  flow_kind varchar(64)
+  risk_level varchar(32) [note: 'LOW | MEDIUM | HIGH']
+  scope varchar(32) [note: 'PUBLIC | PRIVATE | TEAM']
+  approval_status varchar(32) [note: 'DRAFT | PENDING_APPROVAL | PUBLISHED | REJECTED']
+  approved_by varchar(128)
+  approved_at timestamptz
+  published_at timestamptz
+  source_ref varchar(128)
+  source_path varchar(512)
+  lifecycle_status varchar(32) [note: 'ACTIVE | DEPRECATED | ARCHIVED']
+  publication_status varchar(32) [note: 'DRAFT | PENDING_APPROVAL | PUBLISHED | FAILED']
+  published_commit_sha varchar(64)
+  published_pr_url varchar(1024)
+  last_publish_error text
+  forked_from varchar(255)
+  forked_by varchar(128)
+  saved_by varchar(128) [not null]
+  saved_at timestamptz [not null]
+  resource_version bigint [not null, default: 0]
+
+  Note: 'Версии флоу — графов выполнения задач. Хранят YAML-описание нод: ai, command, human_approval, human_input, terminal'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Проекты
+// ─────────────────────────────────────────────
+
+Table projects {
+  id uuid [pk]
+  name varchar(255) [not null]
+  repo_url varchar(512) [not null, note: 'URL git-репозитория проекта']
+  default_branch varchar(255) [not null]
+  status varchar(32) [not null, note: 'ACTIVE | ARCHIVED']
+  last_run_id uuid [note: 'Не FK-ссылка (soft reference); ID последнего запуска']
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  resource_version bigint [not null, default: 0]
+
+  Note: 'Проекты — единицы работы, к которым привязаны запуски флоу'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Runtime — запуски и выполнение нод
+// ─────────────────────────────────────────────
+
+Table runs {
+  id uuid [pk]
+  project_id uuid [not null, ref: > projects.id]
+  target_branch varchar(255) [not null, note: 'Целевая ветка git для итогов запуска']
+  flow_canonical_name varchar(255) [not null, note: 'Ссылка на flows.canonical_name на момент запуска']
+  flow_snapshot_json text [not null, note: 'JSON-снимок флоу на момент запуска (иммутабельно)']
+  status varchar(32) [not null, note: 'PENDING | RUNNING | WAITING_GATE | WAITING_PUBLISH | COMPLETED | FAILED | CANCELLED | PUBLISH_FAILED']
+  current_node_id varchar(255) [not null, note: 'ID текущей активной ноды']
+  feature_request text [not null, note: 'Текстовое задание от пользователя']
+  pending_rework_instruction text [note: 'Инструкция для доработки после gate rejection']
+  context_root_dir varchar(1024)
+  context_file_manifest_json text [note: 'JSON-манифест файлов контекста']
+  workspace_root varchar(2048) [note: 'Абсолютный путь к рабочей директории агента']
+  ai_session_mode varchar(64) [not null, default: 'isolated_attempt_sessions', note: 'isolated_attempt_sessions | persistent_run_session']
+  run_session_id varchar(255) [note: 'ID персистентной AI-сессии (при ai_session_mode=persistent_run_session)']
+  pending_rework_session_policy varchar(64) [note: 'Политика сессии при доработке: reuse | new']
+  publish_mode varchar(16) [not null, default: 'LOCAL', note: 'LOCAL | PR — как публиковать результат']
+  work_branch varchar(255) [not null, note: 'Рабочая ветка агента']
+  pr_commit_strategy varchar(32) [note: 'SQUASH | MERGE — стратегия merge PR']
+  publish_status varchar(32) [not null, default: 'PENDING', note: 'PENDING | RUNNING | SUCCEEDED | FAILED | SKIPPED']
+  push_status varchar(32) [not null, default: 'PENDING']
+  pr_status varchar(32) [not null, default: 'PENDING']
+  publish_error_step varchar(64)
+  publish_commit_sha varchar(64)
+  pr_url varchar(1024)
+  pr_number integer
+  skip_gates boolean [not null, default: false, note: 'Пропускать все gate-ноды автоматически']
+  error_code varchar(128)
+  error_message text
+  created_by varchar(128) [not null]
+  created_at timestamptz [not null]
+  started_at timestamptz
+  finished_at timestamptz
+  resource_version bigint [not null, default: 0]
+
+  Note: 'Запуски флоу. Основная операционная сущность платформы'
+}
+
+Table node_executions {
+  id uuid [pk]
+  run_id uuid [not null, ref: > runs.id]
+  node_id varchar(255) [not null, note: 'ID ноды из flow YAML']
+  node_kind varchar(64) [not null, note: 'ai | command | human_approval | human_input | terminal']
+  attempt_no integer [not null, note: 'Номер попытки исполнения ноды (начиная с 1)']
+  status varchar(32) [not null, note: 'PENDING | RUNNING | COMPLETED | FAILED | SKIPPED']
+  started_at timestamptz [not null]
+  finished_at timestamptz
+  error_code varchar(128)
+  error_message text
+  checkpoint_enabled boolean [not null, default: false, note: 'Включён ли git-чекпоинт для этой попытки']
+  checkpoint_commit_sha varchar(64) [note: 'SHA коммита-чекпоинта']
+  checkpoint_created_at timestamptz
+  agent_session_id varchar(255) [note: 'ID AI-сессии агента для данной попытки']
+  step_summary_json text [note: 'JSON-краткое описание шагов, выполненных агентом']
+  resource_version bigint [not null, default: 0]
+
+  Note: 'Попытки исполнения нод флоу. Нода может перезапускаться (retry), каждый раз создаётся новая запись'
+}
+
+Table gate_instances {
+  id uuid [pk]
+  run_id uuid [not null, ref: > runs.id]
+  node_execution_id uuid [not null, ref: > node_executions.id]
+  node_id varchar(255) [not null]
+  gate_kind varchar(64) [not null, note: 'HUMAN_APPROVAL | HUMAN_INPUT']
+  status varchar(64) [not null, note: 'OPEN | APPROVED | REJECTED | CANCELLED']
+  assignee_role varchar(64) [note: 'Роль пользователя, которому адресован gate']
+  payload_json text [note: 'JSON с контекстом gate: промпт, вопрос, diff и т.д.']
+  opened_at timestamptz [not null]
+  closed_at timestamptz
+  resource_version bigint [not null, default: 0]
+
+  Note: 'Экземпляры gate-нод — точек ожидания решения человека. Один запуск ноды = один gate_instance'
+}
+
+Table gate_chat_messages {
+  id uuid [pk]
+  gate_id uuid [not null, ref: > gate_instances.id]
+  role varchar(8) [not null, note: 'user | assistant — сторона в диалоге']
+  content text [not null]
+  created_at timestamptz [not null]
+
+  Note: 'Чат-сообщения внутри gate (диалог между оператором и AI по контексту gate)'
+}
+
+Table artifact_versions {
+  id uuid [pk]
+  run_id uuid [not null, ref: > runs.id]
+  node_id varchar(255) [not null, note: 'Нода-источник артефакта']
+  artifact_key varchar(255) [not null, note: 'Логический ключ артефакта внутри запуска, например question, spec, pr_diff']
+  path varchar(2048) [not null, note: 'Путь к файлу артефакта на диске']
+  scope varchar(16) [not null, note: 'LOCAL | SHARED']
+  kind varchar(32) [not null, note: 'FILE | DIRECTORY | GIT_PATCH | MARKDOWN | JSON']
+  checksum varchar(128)
+  size_bytes bigint
+  version_no integer [not null, default: 1, note: 'Монотонный счётчик версий артефакта внутри (run, node, key)']
+  created_at timestamptz [not null]
+
+  indexes {
+    (run_id, node_id, artifact_key) [unique]
+    (run_id, artifact_key, created_at)
+    (run_id, created_at)
+  }
+
+  Note: 'Версии артефактов, создаваемых нодами в процессе выполнения. Upsert по (run_id, node_id, artifact_key)'
+}
+
+Table audit_events {
+  id uuid [pk]
+  run_id uuid [not null, ref: > runs.id]
+  node_execution_id uuid [ref: > node_executions.id]
+  gate_id uuid [ref: > gate_instances.id]
+  sequence_no bigint [not null, note: 'Монотонный порядковый номер события в рамках run']
+  event_type varchar(128) [not null, note: 'RUN_STARTED, NODE_COMPLETED, GATE_APPROVED, AGENT_OUTPUT и т.д.']
+  event_time timestamptz [not null]
+  actor_type varchar(32) [not null, note: 'SYSTEM | USER | AGENT']
+  actor_id varchar(128) [note: 'Username или идентификатор агента']
+  payload_json text [note: 'Произвольный JSON-контекст события']
+
+  indexes {
+    (run_id, sequence_no) [unique]
+  }
+
+  Note: 'Полный аудит-лог всех событий запуска. Иммутабельная append-only таблица'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Публикация каталога
+// ─────────────────────────────────────────────
+
+Table publication_requests {
+  id uuid [pk]
+  entity_type varchar(32) [not null, note: 'RULE | SKILL | FLOW']
+  entity_id varchar(255) [not null, note: 'rule_id / skill_id / flow_id']
+  version varchar(64) [not null]
+  canonical_name varchar(255) [not null]
+  author varchar(128) [not null]
+  status varchar(32) [not null, note: 'PENDING | APPROVED | REJECTED | PUBLISHING | PUBLISHED | FAILED']
+  approval_count integer [not null, default: 0]
+  required_approvals integer [not null, default: 1]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+  last_error text
+
+  indexes {
+    (entity_type, entity_id, version) [unique]
+  }
+
+  Note: 'Заявки на публикацию элементов каталога. Одна заявка на одну версию сущности'
+}
+
+Table publication_approvals {
+  id uuid [pk]
+  request_id uuid [not null, ref: > publication_requests.id]
+  approver varchar(128) [not null, note: 'Username утверждающего']
+  decision varchar(16) [not null, note: 'APPROVE | REJECT']
+  comment text
+  created_at timestamptz [not null]
+
+  Note: 'Решения рецензентов по заявкам на публикацию'
+}
+
+Table publication_jobs {
+  id uuid [pk]
+  request_id uuid [not null, ref: > publication_requests.id]
+  entity_type varchar(32) [not null]
+  entity_id varchar(255) [not null]
+  version varchar(64) [not null]
+  status varchar(32) [not null, note: 'PENDING | RUNNING | SUCCEEDED | FAILED']
+  step varchar(64) [note: 'Текущий шаг: clone | write_file | commit | create_pr | merge_pr | update_db']
+  attempt_no integer [not null, default: 1]
+  branch_name varchar(255)
+  pr_url varchar(1024)
+  pr_number integer
+  commit_sha varchar(64)
+  log_excerpt text
+  error text
+  started_at timestamptz
+  finished_at timestamptz
+  created_at timestamptz [not null]
+
+  Note: 'Фоновые задания публикации (git push, создание PR, merge). Каждый retry — новая попытка'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Бенчмарк
+// ─────────────────────────────────────────────
+
+Table benchmark_cases {
+  id uuid [pk]
+  name varchar(512) [note: 'Человекочитаемое название тест-кейса']
+  instruction text [not null, note: 'Задание, которое получат оба агента в A/B тесте']
+  project_id uuid [not null, ref: > projects.id]
+  artifact_type varchar(16) [note: 'RULE | SKILL | FLOW — тип первого оцениваемого артефакта']
+  artifact_id varchar(255) [note: 'ID первого артефакта (rule_id / skill_id / flow_id)']
+  artifact_b_type varchar(16) [note: 'Тип второго артефакта для сравнения']
+  artifact_b_id varchar(255) [note: 'ID второго артефакта']
+  created_by varchar(128) [not null]
+  created_at timestamptz [not null]
+
+  Note: 'Тест-кейсы для A/B бенчмарка кодинг-агентов. Содержат задание и ссылки на оцениваемые артефакты'
+}
+
+Table benchmark_runs {
+  id uuid [pk]
+  case_id uuid [not null, ref: > benchmark_cases.id]
+  artifact_type varchar(16) [not null, note: 'RULE | SKILL | FLOW']
+  artifact_id varchar(255) [not null, note: 'ID первого оцениваемого артефакта']
+  artifact_version_id uuid [note: 'ID конкретной версии первого артефакта']
+  artifact_b_type varchar(16)
+  artifact_b_id varchar(255)
+  artifact_b_version_id uuid
+  coding_agent varchar(64) [not null, note: 'Агент, выполнявший тест (claude, qwen, cursor …)']
+  run_a_id uuid [note: 'ID runs-записи для варианта A']
+  run_b_id uuid [note: 'ID runs-записи для варианта B']
+  status varchar(32) [not null, default: 'RUNNING', note: 'RUNNING | COMPLETED | FAILED']
+  human_verdict varchar(32) [note: 'A_BETTER | B_BETTER | TIE | UNDECIDED — решение оператора']
+  review_comment text [note: 'Общий комментарий рецензента к A/B результату']
+  line_comments_json text [note: 'JSON с построчными комментариями рецензента']
+  decision_scores_json text [note: 'JSON с детализированными оценками по критериям']
+  judge_result text [note: 'Результат AI-судьи (LLM-оценка сравнения дифов)']
+  diff_a text [note: 'Git-diff варианта A']
+  diff_b text [note: 'Git-diff варианта B']
+  diff_of_diffs text [note: 'Diff между diff_a и diff_b']
+  created_by varchar(128) [not null]
+  created_at timestamptz [not null]
+  completed_at timestamptz
+  resource_version bigint [not null, default: 0]
+
+  Note: 'Результаты A/B запусков бенчмарка. Один benchmark_case может иметь несколько runs'
+}
+
+// ─────────────────────────────────────────────
+// ГРУППА: Инфраструктура
+// ─────────────────────────────────────────────
+
+Table idempotency_keys {
+  id uuid [pk]
+  idempotency_key varchar(128) [not null]
+  scope varchar(128) [not null, note: 'Область применения ключа (например, имя операции)']
+  request_hash varchar(128) [not null, note: 'Хеш тела запроса для детектирования дубликатов']
+  response_json jsonb [note: 'Закешированный ответ для повторных запросов с тем же ключом']
+  created_at timestamptz [not null]
+  completed_at timestamptz
+
+  indexes {
+    (idempotency_key, scope) [unique]
+  }
+
+  Note: 'Ключи идемпотентности для защиты от дублирования запросов к API'
+}
+
+Table system_settings {
+  setting_key varchar(128) [pk]
+  setting_value text [not null]
+  updated_at timestamptz [not null]
+  updated_by varchar(128)
+
+  Note: 'Глобальные настройки платформы в виде ключ-значение (agent URLs, timeouts и т.д.)'
+}

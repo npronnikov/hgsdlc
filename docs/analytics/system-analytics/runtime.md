@@ -1,0 +1,116 @@
+# Функциональность: Runtime — выполнение задач
+
+## Что это
+
+Runtime — ядро системы. Управляет полным жизненным циклом задачи от создания до публикации: запускает кодинг-агента, обрабатывает гейты, записывает аудит, публикует результат в git.
+
+## Жизненный цикл Run
+
+```
+CREATED → RUNNING → (цикл по нодам) → WAITING_GATE → RUNNING → ... → WAITING_PUBLISH → COMPLETED
+                                                                    ↘ FAILED
+                                                                    ↘ CANCELLED
+```
+
+| Статус | Описание |
+|---|---|
+| CREATED | Run создан, ещё не стартовал |
+| RUNNING | Выполняется цикл нод |
+| WAITING_GATE | Ожидает действия пользователя на гейте |
+| WAITING_PUBLISH | Завершён, ожидает публикации в git |
+| PUBLISH_FAILED | Ошибка при публикации (retry возможен) |
+| COMPLETED | Успешно завершён и опубликован |
+| FAILED | Завершён с ошибкой |
+| CANCELLED | Отменён пользователем |
+
+## Пользовательские сценарии
+
+### Мониторинг Run
+
+- Страница `RunConsole.jsx` показывает список Run с polling (~3 сек для активных)
+- Для каждого Run: статус, текущая нода, artifact versions, аудит-лог
+- Пользователь видит stdout/stderr агента через `GET /api/runs/{id}/nodes/{nodeId}/log`
+- Audit log с фильтрацией по типу события, ноде, актору
+
+### Управление Run
+
+- **Отмена (Cancel)**: `POST /api/runs/{id}/cancel` — переводит в CANCELLED, прерывает текущий subprocess
+- **Retry**: `POST /api/runs/{id}/retry` — доступен при FAILED с кодами `AGENT_EXECUTION_FAILED` и `AGENT_SESSION_RESUME_FAILED`; перезапускает с текущей ноды
+- **Give Up**: `POST /api/runs/{id}/give-up` — форсирует завершение с FAILED, даже если дошли до terminal-ноды
+- **Resume**: `POST /api/runs/{id}/resume` — ручное возобновление зависшего Run
+- **Retry Publish**: `POST /api/runs/{id}/publish/retry` — повторная попытка публикации при PUBLISH_FAILED
+
+### Работа с гейтами
+
+- **Inbox гейтов** (`GatesInbox.jsx`): все открытые гейты пользователя
+- **Human Approval** (`GateApproval.jsx`): просмотр git-diff, одобрение или запрос доработки с комментарием и инструкцией
+- **Human Input** (`GateInput.jsx`): заполнение артефактов (текстовые файлы, редактируемые в браузере)
+- **Gate Chat** (`/api/gates/{id}/ask`): AI-ответы на вопросы по текущему diff
+
+### Rework (доработка)
+
+При `request-rework` на human_approval-гейте:
+- `instruction` — текстовая инструкция что переделать
+- `keep_changes` — оставить текущие изменения кода (true) или откатить к checkpoint (false)
+- `session_policy` — `new_session` или `resume_previous_session` (использовать сессию агента из предыдущей попытки)
+
+## Артефакты
+
+Артефакты — файлы, создаваемые или изменяемые в ходе выполнения Run.
+
+| Тип (ArtifactKind) | Описание |
+|---|---|
+| PRODUCED | Файл, явно объявленный нодой как produced_artifact |
+| MUTATION | Файл, изменённый агентом (expected_mutations) |
+| HUMAN_INPUT | Файл, заполненный пользователем на human_input-гейте |
+
+| Scope | Описание |
+|---|---|
+| PROJECT | Файл в корне рабочего пространства проекта |
+| RUN | Файл в `.hgsdlc/` директории Run (метаданные, промпты, логи) |
+
+## Аудит
+
+Каждое значимое действие фиксируется как `AuditEventEntity` с:
+- `sequence_no` — монотонный счётчик в рамках Run
+- `event_type` — тип события (agent_invocation_started, gate_opened, transition_applied, и др.)
+- `actor_type` — SYSTEM, AGENT, USER
+- `payload_json` — детали события
+
+Ключевые типы событий: `prompt_package_built`, `agent_invocation_started`, `agent_invocation_finished`, `gate_opened`, `gate_approved`, `gate_rework_requested`, `transition_applied`, `run_completed`, `run_failed`.
+
+## Публикация результата
+
+После terminal-ноды (если Run завершился успешно):
+
+1. `git add -A && git commit` в workspace с шаблонным сообщением
+2. `git push origin <work_branch>` в remote-репозиторий проекта
+3. Если `publish_mode=pr`: создаётся Pull Request через HTTP API (GitHub/GitLab)
+4. Статус публикации: push_status, pr_status обновляются независимо
+
+При `publish_mode=local` — только коммит в workspace без push.
+
+## AI Session Modes
+
+- **isolated_attempt_sessions** (по умолчанию): каждая попытка выполнения ai-ноды запускает агента с новой сессией
+- **shared_run_session**: все ai-ноды одного Run разделяют одну сессию агента — агент "помнит" предыдущий контекст
+
+## Recovery
+
+При рестарте приложения `RuntimeRecoveryInitializer` находит все Run в активных статусах (RUNNING, WAITING_GATE) и вызывает `recoverActiveRuns()`, предотвращая "зависшие" задачи.
+
+## Бизнес-правила
+
+- Run нельзя запустить если `coding_agent` Flow не совпадает с `runtime.coding_agent` в настройках
+- `skip_gates=true` на Run позволяет пропустить все гейты (кроме тех с ролью PRODUCT_OWNER) — используется в Benchmark
+- Каждый цикл выполнения ограничен 128 итерациями — при превышении Run падает с `RUNTIME_TICK_OVERFLOW`
+- Checkpoint создаётся только для нод с `checkpoint_before_run=true` и только типов ai/command
+- Retry возможен только при ошибках `AGENT_EXECUTION_FAILED` и `AGENT_SESSION_RESUME_FAILED`
+
+## Связи с другими функциями
+
+- **Flow** — Run выполняется по снэпшоту конкретной версии Flow
+- **Skills/Rules** — подгружаются в workspace перед выполнением ai-ноды
+- **Projects** — Run принадлежит проекту, workspace клонируется из репозитория проекта
+- **Benchmark** — BenchmarkService создаёт и управляет парой Run (arm A / arm B)
+- **Settings** — рабочая директория, кодинг-агент, таймаут берутся из SettingsService

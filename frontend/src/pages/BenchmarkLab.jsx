@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
+import { v4 as uuidv4 } from 'uuid';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
@@ -197,13 +198,6 @@ function resolveEffectiveVersionId(selectedVersionId, versions) {
   }
   const latest = (versions || []).find((item) => item?.version_id);
   return latest?.version_id || null;
-}
-
-function createIdempotencyKey() {
-  if (globalThis?.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `bench-lab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 function detectLanguage(path) {
@@ -694,7 +688,7 @@ export default function BenchmarkLab() {
         };
         const response = await apiRequest(`/skills/${encodeURIComponent(id)}/save`, {
           method: 'POST',
-          headers: { 'Idempotency-Key': createIdempotencyKey() },
+          headers: { 'Idempotency-Key': uuidv4() },
           body: JSON.stringify(payload),
         });
         setContent(response?.skill_markdown || content || '');
@@ -721,7 +715,7 @@ export default function BenchmarkLab() {
         };
         const response = await apiRequest(`/rules/${encodeURIComponent(id)}/save`, {
           method: 'POST',
-          headers: { 'Idempotency-Key': createIdempotencyKey() },
+          headers: { 'Idempotency-Key': uuidv4() },
           body: JSON.stringify(payload),
         });
         setContent(response?.rule_markdown || content || '');

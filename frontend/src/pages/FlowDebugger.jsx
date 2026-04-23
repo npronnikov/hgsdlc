@@ -13,6 +13,7 @@ import {
 } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
+import { v4 as uuidv4 } from 'uuid';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
@@ -127,7 +128,7 @@ function DraftYamlEditor({
     try {
       await apiRequest(`/flows/${baseFlowId}/save`, {
         method: 'POST',
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': uuidv4() },
         body: JSON.stringify({
           flow_id: flowData.flow_id,
           flow_yaml: yaml,
@@ -375,7 +376,7 @@ export default function FlowDebugger() {
         message.error('Selected project is not available');
         return false;
       }
-      const idempotencyKey = crypto.randomUUID();
+      const idempotencyKey = uuidv4();
       const normalizedTargetBranch = (targetBranch || selectedProject.default_branch || 'main').trim();
       const created = await apiRequest('/runs', {
         method: 'POST',
@@ -453,7 +454,7 @@ export default function FlowDebugger() {
       const draftFlow = await apiRequest(`/flows/${baseFlowId}/versions/${draftVersion.version}`);
       await apiRequest(`/flows/${baseFlowId}/save`, {
         method: 'POST',
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': uuidv4() },
         body: JSON.stringify({
           flow_id: draftFlow.flow_id,
           flow_yaml: draftFlow.flow_yaml,
@@ -592,7 +593,7 @@ export default function FlowDebugger() {
       ]);
       await apiRequest(`/flows/${baseFlowId}/save`, {
         method: 'POST',
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': uuidv4() },
         body: JSON.stringify({
           flow_id: draftFlow.flow_id,
           flow_yaml: sourceFlow.flow_yaml,
