@@ -20,14 +20,13 @@ class GigacodeCodingAgentStrategy extends CodingAgentStrategy {
     }
 
     @Override
-    protected String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId) {
+    public String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId) {
         if (mode == null || sessionId == null || sessionId.isBlank()) {
             return baseCommand;
         }
         if (mode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
             return baseCommand + " --resume " + shellQuote(sessionId);
         }
-        //todo в GigaCode нет --session-id
-        return baseCommand;
+        return baseCommand + " --session-id " + shellQuote(sessionId);
     }
 }

@@ -19,4 +19,14 @@ class QwenCodingAgentStrategy extends CodingAgentStrategy {
         return "qwen";
     }
 
+    @Override
+    public String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId) {
+        if (mode == null || sessionId == null || sessionId.isBlank()) {
+            return baseCommand;
+        }
+        if (mode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
+            return baseCommand + " --resume " + shellQuote(sessionId);
+        }
+        return baseCommand + " --session-id " + shellQuote(sessionId);
+    }
 }

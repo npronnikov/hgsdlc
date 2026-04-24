@@ -32,6 +32,7 @@ public abstract class CodingAgentStrategy {
     private final SettingsService settingsService;
 
     public abstract String codingAgent();
+    public abstract String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId);
 
     public record MaterializationRequest(
         RunEntity run,
@@ -332,16 +333,6 @@ public abstract class CodingAgentStrategy {
         String template = settingsService.getRuntimeAgentLaunchCommand(codingAgent());
         String baseCommand = applyCommandTemplate(template, prompt, promptPath, projectRoot);
         return appendSessionCommand(baseCommand, sessionCommandMode, sessionId);
-    }
-
-    protected String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId) {
-        if (mode == null || sessionId == null || sessionId.isBlank()) {
-            return baseCommand;
-        }
-        if (mode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
-            return baseCommand + " --resume " + shellQuote(sessionId);
-        }
-        return baseCommand + " --session-id " + shellQuote(sessionId);
     }
 
     private String resolveInitCommand(String prompt, Path promptPath, Path projectRoot) {
