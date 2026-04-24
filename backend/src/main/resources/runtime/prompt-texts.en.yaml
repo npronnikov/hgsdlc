@@ -34,7 +34,7 @@ sections:
   context_header: "User Request:"
 
   # Inserted always. Header switches based on whether task is a rework.
-  task_header: "Task:"
+  task_header: "Node Instruction:"
   rework_task_header: "Rework Task:"
   # Shown below the rework task when rework is present, so agent retains step scope.
   node_instruction_context_header: "Node Instruction (context):"
