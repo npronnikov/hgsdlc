@@ -1,12 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Descriptions, Space, Spin, Tabs, Tag, Typography } from 'antd';
+import {
+  Button,
+  Card,
+  Col,
+  Collapse,
+  Descriptions,
+  Row,
+  Space,
+  Spin,
+  Tabs,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
+import {
+  BranchesOutlined,
+  CheckCircleOutlined,
+  CloudUploadOutlined,
+  CloseCircleOutlined,
+  LinkOutlined,
+  LoadingOutlined,
+  MinusCircleOutlined,
+  SyncOutlined,
+} from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import AuditTab from './AuditTab.jsx';
+import StatusTag from '../StatusTag.jsx';
 import { apiRequest } from '../../api/request.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 
-const { Text } = Typography;
+const { Text, Title } = Typography;
 
 const STATUS_COLORS = {
   succeeded: 'success',
@@ -15,6 +39,89 @@ const STATUS_COLORS = {
   created: 'default',
   skipped: 'default',
 };
+
+function shortSha(value) {
+  if (!value) {
+    return '—';
+  }
+  return String(value).slice(0, 10);
+}
+
+function isPublishPhaseVisible(run) {
+  return ['waiting_publish', 'publish_failed', 'completed'].includes(run?.status);
+}
+
+function publishStageClass(status) {
+  if (status === 'succeeded') return 'is-success';
+  if (status === 'failed') return 'is-failed';
+  if (status === 'running' || status === 'pending') return 'is-active';
+  if (status === 'skipped') return 'is-muted';
+  return 'is-default';
+}
+
+function publishStageIcon(stageKey, status) {
+  if (status === 'running') return <LoadingOutlined />;
+  if (status === 'pending') return <SyncOutlined />;
+  if (status === 'succeeded') return <CheckCircleOutlined />;
+  if (status === 'failed') return <CloseCircleOutlined />;
+  if (status === 'skipped') return <MinusCircleOutlined />;
+  if (stageKey === 'push') return <CloudUploadOutlined />;
+  if (stageKey === 'pr') return <BranchesOutlined />;
+  return <SyncOutlined />;
+}
+
+function publishHeadline(run) {
+  if (!run) {
+    return 'Publish pipeline';
+  }
+  if (['created', 'running', 'waiting_gate'].includes(run.status)) {
+    return 'Publish not started yet';
+  }
+  if (['failed', 'cancelled'].includes(run.status)) {
+    return 'Publish skipped';
+  }
+  if (run.publish_status === 'failed') {
+    return 'Publish failed';
+  }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'pr') {
+    return 'Published with Pull Request';
+  }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
+    return 'Published to branch';
+  }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
+    return 'Published locally';
+  }
+  if (run.publish_status === 'running') {
+    return 'Publishing in progress';
+  }
+  if (run.publish_status === 'pending') {
+    return 'Awaiting publish execution';
+  }
+  return 'Publish pipeline';
+}
+
+function publishSubtitle(run) {
+  if (!run) {
+    return 'Publish mode is not set for this run.';
+  }
+  if (['created', 'running', 'waiting_gate'].includes(run.status)) {
+    return 'Workflow is still in progress. Publish starts after terminal node.';
+  }
+  if (['failed', 'cancelled'].includes(run.status)) {
+    return 'Run ended before publish phase, so publish pipeline was skipped.';
+  }
+  if (run.publish_mode === 'branch') {
+    return 'Runtime prepares final commit and pushes work branch without creating pull request.';
+  }
+  if (run.publish_mode === 'local') {
+    return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
+  }
+  if (run.publish_mode === 'pr') {
+    return 'Runtime prepares final commit, pushes work branch and opens pull request.';
+  }
+  return 'Publish mode is not set for this run.';
+}
 
 function parseCanonicalSkillRef(skillRef) {
   if (!skillRef) {
@@ -85,7 +192,14 @@ function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   );
 }
 
-export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeExecutions = [] }) {
+export default function NodeDetailPanel({
+  nodeModel,
+  nodeExecution,
+  runId,
+  run = null,
+  nodeExecutions = [],
+  onRunUpdated,
+}) {
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [renderedPrompt, setRenderedPrompt] = useState('');
@@ -95,6 +209,7 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeE
   const [skillContents, setSkillContents] = useState([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState('');
+  const [retryPublishLoading, setRetryPublishLoading] = useState(false);
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
@@ -200,10 +315,218 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeE
     };
   }, [isAiNode, nodeExecution?.node_execution_id, runId]);
 
+  const retryPublish = useCallback(async () => {
+    if (!runId) {
+      return;
+    }
+    setRetryPublishLoading(true);
+    try {
+      await apiRequest(`/runs/${runId}/publish/retry`, { method: 'POST' });
+      message.success('Publish retry requested');
+      if (onRunUpdated) {
+        await onRunUpdated();
+      }
+    } catch (err) {
+      message.error(err.message || 'Failed to retry publish');
+    } finally {
+      setRetryPublishLoading(false);
+    }
+  }, [onRunUpdated, runId]);
+
   if (!nodeModel) {
+    if (!runId) {
+      return (
+        <div style={{ padding: 24, color: '#888' }}>
+          <Text type="secondary">Select a run to view details</Text>
+        </div>
+      );
+    }
+
+    const publishPhaseVisible = isPublishPhaseVisible(run);
+    const publishStages = [
+      {
+        key: 'publish',
+        label: 'Publish',
+        status: publishPhaseVisible ? run?.publish_status : null,
+        hint: run?.publish_mode === 'pr' ? 'Prepare final release commit' : 'Prepare final branch commit',
+      },
+      {
+        key: 'push',
+        label: 'Push',
+        status: publishPhaseVisible ? run?.push_status : null,
+        hint: 'Push work branch to remote',
+      },
+      {
+        key: 'pr',
+        label: 'Pull Request',
+        status: publishPhaseVisible ? run?.pr_status : null,
+        hint: 'Open pull request to target branch',
+      },
+    ];
+
     return (
-      <div style={{ padding: 24, color: '#888' }}>
-        <Text type="secondary">Select a node to view details</Text>
+      <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+        <Tabs
+          style={{ flex: 1, overflow: 'auto', padding: '0 8px' }}
+          items={[
+            {
+              key: 'run-info',
+              label: 'Run Info',
+              children: (
+                <Descriptions size="small" column={1} bordered>
+                  <Descriptions.Item label="Run Status">
+                    {run?.status ? <StatusTag value={run.status} /> : '—'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Current Node">
+                    <span className="mono">{run?.current_node_id || '—'}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Workflow">
+                    <span className="mono">{run?.flow_canonical_name || '—'}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Target Branch">
+                    <span className="mono">{run?.target_branch || '—'}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Work Branch">
+                    <span className="mono">{run?.work_branch || '—'}</span>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Publish Mode">
+                    {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
+                  </Descriptions.Item>
+                </Descriptions>
+              ),
+            },
+            {
+              key: 'publish',
+              label: 'Publish',
+              children: (
+                <div className="publish-tab-layout">
+                  <Card className="publish-hero-card" bordered={false}>
+                    <div className="publish-hero-head">
+                      <div>
+                        <Text className="publish-eyebrow">Delivery</Text>
+                        <Title level={4} className="publish-hero-title">{publishHeadline(run)}</Title>
+                        <Text type="secondary">{publishSubtitle(run)}</Text>
+                      </div>
+                      <Space wrap size={[8, 8]} className="publish-hero-tags">
+                        <StatusTag value={run?.publish_mode} />
+                        {publishPhaseVisible && <StatusTag value={run?.publish_status} />}
+                        {run?.status === 'publish_failed' && (
+                          <Button type="primary" onClick={retryPublish} loading={retryPublishLoading}>
+                            Retry publish
+                          </Button>
+                        )}
+                      </Space>
+                    </div>
+                    <Row gutter={[10, 10]} className="publish-meta-grid">
+                      <Col xs={24} md={12} xl={6}>
+                        <div className="publish-meta-card">
+                          <Text className="publish-meta-label">Work branch</Text>
+                          <div className="publish-meta-value mono">{run?.work_branch || '—'}</div>
+                        </div>
+                      </Col>
+                      <Col xs={24} md={12} xl={6}>
+                        <div className="publish-meta-card">
+                          <Text className="publish-meta-label">PR strategy</Text>
+                          <div className="publish-meta-value">{run?.pr_commit_strategy || '—'}</div>
+                        </div>
+                      </Col>
+                      <Col xs={24} md={12} xl={6}>
+                        <div className="publish-meta-card">
+                          <Text className="publish-meta-label">Final commit</Text>
+                          <div className="publish-meta-value mono">{shortSha(run?.publish_commit_sha)}</div>
+                        </div>
+                      </Col>
+                      <Col xs={24} md={12} xl={6}>
+                        <div className="publish-meta-card">
+                          <Text className="publish-meta-label">PR</Text>
+                          <div className="publish-meta-value">
+                            {run?.pr_number ? `#${run.pr_number}` : '—'}
+                          </div>
+                        </div>
+                      </Col>
+                    </Row>
+                  </Card>
+
+                  <Row gutter={[10, 10]}>
+                    {publishStages.map((stage) => (
+                      <Col xs={24} lg={8} key={stage.key}>
+                        <div className={`publish-stage-card ${publishStageClass(stage.status)}`}>
+                          <div className="publish-stage-head">
+                            <span className="publish-stage-icon">{publishStageIcon(stage.key, stage.status)}</span>
+                            <div>
+                              <div className="publish-stage-label">{stage.label}</div>
+                              <Text className="publish-stage-hint">{stage.hint}</Text>
+                            </div>
+                          </div>
+                          <div className="publish-stage-footer">
+                            {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">Not started</Text>}
+                          </div>
+                        </div>
+                      </Col>
+                    ))}
+                  </Row>
+
+                  {run?.pr_url && (
+                    <Card size="small" className="publish-link-card">
+                      <Space size={8} wrap>
+                        <LinkOutlined />
+                        <Text strong>Pull request:</Text>
+                        <a href={run.pr_url} target="_blank" rel="noreferrer" className="publish-pr-link">{run.pr_url}</a>
+                      </Space>
+                    </Card>
+                  )}
+
+                  {(run?.publish_error_step || run?.error_message) && (
+                    <Card size="small" className="publish-error-card">
+                      <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                        <Text strong className="publish-error-title">Publish diagnostics</Text>
+                        <Text>
+                          <Text strong>Step:</Text> {run?.publish_error_step || '—'}
+                        </Text>
+                        <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
+                      </Space>
+                    </Card>
+                  )}
+
+                  <Collapse
+                    size="small"
+                    items={[
+                      {
+                        key: 'technical',
+                        label: 'Technical details',
+                        children: (
+                          <Descriptions bordered size="small" column={1}>
+                            <Descriptions.Item label="Work branch">{run?.work_branch || '—'}</Descriptions.Item>
+                            <Descriptions.Item label="Publish mode">{run?.publish_mode || '—'}</Descriptions.Item>
+                            <Descriptions.Item label="PR commit strategy">{run?.pr_commit_strategy || '—'}</Descriptions.Item>
+                            <Descriptions.Item label="Publish error step">{run?.publish_error_step || '—'}</Descriptions.Item>
+                            <Descriptions.Item label="Final commit SHA">{run?.publish_commit_sha || '—'}</Descriptions.Item>
+                            <Descriptions.Item label="PR URL">
+                              {run?.pr_url ? (
+                                <a href={run.pr_url} target="_blank" rel="noreferrer">{run.pr_url}</a>
+                              ) : '—'}
+                            </Descriptions.Item>
+                            <Descriptions.Item label="PR number">{run?.pr_number ?? '—'}</Descriptions.Item>
+                          </Descriptions>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
+              ),
+            },
+            {
+              key: 'audit',
+              label: 'Audit',
+              children: (
+                <AuditTab
+                  runId={runId}
+                  nodeExecutions={nodeExecutions}
+                />
+              ),
+            },
+          ]}
+        />
       </div>
     );
   }
@@ -323,34 +646,32 @@ export default function NodeDetailPanel({ nodeModel, nodeExecution, runId, nodeE
           {!skillsLoading && !skillsError && executionSkillRefs.length === 0 && (
             <Text type="secondary">No skills were attached to this AI node execution.</Text>
           )}
-          {!skillsLoading && !skillsError && skillContents.map((skill) => (
-            <div
-              key={skill.ref}
-              style={{
-                border: '1px solid var(--border)',
-                borderRadius: 4,
-                padding: 8,
-                background: 'var(--surface-2)',
-              }}
-            >
-              <Space size={8} wrap style={{ marginBottom: 8 }}>
-                <Text code>{skill.ref}</Text>
-                {skill.path && <Text type="secondary">{skill.path}</Text>}
-              </Space>
-              {skill.error ? (
-                <Text type="danger">{skill.error}</Text>
-              ) : (
-                <Editor
-                  height="220px"
-                  language="markdown"
-                  value={skill.textContent || '(empty)'}
-                  beforeMount={configureMonacoThemes}
-                  theme={monacoTheme}
-                  options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
-                />
-              )}
-            </div>
-          ))}
+          {!skillsLoading && !skillsError && skillContents.length > 0 && (
+            <Collapse
+              size="small"
+              items={skillContents.map((skill, index) => ({
+                key: `${skill.ref}-${index}`,
+                label: (
+                  <Space size={8} wrap>
+                    <Text code>{skill.ref}</Text>
+                    {skill.path && <Text type="secondary">{skill.path}</Text>}
+                  </Space>
+                ),
+                children: skill.error ? (
+                  <Text type="danger">{skill.error}</Text>
+                ) : (
+                  <Editor
+                    height="220px"
+                    language="markdown"
+                    value={skill.textContent || '(empty)'}
+                    beforeMount={configureMonacoThemes}
+                    theme={monacoTheme}
+                    options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+                  />
+                ),
+              }))}
+            />
+          )}
         </div>
       )}
     </div>

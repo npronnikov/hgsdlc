@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Select, Space, Spin, Tag, Typography, message,
+  Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Typography, message,
 } from 'antd';
 import {
   BugOutlined,
@@ -259,11 +259,13 @@ export default function FlowDebugger() {
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState(null);
+  const [infoScope, setInfoScope] = useState('flow');
   const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [now, setNow] = useState(() => Date.now());
   const [runDraftForm] = Form.useForm();
+  const runDraftPublishMode = Form.useWatch('publish_mode', runDraftForm);
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
   const debugRunsWithLiveStatus = useMemo(() => {
@@ -346,6 +348,7 @@ export default function FlowDebugger() {
   useEffect(() => {
     setSelectedNodeId(null);
     setSelectedNodeExecutionId(null);
+    setInfoScope('flow');
   }, [selectedRunId]);
 
   // Auto-switch to gate tab when a gate becomes active, back to graph when resolved
@@ -360,7 +363,7 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async (featureRequest, targetBranch) => {
+  const runDraft = async (featureRequest, targetBranch, publishMode) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return false;
@@ -378,6 +381,7 @@ export default function FlowDebugger() {
       }
       const idempotencyKey = uuidv4();
       const normalizedTargetBranch = (targetBranch || selectedProject.default_branch || 'main').trim();
+      const normalizedPublishMode = (publishMode || 'local').trim().toLowerCase();
       const created = await apiRequest('/runs', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
@@ -387,7 +391,8 @@ export default function FlowDebugger() {
           flow_canonical_name: debugCanonicalName,
           feature_request: featureRequest.trim(),
           ai_session_mode: 'isolated_attempt_sessions',
-          publish_mode: 'local',
+          publish_mode: normalizedPublishMode,
+          pr_commit_strategy: normalizedPublishMode === 'pr' ? 'squash' : undefined,
           work_branch: `debug/${Date.now()}`,
           debug_mode: true,
         }),
@@ -425,6 +430,7 @@ export default function FlowDebugger() {
     runDraftForm.setFieldsValue({
       feature_request: '',
       target_branch: selectedProject?.default_branch || 'main',
+      publish_mode: 'local',
     });
     setRunDraftModalOpen(true);
   };
@@ -432,7 +438,7 @@ export default function FlowDebugger() {
   const confirmRunDraft = async () => {
     try {
       const values = await runDraftForm.validateFields();
-      const started = await runDraft(values.feature_request, values.target_branch);
+      const started = await runDraft(values.feature_request, values.target_branch, values.publish_mode);
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
@@ -512,6 +518,9 @@ export default function FlowDebugger() {
   const handleNodeClick = useCallback((node) => {
     setSelectedNodeId(node?.id || null);
     setSelectedNodeExecutionId(null);
+    if (node?.id) {
+      setInfoScope('node');
+    }
   }, []);
   const hidePanel = useCallback((panelKey) => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
@@ -677,7 +686,12 @@ export default function FlowDebugger() {
       },
     };
   }, [run?.flow_snapshot?.nodes, selectedNodeExec?.node_kind, selectedNodeId]);
-  const infoPanelTitle = selectedNode ? (
+  useEffect(() => {
+    if (infoScope === 'node' && !selectedNode) {
+      setInfoScope('flow');
+    }
+  }, [infoScope, selectedNode]);
+  const infoPanelTitle = infoScope === 'node' && selectedNode ? (
     <Space size={8} wrap>
       <Text strong style={{ fontSize: 13, lineHeight: 1.2 }}>
         Node: {selectedNode.data?.title || selectedNode.id}
@@ -689,7 +703,7 @@ export default function FlowDebugger() {
         </Tag>
       )}
     </Space>
-  ) : 'Information';
+  ) : 'Information (Flow)';
 
   if (loading) {
     return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}><Spin size="large" /></div>;
@@ -721,6 +735,9 @@ export default function FlowDebugger() {
   const handleTimelineSelectExec = (exec) => {
     setSelectedNodeId(exec?.node_id || null);
     setSelectedNodeExecutionId(exec?.node_execution_id || null);
+    if (exec?.node_id) {
+      setInfoScope('node');
+    }
   };
   const viewsMenu = {
     className: 'panels-dropdown-menu',
@@ -1045,23 +1062,39 @@ export default function FlowDebugger() {
                 title={(
                   <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
                     <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
-                    <Button
-                      className="flow-debugger-hide-btn"
-                      type="text"
-                      size="small"
-                      icon={<EyeInvisibleOutlined />}
-                      onClick={() => hidePanel('info')}
-                    >
-                      Hide
-                    </Button>
+                    <Space size={8}>
+                      <Segmented
+                        size="small"
+                        value={infoScope}
+                        onChange={(value) => setInfoScope(value)}
+                        options={[
+                          { label: 'Flow', value: 'flow' },
+                          { label: 'Node', value: 'node', disabled: !selectedNode },
+                        ]}
+                      />
+                      <Button
+                        className="flow-debugger-hide-btn"
+                        type="text"
+                        size="small"
+                        icon={<EyeInvisibleOutlined />}
+                        onClick={() => hidePanel('info')}
+                      >
+                        Hide
+                      </Button>
+                    </Space>
                   </div>
                 )}
               >
                 <NodeDetailPanel
-                  nodeModel={selectedNode}
-                  nodeExecution={selectedNodeExec}
+                  nodeModel={infoScope === 'node' ? selectedNode : null}
+                  nodeExecution={infoScope === 'node' ? selectedNodeExec : null}
                   runId={selectedRunId}
+                  run={run}
                   nodeExecutions={nodeExecutions}
+                  onRunUpdated={async () => {
+                    await refresh();
+                    await refreshDebugRuns();
+                  }}
                 />
               </Card>
             )}
@@ -1117,6 +1150,31 @@ export default function FlowDebugger() {
           >
             <Input placeholder="main" />
           </Form.Item>
+          <Form.Item
+            label="Publish mode"
+            name="publish_mode"
+            rules={[{ required: true, message: 'Select publish mode' }]}
+          >
+            <Select
+              options={[
+                { value: 'local', label: 'Local (commit only)' },
+                { value: 'branch', label: 'Branch (push branch)' },
+                { value: 'pr', label: 'PR (push + create PR)' },
+              ]}
+            />
+          </Form.Item>
+          {(runDraftPublishMode === 'branch' || runDraftPublishMode === 'pr') && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message={
+                runDraftPublishMode === 'pr'
+                  ? 'This mode will push branch changes and create a pull request.'
+                  : 'This mode will push branch changes to the remote repository.'
+              }
+            />
+          )}
           <Form.Item
             label="Feature request"
             name="feature_request"
