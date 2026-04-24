@@ -52,6 +52,7 @@ public class PublicationService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String TEAM_SCOPE = "team";
     private static final String DB_SOURCE_REF = "db";
+    private static final String DEFAULT_CODING_AGENT = "gigacode";
 
     private final PublicationRequestRepository publicationRequestRepository;
     private final PublicationApprovalRepository publicationApprovalRepository;
@@ -829,7 +830,7 @@ public class PublicationService {
         metadata.append("canonical_name: ").append(skill.getCanonicalName()).append('\n');
         metadata.append("display_name: ").append(toYamlString(skill.getName())).append('\n');
         metadata.append("description: ").append(toYamlString(skill.getDescription())).append('\n');
-        metadata.append("coding_agent: ").append(skill.getCodingAgent() == null ? "qwen" : skill.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
+        metadata.append("coding_agent: ").append(skill.getCodingAgent() == null ? DEFAULT_CODING_AGENT : skill.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
         metadata.append("team_code: ").append(toYamlString(skill.getTeamCode())).append('\n');
         metadata.append("platform_code: ").append(toYamlString(skill.getPlatformCode())).append('\n');
         metadata.append("tags: ").append(toYamlInlineList(skill.getTags())).append('\n');
@@ -860,7 +861,7 @@ public class PublicationService {
                 "canonical_name: " + rule.getCanonicalName(),
                 "display_name: " + toYamlString(rule.getTitle()),
                 "description: " + toYamlString(rule.getDescription()),
-                "coding_agent: " + (rule.getCodingAgent() == null ? "qwen" : rule.getCodingAgent().name().toLowerCase(Locale.ROOT)),
+                "coding_agent: " + (rule.getCodingAgent() == null ? DEFAULT_CODING_AGENT : rule.getCodingAgent().name().toLowerCase(Locale.ROOT)),
                 "team_code: " + toYamlString(rule.getTeamCode()),
                 "platform_code: " + toYamlString(rule.getPlatformCode()),
                 "tags: " + toYamlInlineList(rule.getTags()),

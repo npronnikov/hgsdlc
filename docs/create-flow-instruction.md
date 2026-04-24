@@ -94,6 +94,9 @@ nodes: []
 - `ai` дополнительно требует `on_failure`.
 - `ai` может иметь `on_rework.next_node` только вместе с `max_rework_iterations` (и `on_failure` обязателен как escape-переход).
 - `max_rework_iterations` поддерживается только для `ai` и должен быть `>= 1`.
+- Для `ai` можно опционально задать `retry_policy`:
+  - `attempts` — число дополнительных retry (не общий total), `>= 1`
+  - `on_errors` — непустой список кодов ошибок для авто-retry
 - `human_input` требует `instruction`, `execution_context`, `on_submit`.
 - `human_approval` требует `on_approve` и `on_rework.next_node`.
 - `terminal` не должен иметь переходов.
@@ -162,6 +165,23 @@ checkpoint_before_run: true
 - Если `verdict == "rework"` и есть `rework_instruction`, выполняется переход по `on_rework`.
 - Если достигнут лимит `max_rework_iterations`, выполняется `on_failure`.
 - `rework_instruction` попадает в `pending_rework_instruction` run-а и на следующем заходе writer получает задачу в rework-режиме.
+
+## Шаг 6.2. (Опционально) Добавь auto-retry для AI-ноды
+
+Если ноду нужно автоматически повторять только на транзиентных ошибках агента, задай `retry_policy`:
+
+```yaml
+retry_policy:
+  on_errors:
+    - AGENT_EXECUTION_FAILED
+    - AGENT_SESSION_RESUME_FAILED
+  attempts: 2
+```
+
+Семантика:
+- `attempts` — это дополнительные попытки после первого фейла.
+- Если ошибка не входит в `on_errors`, runtime сразу идет по обычному `on_failure`.
+- Если лимит исчерпан, runtime также идет по `on_failure`.
 
 ## Шаг 7. Добавь metadata.yaml
 
@@ -541,6 +561,8 @@ description: >
 
 9. AI critic не пишет `verdict`/`rework_instruction` в `step-summary.json`.
 - Исправление: явно пропиши этот контракт в `instruction`/`skill`, иначе переход по `on_rework` не сработает.
+10. Для AI-ноды указан `retry_policy`, но пустой `on_errors` или `attempts < 1`.
+- Исправление: задавай непустой `on_errors` и `attempts >= 1`.
 
 ## 9. Проверочный чеклист перед публикацией
 

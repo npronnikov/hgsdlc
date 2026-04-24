@@ -45,7 +45,20 @@
       "additionalProperties": true
     },
     "max_rework_iterations": { "type": "integer", "minimum": 1 },
-    "allow_retry": { "type": "boolean" }
+    "allow_retry": { "type": "boolean" },
+    "retry_policy": {
+      "type": "object",
+      "properties": {
+        "attempts": { "type": "integer", "minimum": 1 },
+        "on_errors": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      },
+      "required": ["attempts", "on_errors"],
+      "additionalProperties": false
+    }
   },
   "$defs": {
     "execution_context_entry": {

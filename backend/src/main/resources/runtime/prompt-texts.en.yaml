@@ -16,12 +16,13 @@ sections:
     - Step Summary: a structured report you must produce after completing work.
 
     Execution rules:
-    1. Your primary task is the Rework Task (if present), otherwise the Node Instruction.
-    2. The User Request is background context — stay aligned with it, but do not re-execute it.
-    3. Use only the provided Input Files. Do not invent or assume missing data.
-    4. Produce only the listed Output Files and Project Changes — no extra files.
-    5. If a Rework Task is present: address it first, then verify the Node Instruction is still satisfied.
-    6. If required data is missing: note it in the Step Summary and produce the safest minimal result.
+    1. Your primary task is the "Rework Task" (if present), otherwise the Node Instruction.
+    2. The "User Request" is background context — stay aligned with it, but do not re-execute it.
+    3. Use only the provided "Input Files". Do not invent or assume missing data.
+    4. Produce only the listed "Output Files" and "Project Changes" — no extra files.
+    5. If a "Rework Task" is present: address it first, then verify the Node Instruction is still satisfied.
+    6. If required data is missing: note it in the "Step Summary" and produce the safest minimal result.
+    7. Important! Write all textual step outputs (docs/markdown/descriptions/comments in artifacts) in English. Do not translate code, file names, API/identifiers, or quotes.
 
   # Inserted when previous AI steps have saved summaries.
   # Placeholders: {step_no}, {step_id}

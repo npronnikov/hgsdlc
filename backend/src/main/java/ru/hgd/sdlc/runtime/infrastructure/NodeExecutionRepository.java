@@ -10,6 +10,8 @@ import ru.hgd.sdlc.runtime.domain.NodeExecutionStatus;
 public interface NodeExecutionRepository extends JpaRepository<NodeExecutionEntity, UUID> {
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
 
+    List<NodeExecutionEntity> findByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
+
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
             UUID runId, String nodeId
     );

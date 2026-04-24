@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.flow;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -478,5 +481,72 @@ class FlowValidatorTest {
 
         List<String> errors = validator.validate(flow);
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
+    @Test
+    void aiRetryPolicyWithValidShapePassesValidation() {
+        ObjectNode retryPolicy = JsonNodeFactory.instance.objectNode();
+        retryPolicy.put("attempts", 2);
+        ArrayNode onErrors = retryPolicy.putArray("on_errors");
+        onErrors.add("AGENT_EXECUTION_FAILED");
+        onErrors.add("AGENT_SESSION_RESUME_FAILED");
+
+        FlowModel flow = aiFlowWithRetryPolicy(retryPolicy);
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
+    @Test
+    void aiRetryPolicyRequiresAttempts() {
+        ObjectNode retryPolicy = JsonNodeFactory.instance.objectNode();
+        retryPolicy.putArray("on_errors").add("AGENT_EXECUTION_FAILED");
+
+        FlowModel flow = aiFlowWithRetryPolicy(retryPolicy);
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("retry_policy.attempts must be >= 1")));
+    }
+
+    @Test
+    void aiRetryPolicyRequiresNonEmptyOnErrors() {
+        ObjectNode retryPolicy = JsonNodeFactory.instance.objectNode();
+        retryPolicy.put("attempts", 2);
+        retryPolicy.putArray("on_errors");
+
+        FlowModel flow = aiFlowWithRetryPolicy(retryPolicy);
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("retry_policy.on_errors must be a non-empty array")));
+    }
+
+    private FlowModel aiFlowWithRetryPolicy(ObjectNode retryPolicy) {
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .executionContext(List.of())
+                .instruction("Generate output")
+                .retryPolicy(retryPolicy)
+                .onSuccess("done")
+                .onFailure("fail")
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        NodeModel fail = NodeModel.builder()
+                .id("fail")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        return FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .nodes(List.of(ai, done, fail))
+                .build();
     }
 }

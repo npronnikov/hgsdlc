@@ -224,6 +224,22 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     } else if (data.checkpointBeforeRun) {
       errors.push(`checkpoint_before_run is allowed only for ai/command: ${node.id}`);
     }
+    if (data.retryPolicy !== undefined && data.retryPolicy !== null) {
+      if (kind !== 'ai') {
+        errors.push(`retry_policy is allowed only for AI nodes: ${node.id}`);
+      } else if (typeof data.retryPolicy !== 'object' || Array.isArray(data.retryPolicy)) {
+        errors.push(`retry_policy must be object for AI node: ${node.id}`);
+      } else {
+        const attempts = Number.parseInt(data.retryPolicy.attempts, 10);
+        const onErrors = Array.isArray(data.retryPolicy.onErrors) ? data.retryPolicy.onErrors : [];
+        if (!Number.isInteger(attempts) || attempts < 1) {
+          errors.push(`retry_policy.attempts must be >= 1 for AI node: ${node.id}`);
+        }
+        if (onErrors.length === 0 || onErrors.some((item) => !String(item || '').trim())) {
+          errors.push(`retry_policy.on_errors must be a non-empty string array for AI node: ${node.id}`);
+        }
+      }
+    }
     if (kind === 'ai' && node.id === meta.startNodeId && !String(data.instruction || '').trim()) {
       errors.push(`Start AI node requires instruction: ${node.id}`);
     }

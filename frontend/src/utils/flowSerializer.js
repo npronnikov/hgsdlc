@@ -65,6 +65,17 @@ export function toNodeData(node, isStart) {
     };
   }
   const defaultCheckpointBeforeRun = kind === 'ai' || kind === 'command';
+  const rawRetryPolicy = node.retry_policy || node.retryPolicy || null;
+  const retryPolicy = rawRetryPolicy && typeof rawRetryPolicy === 'object' && !Array.isArray(rawRetryPolicy)
+    ? {
+      attempts: Number.isInteger(rawRetryPolicy.attempts)
+        ? rawRetryPolicy.attempts
+        : Number.parseInt(rawRetryPolicy.attempts, 10),
+      onErrors: Array.isArray(rawRetryPolicy.on_errors)
+        ? rawRetryPolicy.on_errors
+        : (Array.isArray(rawRetryPolicy.onErrors) ? rawRetryPolicy.onErrors : []),
+    }
+    : null;
   return {
     id: node.id || '',
     title: node.title || '',
@@ -85,6 +96,7 @@ export function toNodeData(node, isStart) {
     }),
     instruction: node.instruction || '',
     checkpointBeforeRun: node.checkpoint_before_run ?? node.checkpointBeforeRun ?? defaultCheckpointBeforeRun,
+    retryPolicy,
     skillRefs: node.skill_refs || node.skillRefs || [],
     allowedRoles: node.allowed_roles || node.allowedRoles || [],
     responseSchema: node.response_schema ? JSON.stringify(node.response_schema, null, 2) : '',
