@@ -218,6 +218,12 @@ public class FlowValidator {
             } else {
                 assertTarget(node.getId(), "on_submit", node.getOnSubmit(), nodesById, errors);
             }
+            var onRework = node.getOnRework();
+            if (onRework != null && onRework.getNextNode() != null && !onRework.getNextNode().isBlank()) {
+                assertTarget(node.getId(), "on_rework", onRework.getNextNode(), nodesById, errors);
+            } else {
+                errors.add("human_input gate requires on_rework: " + node.getId());
+            }
             if (node.getInstruction() == null || node.getInstruction().isBlank()) {
                 errors.add("human_input gate requires instruction: " + node.getId());
             }

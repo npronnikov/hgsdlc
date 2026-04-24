@@ -194,8 +194,8 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
         errors.push(`Invalid transition ${label} from ${node.id} -> ${target}`);
       }
     });
-    if (data.onRework?.nextNode && !['ai', 'human_approval'].includes(kind)) {
-      errors.push(`on_rework is allowed only for ai and human_approval nodes: ${node.id}`);
+    if (data.onRework?.nextNode && !['ai', 'human_input', 'human_approval'].includes(kind)) {
+      errors.push(`on_rework is allowed only for ai, human_input and human_approval nodes: ${node.id}`);
     }
 
     if (kind === 'terminal') {
@@ -247,6 +247,9 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     if (kind === 'human_input') {
       if (!data.onSubmit) {
         errors.push(`human_input requires on_submit: ${node.id}`);
+      }
+      if (!data.onRework || !data.onRework.nextNode) {
+        errors.push(`human_input requires on_rework: ${node.id}`);
       }
     }
 

@@ -433,6 +433,8 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         required: true
                     expected_mutations: []
                     on_submit: complete
+                    on_rework:
+                      next_node: draft-input
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 

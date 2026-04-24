@@ -74,6 +74,8 @@ nodes:
         required: true
     expected_mutations: []
     on_submit: ai-generate-requirements
+    on_rework:
+      next_node: ai-analyze-and-questions
 
   # ── Step 2: Generate requirements document ────────────────────────────────
   - id: ai-generate-requirements
@@ -198,6 +200,8 @@ nodes:
         required: true
     expected_mutations: []
     on_submit: ai-user-stories-generate
+    on_rework:
+      next_node: ai-user-stories-questions
 
   - id: ai-user-stories-generate
     title: Generate user stories and personas
@@ -323,6 +327,8 @@ nodes:
         required: true
     expected_mutations: []
     on_submit: ai-application-design-artifacts
+    on_rework:
+      next_node: ai-application-design-questions
 
   - id: ai-application-design-artifacts
     title: Generate application design document
@@ -446,6 +452,8 @@ nodes:
         required: true
     expected_mutations: []
     on_submit: ai-units-decomposition-artifacts
+    on_rework:
+      next_node: ai-units-decomposition-questions
 
   - id: ai-units-decomposition-artifacts
     title: Generate units decomposition artifacts

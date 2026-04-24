@@ -8,7 +8,8 @@
     "type",
     "instruction",
     "execution_context",
-    "on_submit"
+    "on_submit",
+    "on_rework"
   ],
   "properties": {
     "id": { "type": "string", "minLength": 1 },
@@ -34,7 +35,14 @@
     "output_artifact": { "type": "string" },
     "allowed_roles": { "type": "array" },
     "completion_policy": { "type": "object" },
-    "on_submit": { "type": "string" }
+    "on_submit": { "type": "string" },
+    "on_rework": {
+      "type": "object",
+      "properties": {
+        "next_node": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": true
+    }
   },
   "$defs": {
     "execution_context_entry": {

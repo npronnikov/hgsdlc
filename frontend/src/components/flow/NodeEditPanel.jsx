@@ -178,6 +178,7 @@ export function NodeEditPanel({ editor }) {
                   onSubmit: value === 'human_input' ? selectedNode.data.onSubmit || '' : '',
                   onApprove: value === 'human_approval' ? selectedNode.data.onApprove || '' : '',
                   onRework: value === 'human_approval'
+                    || value === 'human_input'
                     || value === 'ai'
                     ? selectedNode.data.onRework || { ...DEFAULT_REWORK }
                     : { ...DEFAULT_REWORK },
@@ -788,20 +789,44 @@ export function NodeEditPanel({ editor }) {
                 </>
               )}
               {selectedNodeKind === 'human_input' && (
-                <div className="transition-block">
-                  <Text className="muted mono">on_submit</Text>
-                  <div className="field-control">
-                    <Select
-                      value={selectedNode.data.onSubmit || undefined}
-                      disabled={isReadOnly}
-                      allowClear
-                      options={nodeIdOptions}
-                      placeholder="Select node"
-                      title="Transition node after user input."
-                      onChange={(value) => updateSelectedNode({ onSubmit: value || '' })}
-                    />
+                <>
+                  <div className="transition-block">
+                    <Text className="muted mono">on_submit</Text>
+                    <div className="field-control">
+                      <Select
+                        value={selectedNode.data.onSubmit || undefined}
+                        disabled={isReadOnly}
+                        allowClear
+                        options={nodeIdOptions}
+                        placeholder="Select node"
+                        title="Transition node after user input."
+                        onChange={(value) => updateSelectedNode({ onSubmit: value || '' })}
+                      />
+                    </div>
                   </div>
-                </div>
+                  <div className="transition-block">
+                    <Text className="muted mono">on_rework</Text>
+                    <div className="field-control">
+                      <Select
+                        value={(selectedNode.data.onRework || DEFAULT_REWORK).nextNode || undefined}
+                        disabled={isReadOnly}
+                        allowClear
+                        options={nodeIdOptions}
+                        placeholder="Select node"
+                        title="Transition node on rework."
+                        onChange={(value) => {
+                          const current = selectedNode.data.onRework || DEFAULT_REWORK;
+                          updateSelectedNode({
+                            onRework: {
+                              ...current,
+                              nextNode: value || '',
+                            },
+                          });
+                        }}
+                      />
+                    </div>
+                  </div>
+                </>
               )}
               {selectedNodeKind === 'human_approval' && (
                 <>

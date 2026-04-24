@@ -1,182 +1,217 @@
 # План реализации
 
 ## Краткое резюме
-Реализуем retry для уже упавшего `run` при валидации AI-ноды: тот же `run_id`, новая попытка (`attempt_no + 1`) на той же ноде, без изменения instruction и входов. План состоит из 6 шагов (backend API/logic, frontend диалог, тесты, документация). Основной риск: повторный запуск из «грязного» workspace может снова падать по тем же причинам; в MVP фиксируем поведение как in-place retry и явно покрываем это тестами.
+Добавляем `rework` для `human_input` gate по той же модели, что уже работает для `human_approval`: комментарий, общая инструкция на rework, выбор `keep/discard` с откатом к checkpoint при `discard`. План состоит из 6 шагов: контракт flow, runtime backend, UI (`debug view` и `run-console`), тесты и финальная регрессия. Основной риск: несовместимость со flow, где у `human_input` не задан `on_rework`.
 
 ## Архитектурные решения
-- **Решение 1**: Не создаем новый `run`, используем тот же `run_id`, а новую попытку выражаем через новый `node_execution` с увеличенным `attempt_no`.
-  Причина: это уже встроено в модель runtime (`node_executions.attempt_no`) и сохраняет сквозной аудит в рамках одного запуска.
-- **Решение 2**: Добавляем отдельный endpoint `POST /api/runs/{runId}/retry`.
-  Причина: не перегружаем `resume` (другая семантика) и не смешиваем с `publish/retry`.
-- **Решение 3**: В MVP retry не меняет instruction/input и не открывает форму редактирования.
-  Причина: соответствует текущему требованию «просто другая попытка» и минимизирует UI/контракт.
-- **Решение 4**: Строгий backend guard: retry разрешен только при `run.status=FAILED`, `run.error_code=NODE_VALIDATION_FAILED`, и последняя failed execution для текущей ноды — `node_kind=ai`.
-  Причина: кнопка должна работать только для целевого сценария и быть защищена сервером.
+- **Решение 1**: Использовать существующий endpoint `POST /api/gates/{gateId}/request-rework` и существующую команду `ReworkGateCommand`.
+  Причина: логика staging инструкции/сессии/аудита уже централизована и тип gate можно расширить без дублирования API.
+- **Решение 2**: Добавить `on_rework` в контракт `human_input` и валидаторы (backend + frontend), чтобы rework был конфигурируемым на уровне flow.
+  Причина: runtime transition должен быть явным и проверяемым до запуска.
+- **Решение 3**: Для UI в `debug view` и `run-console` менять только `HumanGatePanel` (оба экрана его используют).
+  Причина: один компонент покрывает обе целевые поверхности, минимизируя расхождения поведения.
+- **Решение 4**: Не вводить новых таблиц/миграций БД.
+  Причина: все нужные поля уже есть (`pending_rework_instruction`, checkpoint-метаданные, audit события, gate status).
 
 ---
 
 ## Шаги реализации
 
-### Шаг 1 — Добавить backend-команду retry failed validation (сложность: medium)
-**Цель**: Добавить серверный use-case «перезапустить run с той же AI-ноды после validation failure».
+### Шаг 1 — Расширить контракт flow для `human_input` rework (сложность: medium)
+**Цель**: Разрешить/провалидировать `on_rework` у `human_input`, чтобы runtime имел корректный transition target.
 
 **Файлы**:
-- `backend/src/main/java/ru/hgd/sdlc/runtime/api/RuntimeController.java` — добавить endpoint `POST /runs/{runId}/retry`.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RuntimeCommandService.java` — добавить метод `retryRun(UUID runId, User user)`.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunLifecycleService.java` — добавить orchestration-метод retry.
+- `backend/src/main/resources/schemas/node-human-input-gate.schema.json` — добавить секцию `on_rework` (`next_node`).
+- `backend/src/main/java/ru/hgd/sdlc/flow/application/FlowValidator.java` — в `validateGate(...)` добавить проверку `on_rework` для `human_input`.
+- `frontend/src/utils/flowValidator.js` — синхронизировать клиентскую валидацию (`human_input` + `on_rework`).
+- `frontend/src/utils/errorMessages.js` — добавить/обновить сообщения для новых ошибок `human_input` по `on_rework`.
 
 **Детали реализации**:
 ```java
-@PostMapping("/runs/{runId}/retry")
-public RunResponse retryRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-    RunEntity run = runtimeCommandService.retryRun(runId, user);
-    runtimeCommandService.dispatchProcessRunStep(runId);
-    return RunResponse.from(run, runtimeQueryService.findCurrentGate(runId).map(this::toGateSummary).orElse(null));
+// FlowValidator.validateGate(...)
+if ("human_input".equals(nodeKind)) {
+    assertTarget(node.getId(), "on_submit", node.getOnSubmit(), nodesById, errors);
+    var onRework = node.getOnRework();
+    if (onRework == null || onRework.getNextNode() == null || onRework.getNextNode().isBlank()) {
+        errors.add("human_input gate requires on_rework: " + node.getId());
+    } else {
+        assertTarget(node.getId(), "on_rework", onRework.getNextNode(), nodesById, errors);
+    }
 }
 ```
 
 **Зависит от**: нет зависимостей
 
 **Проверка**:
-- `cd backend && ./gradlew compileJava` — компиляция без ошибок.
-- `POST /api/runs/{runId}/retry` возвращает `200` и `run.status=running` для валидного кейса.
+- Flow с `human_input` без `on_rework` не проходит валидацию.
+- Flow editor показывает понятную ошибку на клиенте до отправки.
 
 ---
 
-### Шаг 2 — Реализовать серверные preconditions и перевод run в RUNNING (сложность: high)
-**Цель**: Безопасно переводить только подходящий failed run обратно в выполнение и запускать новую attempt.
+### Шаг 2 — Включить `requestRework` для `human_input` в runtime backend (сложность: high)
+**Цель**: Разрешить backend-решение rework для `HUMAN_INPUT` gate с текущей бизнес-логикой (instruction/comment/rollback/session policy).
 
 **Файлы**:
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/RuntimeStepTxService.java` — добавить транзакционный метод reset для retry + audit событие.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/infrastructure/NodeExecutionRepository.java` — добавить query для последней failed AI execution по run/node.
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunLifecycleService.java` — проверка условий и вызов tx-метода.
+- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/GateDecisionService.java` — снять ограничение `GateKind.HUMAN_APPROVAL` для `requestRework(...)`; добавить ветку для допустимых статусов `human_input`.
+- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunStepService.java` — включить расчет `rework_*` payload для `human_input` gate.
 
 **Детали реализации**:
 ```java
-// RunLifecycleService
-if (run.getStatus() != RunStatus.FAILED || !"NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
-    throw new ConflictException("Retry is allowed only for failed AI node validation");
+// GateDecisionService.requestRework(...)
+if (gate.getGateKind() != GateKind.HUMAN_APPROVAL && gate.getGateKind() != GateKind.HUMAN_INPUT) {
+    throw new ValidationException("Gate does not support rework");
 }
-NodeExecutionEntity failedAi = nodeExecutionRepository
-    .findFirstByRunIdAndNodeIdAndNodeKindAndStatusAndErrorCodeOrderByAttemptNoDesc(
-        run.getId(), run.getCurrentNodeId(), "ai", NodeExecutionStatus.FAILED, "NODE_VALIDATION_FAILED")
-    .orElseThrow(() -> new ConflictException("No failed AI validation execution found for retry"));
-
-runtimeStepTxService.resetRunForValidationRetry(run.getId(), failedAi.getNodeId(), actorId, failedAi.getAttemptNo());
+if (gate.getGateKind() == GateKind.HUMAN_INPUT && gate.getStatus() != GateStatus.AWAITING_INPUT) {
+    throw new ConflictException("Gate is not awaiting input");
+}
 ```
 
 ```java
-// RuntimeStepTxService
-run.setStatus(RunStatus.RUNNING);
-run.setCurrentNodeId(nodeId);
-run.setErrorCode(null);
-run.setErrorMessage(null);
-run.setFinishedAt(null);
-appendAuditInternal(runId, null, null, "run_retry_requested", ActorType.HUMAN, actorId,
-    Map.of("reason", "node_validation_failed", "node_id", nodeId, "previous_attempt_no", previousAttemptNo));
+// RunStepService.buildGatePayload(...)
+if ("human_approval".equals(nodeKind) || "human_input".equals(nodeKind)) {
+    ReworkDiscardAvailability reworkAvailability = resolveReworkDiscardAvailability(run, node);
+    payload.put("rework_mode", reworkAvailability.mode());
+    payload.put("rework_keep_changes", reworkAvailability.keepChanges());
+    payload.put("rework_keep_changes_selectable", reworkAvailability.keepChangesSelectable());
+    payload.put("rework_discard_available", reworkAvailability.discardAvailable());
+    if (reworkAvailability.unavailableReason() != null) {
+        payload.put("rework_discard_unavailable_reason", reworkAvailability.unavailableReason());
+    }
+}
 ```
 
 **Зависит от**: шаг 1
 
 **Проверка**:
-- Повторный `POST /retry` на уже запущенном run получает `409`.
-- После retry создается новый `node_execution` с `attempt_no = previous + 1`.
+- `POST /api/gates/{human_input_gate_id}/request-rework` возвращает `200` и `transition=on_rework`.
+- При `discard` и доступном checkpoint в audit появляется `checkpoint_reset_applied`.
+- `pending_rework_instruction` staging/consume работает так же, как для approval.
 
 ---
 
-### Шаг 3 — Добавить кнопку и confirm-диалог в Run Console (сложность: medium)
-**Цель**: Дать пользователю простой UX для retry без редактирования instruction/input.
+### Шаг 3 — Добавить редактирование `on_rework` для `human_input` в Flow Editor (сложность: medium)
+**Цель**: Дать возможность конфигурировать новый transition через visual editor и сериализацию YAML.
 
 **Файлы**:
-- `frontend/src/pages/RunConsole.jsx` — вычислить `canRetryAiValidation`, добавить кнопку и `Modal.confirm`, вызвать новый endpoint.
+- `frontend/src/components/flow/NodeEditPanel.jsx` — добавить селектор `on_rework` в блок transitions для `human_input`.
+- `frontend/src/hooks/useFlowEditor.js` — добавить `on_rework` в options/connection logic для `human_input`, включить сериализацию `on_rework`.
+- `frontend/src/utils/flowSerializer.js` — проверить консистентность `toNodeData/buildEdges` (они уже поддерживают `onRework`, закрепить контракт).
 
 **Детали реализации**:
 ```jsx
-const canRetryAiValidation = run.status === 'failed'
-  && run.error_code === 'NODE_VALIDATION_FAILED'
-  && latestFailedNode?.node_kind === 'ai';
-
-Modal.confirm({
-  title: 'Retry AI node attempt?',
-  content: 'Runtime will start a new attempt with the same instruction and inputs.',
-  okText: 'Retry',
-  cancelText: 'Cancel',
-  onOk: retryAiValidation,
-});
+if (kind === 'human_input') {
+  return [
+    { value: 'on_submit', label: 'on_submit' },
+    { value: 'on_rework', label: 'on_rework' },
+  ];
+}
 ```
 
-**Зависит от**: шаги 1-2
+```js
+const shouldSerializeOnRework = data.onRework?.nextNode && (
+  nodeKind === 'human_approval' || nodeKind === 'human_input' || (nodeKind === 'ai' && hasAiReworkLimit)
+);
+```
+
+**Зависит от**: шаг 1
 
 **Проверка**:
-- Кнопка видна только в целевом состоянии (`FAILED + NODE_VALIDATION_FAILED + failed AI node`).
-- Диалог не содержит полей редактирования.
-- После подтверждения UI обновляется и run переходит в `running`.
+- В редакторе можно добавить ребро `on_rework` у `human_input`.
+- YAML сохраняет и повторно загружает `on_rework` без потерь.
 
 ---
 
-### Шаг 4 — Интеграционные тесты retry сценария (сложность: high)
-**Цель**: Зафиксировать поведение retry на уровне runtime API и state transitions.
+### Шаг 4 — Включить rework-UX для `human_input` в `debug view` и `run-console` (сложность: medium)
+**Цель**: Дать пользователю те же действия rework на `human_input` gate в двух целевых поверхностях.
 
 **Файлы**:
-- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeRegressionFlowTest.java` — добавить тест retry после AI validation failure.
-- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeApiContractTest.java` — добавить контрактные проверки нового endpoint (успех + отказ).
+- `frontend/src/components/run/HumanGatePanel.jsx` — показать кнопку `Rework` для `human_input`, переиспользовать drawer-поля `Instruction`, `Comment`, `keep/discard`, `session policy`.
+- (опционально для копирайта) `frontend/src/pages/RunConsole.jsx` — уточнить текст уведомлений/подсказок для `human_input` rework.
+
+**Детали реализации**:
+```jsx
+const canUseRework = isApproval || isInput;
+
+{canUseRework && (
+  <Button type="default" danger onClick={() => setActiveActionPanel('rework')}>
+    Rework
+  </Button>
+)}
+```
+
+```jsx
+await apiRequest(`/gates/${gate.gate_id}/request-rework`, {
+  method: 'POST',
+  body: JSON.stringify({
+    expected_gate_version: gate.resource_version,
+    instruction: reworkInstruction,
+    comment: reworkComment,
+    keep_changes: keepChanges,
+    session_policy: effectiveSessionPolicy,
+    reviewed_artifact_version_ids: [],
+  }),
+});
+```
+
+**Зависит от**: шаг 2
+
+**Проверка**:
+- В `FlowDebugger` (`/flow-debug`) для `human_input` gate доступен `Rework`.
+- В `Run Console` (`/run-console` → `Go to Gate`) для `human_input` gate доступен `Rework`.
+- После `Rework` UI возвращается к графу/консоли, а run переходит на `on_rework`-таргет.
+
+---
+
+### Шаг 5 — Обновить backend-тесты и flow-фикстуры (сложность: high)
+**Цель**: Закрепить новый контракт и runtime-поведение на уровне unit/integration.
+
+**Файлы**:
+- `backend/src/test/java/ru/hgd/sdlc/flow/FlowValidatorTest.java` — тесты `human_input` для `on_rework` (required + valid target).
+- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeGateDecisionServiceTest.java` — сценарии `requestRework` на `human_input` (keep/discard/comment/instruction).
+- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeRegressionFlowTest.java` — e2e: `human_input -> rework -> target -> human_input -> submit -> complete`.
+- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeApiContractTest.java` — контракт `request-rework` для `human_input` + payload `rework_*`.
+- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeLifecycleMigrationTest.java` — обновить `human_input` flow YAML шаблон с `on_rework`.
 
 **Детали реализации**:
 ```java
-// 1) Создать flow, где AI нода стабильно падает на validateNodeOutputs (required expected_mutation)
-// 2) Дождаться FAILED + NODE_VALIDATION_FAILED
-// 3) POST /api/runs/{runId}/retry
-// 4) Проверить, что появился новый execution той же node_id с attempt_no=2
-// 5) Проверить audit event run_retry_requested
+mockMvc.perform(post("/api/gates/{gateId}/request-rework", inputGateId)
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(body))
+    .andExpect(status().isOk())
+    .andExpect(jsonPath("$.transition").value("on_rework"));
 ```
 
 **Зависит от**: шаги 1-2
 
 **Проверка**:
+- `cd backend && ./gradlew test --tests ru.hgd.sdlc.flow.FlowValidatorTest`
+- `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeGateDecisionServiceTest`
 - `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeRegressionFlowTest`
 - `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeApiContractTest`
 
 ---
 
-### Шаг 5 — Минимальная синхронизация документации runtime (сложность: low)
-**Цель**: Обновить описание state machine и API с новым retry-переходом для failed validation.
+### Шаг 6 — Финальная регрессия UI + runtime (сложность: medium)
+**Цель**: Подтвердить, что новый rework не ломает существующие submit/approve-сценарии.
 
 **Файлы**:
-- `docs/developer-onboarding.md` — добавить переход `FAILED -> RUNNING : retry (only NODE_VALIDATION_FAILED on AI node)` и endpoint `/api/runs/{runId}/retry`.
-
-**Детали реализации**:
-```markdown
-FAILED --> RUNNING : POST /api/runs/{runId}/retry
-note right of FAILED: only when error_code == NODE_VALIDATION_FAILED and failed node is AI
-```
-
-**Зависит от**: шаги 1-3
-
-**Проверка**:
-- Документация отражает фактический API и ограничения retry.
-
----
-
-### Шаг 6 — Финальная проверка end-to-end (сложность: medium)
-**Цель**: Убедиться, что backend+frontend работают согласованно и без регрессий publish retry.
-
-**Файлы**:
-- `backend/src/main/java/ru/hgd/sdlc/runtime/api/RuntimeController.java`
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunLifecycleService.java`
+- `frontend/src/components/run/HumanGatePanel.jsx`
+- `frontend/src/pages/FlowDebugger.jsx`
 - `frontend/src/pages/RunConsole.jsx`
+- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/GateDecisionService.java`
 
 **Детали реализации**:
 ```bash
-cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeRegressionFlowTest
+cd backend && ./gradlew test
 cd frontend && npm run build
 ```
 
 **Зависит от**: шаги 1-5
 
 **Проверка**:
-- Retry publish (`/publish/retry`) не сломан.
-- Retry failed validation работает только для нужного кейса.
-- Run history показывает attempts (`#1`, `#2`, ...).
+- `human_input submit` по-прежнему работает.
+- `human_approval approve/rework` по-прежнему работают.
+- Для `human_input rework` доступны комментарий, общая инструкция и откат к checkpoint (когда checkpoint доступен).
 
 ---
 
@@ -184,24 +219,24 @@ cd frontend && npm run build
 
 | Риск | Вероятность | Воздействие | Способ снижения |
 |------|-------------|-------------|-----------------|
-| Ложноположительный показ кнопки в UI | med | med | Дублировать проверку на backend; в UI проверять и `run.error_code`, и `latestFailedNode.node_kind`. |
-| Двойной клик по retry создаст гонку | med | med | Проверка `run.status==FAILED` в tx + optimistic locking; возвращать `409` при повторе. |
-| Retry в «грязном» workspace снова фейлится | high | med | Явно задокументировать MVP-поведение (in-place retry), добавить аудит и диагностику по attempt. |
-| Регрессия в существующем publish retry | low | high | Отдельные endpoint-и, отдельные тесты на оба сценария. |
-| Отсутствует `requirements.md` как единый источник требований | high | low | Зафиксировать допущения из диалога в этом плане и подтвердить их перед реализацией. |
+| Ломающее изменение для flow без `on_rework` у `human_input` | med | high | Массово обновить тестовые/шаблонные YAML; добавить понятные сообщения валидации в backend/frontend. |
+| `discard` недоступен из-за отсутствия checkpoint у target ноды | high | med | Показать `rework_discard_unavailable_reason` в UI; добавить проверку в flow review (target должен быть `ai/command` с `checkpoint_before_run=true`). |
+| Расхождение поведения `debug view` и `run-console` | low | high | Менять только `HumanGatePanel`; не дублировать UI-логику в отдельных страницах. |
+| Гонки по `expected_gate_version` при одновременных действиях | med | med | Сохранять optimistic lock-проверку и обработку `409` в UI (refresh + повтор). |
+| Отсутствует `requirements.md` | high | low | Зафиксировать допущения из этого плана и перед началом реализации подтвердить scope (обязательность `on_rework` и поведение для legacy flow). |
 
 ## Критические точки
 
-- Корректный backend guard для retry: это главный барьер от неконсистентных state transitions.
-- Точка запуска после retry: обязательно триггерить `dispatchProcessRunStep`, иначе run останется в `RUNNING` без прогресса.
-- Тестовый сценарий validation failure должен быть детерминированным, иначе тесты будут flaky.
+- Синхронность контракта: `schema` + backend validator + frontend validator + flow editor должны измениться в одном наборе.
+- Логика rollback: `keep/discard` для `human_input` должна использовать тот же код-path, что и `human_approval`, иначе будут расхождения в audit и runtime state.
+- Тестовые YAML с `human_input` в runtime-тестах нужно обновить одновременно, иначе CI упадет каскадно.
 
 ## Итоговые критерии готовности
 
-- [ ] `POST /api/runs/{runId}/retry` реализован и документирован.
-- [ ] Retry доступен только для `FAILED + NODE_VALIDATION_FAILED` и только когда упала AI-нода.
-- [ ] Новый retry создает новую `attempt_no` для той же ноды, `run_id` не меняется.
-- [ ] В UI есть confirm-диалог retry без полей редактирования instruction/input.
-- [ ] `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeRegressionFlowTest` проходит.
-- [ ] `cd backend && ./gradlew test --tests ru.hgd.sdlc.runtime.RuntimeApiContractTest` проходит.
+- [ ] `human_input` поддерживает `on_rework` в контракте flow и редакторе.
+- [ ] `POST /api/gates/{gateId}/request-rework` работает для `human_input`.
+- [ ] В `HumanGatePanel` для `human_input` доступны: комментарий, общая rework-инструкция, `keep/discard`.
+- [ ] `FlowDebugger` и `Run Console` дают одинаковый rework UX для `human_input`.
+- [ ] `checkpoint_reset_applied` фиксируется в audit при `discard` и доступном checkpoint.
+- [ ] `cd backend && ./gradlew test` проходит.
 - [ ] `cd frontend && npm run build` проходит.

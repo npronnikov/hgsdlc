@@ -687,7 +687,7 @@ public class RunStepService {
     private String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         Map<String, Object> payload = new LinkedHashMap<>();
         String nodeKind = normalizeNodeKind(node);
-        if ("human_approval".equals(nodeKind)) {
+        if ("human_approval".equals(nodeKind) || "human_input".equals(nodeKind)) {
             ReworkDiscardAvailability reworkAvailability = resolveReworkDiscardAvailability(run, node);
             payload.put("rework_mode", reworkAvailability.mode());
             payload.put("rework_keep_changes", reworkAvailability.keepChanges());

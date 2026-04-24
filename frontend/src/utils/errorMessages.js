@@ -93,6 +93,8 @@ const RULES = [
   { re: /Start AI node requires instruction: (.+)/i, msg: (_, id) => `Start AI node requires instruction: ${id}` },
   { re: /Executor node requires on_success: (.+)/i, msg: (_, id) => `Executor node requires on_success: ${id}` },
   { re: /human_input gate requires on_submit: (.+)/i, msg: (_, id) => `human_input gate requires on_submit: ${id}` },
+  { re: /human_input gate requires on_rework: (.+)/i, msg: (_, id) => `human_input gate requires on_rework: ${id}` },
+  { re: /human_input requires on_rework: (.+)/i, msg: (_, id) => `human_input requires on_rework: ${id}` },
   {
     re: /human_input requires at least one execution_context artifact_ref with modifiable=true from predecessor nodes: (.+)/i,
     msg: (_, detail) => `human_input requires at least one execution_context artifact_ref with modifiable=true from predecessor nodes: ${detail}`,

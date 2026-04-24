@@ -242,11 +242,16 @@ public class GateDecisionService {
         }
         GateInstanceEntity gate = getGateEntity(gateId);
         RunEntity run = getRunEntity(gate.getRunId());
-        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
-            throw new ValidationException("Gate is not human_approval");
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL && gate.getGateKind() != GateKind.HUMAN_INPUT) {
+            throw new ValidationException("Gate does not support rework");
         }
-        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL && gate.getStatus() != GateStatus.AWAITING_DECISION) {
             throw new ConflictException("Gate is not awaiting decision");
+        }
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT
+                && gate.getStatus() != GateStatus.AWAITING_INPUT
+                && gate.getStatus() != GateStatus.FAILED_VALIDATION) {
+            throw new ConflictException("Gate is not accepting input");
         }
         if (gate.getResourceVersion() != command.expectedGateVersion()) {
             throw new ConflictException("expected_gate_version mismatch");

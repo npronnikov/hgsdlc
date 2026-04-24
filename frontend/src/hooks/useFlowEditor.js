@@ -334,7 +334,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       ];
     }
     if (kind === 'human_input') {
-      return [{ value: 'on_submit', label: 'on_submit' }];
+      return [
+        { value: 'on_submit', label: 'on_submit' },
+        { value: 'on_rework', label: 'on_rework' },
+      ];
     }
     if (kind === 'human_approval') {
       return [
@@ -770,6 +773,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         && data.onRework.nextNode
         && (
           nodeKind === 'human_approval'
+          || nodeKind === 'human_input'
           || (nodeKind === 'ai' && hasAiReworkLimit)
         );
       if (shouldSerializeOnRework) {

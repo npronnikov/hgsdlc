@@ -210,6 +210,80 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void humanInputReworkThenSubmitCompletesFlow() throws Exception {
+        var flow = createPublishedFlow(
+                "human-input-rework-flow",
+                humanInputReworkFlowYaml("human-input-rework-flow", "INPUT_REWORK_MARKER"),
+                "draft-questions"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Collect clarifications");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity firstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+
+        String reworkBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", firstGate.getResourceVersion(),
+                "comment", "Need rework",
+                "instruction", "Regenerate questions with clearer structure",
+                "keep_changes", false,
+                "reviewed_artifact_version_ids", List.of()
+        ));
+        mockMvc.perform(post("/api/gates/{gateId}/request-rework", firstGate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reworkBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transition").value("on_rework"));
+
+        GateInstanceEntity secondGate = waitForDifferentGate(runId, firstGate.getId(), Duration.ofSeconds(10));
+        Assertions.assertEquals(GateStatus.AWAITING_INPUT, secondGate.getStatus());
+
+        String submitBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", secondGate.getResourceVersion(),
+                "comment", "Answered after rework",
+                "artifacts", List.of(Map.of(
+                        "artifact_key", "questions",
+                        "path", "questions.md",
+                        "scope", "run",
+                        "content_base64", encodeBase64("# Questions\n\nQ1: answer after rework\n")
+                ))
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/submit-input", secondGate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(submitBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transition").value("on_submit"));
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult));
+        boolean hasGateReworkRequested = false;
+        boolean hasCheckpointReset = false;
+        boolean hasGateSubmit = false;
+        for (JsonNode event : events) {
+            String eventType = event.path("event_type").asText();
+            if ("gate_rework_requested".equals(eventType)) {
+                hasGateReworkRequested = true;
+            }
+            if ("checkpoint_reset_applied".equals(eventType)) {
+                hasCheckpointReset = true;
+            }
+            if ("gate_input_submitted".equals(eventType)) {
+                hasGateSubmit = true;
+            }
+        }
+        Assertions.assertTrue(hasGateReworkRequested, "Expected gate_rework_requested event");
+        Assertions.assertTrue(hasCheckpointReset, "Expected checkpoint_reset_applied event");
+        Assertions.assertTrue(hasGateSubmit, "Expected gate_input_submitted event");
+    }
+
+    @Test
     void humanApprovalReworkThenApproveCompletes() throws Exception {
         var flow = createPublishedFlow("rework-flow", humanApprovalFlowYaml("rework-flow"), "implement-change");
 
@@ -628,6 +702,8 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         required: true
                     expected_mutations: []
                     on_submit: complete
+                    on_rework:
+                      next_node: draft-questions
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -692,6 +768,71 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private String humanInputReworkFlowYaml(String flowId, String marker) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Human Input Rework Flow
+                description: Runtime human input rework flow
+                status: published
+                start_node_id: draft-questions
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: draft-questions
+                    title: Draft Questions
+                    type: command
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      echo "%s" >> README.md
+                      echo "prepare questions" > questions.md
+                    produced_artifacts:
+                      - scope: run
+                        path: questions.md
+                        required: true
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    on_success: answer-questions
+
+                  - id: answer-questions
+                    title: Human answers
+                    type: human_input
+                    execution_context:
+                      - type: artifact_ref
+                        node_id: draft-questions
+                        path: questions.md
+                        scope: run
+                        required: true
+                        modifiable: true
+                        transfer_mode: by_ref
+                    instruction: |
+                      Fill questions and submit.
+                    produced_artifacts:
+                      - scope: run
+                        path: questions.md
+                        required: true
+                    expected_mutations: []
+                    on_submit: complete
+                    on_rework:
+                      next_node: draft-questions
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, marker);
     }
 
     private String terminalOnlyFlowYaml(String flowId) {

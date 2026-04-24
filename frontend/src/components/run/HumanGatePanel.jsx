@@ -290,6 +290,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
 
   const isInput = gate?.gate_kind === 'human_input';
   const isApproval = gate?.gate_kind === 'human_approval';
+  const canUseRework = isInput || isApproval;
   const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
   const runAiSessionMode = run?.ai_session_mode || null;
   const isIsolatedAttemptSessionMode = runAiSessionMode === 'isolated_attempt_sessions';
@@ -308,7 +309,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     ? 'new_session'
     : (isIsolatedAttemptSessionMode ? reworkSessionPolicy : 'resume_previous_session');
   const hasManualReworkInstruction = !!(reworkInstruction || '').trim();
-  const canSubmitRework = hasAnyReworkRequests || hasManualReworkInstruction;
+  const canSubmitRework = isApproval
+    ? (hasAnyReworkRequests || hasManualReworkInstruction)
+    : hasManualReworkInstruction;
   const userInstructions = gate?.payload?.user_instructions || '';
   const editableArtifacts = Array.isArray(gate?.payload?.human_input_artifacts) ? gate.payload.human_input_artifacts : [];
   const editablePaths = useMemo(
@@ -908,8 +911,10 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
             {isApproval && (
               <>
                 <Button onClick={() => setActiveActionPanel('approve')}>Approve</Button>
-                <Button type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
               </>
+            )}
+            {canUseRework && (
+              <Button type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
             )}
             {isInput && (
               <Button
@@ -1350,11 +1355,15 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
 
             {activeActionPanel === 'rework' && (
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                <Text className="muted">Rework requests</Text>
-                {reworkRequests.length === 0 ? (
-                  <Text type="secondary">No rework requests added yet.</Text>
-                ) : (
-                  <Collapse items={reworkItems} />
+                {isApproval && (
+                  <>
+                    <Text className="muted">Rework requests</Text>
+                    {reworkRequests.length === 0 ? (
+                      <Text type="secondary">No rework requests added yet.</Text>
+                    ) : (
+                      <Collapse items={reworkItems} />
+                    )}
+                  </>
                 )}
 
                 <Text className="muted">Instruction</Text>
