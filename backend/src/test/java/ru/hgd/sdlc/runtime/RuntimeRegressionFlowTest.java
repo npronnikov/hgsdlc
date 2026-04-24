@@ -96,6 +96,75 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void aiAutoRetryOnConfiguredErrorsUsesAdditionalAttemptsThenOnFailure() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-auto-retry-flow",
+                aiAutoRetryFlowYaml("ai-auto-retry-flow", 2),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Auto retry on agent failure");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+
+        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        long aiAttempts = executions.stream().filter((exec) -> "ai-start".equals(exec.getNodeId())).count();
+        Assertions.assertEquals(3, aiAttempts, "attempts=2 should result in total 3 AI runs");
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult));
+        int scheduledRetries = 0;
+        boolean hasFailureTransition = false;
+        for (JsonNode event : events) {
+            if ("node_auto_retry_scheduled".equals(event.path("event_type").asText())) {
+                scheduledRetries++;
+            }
+            if ("transition_applied".equals(event.path("event_type").asText())
+                    && "on_failure".equals(event.path("payload").path("transition").asText())) {
+                hasFailureTransition = true;
+            }
+        }
+        Assertions.assertEquals(2, scheduledRetries, "Expected exactly 2 scheduled auto-retries");
+        Assertions.assertTrue(hasFailureTransition, "Expected on_failure transition after retries exhausted");
+    }
+
+    @Test
+    void aiAutoRetrySkipsWhenErrorIsNotConfigured() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-auto-retry-mismatch-flow",
+                aiAutoRetryMismatchFlowYaml("ai-auto-retry-mismatch-flow"),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Retry mismatch");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+
+        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        long aiAttempts = executions.stream().filter((exec) -> "ai-start".equals(exec.getNodeId())).count();
+        Assertions.assertEquals(1, aiAttempts, "Expected no auto-retries for NODE_VALIDATION_FAILED mismatch");
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult));
+        boolean hasAutoRetryAudit = false;
+        for (JsonNode event : events) {
+            if ("node_auto_retry_scheduled".equals(event.path("event_type").asText())) {
+                hasAutoRetryAudit = true;
+                break;
+            }
+        }
+        Assertions.assertFalse(hasAutoRetryAudit, "Unexpected auto-retry for non-matching error");
+    }
+
+    @Test
     void humanInputSubmitCompletesFlow() throws Exception {
         var flow = createPublishedFlow("human-input-flow", humanInputFlowYaml("human-input-flow"), "draft-questions");
 
@@ -314,6 +383,25 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
             }
         }
         Assertions.assertTrue(hasRetryAudit, "Expected run_retry_requested audit event");
+    }
+
+    @Test
+    void aiValidationAutoRetryTakesPrecedenceOverAllowRetry() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-validation-auto-retry-flow",
+                aiValidationAutoRetryFlowYaml("ai-validation-auto-retry-flow", 2),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Validation auto-retry");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+        Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
+
+        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> nodesAfter =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        long aiAttempts = nodesAfter.stream().filter((exec) -> "ai-start".equals(exec.getNodeId())).count();
+        Assertions.assertEquals(3, aiAttempts, "attempts=2 should produce total 3 attempts before final failure");
     }
 
     @Test
@@ -598,6 +686,156 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
 
                   - id: terminal-fail
                     title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String aiValidationAutoRetryFlowYaml(String flowId, int attempts) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Validation Auto Retry Flow
+                description: Validation failure is auto-retried before allow_retry fail-fast
+                status: published
+                start_node_id: ai-start
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      Write summary (no mutation will be produced by stub)
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    retry_policy:
+                      on_errors:
+                        - NODE_VALIDATION_FAILED
+                      attempts: %d
+                    on_success: terminal
+                    on_failure: terminal-fail
+                    allow_retry: true
+
+                  - id: terminal
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, attempts);
+    }
+
+    private String aiAutoRetryFlowYaml(String flowId, int attempts) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Auto Retry Flow
+                description: AI node retries on configured agent errors
+                status: published
+                start_node_id: ai-start
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      [[FAIL]] force agent failure
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    retry_policy:
+                      on_errors:
+                        - AGENT_EXECUTION_FAILED
+                        - AGENT_SESSION_RESUME_FAILED
+                      attempts: %d
+                    on_success: terminal-success
+                    on_failure: terminal-fail
+
+                  - id: terminal-success
+                    title: Terminal Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Fail
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, attempts);
+    }
+
+    private String aiAutoRetryMismatchFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Auto Retry Mismatch Flow
+                description: Validation failure must not trigger retry for non-matching on_errors
+                status: published
+                start_node_id: ai-start
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      Produce no mutation
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    retry_policy:
+                      on_errors:
+                        - AGENT_EXECUTION_FAILED
+                        - AGENT_SESSION_RESUME_FAILED
+                      attempts: 2
+                    on_success: terminal-success
+                    on_failure: terminal-fail
+
+                  - id: terminal-success
+                    title: Terminal Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Fail
                     type: terminal
                     execution_context: []
                     produced_artifacts: []

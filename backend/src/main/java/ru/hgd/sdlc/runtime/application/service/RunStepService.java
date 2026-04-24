@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -181,6 +182,9 @@ public class RunStepService {
             }
             if (("ai".equals(nodeKind) || "command".equals(nodeKind))
                     && node.getOnFailure() != null && !node.getOnFailure().isBlank()) {
+                if ("ai".equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
+                    return true;
+                }
                 if ("ai".equals(nodeKind) && Boolean.TRUE.equals(node.getAllowRetry()) && "NODE_VALIDATION_FAILED".equals(ex.errorCode)) {
                     failRun(run, ex.errorCode, ex.getMessage());
                     return false;
@@ -206,6 +210,101 @@ public class RunStepService {
 
     public boolean processCurrentNode(RunEntity run) {
         return executeCurrentNode(run);
+    }
+
+    private boolean scheduleAutoRetryIfEligible(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            String errorCode) {
+        RetryPolicy retryPolicy = resolveAiRetryPolicy(node);
+        if (retryPolicy == null) {
+            return false;
+        }
+
+        String normalizedErrorCode = normalize(trimToNull(errorCode));
+        if (normalizedErrorCode.isBlank() || !retryPolicy.onErrors().contains(normalizedErrorCode)) {
+            return false;
+        }
+
+        int consecutiveFailures = countConsecutiveRetryableFailures(run.getId(), node.getId(), retryPolicy.onErrors());
+        int usedRetries = Math.max(0, consecutiveFailures - 1);
+        if (usedRetries >= retryPolicy.attempts()) {
+            runtimeStepTxService.appendAudit(
+                    run.getId(),
+                    execution.getId(),
+                    null,
+                    "node_auto_retry_exhausted",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    mapOf(
+                            "node_id", node.getId(),
+                            "error_code", errorCode,
+                            "attempts", retryPolicy.attempts(),
+                            "used_retries", usedRetries
+                    ));
+            return false;
+        }
+
+        int retryNo = usedRetries + 1;
+        runtimeStepTxService.appendAudit(
+                run.getId(),
+                execution.getId(),
+                null,
+                "node_auto_retry_scheduled",
+                ActorType.SYSTEM,
+                "runtime",
+                mapOf(
+                        "node_id", node.getId(),
+                        "error_code", errorCode,
+                        "attempts", retryPolicy.attempts(),
+                        "used_retries", usedRetries,
+                        "retry_no", retryNo
+                ));
+        return true;
+    }
+
+    private int countConsecutiveRetryableFailures(UUID runId, String nodeId, Set<String> retryableErrors) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, nodeId);
+        int consecutiveFailures = 0;
+        for (NodeExecutionEntity candidate : executions) {
+            if (candidate.getStatus() != NodeExecutionStatus.FAILED) {
+                break;
+            }
+            String normalizedErrorCode = normalize(trimToNull(candidate.getErrorCode()));
+            if (normalizedErrorCode.isBlank() || !retryableErrors.contains(normalizedErrorCode)) {
+                break;
+            }
+            consecutiveFailures++;
+        }
+        return consecutiveFailures;
+    }
+
+    private RetryPolicy resolveAiRetryPolicy(NodeModel node) {
+        if (node == null || node.getRetryPolicy() == null || !node.getRetryPolicy().isObject()) {
+            return null;
+        }
+        JsonNode retryPolicy = node.getRetryPolicy();
+        JsonNode attemptsNode = retryPolicy.get("attempts");
+        JsonNode onErrorsNode = retryPolicy.get("on_errors");
+        if (attemptsNode == null || !attemptsNode.canConvertToInt()) {
+            return null;
+        }
+        int attempts = attemptsNode.asInt();
+        if (attempts < 1 || onErrorsNode == null || !onErrorsNode.isArray() || onErrorsNode.isEmpty()) {
+            return null;
+        }
+        Set<String> onErrors = new LinkedHashSet<>();
+        for (JsonNode onErrorNode : onErrorsNode) {
+            String normalizedErrorCode = normalize(trimToNull(onErrorNode.asText(null)));
+            if (!normalizedErrorCode.isBlank()) {
+                onErrors.add(normalizedErrorCode);
+            }
+        }
+        if (onErrors.isEmpty()) {
+            return null;
+        }
+        return new RetryPolicy(attempts, onErrors);
     }
 
     boolean executeAiNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -2019,6 +2118,11 @@ public class RunStepService {
             boolean keepChangesSelectable,
             boolean discardAvailable,
             String unavailableReason) {
+    }
+
+    private record RetryPolicy(
+            int attempts,
+            Set<String> onErrors) {
     }
 
     public static class NodeFailureException extends RuntimeException {

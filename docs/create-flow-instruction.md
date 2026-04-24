@@ -92,6 +92,9 @@ nodes: []
 
 - `ai` и `command` требуют `on_success`.
 - `ai` дополнительно требует `on_failure`.
+- Для `ai` можно опционально задать `retry_policy`:
+  - `attempts` — число дополнительных retry (не общий total), `>= 1`
+  - `on_errors` — непустой список кодов ошибок для авто-retry
 - `human_input` требует `instruction`, `execution_context`, `on_submit`.
 - `human_approval` требует `on_approve` и `on_rework.next_node`.
 - `terminal` не должен иметь переходов.
@@ -127,6 +130,23 @@ checkpoint_before_run: true
 ```
 
 Это дает безопасный rework с откатом изменений.
+
+## Шаг 6.1. (Опционально) Добавь auto-retry для AI-ноды
+
+Если ноду нужно автоматически повторять только на транзиентных ошибках агента, задай `retry_policy`:
+
+```yaml
+retry_policy:
+  on_errors:
+    - AGENT_EXECUTION_FAILED
+    - AGENT_SESSION_RESUME_FAILED
+  attempts: 2
+```
+
+Семантика:
+- `attempts` — это дополнительные попытки после первого фейла.
+- Если ошибка не входит в `on_errors`, runtime сразу идет по обычному `on_failure`.
+- Если лимит исчерпан, runtime также идет по `on_failure`.
 
 ## Шаг 7. Добавь metadata.yaml
 
@@ -434,6 +454,9 @@ description: >
 
 6. Необъявленные артефакты.
 - Исправление: всё, что ожидаешь получить, явно укажи в `produced_artifacts`.
+
+7. Для AI-ноды указан `retry_policy`, но пустой `on_errors` или `attempts < 1`.
+- Исправление: задавай непустой `on_errors` и `attempts >= 1`.
 
 ## 9. Проверочный чеклист перед публикацией
 

@@ -409,6 +409,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       executionContext: [],
       instruction: '',
       checkpointBeforeRun: kind === 'ai' || kind === 'command',
+      retryPolicy: null,
       skillRefs: [],
       allowedRoles: [],
       responseSchema: '',
@@ -687,6 +688,20 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       }
       if (nodeKind === 'ai' || nodeKind === 'command') {
         lines.push(`    checkpoint_before_run: ${!!data.checkpointBeforeRun}`);
+      }
+      if (nodeKind === 'ai' && data.retryPolicy) {
+        const attempts = Number.parseInt(data.retryPolicy.attempts, 10);
+        const onErrors = Array.isArray(data.retryPolicy.onErrors)
+          ? data.retryPolicy.onErrors
+            .map((item) => String(item || '').trim())
+            .filter((item) => item.length > 0)
+          : [];
+        if (Number.isInteger(attempts) && attempts >= 1 && onErrors.length > 0) {
+          lines.push('    retry_policy:');
+          lines.push('      on_errors:');
+          onErrors.forEach((item) => lines.push(`        - ${item}`));
+          lines.push(`      attempts: ${attempts}`);
+        }
       }
       if (data.skillRefs && data.skillRefs.length > 0) {
         lines.push('    skill_refs:');

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.flow.application;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -137,6 +138,9 @@ public class FlowValidator {
                 && (node.getInstruction() == null || node.getInstruction().isBlank())) {
             errors.add("Start AI node requires instruction: " + node.getId());
         }
+        if ("ai".equals(nodeKind)) {
+            validateAiRetryPolicy(node, errors);
+        }
         if (hasOnSuccess) {
             assertTarget(node.getId(), "on_success", node.getOnSuccess(), nodesById, errors);
         }
@@ -145,6 +149,35 @@ public class FlowValidator {
                 errors.add("on_failure only supported for AI and command nodes: " + node.getId());
             } else {
                 assertTarget(node.getId(), "on_failure", node.getOnFailure(), nodesById, errors);
+            }
+        }
+    }
+
+    private void validateAiRetryPolicy(NodeModel node, List<String> errors) {
+        JsonNode retryPolicy = node.getRetryPolicy();
+        if (retryPolicy == null || retryPolicy.isNull()) {
+            return;
+        }
+        if (!retryPolicy.isObject()) {
+            errors.add("retry_policy must be an object for AI node: " + node.getId());
+            return;
+        }
+
+        JsonNode attemptsNode = retryPolicy.get("attempts");
+        if (attemptsNode == null || !attemptsNode.canConvertToInt() || attemptsNode.asInt() < 1) {
+            errors.add("retry_policy.attempts must be >= 1 for AI node: " + node.getId());
+        }
+
+        JsonNode onErrorsNode = retryPolicy.get("on_errors");
+        if (onErrorsNode == null || !onErrorsNode.isArray() || onErrorsNode.isEmpty()) {
+            errors.add("retry_policy.on_errors must be a non-empty array for AI node: " + node.getId());
+            return;
+        }
+        for (int i = 0; i < onErrorsNode.size(); i++) {
+            JsonNode errorNode = onErrorsNode.get(i);
+            if (errorNode == null || !errorNode.isTextual() || errorNode.asText().isBlank()) {
+                errors.add("retry_policy.on_errors[" + i + "] must be a non-empty string for AI node: "
+                        + node.getId());
             }
         }
     }
