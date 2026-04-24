@@ -156,6 +156,9 @@ public class RuntimeIntegrationTestConfig {
                 if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
                     continue;
                 }
+                if (requirement.getPath().contains("*")) {
+                    continue;
+                }
                 Path target = "project".equals(normalizeScope(requirement.getScope()))
                         ? request.projectRoot().resolve(requirement.getPath()).normalize()
                         : request.nodeExecutionRoot().resolve(requirement.getPath()).normalize();

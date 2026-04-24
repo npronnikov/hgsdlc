@@ -68,6 +68,7 @@ public class RunStepService {
     private static final int DEFAULT_MAX_TICK_ITERATIONS = 128;
     private static final int DEFAULT_MAX_INLINE_ARTIFACT_TOKENS = 16_384;
     private static final int APPROX_BYTES_PER_TOKEN = 4;
+    private static final int MAX_GLOB_MATCHES_PER_PATTERN = 1024;
     private static final Set<String> FAILURE_TRANSITIONS = Set.of("on_failure");
     private static final String REWORK_REASON_TARGET_MISSING = "rework_target_missing";
     private static final String REWORK_REASON_TARGET_KIND_UNSUPPORTED = "rework_target_kind_unsupported";
@@ -271,6 +272,7 @@ public class RunStepService {
                         agentSessionSelection.sessionId()));
 
         Map<String, String> beforeMutations = snapshotMutations(run, node.getExpectedMutations());
+        Map<String, Map<String, String>> beforeGlobProduced = snapshotGlobProducedArtifacts(run, execution, node.getProducedArtifacts());
         CommandResult agentResult;
         try {
             agentResult = runProcess(
@@ -343,7 +345,7 @@ public class RunStepService {
                             "stdout", truncate(agentResult.stdout(), 4000),
                             "stderr", truncate(agentResult.stderr(), 4000)));
         }
-        validateNodeOutputs(run, node, execution, beforeMutations);
+        validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
 
         runtimeStepTxService.appendAudit(
                 run.getId(),
@@ -452,6 +454,7 @@ public class RunStepService {
                 mapOf("node_id", node.getId(), "execution_context", resolvedContext));
 
         Map<String, String> beforeMutations = snapshotMutations(run, node.getExpectedMutations());
+        Map<String, Map<String, String>> beforeGlobProduced = snapshotGlobProducedArtifacts(run, execution, node.getProducedArtifacts());
         CommandResult commandResult;
         try {
             commandResult = executeCommand(run, node, stdoutPath, stderrPath);
@@ -464,7 +467,7 @@ public class RunStepService {
             return false;
         }
         materializeDeclaredArtifacts(run, node, execution, "command", commandResult);
-        validateNodeOutputs(run, node, execution, beforeMutations);
+        validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
 
         runtimeStepTxService.appendAudit(
                 run.getId(),
@@ -938,6 +941,9 @@ public class RunStepService {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
                 continue;
             }
+            if (isGlobPattern(requirement.getPath())) {
+                continue;
+            }
             Path path = resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
             String content = renderArtifactContent(run, node, nodeKind, commandResult, requirement.getPath());
             writeFile(path, content.getBytes(StandardCharsets.UTF_8));
@@ -982,14 +988,15 @@ public class RunStepService {
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,
-            Map<String, String> beforeMutations) {
+            Map<String, String> beforeMutations,
+            Map<String, Map<String, String>> beforeGlobProduced) {
         List<PathRequirement> produced = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
         for (PathRequirement requirement : produced) {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
                 continue;
             }
             if (isGlobPattern(requirement.getPath())) {
-                validateGlobArtifact(run, execution, requirement);
+                validateGlobArtifact(run, execution, requirement, beforeGlobProduced.get(requirement.getPath()));
             } else {
                 Path path = resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
                 boolean exists = workspacePort.exists(path);
@@ -1053,6 +1060,35 @@ public class RunStepService {
             snapshot.put(path.toString(), fileChecksumOrNull(path));
         }
         return snapshot;
+    }
+
+    private Map<String, Map<String, String>> snapshotGlobProducedArtifacts(
+            RunEntity run, NodeExecutionEntity execution, List<PathRequirement> produced) {
+        Map<String, Map<String, String>> perPattern = new HashMap<>();
+        if (produced == null) {
+            return perPattern;
+        }
+        for (PathRequirement req : produced) {
+            if (req == null || req.getPath() == null || req.getPath().isBlank()) {
+                continue;
+            }
+            if (!isGlobPattern(req.getPath())) {
+                continue;
+            }
+            Path base = resolveGlobBase(run, execution, req.getScope());
+            Map<String, String> snapshot = new HashMap<>();
+            try {
+                List<Path> existing = workspacePort.glob(base, req.getPath());
+                for (Path p : existing) {
+                    String rel = base.relativize(p).toString().replace('\\', '/');
+                    snapshot.put(rel, fileChecksumOrNull(p));
+                }
+            } catch (IOException e) {
+                log.warn("glob_pre_snapshot_failed pattern={} run={}: {}", req.getPath(), run.getId(), e.getMessage());
+            }
+            perPattern.put(req.getPath(), snapshot);
+        }
+        return perPattern;
     }
 
     private List<Map<String, Object>> resolveExecutionContext(RunEntity run, NodeModel node) {
@@ -1559,7 +1595,11 @@ public class RunStepService {
         return resolveNodeExecutionRoot(run, execution);
     }
 
-    private void validateGlobArtifact(RunEntity run, NodeExecutionEntity execution, PathRequirement requirement) {
+    private void validateGlobArtifact(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            PathRequirement requirement,
+            Map<String, String> snapshot) {
         Path base = resolveGlobBase(run, execution, requirement.getScope());
         List<Path> matches;
         try {
@@ -1568,17 +1608,36 @@ public class RunStepService {
             throw new NodeFailureException("NODE_VALIDATION_FAILED",
                     "Glob evaluation failed for: " + requirement.getPath(), true);
         }
-        if (Boolean.TRUE.equals(requirement.getRequired()) && matches.isEmpty()) {
-            throw new NodeFailureException("NODE_VALIDATION_FAILED",
-                    "Required produced artifact missing (glob): " + requirement.getPath(), true);
+        if (matches.size() > MAX_GLOB_MATCHES_PER_PATTERN) {
+            throw new NodeFailureException("GLOB_RESULT_TOO_LARGE",
+                    "Glob pattern matched more than " + MAX_GLOB_MATCHES_PER_PATTERN
+                            + " files: " + requirement.getPath(), false);
         }
+        List<GlobMatch> newOrChanged = new ArrayList<>();
         for (Path match : matches) {
-            String relPath = base.relativize(match).toString().replace('\\', '/');
+            String rel = base.relativize(match).toString().replace('\\', '/');
+            String afterChecksum = fileChecksumOrNull(match);
+            String beforeChecksum = snapshot == null ? null : snapshot.get(rel);
+            boolean isNew = beforeChecksum == null && afterChecksum != null;
+            boolean isChanged = beforeChecksum != null && afterChecksum != null
+                    && !beforeChecksum.equals(afterChecksum);
+            if (isNew || isChanged) {
+                newOrChanged.add(new GlobMatch(match, rel));
+            }
+        }
+        if (Boolean.TRUE.equals(requirement.getRequired()) && newOrChanged.isEmpty()) {
+            throw new NodeFailureException("NODE_VALIDATION_FAILED",
+                    "Required produced artifact has no new or changed matches (glob): "
+                            + requirement.getPath(), true);
+        }
+        for (GlobMatch m : newOrChanged) {
             recordArtifactVersion(run, execution.getNodeId(),
-                    artifactKeyForPath(relPath), match,
+                    artifactKeyForGlobMatch(m.relPath()), m.path(),
                     toArtifactScope(requirement.getScope()), ArtifactKind.PRODUCED, null);
         }
     }
+
+    private record GlobMatch(Path path, String relPath) {}
 
     private Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw,
             String fileName) {
@@ -1768,6 +1827,15 @@ public class RunStepService {
         String key = dot > 0 ? fileName.substring(0, dot) : fileName;
         String trimmed = trimToNull(key);
         return trimmed == null ? "artifact" : trimmed;
+    }
+
+    private String artifactKeyForGlobMatch(String relativePath) {
+        String normalized = relativePath.replace('\\', '/');
+        if (normalized.length() <= 255) {
+            return normalized;
+        }
+        String hash = ChecksumUtil.sha256(normalized).substring(0, 8);
+        return normalized.substring(0, 255 - 1 - hash.length()) + "#" + hash;
     }
 
     private List<GitChangeEntry> listGitChanges(RunEntity run) {

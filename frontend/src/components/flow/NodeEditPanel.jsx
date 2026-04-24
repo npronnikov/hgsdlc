@@ -44,9 +44,12 @@ export function NodeEditPanel({ editor }) {
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
   const parsedMaxReworkIterations = Number(selectedNode?.data?.maxReworkIterations);
+  const hasAiReworkTarget = typeof selectedNode?.data?.onRework?.nextNode === 'string'
+    && selectedNode.data.onRework.nextNode.trim().length > 0;
   const aiReworkEnabled = selectedNodeKind === 'ai'
     && Number.isInteger(parsedMaxReworkIterations)
     && parsedMaxReworkIterations > 0;
+  const aiCriticModeEnabled = selectedNodeKind === 'ai' && (aiReworkEnabled || hasAiReworkTarget);
 
   const renderVersionSelector = () => {
     if (flowMeta.flowId) {
@@ -314,30 +317,63 @@ export function NodeEditPanel({ editor }) {
               </div>
             </div>
             <div>
-              <Text className="muted">Max rework iterations (optional)</Text>
-              <div className="field-control">
-                <InputNumber
-                  min={1}
-                  step={1}
-                  precision={0}
-                  value={selectedNode.data.maxReworkIterations ?? null}
+              <Text className="muted">AI critic mode</Text>
+              <div
+                className="field-control"
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+              >
+                <div style={{ display: 'grid', gap: 2 }}>
+                  <Text>Enable review loop for this AI node</Text>
+                  <Text type="secondary">
+                    Uses verdict=rework from step-summary and routes via on_rework.
+                  </Text>
+                </div>
+                <Switch
+                  checked={aiCriticModeEnabled}
                   disabled={isReadOnly}
-                  style={{ width: '100%' }}
-                  placeholder="Disabled"
-                  title="If set, enables on_rework transition for AI critic loop."
-                  onChange={(value) => {
-                    const normalized = Number.isInteger(value) && value > 0 ? value : null;
+                  checkedChildren="On"
+                  unCheckedChildren="Off"
+                  onChange={(checked) => {
                     const currentRework = selectedNode.data.onRework || { ...DEFAULT_REWORK };
+                    if (checked) {
+                      updateSelectedNode({
+                        maxReworkIterations: aiReworkEnabled ? parsedMaxReworkIterations : 3,
+                        onRework: currentRework,
+                      });
+                      return;
+                    }
                     updateSelectedNode({
-                      maxReworkIterations: normalized,
-                      onRework: normalized
-                        ? currentRework
-                        : { ...currentRework, nextNode: '' },
+                      maxReworkIterations: null,
+                      onRework: {
+                        ...currentRework,
+                        nextNode: '',
+                      },
                     });
                   }}
                 />
               </div>
             </div>
+            {aiCriticModeEnabled && (
+              <div>
+                <Text className="muted">Max rework iterations</Text>
+                <div className="field-control">
+                  <InputNumber
+                    min={1}
+                    step={1}
+                    precision={0}
+                    value={selectedNode.data.maxReworkIterations ?? null}
+                    disabled={isReadOnly}
+                    style={{ width: '100%' }}
+                    placeholder="e.g. 3"
+                    title="How many successful critic checks may request rework before on_failure."
+                    onChange={(value) => {
+                      const normalized = Number.isInteger(value) && value > 0 ? value : null;
+                      updateSelectedNode({ maxReworkIterations: normalized });
+                    }}
+                  />
+                </div>
+              </div>
+            )}
             {SHOW_AI_RESPONSE_SCHEMA_EDITOR && (
               <div>
                 <Text className="muted">Response schema (optional, JSON)</Text>
@@ -625,7 +661,7 @@ export function NodeEditPanel({ editor }) {
                       />
                     </div>
                   </div>
-                  {selectedNodeKind === 'ai' && aiReworkEnabled && (
+                  {selectedNodeKind === 'ai' && aiCriticModeEnabled && (
                     <div className="transition-block">
                       <Text className="muted mono">on_rework</Text>
                       <div className="field-control">

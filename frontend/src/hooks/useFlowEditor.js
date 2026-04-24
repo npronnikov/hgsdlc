@@ -314,13 +314,15 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     const data = node?.data || {};
     const kind = data.nodeKind || data.type;
     const parsedMaxReworkIterations = Number(data.maxReworkIterations);
+    const hasAiReworkTarget = typeof data.onRework?.nextNode === 'string'
+      && data.onRework.nextNode.trim().length > 0;
     const aiReworkEnabled = Number.isInteger(parsedMaxReworkIterations) && parsedMaxReworkIterations > 0;
     if (kind === 'ai') {
       const options = [
         { value: 'on_success', label: 'on_success' },
         { value: 'on_failure', label: 'on_failure' },
       ];
-      if (aiReworkEnabled) {
+      if (aiReworkEnabled || hasAiReworkTarget) {
         options.push({ value: 'on_rework', label: 'on_rework' });
       }
       return options;

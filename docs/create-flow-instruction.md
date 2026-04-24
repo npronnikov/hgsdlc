@@ -92,6 +92,8 @@ nodes: []
 
 - `ai` и `command` требуют `on_success`.
 - `ai` дополнительно требует `on_failure`.
+- `ai` может иметь `on_rework.next_node` только вместе с `max_rework_iterations` (и `on_failure` обязателен как escape-переход).
+- `max_rework_iterations` поддерживается только для `ai` и должен быть `>= 1`.
 - `human_input` требует `instruction`, `execution_context`, `on_submit`.
 - `human_approval` требует `on_approve` и `on_rework.next_node`.
 - `terminal` не должен иметь переходов.
@@ -127,6 +129,39 @@ checkpoint_before_run: true
 ```
 
 Это дает безопасный rework с откатом изменений.
+
+## Шаг 6.1. (Опционально) Добавь AI critic loop с авто-возвратом на доработку
+
+Если нужен сценарий `writer -> critic -> writer`, используй `on_rework` прямо на AI-критике.
+
+Минимальная конфигурация критика:
+
+```yaml
+- id: ai-critic
+  title: AI Critic
+  type: ai
+  checkpoint_before_run: false
+  execution_context: []
+  instruction: |
+    Проведи ревью результата writer-ноды.
+    Если есть критичные замечания, выставь verdict=rework
+    и заполни rework_instruction.
+  skill_refs: []
+  produced_artifacts: []
+  expected_mutations: []
+  on_success: terminal-done
+  on_failure: terminal-fail
+  max_rework_iterations: 3
+  on_rework:
+    next_node: ai-write
+```
+
+Контракт для step summary критика:
+
+- Runtime читает `verdict` и `rework_instruction` из `step-summary.json`.
+- Если `verdict == "rework"` и есть `rework_instruction`, выполняется переход по `on_rework`.
+- Если достигнут лимит `max_rework_iterations`, выполняется `on_failure`.
+- `rework_instruction` попадает в `pending_rework_instruction` run-а и на следующем заходе writer получает задачу в rework-режиме.
 
 ## Шаг 7. Добавь metadata.yaml
 
@@ -250,6 +285,69 @@ nodes:
 
   - id: terminal-complete
     title: Завершение
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+```
+
+### Дополнительный пример: AI writer/critic loop
+
+```yaml
+id: writer-critic-loop
+version: "1.0"
+canonical_name: writer-critic-loop@1.0
+title: Цикл AI writer/critic
+description: >
+  Writer реализует изменения, critic проверяет и при необходимости
+  возвращает на доработку.
+start_node_id: ai-write
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: true
+rule_refs: []
+
+nodes:
+  - id: ai-write
+    title: AI Writer
+    type: ai
+    checkpoint_before_run: true
+    execution_context: []
+    instruction: |
+      Реализуй изменение и подготовь код к ревью.
+    skill_refs: []
+    produced_artifacts: []
+    expected_mutations: []
+    on_success: ai-critic
+    on_failure: terminal-fail
+
+  - id: ai-critic
+    title: AI Critic
+    type: ai
+    checkpoint_before_run: false
+    execution_context: []
+    instruction: |
+      Проведи ревью кода writer-ноды.
+      В step-summary.json задай:
+      - verdict: approve | rework
+      - rework_instruction: что исправить (только для rework)
+    skill_refs: []
+    produced_artifacts: []
+    expected_mutations: []
+    on_success: terminal-done
+    on_failure: terminal-fail
+    max_rework_iterations: 3
+    on_rework:
+      next_node: ai-write
+
+  - id: terminal-done
+    title: Завершено
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+
+  - id: terminal-fail
+    title: Ошибка
     type: terminal
     execution_context: []
     produced_artifacts: []
@@ -435,6 +533,15 @@ description: >
 6. Необъявленные артефакты.
 - Исправление: всё, что ожидаешь получить, явно укажи в `produced_artifacts`.
 
+7. Для AI-ноды указан `on_rework`, но нет `max_rework_iterations`.
+- Исправление: добавь `max_rework_iterations` (целое `>= 1`) и убедись, что есть `on_failure`.
+
+8. Для AI-ноды указан `max_rework_iterations`, но нет `on_rework`.
+- Исправление: добавь `on_rework.next_node` на target-ноду для доработки.
+
+9. AI critic не пишет `verdict`/`rework_instruction` в `step-summary.json`.
+- Исправление: явно пропиши этот контракт в `instruction`/`skill`, иначе переход по `on_rework` не сработает.
+
 ## 9. Проверочный чеклист перед публикацией
 
 Для Flow:
@@ -444,6 +551,7 @@ description: >
 - [ ] `human_input` и `human_approval` имеют обязательные transition-поля
 - [ ] `skill_refs` только на AI-нодах
 - [ ] Артефакты объявлены и согласованы между нодами
+- [ ] Если используется AI loop: у критика согласованы `on_rework`, `max_rework_iterations` и `on_failure`
 
 Для Skill:
 

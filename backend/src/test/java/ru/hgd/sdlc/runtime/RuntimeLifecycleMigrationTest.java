@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -317,6 +318,43 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
         );
 
         assertEquals(RunStatus.CREATED, run.getStatus());
+    }
+
+    @Test
+    void createDebugRunIgnoresActiveProductionRunsForConflictCheck() {
+        RunEntity productionRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Production run",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+        assertFalse(productionRun.isDebugMode());
+
+        RunEntity debugRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Debug run should still launch",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        true
+                ),
+                null
+        );
+
+        assertEquals(RunStatus.CREATED, debugRun.getStatus());
+        assertTrue(debugRun.isDebugMode());
     }
 
     private long countRunRecoveredEvents(UUID runId) {
