@@ -318,12 +318,7 @@ public class GateDecisionService {
                 sessionPolicyEffective,
                 stageForRuntime
         );
-        if (transitionTarget.equals(flowModel.getStartNodeId())) {
-            runtimeStepTxService.appendFeatureRequestClarification(run.getId(), gate.getId(), reworkInstruction);
-            runtimeStepTxService.replacePendingReworkInstruction(run.getId(), gate.getId(), null);
-        } else {
-            runtimeStepTxService.replacePendingReworkInstruction(run.getId(), gate.getId(), reworkInstruction);
-        }
+        runtimeStepTxService.replacePendingReworkInstruction(run.getId(), gate.getId(), reworkInstruction);
         runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), null);
         applyTransition(run, null, updatedGate, transitionTarget, "on_rework");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));

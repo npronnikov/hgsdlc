@@ -322,6 +322,37 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void requestReworkAtStartNodeKeepsFeatureRequestAndStagesReworkInstruction() throws Exception {
+        var flow = createPublishedFlow(
+                "gate-rework-start-node-context",
+                humanApprovalFlowYaml("gate-rework-start-node-context", "MARKER"),
+                "implement-change"
+        );
+
+        String initialFeatureRequest = "Implement and review";
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), initialFeatureRequest);
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String reworkInstruction = "Make exactly five clarification questions";
+        ReworkGateCommand command = new ReworkGateCommand(
+                gate.getResourceVersion(),
+                "Needs update",
+                reworkInstruction,
+                true,
+                "new_session",
+                List.of()
+        );
+
+        gateDecisionService.requestRework(gate.getId(), command, flowConfigurator);
+
+        RunEntity updatedRun = runRepository.findById(runId)
+                .orElseThrow(() -> new IllegalStateException("Run not found after rework"));
+        Assertions.assertEquals(initialFeatureRequest, updatedRun.getFeatureRequest());
+        Assertions.assertEquals(reworkInstruction, updatedRun.getPendingReworkInstruction());
+    }
+
+    @Test
     void requestReworkIsolatedKeepRequiresSessionPolicy() throws Exception {
         var flow = createPublishedFlow(
                 "gate-rework-isolated-policy-required",
