@@ -776,7 +776,7 @@ public class RunStepService {
             return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_KIND_UNSUPPORTED);
         }
         if (!Boolean.TRUE.equals(targetNode.getCheckpointBeforeRun())) {
-            return new ReworkDiscardAvailability("discard", false, false, false,
+            return new ReworkDiscardAvailability("keep", true, false, false,
                     REWORK_REASON_TARGET_CHECKPOINT_DISABLED);
         }
         NodeExecutionEntity targetExecution = nodeExecutionRepository

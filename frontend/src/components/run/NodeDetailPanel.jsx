@@ -139,6 +139,31 @@ function parseCanonicalSkillRef(skillRef) {
   };
 }
 
+function normalizeStepSummary(stepSummaryJson) {
+  if (stepSummaryJson === null || stepSummaryJson === undefined || stepSummaryJson === '') {
+    return { content: '', language: 'json', invalidJson: false, isEmpty: true };
+  }
+  if (typeof stepSummaryJson === 'object') {
+    return {
+      content: JSON.stringify(stepSummaryJson, null, 2),
+      language: 'json',
+      invalidJson: false,
+      isEmpty: false,
+    };
+  }
+  const raw = String(stepSummaryJson);
+  try {
+    return {
+      content: JSON.stringify(JSON.parse(raw), null, 2),
+      language: 'json',
+      invalidJson: false,
+      isEmpty: false,
+    };
+  } catch {
+    return { content: raw, language: 'plaintext', invalidJson: true, isEmpty: false };
+  }
+}
+
 function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   const [content, setContent] = useState('');
   const [running, setRunning] = useState(true);
@@ -679,6 +704,30 @@ export default function NodeDetailPanel({
     <Text type="secondary">No execution yet</Text>
   );
 
+  const summaryTab = !nodeExecution ? (
+    <Text type="secondary">No execution yet</Text>
+  ) : (() => {
+    const summary = normalizeStepSummary(nodeExecution.step_summary_json);
+    if (summary.isEmpty) {
+      return <Text type="secondary">Step summary is not available for this execution.</Text>;
+    }
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+        {summary.invalidJson && (
+          <Text type="warning">Summary is not valid JSON. Showing raw content.</Text>
+        )}
+        <Editor
+          height="320px"
+          language={summary.language}
+          value={summary.content}
+          beforeMount={configureMonacoThemes}
+          theme={monacoTheme}
+          options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+        />
+      </div>
+    );
+  })();
+
   const auditTab = nodeExecution ? (
     <AuditTab
       runId={runId}
@@ -697,6 +746,7 @@ export default function NodeDetailPanel({
         items={[
           { key: 'config', label: 'Node Instruction', children: configTab },
           { key: 'prompt', label: 'Prompt', children: promptTab },
+          ...(isAiNode ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
           { key: 'log', label: 'Log', children: logTab },
           { key: 'info', label: 'Info', children: infoTab },
           { key: 'audit', label: 'Audit', children: auditTab },

@@ -33,14 +33,22 @@ export default function GateApproval() {
   const [keepChanges, setKeepChanges] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
-  const isDiscardPolicy = !keepChanges;
+  const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
+  const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
+  const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
+  const isDiscardPolicy = !effectiveKeepChanges;
   const reworkDiscardAvailable = gate?.payload?.rework_discard_available === true;
   const reworkDiscardBlocked = isDiscardPolicy && !reworkDiscardAvailable;
-  const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
 
   useEffect(() => {
     setKeepChanges(gate?.payload?.rework_keep_changes !== false);
   }, [gate?.gate_id, gate?.resource_version, gate?.payload?.rework_keep_changes]);
+
+  useEffect(() => {
+    if (forceKeepChanges && !keepChanges) {
+      setKeepChanges(true);
+    }
+  }, [forceKeepChanges, keepChanges]);
 
   const load = async () => {
     if (!runId) {
@@ -104,7 +112,7 @@ export default function GateApproval() {
           expected_gate_version: gate.resource_version,
           comment,
           instruction,
-          keep_changes: keepChanges,
+          keep_changes: effectiveKeepChanges,
           session_policy: 'new_session',
           reviewed_artifact_version_ids: [],
         }),
@@ -176,8 +184,14 @@ export default function GateApproval() {
             </Tag>
             <div style={{ marginTop: 8 }}>
               <Switch
-                checked={keepChanges}
-                onChange={setKeepChanges}
+                checked={effectiveKeepChanges}
+                onChange={(checked) => {
+                  if (!checked && forceKeepChanges) {
+                    message.warning(resolveDiscardUnavailableReason(reworkDiscardUnavailableReason));
+                    return;
+                  }
+                  setKeepChanges(checked);
+                }}
                 disabled={!keepChangesSelectable || submitting}
                 checkedChildren="Keep"
                 unCheckedChildren="Discard"

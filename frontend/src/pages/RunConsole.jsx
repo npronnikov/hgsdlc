@@ -326,7 +326,7 @@ function renderResolvedContextSection(resolvedContext) {
             : null);
         return (
           <Card key={`context-${index}`} size="small">
-            <Space direction="vertical" size={6} style={{ width: '100%' }}>
+            <Space direction="vertical" size={6} style={{ width: '100%', paddingInline: 6 }}>
               <Space size={8} wrap>
                 <Text className="mono">{entry.type || 'unknown'}</Text>
                 {'artifact_ref' === entry.type && (
@@ -336,7 +336,11 @@ function renderResolvedContextSection(resolvedContext) {
                 )}
                 {entry.artifact_key && <Text className="mono">{entry.artifact_key}</Text>}
               </Space>
-              {entry.path && <Text type="secondary">Path: <span className="mono">{entry.path}</span></Text>}
+              {entry.path && (
+                <Text type="secondary" style={{ wordBreak: 'break-all' }}>
+                  Path: <span className="mono">{entry.path}</span>
+                </Text>
+              )}
               {entry.source_node_id && <Text type="secondary">Source node: <span className="mono">{entry.source_node_id}</span></Text>}
               {transferMode === 'by_value' && inlineTokensApprox !== null && (
                 <Text type="secondary">

@@ -54,6 +54,7 @@ export default function FlowEditor() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [isCanvasFullscreen, setIsCanvasFullscreen] = useState(false);
   const canvasCardRef = useRef(null);
+  const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
 
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -93,15 +94,6 @@ export default function FlowEditor() {
                 <Button type="default" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
                   Request publication
                 </Button>
-{flowMeta.flowId && currentStatus === 'draft' && (
-                  <Button
-                    type="default"
-                    icon={<BugOutlined />}
-                    onClick={() => navigate(`/flow-debug?flowId=${flowMeta.flowId}`)}
-                  >
-                    Debug
-                  </Button>
-                )}
                 {canDeleteDraft && (
                   <Button danger type="default" onClick={deleteCurrentDraft}>
                     Delete draft
@@ -132,6 +124,16 @@ export default function FlowEditor() {
                 Request publication
               </Button>
             </>
+          )}
+          {debugFlowTarget && !isCreateMode && currentStatus !== 'published' && (
+            <Button
+              type="default"
+              icon={<BugOutlined />}
+              onClick={() => navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`)}
+              disabled={isEditing}
+            >
+              Debug run
+            </Button>
           )}
         </Space>
       </div>

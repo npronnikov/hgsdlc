@@ -1,0 +1,118 @@
+package ru.hgd.sdlc.runtime.application;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.core.io.ClassPathResource;
+import ru.hgd.sdlc.flow.domain.FlowModel;
+import ru.hgd.sdlc.flow.domain.NodeModel;
+import ru.hgd.sdlc.flow.domain.PathRequirement;
+import ru.hgd.sdlc.runtime.domain.NodeExecutionEntity;
+import ru.hgd.sdlc.runtime.domain.RunEntity;
+import ru.hgd.sdlc.settings.application.SettingsService;
+
+class AgentPromptBuilderTest {
+
+    @Test
+    void buildConvertsAbsoluteInputPathToWorkspaceRelativePath() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService
+        );
+
+        String workspaceRoot = "/tmp/workspace/f1df1971-c0da-4422-88d2-7f9220ec724f";
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .workspaceRoot(workspaceRoot)
+                .featureRequest("Собрать план реализации")
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .startNodeId("ai-implementation-plan")
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("ai-implementation-plan")
+                .instruction("Сформируй implementation plan")
+                .producedArtifacts(List.of(PathRequirement.builder()
+                        .scope("run")
+                        .path("implementation-plan.md")
+                        .required(true)
+                        .build()))
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .nodeId("ai-implementation-plan")
+                .attemptNo(1)
+                .build();
+        List<Map<String, Object>> context = List.of(Map.of(
+                "type", "artifact_ref",
+                "artifact_key", "questions",
+                "path", workspaceRoot + "/.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md",
+                "transfer_mode", "by_ref"
+        ));
+
+        AgentPromptBuilder.AgentPromptPackage promptPackage = builder.build(
+                run,
+                flowModel,
+                node,
+                execution,
+                context,
+                List.of()
+        );
+
+        String prompt = promptPackage.prompt();
+        Assertions.assertTrue(prompt.contains("questions: .hgsdlc/nodes/human-answer-questions/attempt-1/questions.md"));
+        Assertions.assertFalse(prompt.contains(workspaceRoot));
+    }
+
+    @Test
+    void buildFallsBackToRunScopePrefixWhenWorkspaceRootMissing() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService
+        );
+
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .featureRequest("Build plan")
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .startNodeId("ai-implementation-plan")
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("ai-implementation-plan")
+                .instruction("Create implementation plan")
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .nodeId("ai-implementation-plan")
+                .attemptNo(1)
+                .build();
+        List<Map<String, Object>> context = List.of(Map.of(
+                "type", "artifact_ref",
+                "artifact_key", "questions",
+                "path", "/tmp/workspace/any-run/.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md",
+                "transfer_mode", "by_ref"
+        ));
+
+        AgentPromptBuilder.AgentPromptPackage promptPackage = builder.build(
+                run,
+                flowModel,
+                node,
+                execution,
+                context,
+                List.of()
+        );
+
+        Assertions.assertTrue(promptPackage.prompt().contains(
+                "questions: .hgsdlc/nodes/human-answer-questions/attempt-1/questions.md"));
+    }
+}

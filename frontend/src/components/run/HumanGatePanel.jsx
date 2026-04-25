@@ -292,20 +292,22 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const isApproval = gate?.gate_kind === 'human_approval';
   const canUseRework = isInput || isApproval;
   const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
+  const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
+  const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
   const runAiSessionMode = run?.ai_session_mode || null;
   const isIsolatedAttemptSessionMode = runAiSessionMode === 'isolated_attempt_sessions';
   const isSharedRunSessionMode = runAiSessionMode === 'shared_run_session';
-  const reworkMode = keepChanges ? 'keep' : 'discard';
+  const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
+  const reworkMode = effectiveKeepChanges ? 'keep' : 'discard';
   const reworkDiscardAvailable = gate?.payload?.rework_discard_available === true;
-  const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
   const isDiscardPolicy = reworkMode === 'discard';
   const hasAnyReworkRequests = reworkRequests.length > 0;
   const discardBlockedByRequests = reworkDiscardAvailable && hasAnyReworkRequests;
   const effectiveDiscardAvailable = reworkDiscardAvailable && !discardBlockedByRequests;
   const reworkDiscardBlockedReason = resolveReworkDiscardBlockedReason(reworkDiscardUnavailableReason, discardBlockedByRequests);
   const reworkDiscardBlocked = isDiscardPolicy && !effectiveDiscardAvailable;
-  const showSessionPolicySelector = keepChanges && isIsolatedAttemptSessionMode;
-  const effectiveSessionPolicy = !keepChanges
+  const showSessionPolicySelector = effectiveKeepChanges && isIsolatedAttemptSessionMode;
+  const effectiveSessionPolicy = !effectiveKeepChanges
     ? 'new_session'
     : (isIsolatedAttemptSessionMode ? reworkSessionPolicy : 'resume_previous_session');
   const hasManualReworkInstruction = !!(reworkInstruction || '').trim();
@@ -561,7 +563,17 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
   }, [discardBlockedByRequests, keepChanges]);
 
+  useEffect(() => {
+    if (forceKeepChanges && !keepChanges) {
+      setKeepChanges(true);
+    }
+  }, [forceKeepChanges, keepChanges]);
+
   const handleKeepChangesToggle = (checked) => {
+    if (!checked && forceKeepChanges) {
+      message.warning(reworkDiscardBlockedReason);
+      return;
+    }
     if (!checked && !effectiveDiscardAvailable) {
       message.warning(reworkDiscardBlockedReason);
       return;
@@ -787,7 +799,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
           expected_gate_version: gate.resource_version,
           comment: reworkComment,
           instruction: mergedInstruction,
-          keep_changes: keepChanges,
+          keep_changes: effectiveKeepChanges,
           session_policy: effectiveSessionPolicy,
           reviewed_artifact_version_ids: [],
         }),

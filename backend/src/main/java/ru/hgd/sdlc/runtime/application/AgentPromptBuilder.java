@@ -6,6 +6,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -73,7 +74,7 @@ public class AgentPromptBuilder {
         String nodeInstructionContext = taskIsRework ? instruction : null;
 
         PromptTexts texts = resolvePromptTexts();
-        List<String> inputs = summarizePromptInputs(resolvedContext, texts);
+        List<String> inputs = summarizePromptInputs(run, resolvedContext, texts);
         List<String> outputFiles = summarizeOutputFiles(node, execution);
         List<String> projectChangePaths = summarizeProjectChangePaths(node);
         boolean hasProjectChanges = !projectChangePaths.isEmpty()
@@ -296,14 +297,14 @@ public class AgentPromptBuilder {
         return value;
     }
 
-    private List<String> summarizePromptInputs(List<Map<String, Object>> resolvedContext, PromptTexts texts) {
+    private List<String> summarizePromptInputs(RunEntity run, List<Map<String, Object>> resolvedContext, PromptTexts texts) {
         List<String> inputs = new ArrayList<>();
         for (Map<String, Object> contextEntry : resolvedContext) {
             String type = normalize(asString(contextEntry.get("type")));
             switch (type) {
                 case "artifact_ref" -> {
                     String artifactKey = trimToNull(asString(contextEntry.get("artifact_key")));
-                    String path = trimToNull(asString(contextEntry.get("path")));
+                    String path = normalizePromptInputPath(trimToNull(asString(contextEntry.get("path"))), run);
                     String transferMode = normalize(asString(contextEntry.get("transfer_mode")));
                     if ("by_value".equals(transferMode)) {
                         String content = trimToNull(asString(contextEntry.get("content")));
@@ -333,6 +334,40 @@ public class AgentPromptBuilder {
             }
         }
         return inputs.stream().distinct().toList();
+    }
+
+    private String normalizePromptInputPath(String path, RunEntity run) {
+        if (path == null) {
+            return null;
+        }
+        String normalized = path.replace('\\', '/');
+        try {
+            Path inputPath = Path.of(path);
+            if (!inputPath.isAbsolute()) {
+                return normalized;
+            }
+            String workspaceRootRaw = run == null ? null : trimToNull(run.getWorkspaceRoot());
+            if (workspaceRootRaw != null) {
+                Path workspaceRoot = Path.of(workspaceRootRaw).toAbsolutePath().normalize();
+                Path absoluteInputPath = inputPath.toAbsolutePath().normalize();
+                if (absoluteInputPath.startsWith(workspaceRoot)) {
+                    String relative = workspaceRoot.relativize(absoluteInputPath).toString().replace('\\', '/');
+                    if (!relative.isBlank()) {
+                        return relative;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Keep the original path representation if normalization fails.
+        }
+        int runScopeIndex = normalized.indexOf("/.hgsdlc/");
+        if (runScopeIndex >= 0) {
+            return normalized.substring(runScopeIndex + 1);
+        }
+        if (normalized.endsWith("/.hgsdlc")) {
+            return ".hgsdlc";
+        }
+        return normalized;
     }
 
     private List<String> summarizeOutputFiles(NodeModel node, NodeExecutionEntity execution) {

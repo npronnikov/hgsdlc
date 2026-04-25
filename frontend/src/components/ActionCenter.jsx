@@ -37,14 +37,22 @@ function ApprovalForm({ gate, onComplete }) {
   const [activeAction, setActiveAction] = useState(null);
   const [keepChanges, setKeepChanges] = useState(gate?.payload?.rework_keep_changes !== false);
   const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
-  const isDiscardPolicy = !keepChanges;
+  const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
+  const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
+  const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
+  const isDiscardPolicy = !effectiveKeepChanges;
   const reworkDiscardAvailable = gate?.payload?.rework_discard_available === true;
   const reworkDiscardBlocked = isDiscardPolicy && !reworkDiscardAvailable;
-  const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
 
   useEffect(() => {
     setKeepChanges(gate?.payload?.rework_keep_changes !== false);
   }, [gate?.gate_id, gate?.resource_version, gate?.payload?.rework_keep_changes]);
+
+  useEffect(() => {
+    if (forceKeepChanges && !keepChanges) {
+      setKeepChanges(true);
+    }
+  }, [forceKeepChanges, keepChanges]);
 
   const approve = async () => {
     setActiveAction('approve');
@@ -86,7 +94,7 @@ function ApprovalForm({ gate, onComplete }) {
           expected_gate_version: gate.resource_version,
           comment,
           instruction,
-          keep_changes: keepChanges,
+          keep_changes: effectiveKeepChanges,
           session_policy: 'new_session',
           reviewed_artifact_version_ids: [],
         }),
@@ -142,8 +150,14 @@ function ApprovalForm({ gate, onComplete }) {
         </div>
         <div style={{ marginTop: 6 }}>
           <Switch
-            checked={keepChanges}
-            onChange={setKeepChanges}
+            checked={effectiveKeepChanges}
+            onChange={(checked) => {
+              if (!checked && forceKeepChanges) {
+                message.warning(resolveDiscardUnavailableReason(reworkDiscardUnavailableReason));
+                return;
+              }
+              setKeepChanges(checked);
+            }}
             disabled={!keepChangesSelectable || activeAction !== null}
             checkedChildren="Keep"
             unCheckedChildren="Discard"

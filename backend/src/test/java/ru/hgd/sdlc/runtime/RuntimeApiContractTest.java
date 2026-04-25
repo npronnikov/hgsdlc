@@ -228,6 +228,46 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void reworkUsesKeepModeWhenCheckpointIsDisabledOnTargetNode() throws Exception {
+        var flow = createPublishedFlow(
+                "checkpoint-disabled-flow",
+                checkpointDisabledFlowYaml("checkpoint-disabled-flow"),
+                "review-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Checkpoint disabled");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+
+        MvcResult runResult = mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.current_gate.gate_kind").value("human_approval"))
+                .andExpect(jsonPath("$.current_gate.payload.rework_mode").value("keep"))
+                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes").value(true))
+                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes_selectable").value(false))
+                .andExpect(jsonPath("$.current_gate.payload.rework_discard_available").value(false))
+                .andExpect(jsonPath("$.current_gate.payload.rework_discard_unavailable_reason").value("rework_target_checkpoint_disabled"))
+                .andReturn();
+        JsonNode runJson = parseJson(readBody(runResult));
+        JsonNode currentGate = runJson.path("current_gate");
+
+        String reworkBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", currentGate.path("resource_version").asLong(),
+                "comment", "Please update implementation",
+                "instruction", "Refine implementation details",
+                "keep_changes", false,
+                "session_policy", "new_session",
+                "reviewed_artifact_version_ids", List.of()
+        ));
+        mockMvc.perform(post("/api/gates/{gateId}/request-rework", currentGate.path("gate_id").asText())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reworkBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transition").value("on_rework"));
+    }
+
+    @Test
     void humanInputGateSupportsReworkContracts() throws Exception {
         var flow = createPublishedFlow(
                 "input-rework-contract-flow",
@@ -548,6 +588,57 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                     title: Implement
                     type: command
                     checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      echo "implement change" >> README.md
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    on_success: complete
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String checkpointDisabledFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Checkpoint Disabled Flow
+                description: Runtime keep-mode contract when checkpoint is disabled
+                status: published
+                start_node_id: review-change
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: review-change
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review changes.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve: complete
+                    on_rework:
+                      next_node: implement-change
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: implement-change
+                    title: Implement
+                    type: command
+                    checkpoint_before_run: false
                     execution_context: []
                     instruction: |
                       echo "implement change" >> README.md

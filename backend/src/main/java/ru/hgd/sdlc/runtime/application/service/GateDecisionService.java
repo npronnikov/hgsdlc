@@ -263,8 +263,9 @@ public class GateDecisionService {
 
         String transitionTarget = resolveReworkTarget(node);
         boolean checkpointConfigured = isCheckpointEnabledForReworkTarget(run, transitionTarget);
-        boolean requestedKeepChanges = command.keepChanges() == null ? checkpointConfigured : Boolean.TRUE.equals(command.keepChanges());
-        boolean keepChanges = checkpointConfigured ? requestedKeepChanges : false;
+        boolean requestedKeepChanges = command.keepChanges() == null || Boolean.TRUE.equals(command.keepChanges());
+        // If rollback to checkpoint is unavailable, rework must proceed in keep mode.
+        boolean keepChanges = checkpointConfigured ? requestedKeepChanges : true;
         String effectiveMode = keepChanges ? "keep" : "discard";
         AiSessionMode aiSessionMode = run.getAiSessionMode() == null
                 ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS
