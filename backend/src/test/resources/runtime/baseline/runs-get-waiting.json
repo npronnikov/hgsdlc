@@ -32,9 +32,9 @@
       },
       "rework_discard_available" : false,
       "rework_discard_unavailable_reason" : "rework_target_checkpoint_disabled",
-      "rework_keep_changes" : false,
+      "rework_keep_changes" : true,
       "rework_keep_changes_selectable" : false,
-      "rework_mode" : "discard",
+      "rework_mode" : "keep",
       "user_instructions" : "Review snapshot changes."
     },
     "resource_version" : 0,

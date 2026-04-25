@@ -8,6 +8,7 @@ import {
   Row,
   Space,
   Spin,
+  Table,
   Tabs,
   Tag,
   Typography,
@@ -164,6 +165,22 @@ function normalizeStepSummary(stepSummaryJson) {
   }
 }
 
+function renderExecutionContextValue(value, { mono = false } = {}) {
+  if (value === null || value === undefined || value === '') {
+    return '—';
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'true' : 'false';
+  }
+  if (typeof value === 'number') {
+    return String(value);
+  }
+  if (typeof value === 'string') {
+    return mono ? <span className="mono">{value}</span> : value;
+  }
+  return <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>;
+}
+
 function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   const [content, setContent] = useState('');
   const [running, setRunning] = useState(true);
@@ -199,7 +216,7 @@ function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   }, [nodeExecutionId, poll]);
 
   return (
-    <div style={{ position: 'relative', height: 320 }}>
+    <div className="node-detail-log-viewer">
       <Editor
         height="100%"
         language="plaintext"
@@ -240,6 +257,22 @@ export default function NodeDetailPanel({
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
   const producedArtifacts = nodeModel?.data?.producedArtifacts || nodeModel?.producedArtifacts || [];
   const configuredSkillRefs = nodeModel?.data?.skillRefs || nodeModel?.skillRefs || [];
+  const executionContextRows = Array.isArray(executionContext)
+    ? executionContext.map((entry, index) => {
+      const normalized = (entry && typeof entry === 'object' && !Array.isArray(entry)) ? entry : { value: entry };
+      return {
+        key: `execution-context-${index}`,
+        index: index + 1,
+        type: normalized.type ?? (entry === null ? 'null' : typeof entry),
+        path: normalized.path,
+        scope: normalized.scope,
+        sourceNodeId: normalized.node_id ?? normalized.nodeId ?? normalized.source_node_id ?? normalized.sourceNodeId,
+        required: normalized.required,
+        transferMode: normalized.transfer_mode ?? normalized.transferMode,
+        raw: normalized,
+      };
+    })
+    : [];
   const status = nodeExecution?.status;
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
   const isAiNode = String(nodeKind || '').toLowerCase() === 'ai';
@@ -557,11 +590,11 @@ export default function NodeDetailPanel({
   }
 
   const configTab = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0' }}>
+    <div className="node-detail-tab-stack">
       {instruction && (
-        <div>
+        <div className="node-detail-editor-fill">
           <Editor
-            height="180px"
+            height="100%"
             language="markdown"
             value={instruction}
             beforeMount={configureMonacoThemes}
@@ -571,73 +604,144 @@ export default function NodeDetailPanel({
         </div>
       )}
       {!instruction && <Text type="secondary">No node instruction</Text>}
-      {executionContext.length > 0 && (
-        <div>
-          <Text strong>Execution Context</Text>
-          <Editor
-            height="80px"
-            language="json"
-            value={JSON.stringify(executionContext, null, 2)}
-            beforeMount={configureMonacoThemes}
-            theme={monacoTheme}
-            options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false }}
-            style={{ marginTop: 4 }}
-          />
-        </div>
-      )}
-      {producedArtifacts.length > 0 && (
-        <div>
-          <Text strong>Produced Artifacts</Text>
-          <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
-            {producedArtifacts.map((a, i) => (
-              <li key={i}>
-                <Text code>{a.artifact_key || a.artifactKey}</Text>
-                {a.path && <Text type="secondary"> → {a.path}</Text>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {configuredSkillRefs.length > 0 && (
-        <div>
-          <Text strong>Skill Refs</Text>
-          <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
-            {configuredSkillRefs.map((skillRef) => (
-              <li key={skillRef}>
-                <Text code>{skillRef}</Text>
-              </li>
-            ))}
-          </ul>
+      {(executionContext.length > 0 || producedArtifacts.length > 0 || configuredSkillRefs.length > 0) && (
+        <div className="node-detail-config-meta">
+          {executionContext.length > 0 && (
+            <div>
+              <Text strong>Execution Context</Text>
+              <Table
+                size="small"
+                bordered
+                pagination={false}
+                scroll={{ x: 780 }}
+                style={{ marginTop: 6 }}
+                dataSource={executionContextRows}
+                columns={[
+                  {
+                    title: '#',
+                    dataIndex: 'index',
+                    key: 'index',
+                    width: 48,
+                    render: (value) => <span className="mono">{value}</span>,
+                  },
+                  {
+                    title: 'Type',
+                    dataIndex: 'type',
+                    key: 'type',
+                    width: 140,
+                    render: (value) => renderExecutionContextValue(value, { mono: true }),
+                  },
+                  {
+                    title: 'Path',
+                    dataIndex: 'path',
+                    key: 'path',
+                    render: (value) => renderExecutionContextValue(value, { mono: true }),
+                  },
+                  {
+                    title: 'Scope',
+                    dataIndex: 'scope',
+                    key: 'scope',
+                    width: 96,
+                    render: (value) => renderExecutionContextValue(value, { mono: true }),
+                  },
+                  {
+                    title: 'Source node',
+                    dataIndex: 'sourceNodeId',
+                    key: 'sourceNodeId',
+                    width: 150,
+                    render: (value) => renderExecutionContextValue(value, { mono: true }),
+                  },
+                  {
+                    title: 'Required',
+                    dataIndex: 'required',
+                    key: 'required',
+                    width: 90,
+                    render: (value) => renderExecutionContextValue(value),
+                  },
+                  {
+                    title: 'Transfer mode',
+                    dataIndex: 'transferMode',
+                    key: 'transferMode',
+                    width: 130,
+                    render: (value, row) => (value !== null && value !== undefined && value !== ''
+                      ? <Tag>{value}</Tag>
+                      : renderExecutionContextValue(row.raw)),
+                  },
+                ]}
+              />
+            </div>
+          )}
+          {producedArtifacts.length > 0 && (
+            <div>
+              <Text strong>Produced Artifacts</Text>
+              <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                {producedArtifacts.map((a, i) => (
+                  <li key={i}>
+                    <Text code>{a.artifact_key || a.artifactKey}</Text>
+                    {a.path && <Text type="secondary"> → {a.path}</Text>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {configuredSkillRefs.length > 0 && (
+            <div>
+              <Text strong>Skill Refs</Text>
+              <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                {configuredSkillRefs.map((skillRef) => (
+                  <li key={skillRef}>
+                    <Text code>{skillRef}</Text>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 
   const promptTab = !isAiNode ? (
-    <Text type="secondary">Prompt is available only for AI nodes.</Text>
+    <div className="node-detail-tab-fill node-detail-tab-centered">
+      <Text type="secondary">Prompt is available only for AI nodes.</Text>
+    </div>
   ) : !nodeExecution ? (
-    <Text type="secondary">No execution yet</Text>
+    <div className="node-detail-tab-fill node-detail-tab-centered">
+      <Text type="secondary">No execution yet</Text>
+    </div>
   ) : promptLoading ? (
-    <Spin />
+    <div className="node-detail-tab-fill node-detail-tab-centered">
+      <Spin />
+    </div>
   ) : promptError ? (
-    <Text type="danger">{promptError}</Text>
+    <div className="node-detail-tab-fill node-detail-tab-centered">
+      <Text type="danger">{promptError}</Text>
+    </div>
   ) : renderedPrompt ? (
-    <Editor
-      height="320px"
-      language="markdown"
-      value={renderedPrompt}
-      beforeMount={configureMonacoThemes}
-      theme={monacoTheme}
-      options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
-    />
+    <div className="node-detail-editor-fill">
+      <Editor
+        height="100%"
+        language="markdown"
+        value={renderedPrompt}
+        beforeMount={configureMonacoThemes}
+        theme={monacoTheme}
+        options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+      />
+    </div>
   ) : (
-    <Text type="secondary">Prompt is not available for this execution.</Text>
+    <div className="node-detail-tab-fill node-detail-tab-centered">
+      <Text type="secondary">Prompt is not available for this execution.</Text>
+    </div>
   );
 
   const logTab = nodeExecution ? (
-    <LogViewer runId={runId} nodeExecutionId={nodeExecution.node_execution_id} monacoTheme={monacoTheme} />
+    <div className="node-detail-tab-fill">
+      <LogViewer runId={runId} nodeExecutionId={nodeExecution.node_execution_id} monacoTheme={monacoTheme} />
+    </div>
   ) : (
-    <Text type="secondary">No execution yet</Text>
+    <div className="node-detail-tab-fill node-detail-tab-centered">
+      <Text type="secondary">No execution yet</Text>
+    </div>
   );
 
   const infoTab = nodeExecution ? (
@@ -705,25 +809,33 @@ export default function NodeDetailPanel({
   );
 
   const summaryTab = !nodeExecution ? (
-    <Text type="secondary">No execution yet</Text>
+    <div className="node-detail-tab-fill node-detail-tab-centered">
+      <Text type="secondary">No execution yet</Text>
+    </div>
   ) : (() => {
     const summary = normalizeStepSummary(nodeExecution.step_summary_json);
     if (summary.isEmpty) {
-      return <Text type="secondary">Step summary is not available for this execution.</Text>;
+      return (
+        <div className="node-detail-tab-fill node-detail-tab-centered">
+          <Text type="secondary">Step summary is not available for this execution.</Text>
+        </div>
+      );
     }
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+      <div className="node-detail-tab-stack">
         {summary.invalidJson && (
           <Text type="warning">Summary is not valid JSON. Showing raw content.</Text>
         )}
-        <Editor
-          height="320px"
-          language={summary.language}
-          value={summary.content}
-          beforeMount={configureMonacoThemes}
-          theme={monacoTheme}
-          options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
-        />
+        <div className="node-detail-editor-fill">
+          <Editor
+            height="100%"
+            language={summary.language}
+            value={summary.content}
+            beforeMount={configureMonacoThemes}
+            theme={monacoTheme}
+            options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+          />
+        </div>
       </div>
     );
   })();
@@ -742,7 +854,8 @@ export default function NodeDetailPanel({
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <Tabs
-        style={{ flex: 1, overflow: 'auto', padding: '0 8px' }}
+        className="node-detail-tabs"
+        style={{ flex: 1, minHeight: 0 }}
         items={[
           { key: 'config', label: 'Node Instruction', children: configTab },
           { key: 'prompt', label: 'Prompt', children: promptTab },
