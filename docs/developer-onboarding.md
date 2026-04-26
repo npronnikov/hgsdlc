@@ -120,16 +120,25 @@ Flow — это не просто «список шагов». Это спосо
 
 ```
 Что задаётся:
-- instruction     — что конкретно нужно сделать на этом шаге
-- skill_refs      — какие инструкции дать агенту дополнительно
-- execution_context — какие файлы/данные передать в контекст
-- produced_artifacts — что агент должен создать
-- expected_mutations — какие файлы должен изменить
+- instruction          — что конкретно нужно сделать на этом шаге
+- skill_refs           — какие инструкции дать агенту дополнительно
+- execution_context    — какие файлы/данные передать в контекст
+- produced_artifacts   — что агент должен создать
+- expected_mutations   — какие файлы должен изменить
 - checkpoint_before_run — сделать git-коммит до запуска
 
 Переходы:
 - on_success → следующая нода при успехе
-- on_failure → нода при ошибке агента
+- on_failure → нода при ошибке агента (обязателен)
+- on_rework  → нода для автоматической доработки (AI critic loop)
+  - next_node              — куда вернуться после rework-вердикта критика
+  - max_rework_iterations  — максимум итераций; при исчерпании идёт on_failure
+
+Авто-retry при транзиентных ошибках (опционально):
+- retry_policy:
+    attempts   — число дополнительных попыток после первого фейла
+    on_errors  — коды ошибок для авто-retry (AGENT_EXECUTION_FAILED,
+                 AGENT_SESSION_RESUME_FAILED, NODE_VALIDATION_FAILED)
 ```
 
 **`human_approval`** — точка ревью. Останавливает run, оператор видит git-diff, артефакты, лог. Решает: принять или отправить на доработку.
@@ -189,6 +198,8 @@ version: "1.0"
 canonical_name: implement-and-review@1.0
 title: Реализация с ревью
 start_node_id: implement
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: false
 rule_refs:
   - java-backend-rules@1.0     # правила применяются ко всем AI-нодам
 
@@ -237,6 +248,8 @@ nodes:
 | Human approval — approve | → `on_approve` |
 | Human approval — rework (keep) | → `on_rework`, workspace не меняется |
 | Human approval — rework (discard) | `git reset --hard` + `git clean -fd`, → `on_rework` |
+| AI-нода — verdict=rework (critic loop) | `rework_instruction` → `pending_rework_instruction`, → `on_rework.next_node` без отката checkpoint |
+| AI-нода — лимит `max_rework_iterations` исчерпан | → `on_failure` |
 | Terminal через success-ветку | run → WAITING\_PUBLISH → COMPLETED |
 | Terminal через failure-ветку | run FAILED |
 
@@ -653,30 +666,50 @@ tick(runId):
 
 ```
 ┌────────────────────────────────────────────────────────┐
-│ [TASK]                                                  │
-│ Task:                          ← run.featureRequest    │
+│ [SYSTEM INTRO]  — всегда первым                        │
+│ Ты — автоматизированная система...  ← system_intro    │
+│ Термины (Запрос пользователя, Инструкция узла,         │
+│ Задача на переработку, Входные файлы, Итог шага...)    │
+│ Правила выполнения (7 пунктов)                         │
+│                                                        │
+│ [WORKFLOW PROGRESS]  — если есть завершённые AI-шаги   │
+│ Прогресс флоу — вы на шаге N (step-id):  ← summaries  │
+│ - Шаг 1 — step-id: краткое резюме шага                 │
+│                                                        │
+│ [USER REQUEST]  — если задан featureRequest            │
+│ Запрос пользователя:           ← run.featureRequest    │
 │ Добавь кнопку "Экспорт"...                             │
 │                                                        │
-│ [CLARIFICATION]  — только если есть rework-инструкция  │
-│ Clarification:                 ← run.pendingReworkInstruction │
-│ Кнопка должна быть красной...                          │
-│                                                        │
-│ [INSTRUCTION]                                          │
-│ Instruction:                   ← node.instruction     │
-│ Реализуй согласно требованиям...                       │
+│ [TASK]  — переключается в зависимости от режима        │
+│  Обычный режим:                                        │
+│   Инструкция узла:             ← node.instruction     │
+│   Реализуй согласно требованиям...                     │
+│  Rework-режим:                                         │
+│   Задача на переработку:       ← run.pendingReworkInstruction │
+│   Кнопка должна быть красной...                        │
+│   Инструкция узла (контекст):  ← node.instruction     │
+│   Реализуй согласно требованиям...                     │
 │                                                        │
 │ [INPUTS]  — только если есть artifact_ref контекст     │
-│ Available inputs:              ← resolved execution_context │
+│ Входные файлы:                 ← resolved execution_context │
 │ - docs/spec.md                 by_ref: путь к файлу    │
 │ - [inline 2048 bytes]          by_value: контент       │
 │                                                        │
 │ [EXPECTED RESULTS]                                     │
-│ Expected result:               ← produced_artifacts +  │
-│ - src/Foo.java (required)        expected_mutations    │
-│ - Summary (всегда)                                     │
+│ Выходные файлы:                ← produced_artifacts    │
+│ - questions.md                   (scope=run)           │
+│ Ожидаемые файлы для создания:  ← expected_mutations +  │
+│ - src/Foo.java (required)        produced_artifacts    │
+│                                  (scope=project)       │
+│                                                        │
+│ [STRUCTURED OUTPUT]  — всегда перед footer             │
+│ Сохрани итог шага в JSON:      ← structured_output    │
+│ { step_id, attempt, status, verdict,                   │
+│   actions, output_files, project_changes,              │
+│   issues, rework_instruction }                         │
 │                                                        │
 │ [FOOTER]  — всегда                                     │
-│ Всегда записывай summary...    ← prompt-texts.ru.yaml  │
+│ Используй правила репозитория и навыки.                │
 └────────────────────────────────────────────────────────┘
 ```
 
