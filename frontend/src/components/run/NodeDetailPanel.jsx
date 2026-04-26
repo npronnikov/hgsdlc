@@ -590,7 +590,7 @@ export default function NodeDetailPanel({
   }
 
   const configTab = (
-    <div className="node-detail-tab-stack">
+    <div className="node-detail-tab-stack node-detail-config-tab">
       {instruction && (
         <div className="node-detail-editor-fill">
           <Editor

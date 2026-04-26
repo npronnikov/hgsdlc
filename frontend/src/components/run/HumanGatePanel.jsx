@@ -943,7 +943,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
 
       <Row gutter={[16, 16]} className="human-gate-main-row">
         <Col xs={24} lg={6} className="human-gate-sidebar-col">
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <div className="human-gate-sidebar-stack">
             <Card title="Node instruction" className="human-gate-node-instruction-card">
               <pre className="human-gate-main-instruction-content">
                 {userInstructions || '—'}
@@ -991,7 +991,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 }}
               />
             </Card>
-          </Space>
+          </div>
         </Col>
 
         <Col xs={24} lg={18} className="human-gate-main-col">
