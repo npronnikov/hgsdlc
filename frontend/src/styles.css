@@ -1228,11 +1228,16 @@ body {
   border: 1px solid var(--border) !important;
   background: var(--surface-2) !important;
   color: var(--text-muted) !important;
-  min-height: 20px !important;
-  height: 20px !important;
+  min-width: 22px !important;
+  width: 22px !important;
+  min-height: 22px !important;
+  height: 22px !important;
   font-size: 11px !important;
   line-height: 1 !important;
-  padding-inline: 6px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
 }
 
 .flow-debugger-hide-btn.ant-btn .anticon {

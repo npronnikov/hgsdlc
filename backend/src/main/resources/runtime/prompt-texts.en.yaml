@@ -10,19 +10,19 @@ sections:
     - User Request: the original goal for this flow run (background context only).
     - Node Instruction: the specification for this step.
     - Rework Task: a reviewer correction — present only when the previous result was rejected.
+    - Original Node Instruction: shown alongside a Rework Task so you can avoid regressions.
     - Input Files: files provided for this step.
     - Output Files: files you must produce as the step result.
     - Project Changes: repository file modifications required by this step.
     - Step Summary: a structured report you must produce after completing work.
 
     Execution rules:
-    1. Your primary task is the "Rework Task" (if present), otherwise the Node Instruction.
+    1. When a "Rework Task" is present it is your primary task; the "Original Node Instruction" is provided so you do not regress prior requirements — do not re-execute it from scratch. When no rework is present, the "Node Instruction" is your primary task.
     2. The "User Request" is background context — stay aligned with it, but do not re-execute it.
     3. Use only the provided "Input Files". Do not invent or assume missing data.
     4. Produce only the listed "Output Files" and "Project Changes" — no extra files.
-    5. If a "Rework Task" is present: address it first, then verify the Node Instruction is still satisfied.
-    6. If required data is missing: note it in the "Step Summary" and produce the safest minimal result.
-    7. Important! Write all textual step outputs (docs/markdown/descriptions/comments in artifacts) in English. Do not translate code, file names, API/identifiers, or quotes.
+    5. If required data is missing: note it in the "Step Summary" and produce the safest minimal result.
+    6. Important! Write all textual step outputs (docs/markdown/descriptions/comments in artifacts) in English. Do not translate code, file names, API/identifiers, or quotes.
 
   # Inserted when previous AI steps have saved summaries.
   # Placeholders: {step_no}, {step_id}
@@ -36,9 +36,12 @@ sections:
   # Inserted always. Header switches based on whether task is a rework.
   task_header: "Node Instruction:"
   rework_task_header: "Rework Task:"
-  # Shown below the rework task when rework is present, so agent retains step scope.
-  node_instruction_context_header: "Node Instruction (context):"
-  # Delimiters wrapping user-provided instruction text.
+  # Shown below the rework task so agent knows original requirements must remain satisfied.
+  node_instruction_context_header: "Original Node Instruction (must remain satisfied):"
+  # Delimiters wrapping the static system rules block.
+  system_rules_begin: "[begin system rules]"
+  system_rules_end: "[end system rules]"
+  # Delimiters wrapping user-provided instruction text (Node Instruction / Rework Task).
   instruction_begin: "[begin instruction]"
   instruction_end: "[end instruction]"
 
@@ -53,10 +56,10 @@ sections:
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
   structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\",\n  \"verdict\": \"approve\",\n  \"actions\": [\"describe each main action taken\"],\n  \"output_files\": [\"relative/path/to/produced/file\"],\n  \"project_changes\": [\"relative/path/to/changed/file\"],\n  \"issues\": [],\n  \"rework_instruction\": \"if verdict=rework, provide concrete fixes; otherwise keep empty\"\n}\n```\n\nWrite only the JSON object to the file with no extra text."
 
-  # Always last.
+  # Always last. footer_no_skills is used when no skills are listed.
   footer: "Use repository rules and available skills."
+  footer_no_skills: "Use repository rules."
   skills_list_header: "Skills for this AI node:"
-  skills_list_empty: "Skills for this AI node: not specified."
 
 inputs:
   # Added for artifact_ref when artifact key cannot be resolved. Placeholder: {path}

@@ -941,9 +941,9 @@ export default function FlowDebugger() {
                     size="small"
                     icon={<EyeInvisibleOutlined />}
                     onClick={() => hidePanel('versions')}
-                  >
-                    Hide
-                  </Button>
+                    title="Hide"
+                    aria-label="Hide versions panel"
+                  />
                 </div>
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
                   <List
@@ -993,9 +993,9 @@ export default function FlowDebugger() {
                       size="small"
                       icon={<EyeInvisibleOutlined />}
                       onClick={() => hidePanel('runs')}
-                    >
-                      Hide
-                    </Button>
+                      title="Hide"
+                      aria-label="Hide runs panel"
+                    />
                   </Space>
                 </div>
                 <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
@@ -1054,18 +1054,18 @@ export default function FlowDebugger() {
                         size="small"
                         icon={isGraphFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                         onClick={toggleGraphFullscreen}
-                      >
-                        {isGraphFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                      </Button>
+                        title={isGraphFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                        aria-label={isGraphFullscreen ? 'Exit fullscreen for graph panel' : 'Fullscreen graph panel'}
+                      />
                       <Button
                         className="flow-debugger-hide-btn"
                         type="text"
                         size="small"
                         icon={<EyeInvisibleOutlined />}
                         onClick={() => hidePanel('graph')}
-                      >
-                        Hide
-                      </Button>
+                        title="Hide"
+                        aria-label="Hide graph panel"
+                      />
                     </Space>
                   </div>
                   <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '0 4px', flexShrink: 0 }}>
@@ -1140,18 +1140,18 @@ export default function FlowDebugger() {
                           size="small"
                           icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
                           onClick={toggleInfoFullscreen}
-                        >
-                          {isInfoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                        </Button>
+                          title={isInfoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                          aria-label={isInfoFullscreen ? 'Exit fullscreen for information panel' : 'Fullscreen information panel'}
+                        />
                         <Button
                           className="flow-debugger-hide-btn"
                           type="text"
                           size="small"
                           icon={<EyeInvisibleOutlined />}
                           onClick={() => hidePanel('info')}
-                        >
-                          Hide
-                        </Button>
+                          title="Hide"
+                          aria-label="Hide information panel"
+                        />
                       </Space>
                     </div>
                   )}
@@ -1189,9 +1189,9 @@ export default function FlowDebugger() {
                       size="small"
                       icon={<EyeInvisibleOutlined />}
                       onClick={() => hidePanel('timeline')}
-                    >
-                      Hide
-                    </Button>
+                      title="Hide"
+                      aria-label="Hide timeline panel"
+                    />
                   </div>
                 )}
               >
