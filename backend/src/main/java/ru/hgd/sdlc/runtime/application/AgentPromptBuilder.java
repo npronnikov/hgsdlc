@@ -113,9 +113,9 @@ public class AgentPromptBuilder {
     }
 
     private String buildSystemIntroSection(PromptTexts texts) {
-        return texts.instructionBegin() + "\n"
+        return texts.systemRulesBegin() + "\n"
                 + texts.systemIntro().stripTrailing() + "\n"
-                + texts.instructionEnd() + "\n\n";
+                + texts.systemRulesEnd() + "\n\n";
     }
 
     private String buildWorkflowProgressSection(
@@ -229,14 +229,14 @@ public class AgentPromptBuilder {
 
     private String buildFooterSection(List<String> skills, PromptTexts texts) {
         StringBuilder sb = new StringBuilder();
-        sb.append(texts.footer()).append("\n");
         if (skills == null || skills.isEmpty()) {
-            sb.append(texts.skillsListEmpty()).append("\n");
-            return sb.append("\n").toString();
-        }
-        sb.append(texts.skillsListHeader()).append("\n");
-        for (String skill : skills) {
-            sb.append("- ").append(skill).append("\n");
+            sb.append(texts.footerNoSkills()).append("\n");
+        } else {
+            sb.append(texts.footer()).append("\n");
+            sb.append(texts.skillsListHeader()).append("\n");
+            for (String skill : skills) {
+                sb.append("- ").append(skill).append("\n");
+            }
         }
         sb.append("\n");
         return sb.toString();
@@ -267,15 +267,15 @@ public class AgentPromptBuilder {
                     text(root, "/sections/task_header"),
                     text(root, "/sections/rework_task_header"),
                     text(root, "/sections/node_instruction_context_header"),
-                    text(root, "/sections/instruction_begin"),
-                    text(root, "/sections/instruction_end"),
+                    text(root, "/sections/system_rules_begin"),
+                    text(root, "/sections/system_rules_end"),
                     text(root, "/sections/inputs_header"),
                     text(root, "/sections/output_files_header"),
                     text(root, "/sections/project_changes_header"),
                     text(root, "/sections/structured_output"),
                     text(root, "/sections/footer"),
+                    text(root, "/sections/footer_no_skills"),
                     text(root, "/sections/skills_list_header"),
-                    text(root, "/sections/skills_list_empty"),
                     text(root, "/inputs/use_upstream_artifact_by_path"),
                     text(root, "/inputs/use_upstream_artifact_by_key_and_path"),
                     text(root, "/inputs/use_upstream_artifact_by_value")
@@ -510,15 +510,15 @@ public class AgentPromptBuilder {
             String taskHeader,
             String reworkTaskHeader,
             String nodeInstructionContextHeader,
-            String instructionBegin,
-            String instructionEnd,
+            String systemRulesBegin,
+            String systemRulesEnd,
             String inputsHeader,
             String outputFilesHeader,
             String projectChangesHeader,
             String structuredOutput,
             String footer,
+            String footerNoSkills,
             String skillsListHeader,
-            String skillsListEmpty,
             String useUpstreamArtifactByPath,
             String useUpstreamArtifactByKeyAndPath,
             String useUpstreamArtifactByValue

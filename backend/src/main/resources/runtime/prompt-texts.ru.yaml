@@ -10,19 +10,19 @@ sections:
     - Запрос пользователя: исходная цель текущего запуска флоу (только фоновый контекст).
     - Инструкция узла: спецификация данного шага.
     - Задача на переработку: корректировка от ревьюера — присутствует только при отклонении предыдущего результата.
+    - Исходная инструкция узла: отображается рядом с задачей на переработку, чтобы не допустить регрессий.
     - Входные файлы: файлы, предоставленные для данного шага.
     - Выходные файлы: файлы, которые необходимо создать в результате выполнения шага.
     - Изменения в проекте: изменения файлов репозитория, требуемые данным шагом.
     - Итог шага: структурированный отчёт, который необходимо сформировать после завершения работы.
 
     Правила выполнения:
-    1. Основная задача — "Задача на переработку" (если есть), иначе — "Инструкция узла".
+    1. При наличии "Задачи на переработку" она является основной задачей; "Исходная инструкция узла" приведена только для того, чтобы не допустить регрессий — не выполняй её заново с нуля. При отсутствии задачи на переработку основная задача — "Инструкция узла".
     2. "Запрос пользователя" — это фоновый контекст: придерживайтесь его, но не выполняйте заново.
     3. Используйте только предоставленные "Входные файлы". Не придумывайте и не предполагайте отсутствующие данные.
     4. Создавайте только перечисленные "Выходные файлы" и "Изменения в проекте" — без лишних файлов.
-    5. При наличии "Задачи на переработку": сначала устраните её, затем убедитесь, что "Инструкция узла" по-прежнему выполнена.
-    6. При отсутствии необходимых данных: зафиксируйте это в "Итоге шага" и сформируйте минимально возможный результат.
-    7. Важно! Все текстовые результаты шага (docs/markdown/описания/комментарии в артефактах) пиши на русском. Код, имена файлов, API/идентификаторы и цитаты не переводи.
+    5. При отсутствии необходимых данных: зафиксируйте это в "Итоге шага" и сформируйте минимально возможный результат.
+    6. Важно! Все текстовые результаты шага (docs/markdown/описания/комментарии в артефактах) пиши на русском. Код, имена файлов, API/идентификаторы и цитаты не переводи.
 
   # Inserted when previous AI steps have saved summaries.
   # Placeholders: {step_no}, {step_id}
@@ -36,11 +36,11 @@ sections:
   # Inserted always. Header switches based on whether task is a rework.
   task_header: "Инструкция узла:"
   rework_task_header: "Задача на переработку:"
-  # Shown below the rework task when rework is present, so agent retains step scope.
-  node_instruction_context_header: "Инструкция узла (контекст):"
-  # Delimiters wrapping user-provided instruction text.
-  instruction_begin: "[begin instruction]"
-  instruction_end: "[end instruction]"
+  # Shown below the rework task so agent knows original requirements must remain satisfied.
+  node_instruction_context_header: "Исходная инструкция узла (должна остаться выполненной):"
+  # Delimiters wrapping the static system rules block.
+  system_rules_begin: "[начало системных правил]"
+  system_rules_end: "[конец системных правил]"
 
   # Inserted when resolvedContext has artifact_ref entries.
   inputs_header: "Входные файлы:"
@@ -53,10 +53,10 @@ sections:
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
   structured_output: "После выполнения работы сохрани итог шага в файл `{step_summary_path}` в формате JSON:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\",\n  \"verdict\": \"approve\",\n  \"actions\": [\"опиши каждое выполненное действие\"],\n  \"output_files\": [\"relative/path/to/produced/file\"],\n  \"project_changes\": [\"relative/path/to/changed/file\"],\n  \"issues\": [],\n  \"rework_instruction\": \"если verdict=rework — перечисли конкретные исправления; иначе пустая строка\"\n}\n```\n\nЗапиши в файл только JSON-объект без дополнительного текста."
 
-  # Always last.
+  # Always last. footer_no_skills is used when no skills are listed.
   footer: "Используй правила репозитория и доступные навыки."
+  footer_no_skills: "Используй правила репозитория."
   skills_list_header: "Навыки этой AI-ноды:"
-  skills_list_empty: "Навыки этой AI-ноды: не указаны."
 
 inputs:
   # Added for artifact_ref when artifact key cannot be resolved. Placeholder: {path}

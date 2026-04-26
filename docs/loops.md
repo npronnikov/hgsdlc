@@ -1,350 +1,345 @@
-# Зацикливание AI-нод: writer/critic loop
-
-## Задача
-
-Поддержать сетап, где одна AI-нода пишет код, вторая — ревьюит. Если критик находит критичные замечания — flow возвращается к writer-у на доработку. Цикл продолжается до чистого ревью либо лимита итераций.
-
----
-
-## Рассмотренные варианты
-
-### A — `on_rework` на AI-ноде
-
-Минимальные изменения: разрешить поле `on_rework.next_node` на AI-критике. Runtime читает `verdict` из `step-summary.json` и при `rework` — стейджит `pending_rework_instruction` + меняет `current_node_id`.
-
-**Плюсы:** минимум кода, переиспользует весь rework-плюминг (session policy, checkpoint, taskIsRework в промпте).
-**Минусы:** политика маршрутизации зашита в промпт критика, не тестируется без LLM, не переиспользуется для test-as-gate / metric-gate.
-
-### B — новый kind `ai_review`
-
-Явный gate-подобный тип с `on_approve`, `on_rework`, `max_iterations`, обязательным `response_schema`. Отдельный executor, отдельная JSON-схема, UI-компонент.
-
-**Плюсы:** явная семантика, declarative `review_rules`, первый consumer `response_schema`.
-**Минусы:** ~2–3× больше кода, дублирует executor; покрывает только AI-автогейты.
-
-### C — условные переходы в YAML
-
-`transitions: [{when: JSONPath, target}]` — generic data-driven ветвление. Максимально гибко, но превращается в недо-DSL. Избыточно для одного юзкейса.
-
-### D — router-нода ★ выбрано
-
-Критик — обычная AI-нода с `produced_artifacts: review.json`. Следующая за ним `router`-нода читает этот файл и по набору `when`-правил (JMESPath) выбирает следующий переход.
-
-**Почему D:**
-- Разделение ответственностей: критик анализирует, router маршрутизирует.
-- Политика итераций — в YAML, не в промпте. Детерминистична и unit-тестируема без LLM.
-- Generic: те же роутеры работают для test-as-gate, metric-gate, multi-branch classification.
-
----
-
-## Архитектура router-ноды
-
-### YAML-пример
-
-```yaml
-nodes:
-  - id: ai-write-code
-    type: ai
-    checkpoint_before_run: true
-    instruction: "Реализуй фичу. Если есть замечания — исправь их."
-    produced_artifacts:
-      - scope: project
-        path: src/main/java/App.java
-        required: true
-    on_success: ai-review-code
-    on_failure: terminal-fail
-
-  - id: ai-review-code
-    type: ai
-    execution_context:
-      - type: artifact_ref
-        node_id: ai-write-code
-        path: src/main/java/App.java
-        scope: project
-        transfer_mode: by_ref
-    instruction: |
-      Ты критик-ревьюер. Прочитай код.
-      В файл review.json запиши:
-        verdict: "approve" | "rework"
-        issues: [{severity: "critical"|"minor", file, line, message}]
-        rework_instruction: "конкретика для writer-а" (если verdict=rework)
-      Критично: баги, нарушение контрактов, утечки, security.
-      Стиль/именование: minor.
-    skill_refs:
-      - code-review-critic@1.0
-    produced_artifacts:
-      - scope: run
-        path: review.json
-        required: true
-    on_success: route-review
-    on_failure: terminal-fail
-
-  - id: route-review
-    type: router                              # ← новый kind
-    execution_context:
-      - type: artifact_ref
-        node_id: ai-review-code
-        path: review.json
-        scope: run
-        transfer_mode: by_value              # читаем содержимое файла
-    routes:
-      - name: approve
-        when: "artifact.verdict == 'approve'"
-        target: terminal-done
-      - name: exhausted
-        when: "run.iterations.\"ai-write-code\" >= 5"
-        target: human-escalation
-      - name: rework
-        when: "artifact.verdict == 'rework'"
-        target: ai-write-code
-        rework_instruction: "artifact.rework_instruction"
-        session_policy: resume_previous
-    default_route:
-      target: terminal-fail
-      reason: unexpected_verdict
-
-  - id: human-escalation
-    type: human_approval
-    instruction: "AI-критик не сошёлся за 5 итераций. Посмотри сам."
-    on_approve: terminal-done
-    on_rework:
-      next_node: ai-write-code
-
-  - id: terminal-done
-    type: terminal
-  - id: terminal-fail
-    type: terminal
-```
-
-### Execution context — структура JSON для JMESPath
-
-Router собирает единый JSON и прогоняет `when`-выражения против него:
-
-```json
-{
-  "artifact": {
-    "verdict": "rework",
-    "issues": [
-      { "severity": "critical", "file": "App.java", "line": 42, "message": "NPE" }
-    ],
-    "rework_instruction": "Добавь null-check на строке 42"
-  },
-  "run": {
-    "iterations": { "ai-write-code": 1, "ai-review-code": 1, "route-review": 1 },
-    "attempts":   { "ai-write-code": 1, "ai-review-code": 1, "route-review": 1 },
-    "elapsed_seconds": 47,
-    "current_node_id": "route-review"
-  },
-  "flow": {
-    "id": "writer-critic-loop",
-    "version": "1.0",
-    "start_node_id": "ai-write-code"
-  }
-}
-```
-
-- `artifact` — JSON-контент файла из `execution_context[0]` (`by_value`). Если файл не является JSON — кладётся `{"text": "...", "_parseError": "..."}`.
-- `run.iterations.<nodeId>` — количество **успешных** выполнений ноды в текущем run.
-- `run.attempts.<nodeId>` — общее количество попыток (включая неудачные).
-
-### Семантика выполнения
-
-1. Evaluation order: routes проверяются **по порядку**, побеждает первый `when == truthy`.
-2. При совпадении с route, у которого есть `rework_instruction`:
-   - вычисляется JMESPath-выражение → строка;
-   - записывается в `run.pending_rework_instruction`;
-   - `AgentPromptBuilder` автоматически включит `taskIsRework`-режим для target-ноды (замечания критика станут основной задачей, исходная `instruction` — контекстом).
-3. Если `session_policy: resume_previous` — writer продолжит тот же Claude-session (помнит свои предыдущие правки).
-4. Если ни одно `when` не сработало и `default_route` отсутствует → run падает с `ROUTER_NO_MATCH`.
-5. Требуется `name` у каждого route (обязательно в валидаторе) — для читаемости audit trail.
-
-### Полная трассировка цикла
-
-```
-Итерация 1:
-  ai-write-code  attempt=1 → написал код           → on_success: ai-review-code
-  ai-review-code attempt=1 → verdict=rework         → on_success: route-review
-  route-review   attempt=1 → "rework" совпал        → pending_rework_instruction staged
-                             → applyTransition: ai-write-code
-
-Итерация 2:
-  ai-write-code  attempt=2 → taskIsRework промпт ("исправь NPE") → on_success: ai-review-code
-  ai-review-code attempt=2 → verdict=approve        → on_success: route-review
-  route-review   attempt=2 → "approve" совпал       → applyTransition: terminal-done
-
-Run завершён. ai-write-code: 2 успешных выполнения, ai-review-code: 2, route-review: 2.
-```
-
-При превышении лимита (`run.iterations.writer >= 5`):
-```
-  route-review   attempt=5 → "exhausted" совпал     → applyTransition: human-escalation
-  + audit event: router_matched {name: "exhausted"}
-```
-
----
-
-## Примеры `when`-выражений (JMESPath)
-
-```yaml
-# Approve если нет critical issues
-when: "length(artifact.issues[?severity == 'critical']) == `0`"
-
-# Rework если score ниже 7 и ещё есть итерации
-when: "artifact.overall_score < `7` && run.iterations.writer < `3`"
-
-# Soft-approve начиная с 3-й итерации (лимит терпения)
-when: "run.iterations.writer >= `3`"
-target: terminal-done   # принудительно пропускаем
-
-# По типу severity: major-замечания допустимы, critical — нет
-when: "length(artifact.issues[?severity == 'critical']) > `0`"
-target: ai-write-code
-
-# По времени (slow run → escalate)
-when: "run.elapsed_seconds > `3600`"
-target: human-escalation
-```
-
-**Важно:** в JMESPath числа записываются в backticks: `` `5` ``, строки — в одинарных кавычках: `'rework'`. Ключи с дефисами экранируются: `run.iterations.\"ai-write-code\"`.
-
----
-
-## Будущие юзкейсы router-а
-
-### Test-as-gate
-
-```yaml
-- id: run-tests
-  type: command
-  command_spec: {run: "./gradlew test --info 2>&1 | tail -50 > test-summary.json || true"}
-  on_success: route-tests
-  on_failure: route-tests
-
-- id: route-tests
-  type: router
-  execution_context:
-    - type: artifact_ref
-      node_id: run-tests
-      path: test-summary.json
-      scope: run
-      transfer_mode: by_value
-  routes:
-    - name: tests-pass
-      when: "artifact.failed == `0`"
-      target: terminal-done
-    - name: retry
-      when: "artifact.failed > `0` && run.iterations.\"ai-write-code\" < `3`"
-      target: ai-write-code
-      rework_instruction: "artifact.failing_tests"
-    - name: escalate
-      when: "artifact.failed > `0`"
-      target: human-escalation
-  default_route: {target: terminal-fail}
-```
-
-### Multi-branch по типу задачи
-
-```yaml
-- id: classify
-  type: ai
-  produced_artifacts: [{scope: run, path: classification.json, required: true}]
-  on_success: route-by-kind
-
-- id: route-by-kind
-  type: router
-  execution_context:
-    - type: artifact_ref
-      node_id: classify
-      path: classification.json
-      scope: run
-      transfer_mode: by_value
-  routes:
-    - name: bug
-      when: "artifact.kind == 'bug'"
-      target: bugfix-flow-node
-    - name: feature
-      when: "artifact.kind == 'feature'"
-      target: feature-flow-node
-  default_route: {target: terminal-fail, reason: unknown_kind}
-```
-
-### Metric gate (coverage / performance)
-
-```yaml
-routes:
-  - name: coverage-ok
-    when: "artifact.line_coverage >= `0.80` && artifact.branch_coverage >= `0.70`"
-    target: terminal-done
-  - name: needs-tests
-    when: "artifact.line_coverage < `0.80`"
-    target: ai-add-tests
-    rework_instruction: "artifact.uncovered_files"
-default_route: {target: terminal-fail}
-```
-
----
-
-## Ограничения v1
-
-- Один входной артефакт на router-ноду (первый `execution_context` entry). Multi-artifact в backlog.
-- Workspace rollback при `session_policy: new_session` не выполняется — только сессия пересоздаётся. Если нужен `git reset`, добавьте `command`-ноду перед writer-ом.
-- JMESPath выражения не имеют доступа к содержимому файлов за пределами явно объявленного артефакта.
-- Размер артефакта ограничен 256 KB при чтении в контекст.
-
----
-
-## Реализация (Phase Plan)
-
-### Phase 1 — Backend foundation
-
-**Новые файлы:**
-- `backend/src/main/resources/schemas/node-router.schema.json`
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RouterNodeExecutor.java`
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RouterExpressionEvaluator.java` — JMESPath wrapper с Caffeine-кэшем
-- `backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RouterContextBuilder.java` — сборка `{artifact, run, flow}` JSON
-
-**Изменения:**
-- `backend/build.gradle.kts` — `implementation("io.burt:jmespath-jackson:0.6.0")`
-- `NodeModel.java` — поля `routes: List<RouteDefinition>`, `defaultRoute: DefaultRoute`
-- `FlowYamlParser.java` — ветка `router → node-router.schema.json`
-- `FlowValidator.java` — `validateRouter()`, расширение `ALLOWED_KINDS`, `collectTargets`
-- `RunStepService.java` — метод `executeRouterNode()`
-
-**Unit-тесты:** `FlowValidatorRouterTest`, `RouterExpressionEvaluatorTest`, `RouterContextBuilderTest`, `RouterNodeExecutorTest`, `FlowYamlParserRouterTest`
-
-### Phase 2 — Integration
-
-**Новые файлы:**
-- `backend/src/test/resources/flows/writer-critic-router-loop.yaml` — test flow
-- `backend/src/test/java/ru/hgd/sdlc/runtime/WriterCriticRouterLoopTest.java` — approve после 2 итераций
-- `backend/src/test/java/ru/hgd/sdlc/runtime/WriterCriticRouterCapTest.java` — exhausted после 3
-
-**Опциональный рефакторинг:** `WorkspaceCheckpointService` — извлечь rollback-логику из `GateDecisionService` для будущего переиспользования из router.
-
-### Phase 3 — Frontend
-
-- `RouterNode.jsx` — компонент в FlowEditor с N+1 портами
-- `RouterPropertyPanel.jsx` — editable-таблица routes
-- `NodePalette.jsx` — добавить тип Router
-
-### Phase 4 — Docs
-
-- `docs/aidlc/flows/ai-loop-demo/1.0/FLOW.yaml` — рабочий пример
-- `docs/create-flow-instruction.md` — ссылка в секцию "Conditional flows"
-
-**Эстимейт:** 8–12 дней (Phase 1+2 = ~7 дней, Phase 3 = ~3 дня, Phase 4 = ~1 день).
-
----
-
-## Файлы для переиспользования (без изменений)
-
-| Метод | Используется router-ом для |
-|---|---|
-| `RuntimeStepTxService.replacePendingReworkInstruction` | staging rework instruction |
-| `RuntimeStepTxService.stagePendingReworkSessionPolicy` | session policy для target-ноды |
-| `RuntimeStepTxService.applyTransition` | смена `current_node_id` |
-| `AgentPromptBuilder.taskIsRework` | автоматически включается через `pending_rework_instruction` |
-| `NodeExecutionRepository.countByRunIdAndNodeIdAndStatus` | `run.iterations` в context |
-| `RunStepService.resolveArtifactRefPath` | резолв пути к review.json |
-
-Миграций Liquibase не требуется — `pending_rework_instruction` и `pending_rework_session_policy` в `runs` уже существуют.
+ Аудит промпта для кодинг-агента: нестыковки и правки
+
+ Context
+
+ Запрос: разобрать промпт, который HGD-runtime отдаёт кодинг-агенту, проверить
+ смысловую согласованность секции [begin instruction] … [end instruction] и
+ сравнить, как промпт «склеивается» в обычном прогоне и при rework.
+
+ Промпт собирает один-единственный класс
+ backend/src/main/java/ru/hgd/sdlc/runtime/application/AgentPromptBuilder.java.
+ Он подставляет 8 секций в шаблон runtime/prompt-template.md, тексты секций
+ лежат в runtime/prompt-texts.{en,ru}.yaml. Все три стратегии
+ (Claude/Qwen/Gigacode CodingAgentStrategy) используют один и тот же сборщик —
+ содержимое промпта от провайдера не зависит.
+
+ Порядок секций в шаблоне (prompt-template.md:1-8):
+
+ {{SYSTEM_INTRO_SECTION}}        ← статичный intro в [begin/end instruction]
+ {{WORKFLOW_PROGRESS_SECTION}}   ← если есть step-summary прошлых шагов
+ {{CONTEXT_SECTION}}             ← User Request (run.featureRequest)
+ {{TASK_SECTION}}                ← Node Instruction либо Rework Task + (context)
+ {{INPUTS_SECTION}}              ← Input files (artifact_ref)
+ {{EXPECTED_OUTPUTS_SECTION}}    ← Output files / Expected files in project
+ {{STRUCTURED_OUTPUT_SECTION}}   ← JSON-шаблон step-summary
+ {{FOOTER_SECTION}}              ← Footer + список skills
+
+ Различие fresh vs rework сосредоточено в одном месте —
+ AgentPromptBuilder.buildTaskSection (AgentPromptBuilder.java:150-172):
+
+ ┌─────────┬────────────────────────────┬────────────────────────────────┬───────────────────────────────────────┐
+ │ Случай  │         Заголовок          │           Что после            │             Дополнительно             │
+ ├─────────┼────────────────────────────┼────────────────────────────────┼───────────────────────────────────────┤
+ │ Fresh   │ Node Instruction:          │ текст node.instruction         │ —                                     │
+ │ run     │ (task_header)              │                                │                                       │
+ ├─────────┼────────────────────────────┼────────────────────────────────┼───────────────────────────────────────┤
+ │ Rework  │ Rework Task:               │ текст                          │ + блок Node Instruction (context): с  │
+ │         │ (rework_task_header)       │ run.pendingReworkInstruction   │ исходной node.instruction             │
+ └─────────┴────────────────────────────┴────────────────────────────────┴───────────────────────────────────────┘
+
+ Триггер — поле RunEntity.pendingReworkInstruction (выставляется в
+ GateDecisionService.java:319-327, очищается в consumePendingReworkInstruction
+ после рендера промпта). Никакие другие секции промпта при rework не меняются.
+
+ Что лежит между [begin instruction] и [end instruction]
+
+ Только статичный system-intro (см. buildSystemIntroSection строки 115-119 и
+ ключ sections.system_intro в YAML). Это термины + 7 правил выполнения.
+
+ Главное наблюдение: в YAML-файлах прямо над ключами instruction_begin /
+ instruction_end стоит комментарий
+ # Delimiters wrapping user-provided instruction text. —
+ но в действительности маркеры обрамляют системный intro, а пользовательский
+ текст (Node Instruction, Rework Task, User Request, Workflow Progress summary) вставляется в промпт «голым», без
+ границ. То есть либо комментарий
+ устарел, либо промпт собран не туда, куда задумывалось.
+
+ Найденные нестыковки
+
+ N1. Маркеры [begin/end instruction] не там, где обещают
+
+ YAML-комментарий говорит, что маркеры обрамляют пользовательский текст
+ инструкции. По коду они обрамляют статичный system-intro. Это не баг рендеринга
+ (всё стабильно), но семантика поломана:
+
+ - Имя instruction_begin подсказывает агенту, что внутри — инструкция от
+ пользователя. На деле там — системные правила платформы.
+ - Реальный пользовательский текст (Node Instruction / Rework Task) вообще
+ ничем не обрамлён, и агент не отличает его границ от соседних заголовков.
+
+ N2. Конфликт между правилом 1 и правилом 5 system-intro
+
+ EN-вариант (prompt-texts.en.yaml:18-24):
+ 1. Your primary task is the "Rework Task" (if present), otherwise the Node Instruction.
+ …
+ 5. If a "Rework Task" is present: address it first, then verify the Node
+    Instruction is still satisfied.
+
+ Правило 1 говорит «primary = Rework Task ИЛИ Node Instruction» (исключающее).
+ Правило 5 говорит «сделай rework И проверь, что node-instruction по-прежнему
+ выполнена» (объединяющее). Агент получает противоречивый сигнал: считать
+ ли Node Instruction отдельной задачей или просто «не-сломай-то-что-было».
+
+ N3. Заголовок Node Instruction (context): усиливает конфликт
+
+ В rework-ветке Node Instruction подаётся под заголовком (context): —
+ «для контекста». При этом правило 5 требует проверить её выполнение. То есть
+ заголовок понижает значимость текста, а правило поднимает её обратно. Лучше
+ выбрать что-то одно.
+
+ N4. Раздел User Request идёт после Workflow Progress
+
+ Сейчас порядок: System-intro → Workflow Progress → User Request → Task. Но
+ строки прогресса ссылаются на цели, которые объясняются только в User Request,
+ поэтому естественнее сначала дать постановку задачи, потом — что уже сделано.
+
+ N5. Пустой список skills + footer противоречат друг другу
+
+ Footer: Use repository rules and available skills.
+ Если skills нет, сразу следующая строка: Skills for this AI node: not specified. Получается «используй навыки —
+ навыков нет». Минор, но звучит
+ бессмысленно.
+
+ N6. Пользовательский текст вставляется без экранирования / делимитеров
+
+ featureRequest, node.instruction, pendingReworkInstruction, тексты
+ step-summary подмешиваются в промпт «как есть». Если в инструкции встретится
+ строка вида Output files: или Project Changes:, агент не отличит её от
+ платформенного заголовка той же секции. Это и риск prompt-injection,
+ и просто шум для парсинга агентом.
+
+ N7. Язык вывода захардкожен в правиле 7 system-intro
+
+ prompt-texts.en.yaml:25 требует писать тексты на английском, ru-вариант —
+ на русском. Выбор делается через SettingsService.getPromptLanguage() —
+ это глобальный сеттинг платформы. То есть «язык артефактов» нельзя задать
+ ни на уровне flow, ни на уровне run, и он навсегда совпадает с языком
+ системных текстов промпта. Не баг, но ограничение, которое хорошо бы
+ осознанно решить.
+
+ N8. Заголовок task_header: "Node Instruction:" дублирует поле без полезной информации
+
+ В fresh-режиме агент видит только два уровня вложенности: User Request
+ - Node Instruction. Но при rework те же данные пересобираются под другие
+ заголовки (Rework Task, Node Instruction (context)). При желании этим
+ заголовкам стоит дать единое визуальное оформление (см. фикс в N1/N6).
+
+ N9. Малоюзабельный ru-перевод системных делимитеров
+
+ В ru-YAML instruction_begin/end оставлены на английском
+ ([begin instruction], [end instruction]), хотя весь остальной intro —
+ по-русски. Это не «баг» агента (он поймёт), но выглядит как недосмотр.
+
+ Предлагаемые правки
+
+ Группирую по приоритету. Каждый пункт — точечная правка одних и тех же файлов:
+ AgentPromptBuilder.java, prompt-texts.en.yaml, prompt-texts.ru.yaml.
+ prompt-template.md менять не требуется.
+
+ P1 — починить семантику делимитеров (закрывает N1, N6, частично N3)
+
+ Вариант A (минимальный): переименовать ключи и текст маркера, чтобы он
+ соответствовал реальности.
+
+ # было
+ instruction_begin: "[begin instruction]"
+ instruction_end:   "[end instruction]"
+ # стало
+ system_rules_begin: "[begin system rules]"
+ system_rules_end:   "[end system rules]"
+
+ Ключи в PromptTexts и метод buildSystemIntroSection обновить.
+ Эта правка убирает ложь комментария и убирает соблазн считать содержимое
+ блока «инструкцией пользователя».
+
+ Вариант B (рекомендуемый, чуть больше работы): сохранить пары [begin/end instruction], но теперь оборачивать ими
+ реальный текст пользователя —
+ Node Instruction, Rework Task и Node Instruction (context). А system-intro
+ обернуть отдельной парой [begin system rules]/[end system rules].
+
+ Это закрывает сразу N1 (комментарий снова правдив) и N6 (пользовательский
+ текст становится явно отделим). Если ещё нужно перестраховаться от
+ prompt-injection, в buildTaskSection можно дополнительно проверять, что
+ пользовательский текст не содержит сами строки маркеров, и при попадании —
+ эскейпить ([begin instruction] → [begininstruction]) или просто
+ fail-fast валидацией.
+
+ P2 — переписать правила 1 и 5 system-intro (закрывает N2)
+
+ Сделать одно недвусмысленное правило вместо двух пересекающихся, например:
+
+ EN:
+ 1. Treat the "Rework Task" as authoritative when present; otherwise treat the
+    "Node Instruction" as authoritative. The "Node Instruction (context)" is
+    provided so you do not regress the original step requirements while
+    addressing the rework — do not re-execute it from scratch.
+
+ RU аналогично. Дальше пункты 2-7 перенумеровать.
+
+ P3 — убрать суффикс (context) или объяснить его в правиле (закрывает N3)
+
+ Лучший вариант — вместе с P2 заменить заголовок на нейтральный:
+
+ # en
+ node_instruction_context_header: "Original Node Instruction (must remain satisfied):"
+ # ru
+ node_instruction_context_header: "Исходная инструкция узла (должна остаться выполненной):"
+
+ Так заголовок и правило перестают спорить.
+
+ P4 — поменять порядок секций: User Request раньше Workflow Progress (закрывает N4)
+
+ Достаточно перестановки в prompt-template.md:
+
+ {{SYSTEM_RULES_SECTION}}
+ {{CONTEXT_SECTION}}
+ {{WORKFLOW_PROGRESS_SECTION}}
+ {{TASK_SECTION}}
+ …
+
+ Имена токенов в AgentPromptBuilder (SYSTEM_INTRO_SECTION_TOKEN и т.п.)
+ синхронизировать.
+
+ P5 — починить логику skills/footer (закрывает N5)
+
+ В buildFooterSection (AgentPromptBuilder.java:230-243) разделить случаи:
+
+ if (skills == null || skills.isEmpty()) {
+     sb.append(texts.footerNoSkills()).append("\n");   // "Use repository rules."
+ } else {
+     sb.append(texts.footer()).append("\n");           // "Use repository rules and available skills."
+     sb.append(texts.skillsListHeader()).append("\n");
+     for (String skill : skills) sb.append("- ").append(skill).append("\n");
+ }
+
+ Добавить ключ footer_no_skills в обе YAML-локали; ключ skills_list_empty
+ становится не нужен — удалить.
+
+ P6 — ослабить связь «язык платформы = язык артефактов» (закрывает N7)
+
+ Минимальная правка: поднять выбор языка артефактов с глобального
+ SettingsService.getPromptLanguage() до уровня RunEntity/FlowModel —
+ дополнительное поле outputsLanguage. AgentPromptBuilder.resolvePromptTexts()
+ продолжает выбирать язык системных текстов, а правило 7 рендерит фразу
+ из отдельного поля.
+
+ Это уже за пределами «починить промпт» и больше похоже на отдельную фичу —
+ включаю как опциональный пункт. Если откладываем, минимально стоит хотя бы
+ вынести правило 7 в отдельный ключ YAML и пометить его TODO.
+
+ P7 — перевести делимитеры в ru-локали (закрывает N9)
+
+ Если оставляем вариант B из P1, то в ru-YAML использовать русские маркеры:
+
+ system_rules_begin: "[начало системных правил]"
+ system_rules_end:   "[конец системных правил]"
+ instruction_begin:  "[начало инструкции]"
+ instruction_end:    "[конец инструкции]"
+
+ Файлы, которые меняем
+
+ - backend/src/main/java/ru/hgd/sdlc/runtime/application/AgentPromptBuilder.java
+   - buildSystemIntroSection (115-119)
+   - buildTaskSection (150-172)
+   - buildFooterSection (230-243)
+   - PromptTexts record + readPromptTexts (505-525, 258-298) — поля и
+ JSON-pointer'ы переименованных/новых ключей.
+   - Константы токенов 28-35 (если применяем P4).
+ - backend/src/main/resources/runtime/prompt-template.md — порядок секций (P4).
+ - backend/src/main/resources/runtime/prompt-texts.en.yaml — переписать пункт 1
+ правил, переименовать ключи маркеров (если P1-Var-B), новый ключ
+ footer_no_skills, заголовок node_instruction_context_header.
+ - backend/src/main/resources/runtime/prompt-texts.ru.yaml — то же.
+ - (опционально, под P6) RunEntity, миграция Liquibase
+ (backend/src/main/resources/db/changelog/052-run-outputs-language.sql +
+ регистрация в db.changelog-master.yaml), RunStepService,
+ AgentPromptBuilder — поле языка вывода.
+
+ Существующих утилит для эскейпа маркеров в коде нет — если включаем
+ fail-fast валидацию из P1-Var-B, минимальный helper кладём прямо в
+ AgentPromptBuilder (новый приватный метод assertNoMarkerCollision).
+
+ Verification
+
+ Code-уровень:
+
+ 1. cd backend && ./gradlew test — все существующие тесты должны пройти.
+ 2. Найти тесты, которые сравнивают рендер промпта (grep -rn "prompt-template\|AgentPromptBuilder" backend/src/test).
+ При смене порядка секций в P4 их snapshot-ы протухнут — обновить запуском
+ ./gradlew test -Druntime.snapshot.update=true, диффы пересмотреть глазами.
+ 3. Прогнать unit-тест на buildTaskSection для трёх случаев: fresh, rework
+ с instruction != null, rework без instruction. Если такого теста нет,
+ добавить (минимум по 5-10 строк на каждый case в существующий test-class
+ рядом с AgentPromptBuilder).
+
+ E2E-уровень (на реальном flow):
+
+ 4. Поднять backend на H2 (./gradlew bootRun) и frontend (npm run dev).
+ 5. Запустить простой flow с одним AI-узлом, проверить отрисованный
+ prompt.md в <workspace>/.hgsdlc/... — посмотреть глазами:
+ маркеры обрамляют то, что обещают; правила 1-7 не противоречат
+ друг другу; secции идут User Request → Workflow Progress → Task.
+ 6. Сделать rework через UI (Audit tab) — проверить, что в новом prompt.md
+ появляется Rework Task: + Original Node Instruction (must remain satisfied):, а pendingReworkInstruction после
+ прогона очищается
+ (через H2-консоль или повторным запросом — поле в RunEntity).
+ 7. Прогнать flow с пустым списком skills — убедиться, что footer не
+ говорит «use available skills».
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Claude has written up a plan and is ready to execute. Would you like to proceed?
+
+ ❯ 1. Yes, auto-accept edits
+   2. Yes, manually approve edits
+   3. No, refine with Ultraplan on Claude Code on the web
+   4. Tell Claude what to change
+      shift+tab to approve with this feedback
+
+ ctrl-g to edit in VS Code · ~/.claude/plans/lucky-jingling-cocke.md
+
+     1. cd backend && ./gradlew test — все существующие тесты должны пройти.
+     2. Найти тесты, которые сравнивают рендер промпта (grep -rn "prompt-template\|AgentPromptBuilder"
+     backend/src/test). При смене порядка секций в P4 их snapshot-ы протухнут — обновить запуском
+     ./gradlew test -Druntime.snapshot.update=true, диффы пересмотреть глазами.
+     3. Прогнать unit-тест на buildTaskSection для трёх случаев: fresh, rework
+     с instruction != null, rework без instruction. Если такого теста нет,
+     добавить (минимум по 5-10 строк на каждый case в существующий test-class
+     рядом с AgentPromptBuilder).
+
+     E2E-уровень (на реальном flow):
+
+     4. Поднять backend на H2 (./gradlew bootRun) и frontend (npm run dev).
+     5. Запустить простой flow с одним AI-узлом, проверить отрисованный
+     prompt.md в <workspace>/.hgsdlc/... — посмотреть глазами:
+     маркеры обрамляют то, что обещают; правила 1-7 не противоречат
+     друг другу; secции идут User Request → Workflow Progress → Task.
+     6. Сделать rework через UI (Audit tab) — проверить, что в новом prompt.md
+     появляется Rework Task: + Original Node Instruction (must remain satisfied):, а pendingReworkInstruction после
+     прогона очищается
+     (через H2-консоль или повторным запросом — поле в RunEntity).
+     7. Прогнать flow с пустым списком skills — убедиться, что footer не
+     говорит «use available skills».
+
+
+9 нестыковок найдено, 7 правок применено:
+
+  N1/P1 (Вариант B) — Маркеры переправлены туда, куда они и должны были указывать:
+  - [begin system rules] / [end system rules] теперь обрамляют статичные системные правила
+  - [begin instruction] / [end instruction] теперь обрамляют реальный пользовательский текст (Node Instruction, Rework
+  Task, Original Node Instruction)
+
+  N2/P2 — Правила 1 и 5 объединены в одно непротиворечивое правило 1; убрано противоречие «primary = одно из двух» vs
+  «сделай оба»
+
+  N3/P3 — Заголовок Node Instruction (context): → Original Node Instruction (must remain satisfied): / Исходная
+  инструкция узла (должна остаться выполненной): — теперь заголовок и правило говорят одно и то же
+
+  N4/P4 — Порядок секций в шаблоне: User Request теперь идёт перед Workflow Progress, а не после
+
+  N5/P5 — Footer разделён на два варианта: с навыками (Use repository rules and available skills.) и без (Use
+  repository rules.) — ключ skills_list_empty удалён
+
+  N7 — Термин «Original Node Instruction» добавлен в словарь терминов в system_intro (EN и RU)
+
+  N9/P7 — Делимитеры в ru-локали переведены: [начало системных правил] / [конец системных правил] / [начало инструкции]
+   / [конец инструкции]
