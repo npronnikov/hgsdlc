@@ -77,6 +77,7 @@ export default function Settings() {
         workspace_root: data?.workspace_root || '/tmp/workspace',
         coding_agent: data?.coding_agent || 'qwen',
         ai_timeout_seconds: data?.ai_timeout_seconds ?? 900,
+        allow_parallel_runs: Boolean(data?.allow_parallel_runs),
         prompt_language: data?.prompt_language || 'en',
         agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(data?.coding_agent || 'qwen'),
         agent_init_command: data?.agent_init_command || defaultAgentInitCommand(data?.coding_agent || 'qwen'),
@@ -101,6 +102,7 @@ export default function Settings() {
         workspace_root: '/tmp/workspace',
         coding_agent: 'qwen',
         ai_timeout_seconds: 900,
+        allow_parallel_runs: false,
         prompt_language: 'en',
         agent_launch_command: defaultAgentLaunchCommand('qwen'),
         agent_init_command: defaultAgentInitCommand('qwen'),
@@ -204,6 +206,7 @@ export default function Settings() {
           workspace_root: values.workspace_root,
           coding_agent: resolvedCodingAgent,
           ai_timeout_seconds: values.ai_timeout_seconds,
+          allow_parallel_runs: values.allow_parallel_runs ?? false,
           prompt_language: values.prompt_language,
           agent_launch_command: resolvedAgentLaunchCommand,
           agent_init_command: resolvedAgentInitCommand,
@@ -332,6 +335,17 @@ export default function Settings() {
               extra="Maximum wait time for AI node and command execution (in seconds). Default is 900 (15 minutes)."
             >
               <InputNumber min={10} max={7200} style={{ width: '100%' }} placeholder="900" />
+            </Form.Item>
+            <Form.Item
+              label="Parallel runs"
+              extra="If enabled, parallel runs are allowed and this can cause merge conflicts."
+            >
+              <Space size={8}>
+                <Text type="secondary">Allow parallel runs</Text>
+                <Form.Item name="allow_parallel_runs" valuePropName="checked" noStyle>
+                  <Switch checkedChildren="On" unCheckedChildren="Off" />
+                </Form.Item>
+              </Space>
             </Form.Item>
             <Form.Item
               label="Prompt language"

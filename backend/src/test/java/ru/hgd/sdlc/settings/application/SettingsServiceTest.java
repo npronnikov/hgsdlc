@@ -50,6 +50,7 @@ class SettingsServiceTest {
                 "/tmp/workspace",
                 "qwen",
                 900,
+                false,
                 "en",
                 "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
@@ -83,6 +84,7 @@ class SettingsServiceTest {
                 "/tmp/workspace",
                 "qwen",
                 900,
+                false,
                 "en",
                 "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
@@ -96,6 +98,7 @@ class SettingsServiceTest {
                 "/tmp/workspace",
                 "qwen",
                 900,
+                null,
                 "en",
                 "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
@@ -107,5 +110,38 @@ class SettingsServiceTest {
 
         Assertions.assertTrue(service.isRuntimeAgentAutoInitWhenNoRule("qwen"));
         Assertions.assertTrue(service.getRuntimeSettings().autoInitWhenNoRule());
+    }
+
+    @Test
+    void allowParallelRunsIsPersistedAndReturnedInRuntimeSettings() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SystemSettingRepository repository = Mockito.mock(SystemSettingRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = new SettingsService(repository);
+        service.updateRuntimeSettings(
+                "/tmp/workspace",
+                "qwen",
+                900,
+                true,
+                "en",
+                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen init",
+                true,
+                "",
+                false,
+                "tester"
+        );
+
+        Assertions.assertEquals("true", storage.get(SettingsService.ALLOW_PARALLEL_RUNS_KEY).getSettingValue());
+        Assertions.assertTrue(service.isAllowParallelRuns());
+        Assertions.assertTrue(service.getRuntimeSettings().allowParallelRuns());
     }
 }

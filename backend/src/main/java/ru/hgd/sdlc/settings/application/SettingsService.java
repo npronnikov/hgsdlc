@@ -23,6 +23,7 @@ public class SettingsService {
     public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = "runtime.agent_settings_json.";
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
+    public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
     public static final String CATALOG_DEFAULT_BRANCH_KEY = "catalog.default_branch";
@@ -42,6 +43,7 @@ public class SettingsService {
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
+    private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
     private static final String DEFAULT_CATALOG_REPO_URL = "";
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
@@ -162,6 +164,19 @@ public class SettingsService {
         return repository.findById(AI_TIMEOUT_SECONDS_KEY);
     }
 
+    public boolean isAllowParallelRuns() {
+        return repository.findById(ALLOW_PARALLEL_RUNS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter((value) -> !value.isBlank())
+                .map(Boolean::parseBoolean)
+                .orElse(DEFAULT_ALLOW_PARALLEL_RUNS);
+    }
+
+    public Optional<SystemSetting> getAllowParallelRunsSetting() {
+        return repository.findById(ALLOW_PARALLEL_RUNS_KEY);
+    }
+
     public String getPromptLanguage() {
         return repository.findById(PROMPT_LANGUAGE_KEY)
                 .map(SystemSetting::getSettingValue)
@@ -220,6 +235,15 @@ public class SettingsService {
         SystemSetting setting = repository.findById(AI_TIMEOUT_SECONDS_KEY)
                 .orElseGet(() -> SystemSetting.builder().settingKey(AI_TIMEOUT_SECONDS_KEY).build());
         setting.setSettingValue(String.valueOf(aiTimeoutSeconds));
+        setting.setUpdatedAt(Instant.now());
+        setting.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
+        return repository.save(setting);
+    }
+
+    public SystemSetting updateAllowParallelRuns(boolean allowParallelRuns, String actorId) {
+        SystemSetting setting = repository.findById(ALLOW_PARALLEL_RUNS_KEY)
+                .orElseGet(() -> SystemSetting.builder().settingKey(ALLOW_PARALLEL_RUNS_KEY).build());
+        setting.setSettingValue(Boolean.toString(allowParallelRuns));
         setting.setUpdatedAt(Instant.now());
         setting.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
         return repository.save(setting);
@@ -299,6 +323,7 @@ public class SettingsService {
         Optional<SystemSetting> workspaceSetting    = getWorkspaceRootSetting();
         Optional<SystemSetting> codingAgentSetting  = getRuntimeCodingAgentSetting();
         Optional<SystemSetting> aiTimeoutSetting    = getAiTimeoutSecondsSetting();
+        Optional<SystemSetting> allowParallelRunsSetting = getAllowParallelRunsSetting();
         Optional<SystemSetting> catalogRepoUrl      = repository.findById(CATALOG_REPO_URL_KEY);
         Optional<SystemSetting> catalogBranch       = repository.findById(CATALOG_DEFAULT_BRANCH_KEY);
         Optional<SystemSetting> catalogVerifyChecksum = repository.findById(CATALOG_VERIFY_CHECKSUM_KEY);
@@ -324,6 +349,7 @@ public class SettingsService {
         Optional<SystemSetting> agentSettingsJsonEnabledSetting = getRuntimeAgentSettingsJsonEnabledSetting(effectiveCodingAgent);
         SystemSetting latestSetting = latestOf(
                 workspaceSetting.orElse(null), codingAgentSetting.orElse(null), aiTimeoutSetting.orElse(null),
+                allowParallelRunsSetting.orElse(null),
                 catalogRepoUrl.orElse(null), catalogBranch.orElse(null), catalogVerifyChecksum.orElse(null), publishMode.orElse(null),
                 sshPrivate.orElse(null), sshPublic.orElse(null), sshPass.orElse(null),
                 cert.orElse(null), certKey.orElse(null), gitUser.orElse(null), gitPassword.orElse(null),
@@ -336,6 +362,7 @@ public class SettingsService {
                 workspaceSetting.map(SystemSetting::getSettingValue).orElse(getWorkspaceRoot()),
                 effectiveCodingAgent,
                 aiTimeoutSetting.map(SystemSetting::getSettingValue).map(Integer::parseInt).orElse(DEFAULT_AI_TIMEOUT_SECONDS),
+                allowParallelRunsSetting.map(SystemSetting::getSettingValue).map(Boolean::parseBoolean).orElse(DEFAULT_ALLOW_PARALLEL_RUNS),
                 promptLanguageSetting.map(SystemSetting::getSettingValue).map(this::normalizePromptLanguage).orElse(DEFAULT_PROMPT_LANGUAGE),
                 getRuntimeAgentLaunchCommand(effectiveCodingAgent),
                 getRuntimeAgentInitCommand(effectiveCodingAgent),
@@ -366,6 +393,7 @@ public class SettingsService {
             String workspaceRoot,
             String codingAgent,
             int aiTimeoutSeconds,
+            Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
             String agentInitCommand,
@@ -377,6 +405,8 @@ public class SettingsService {
         SystemSetting workspaceSetting      = updateWorkspaceRoot(workspaceRoot, actorId);
         SystemSetting codingAgentSetting    = updateRuntimeCodingAgent(codingAgent, actorId);
         SystemSetting aiTimeoutSetting      = updateAiTimeoutSeconds(aiTimeoutSeconds, actorId);
+        boolean normalizedAllowParallelRuns = allowParallelRuns != null ? allowParallelRuns : isAllowParallelRuns();
+        SystemSetting allowParallelRunsSetting = updateAllowParallelRuns(normalizedAllowParallelRuns, actorId);
         SystemSetting promptLanguageSetting = updatePromptLanguage(promptLanguage, actorId);
         String normalizedAgent = normalizeCodingAgent(codingAgentSetting.getSettingValue());
         SystemSetting agentLaunchCommandSetting = updateRuntimeAgentLaunchCommand(
@@ -420,6 +450,7 @@ public class SettingsService {
                 workspaceSetting,
                 codingAgentSetting,
                 aiTimeoutSetting,
+                allowParallelRunsSetting,
                 promptLanguageSetting,
                 agentLaunchCommandSetting,
                 agentInitCommandSetting,
@@ -431,6 +462,7 @@ public class SettingsService {
                 workspaceSetting.getSettingValue(),
                 normalizedAgent,
                 Integer.parseInt(aiTimeoutSetting.getSettingValue()),
+                normalizedAllowParallelRuns,
                 promptLanguageSetting.getSettingValue(),
                 agentLaunchCommandSetting.getSettingValue(),
                 agentInitCommandSetting.getSettingValue(),
@@ -496,6 +528,7 @@ public class SettingsService {
                 getWorkspaceRoot(),
                 effectiveCodingAgent,
                 getAiTimeoutSeconds(),
+                isAllowParallelRuns(),
                 getPromptLanguage(),
                 getRuntimeAgentLaunchCommand(effectiveCodingAgent),
                 getRuntimeAgentInitCommand(effectiveCodingAgent),
@@ -715,6 +748,7 @@ public class SettingsService {
             String workspaceRoot,
             String codingAgent,
             int aiTimeoutSeconds,
+            boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
             String agentInitCommand,

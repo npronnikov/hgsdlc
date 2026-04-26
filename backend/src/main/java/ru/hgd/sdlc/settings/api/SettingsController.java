@@ -84,6 +84,7 @@ public class SettingsController {
                 request.workspaceRoot(),
                 request.codingAgent(),
                 request.aiTimeoutSeconds(),
+                request.allowParallelRuns(),
                 request.promptLanguage(),
                 resolvedAgentLaunchCommand,
                 resolvedAgentInitCommand,
@@ -149,7 +150,8 @@ public class SettingsController {
 
     private RuntimeSettingsResponse toResponse(SettingsService.RuntimeSettings s) {
         return new RuntimeSettingsResponse(
-                s.workspaceRoot(), s.codingAgent(), s.aiTimeoutSeconds(), s.promptLanguage(), s.agentLaunchCommand(),
+                s.workspaceRoot(), s.codingAgent(), s.aiTimeoutSeconds(), s.allowParallelRuns(),
+                s.promptLanguage(), s.agentLaunchCommand(),
                 s.agentInitCommand(), s.autoInitWhenNoRule(),
                 s.agentSettingsJson(), s.agentSettingsJsonTemplate(), s.agentSettingsJsonEnabled(),
                 s.catalogRepoUrl(), s.catalogDefaultBranch(), s.catalogVerifyChecksum(), s.publishMode(),
@@ -165,6 +167,7 @@ public class SettingsController {
             @JsonProperty("workspace_root") String workspaceRoot,
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("ai_timeout_seconds") Integer aiTimeoutSeconds,
+            @JsonProperty("allow_parallel_runs") Boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,
@@ -177,6 +180,7 @@ public class SettingsController {
             @JsonProperty("workspace_root") String workspaceRoot,
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("ai_timeout_seconds") int aiTimeoutSeconds,
+            @JsonProperty("allow_parallel_runs") boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,

@@ -143,7 +143,7 @@ public class RunLifecycleService {
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
 
-        if (!debugMode) {
+        if (!debugMode && !settingsService.isAllowParallelRuns()) {
             boolean activeRunExists = runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
                     project.getId(),
                     normalizeBranch(command.targetBranch()),

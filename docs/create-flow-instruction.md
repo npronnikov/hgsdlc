@@ -172,10 +172,11 @@ checkpoint_before_run: true
 
 ```yaml
 retry_policy:
+  attempts: 3
   on_errors:
     - AGENT_EXECUTION_FAILED
     - AGENT_SESSION_RESUME_FAILED
-  attempts: 2
+    - NODE_VALIDATION_FAILED
 ```
 
 Семантика:
