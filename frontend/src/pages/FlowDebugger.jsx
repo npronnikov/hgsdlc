@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Typography, message,
+  Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Select, Space, Spin, Switch, Tag, Typography, message,
 } from 'antd';
 import {
   BugOutlined,
+  CompressOutlined,
   DownOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
+  ExpandOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   StopOutlined,
@@ -264,8 +266,12 @@ export default function FlowDebugger() {
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [now, setNow] = useState(() => Date.now());
+  const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
+  const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
   const [runDraftForm] = Form.useForm();
   const runDraftPublishMode = Form.useWatch('publish_mode', runDraftForm);
+  const graphPanelRef = useRef(null);
+  const infoPanelRef = useRef(null);
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
   const debugRunsWithLiveStatus = useMemo(() => {
@@ -344,6 +350,17 @@ export default function FlowDebugger() {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [debugRunsWithLiveStatus]);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsGraphFullscreen(document.fullscreenElement === graphPanelRef.current);
+      setIsInfoFullscreen(document.fullscreenElement === infoPanelRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, []);
 
   useEffect(() => {
     setSelectedNodeId(null);
@@ -739,6 +756,38 @@ export default function FlowDebugger() {
       setInfoScope('node');
     }
   };
+  const toggleGraphFullscreen = async () => {
+    try {
+      if (!graphPanelRef.current) {
+        return;
+      }
+      if (document.fullscreenElement === graphPanelRef.current) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (!document.fullscreenElement) {
+        await graphPanelRef.current.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen API failures (browser policy or user cancellation).
+    }
+  };
+  const toggleInfoFullscreen = async () => {
+    try {
+      if (!infoPanelRef.current) {
+        return;
+      }
+      if (document.fullscreenElement === infoPanelRef.current) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (!document.fullscreenElement) {
+        await infoPanelRef.current.requestFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen API failures (browser policy or user cancellation).
+    }
+  };
   const viewsMenu = {
     className: 'panels-dropdown-menu',
     items: [
@@ -994,109 +1043,132 @@ export default function FlowDebugger() {
         {(isGraphPanelVisible || isInfoPanelVisible) && (
           <div className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}`}>
             {isGraphPanelVisible && (
-              <Card className="flow-debugger-center-card">
-                <div className="flow-debugger-panel-head">
-                  <Text strong style={{ fontSize: 12 }}>Graph</Text>
-                  <Button
-                    className="flow-debugger-hide-btn"
-                    type="text"
-                    size="small"
-                    icon={<EyeInvisibleOutlined />}
-                    onClick={() => hidePanel('graph')}
-                  >
-                    Hide
-                  </Button>
-                </div>
-                <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '0 4px', flexShrink: 0 }}>
-                  {tabs.map((tab) => (
-                    <div
-                      key={tab.key}
-                      style={{
-                        padding: '8px 12px',
-                        cursor: 'pointer',
-                        fontSize: 13,
-                        borderBottom: centerTab === tab.key ? '2px solid #1677ff' : '2px solid transparent',
-                        color: centerTab === tab.key ? '#1677ff' : undefined,
-                        userSelect: 'none',
-                      }}
-                      onClick={() => setCenterTab(tab.key)}
-                    >
-                      {tab.label}
-                    </div>
-                  ))}
-                </div>
-
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
-                  <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
-                    {centerTab === 'graph' && graphContent}
-
-                    {centerTab === 'gate' && run?.current_gate && (
-                      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                        <HumanGatePanel
-                          runId={selectedRunId}
-                          gateId={run.current_gate.gate_id}
-                          onResolved={() => { refresh(); setCenterTab('graph'); }}
-                          compact
-                        />
-                      </div>
-                    )}
-
-                    {centerTab === 'edit' && (
-                      <DraftYamlEditor
-                        baseFlowId={baseFlowId}
-                        draftVersion={draftVersion}
-                        monacoTheme={monacoTheme}
-                        onSaved={loadFlow}
-                        onDirtyChange={setIsDraftDirty}
-                      />
-                    )}
-                  </div>
-                </div>
-              </Card>
-            )}
-
-            {isInfoPanelVisible && (
-              <Card
-                className="flow-debugger-bottom-card"
-                size="small"
-                title={(
-                  <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-                    <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
-                    <Space size={8}>
-                      <Segmented
+              <div ref={graphPanelRef} className="flow-debugger-graph-shell">
+                <Card className="flow-debugger-center-card">
+                  <div className="flow-debugger-panel-head">
+                    <Text strong style={{ fontSize: 12 }}>Graph</Text>
+                    <Space size={4}>
+                      <Button
+                        className="flow-debugger-hide-btn"
+                        type="text"
                         size="small"
-                        value={infoScope}
-                        onChange={(value) => setInfoScope(value)}
-                        options={[
-                          { label: 'Flow', value: 'flow' },
-                          { label: 'Node', value: 'node', disabled: !selectedNode },
-                        ]}
-                      />
+                        icon={isGraphFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                        onClick={toggleGraphFullscreen}
+                      >
+                        {isGraphFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                      </Button>
                       <Button
                         className="flow-debugger-hide-btn"
                         type="text"
                         size="small"
                         icon={<EyeInvisibleOutlined />}
-                        onClick={() => hidePanel('info')}
+                        onClick={() => hidePanel('graph')}
                       >
                         Hide
                       </Button>
                     </Space>
                   </div>
-                )}
-              >
-                <NodeDetailPanel
-                  nodeModel={infoScope === 'node' ? selectedNode : null}
-                  nodeExecution={infoScope === 'node' ? selectedNodeExec : null}
-                  runId={selectedRunId}
-                  run={run}
-                  nodeExecutions={nodeExecutions}
-                  onRunUpdated={async () => {
-                    await refresh();
-                    await refreshDebugRuns();
-                  }}
-                />
-              </Card>
+                  <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '0 4px', flexShrink: 0 }}>
+                    {tabs.map((tab) => (
+                      <div
+                        key={tab.key}
+                        style={{
+                          padding: '8px 12px',
+                          cursor: 'pointer',
+                          fontSize: 13,
+                          borderBottom: centerTab === tab.key ? '2px solid #1677ff' : '2px solid transparent',
+                          color: centerTab === tab.key ? '#1677ff' : undefined,
+                          userSelect: 'none',
+                        }}
+                        onClick={() => setCenterTab(tab.key)}
+                      >
+                        {tab.label}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
+                    <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
+                      {centerTab === 'graph' && graphContent}
+
+                      {centerTab === 'gate' && run?.current_gate && (
+                        <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                          <HumanGatePanel
+                            runId={selectedRunId}
+                            gateId={run.current_gate.gate_id}
+                            onResolved={() => { refresh(); setCenterTab('graph'); }}
+                            compact
+                          />
+                        </div>
+                      )}
+
+                      {centerTab === 'edit' && (
+                        <DraftYamlEditor
+                          baseFlowId={baseFlowId}
+                          draftVersion={draftVersion}
+                          monacoTheme={monacoTheme}
+                          onSaved={loadFlow}
+                          onDirtyChange={setIsDraftDirty}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </Card>
+              </div>
+            )}
+
+            {isInfoPanelVisible && (
+              <div ref={infoPanelRef} className="flow-debugger-info-shell">
+                <Card
+                  className="flow-debugger-bottom-card"
+                  size="small"
+                  title={(
+                    <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                      <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
+                      <Space size={8}>
+                        <Switch
+                          checked={infoScope === 'node'}
+                          onChange={(checked) => setInfoScope(checked ? 'node' : 'flow')}
+                          disabled={!selectedNode}
+                          checkedChildren="Node"
+                          unCheckedChildren="Flow"
+                          style={{ width: 'fit-content' }}
+                        />
+                        <Button
+                          className="flow-debugger-hide-btn"
+                          type="text"
+                          size="small"
+                          icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                          onClick={toggleInfoFullscreen}
+                        >
+                          {isInfoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                        </Button>
+                        <Button
+                          className="flow-debugger-hide-btn"
+                          type="text"
+                          size="small"
+                          icon={<EyeInvisibleOutlined />}
+                          onClick={() => hidePanel('info')}
+                        >
+                          Hide
+                        </Button>
+                      </Space>
+                    </div>
+                  )}
+                >
+                  <NodeDetailPanel
+                    nodeModel={infoScope === 'node' ? selectedNode : null}
+                    nodeExecution={infoScope === 'node' ? selectedNodeExec : null}
+                    runId={selectedRunId}
+                    run={run}
+                    nodeExecutions={nodeExecutions}
+                    onRunUpdated={async () => {
+                      await refresh();
+                      await refreshDebugRuns();
+                    }}
+                  />
+                </Card>
+              </div>
             )}
           </div>
         )}

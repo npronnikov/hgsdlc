@@ -1012,8 +1012,74 @@ body {
   gap: 0;
 }
 
+.flow-debugger-center-column--info-only .flow-debugger-info-shell {
+  flex: 1 1 auto;
+  height: 100%;
+}
+
 .flow-debugger-center-column--info-only .flow-debugger-bottom-card {
   flex: 1 1 auto;
+  height: 100%;
+}
+
+.flow-debugger-graph-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-debugger-graph-shell .flow-debugger-center-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}
+
+.flow-debugger-graph-shell:fullscreen {
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+}
+
+.flow-debugger-graph-shell:fullscreen .flow-debugger-center-card {
+  height: 100%;
+  border-radius: 0;
+}
+
+.flow-debugger-graph-shell:fullscreen .flow-debugger-center-card .ant-card-body {
+  height: 100%;
+}
+
+.flow-debugger-info-shell {
+  flex: 0 0 30vh;
+  height: 30vh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.flow-debugger-info-shell .flow-debugger-bottom-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.flow-debugger-info-shell:fullscreen {
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+}
+
+.flow-debugger-info-shell:fullscreen .flow-debugger-bottom-card {
+  height: 100%;
+  border-radius: 0;
+}
+
+.flow-debugger-info-shell:fullscreen .flow-debugger-bottom-card .ant-card-body {
   height: 100%;
 }
 
