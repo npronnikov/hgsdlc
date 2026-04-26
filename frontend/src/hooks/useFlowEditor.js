@@ -698,13 +698,20 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         lines.push('    allowed_roles:');
         normalizedAllowedRoles.forEach((role) => lines.push(`      - ${role}`));
       }
-      if (nodeKind === 'ai' || nodeKind === 'command') {
-        lines.push(`    checkpoint_before_run: ${!!data.checkpointBeforeRun}`);
-      }
       const parsedMaxReworkIterations = Number(data.maxReworkIterations);
       const hasAiReworkLimit = nodeKind === 'ai'
         && Number.isInteger(parsedMaxReworkIterations)
         && parsedMaxReworkIterations > 0;
+      const hasAiReworkTarget = nodeKind === 'ai'
+        && typeof data.onRework?.nextNode === 'string'
+        && data.onRework.nextNode.trim().length > 0;
+      const aiCriticModeEnabled = nodeKind === 'ai' && (hasAiReworkLimit || hasAiReworkTarget);
+      if (nodeKind === 'command') {
+        lines.push(`    checkpoint_before_run: ${!!data.checkpointBeforeRun}`);
+      }
+      if (nodeKind === 'ai') {
+        lines.push(`    checkpoint_before_run: ${aiCriticModeEnabled ? false : !!data.checkpointBeforeRun}`);
+      }
       if (hasAiReworkLimit) {
         lines.push(`    max_rework_iterations: ${parsedMaxReworkIterations}`);
       }

@@ -1,6 +1,7 @@
 import { Button, Card, Divider, Input, InputNumber, List, Modal, Select, Switch, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
+import { useEffect } from 'react';
 import { configureMonacoThemes } from '../../utils/monacoTheme.js';
 import { EXECUTION_CONTEXT_TYPES } from '../../utils/flowValidator.js';
 import { DEFAULT_REWORK } from '../../utils/flowSerializer.js';
@@ -65,6 +66,17 @@ export function NodeEditPanel({ editor }) {
     && Number.isInteger(parsedMaxReworkIterations)
     && parsedMaxReworkIterations > 0;
   const aiCriticModeEnabled = selectedNodeKind === 'ai' && (aiReworkEnabled || hasAiReworkTarget);
+
+  useEffect(() => {
+    if (
+      selectedNodeKind === 'ai'
+      && aiCriticModeEnabled
+      && selectedNode?.data?.checkpointBeforeRun
+    ) {
+      updateSelectedNode({ checkpointBeforeRun: false });
+    }
+  }, [selectedNodeKind, aiCriticModeEnabled, selectedNode?.data?.checkpointBeforeRun, updateSelectedNode]);
+
   const retryErrorOptions = (() => {
     const selected = Array.isArray(selectedNode?.data?.retryPolicy?.onErrors)
       ? selectedNode.data.retryPolicy.onErrors
@@ -375,6 +387,7 @@ export function NodeEditPanel({ editor }) {
                       updateSelectedNode({
                         maxReworkIterations: aiReworkEnabled ? parsedMaxReworkIterations : 3,
                         onRework: currentRework,
+                        checkpointBeforeRun: false,
                       });
                       return;
                     }
@@ -476,7 +489,7 @@ export function NodeEditPanel({ editor }) {
           </>
         )}
 
-        {(selectedNodeKind === 'ai' || selectedNodeKind === 'command') && (
+        {(selectedNodeKind === 'command' || (selectedNodeKind === 'ai' && !aiCriticModeEnabled)) && (
           <div>
             <Text className="muted">Save node state before launch</Text>
             <div

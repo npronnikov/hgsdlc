@@ -60,6 +60,34 @@
       "additionalProperties": false
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {
+            "required": ["max_rework_iterations"]
+          },
+          {
+            "required": ["on_rework"],
+            "properties": {
+              "on_rework": {
+                "type": "object",
+                "required": ["next_node"],
+                "properties": {
+                  "next_node": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "checkpoint_before_run": { "const": false }
+        }
+      }
+    }
+  ],
   "$defs": {
     "execution_context_entry": {
       "type": "object",

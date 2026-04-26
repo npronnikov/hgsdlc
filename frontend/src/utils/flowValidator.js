@@ -212,6 +212,9 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       if (data.checkpointBeforeRun !== undefined && data.checkpointBeforeRun !== null && typeof data.checkpointBeforeRun !== 'boolean') {
         errors.push(`checkpoint_before_run must be boolean: ${node.id}`);
       }
+      if (kind === 'ai' && (hasMaxReworkIterations || data.onRework?.nextNode) && data.checkpointBeforeRun === true) {
+        errors.push(`AI node with review loop cannot use checkpoint_before_run=true: ${node.id}`);
+      }
       if (kind === 'ai' && data.onRework?.nextNode && !data.onFailure) {
         errors.push(`AI node with on_rework requires on_failure: ${node.id}`);
       }
