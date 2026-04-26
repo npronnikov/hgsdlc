@@ -4,6 +4,7 @@ import {
   Card,
   Col,
   Collapse,
+  ConfigProvider,
   Drawer,
   Grid,
   Input,
@@ -242,6 +243,13 @@ const EMPTY_REQUEST_DRAFT = {
   instruction: '',
 };
 
+function resolvePortalContainer() {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  return document.fullscreenElement || document.body;
+}
+
 export default function HumanGatePanel({ runId, gateId, onResolved, compact = false }) {
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -279,6 +287,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
   const [keepChanges, setKeepChanges] = useState(true);
   const [reworkSessionPolicy, setReworkSessionPolicy] = useState('new_session');
+  const [portalContainer, setPortalContainer] = useState(() => resolvePortalContainer());
   const screens = Grid.useBreakpoint();
 
   const diffEditorRef = useRef(null);
@@ -541,8 +550,10 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     const handleFullscreenChange = () => {
       const target = previewFullscreenRef.current;
       setIsPreviewFullscreen(Boolean(target) && document.fullscreenElement === target);
+      setPortalContainer(resolvePortalContainer());
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    handleFullscreenChange();
     return () => {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
@@ -887,7 +898,8 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   }));
 
   return (
-    <div className={compact ? 'human-approval-gate-compact' : 'human-approval-gate-page'}>
+    <ConfigProvider getPopupContainer={() => portalContainer || document.body}>
+      <div className={compact ? 'human-approval-gate-compact' : 'human-approval-gate-page'}>
       {!compact && (
         <div className="page-header">
           <div>
@@ -1294,6 +1306,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       <Modal
         title="Request Rework"
         open={addRequestModalOpen}
+        getContainer={portalContainer || document.body}
         onCancel={() => {
           setAddRequestModalOpen(false);
           setRequestDraft(EMPTY_REQUEST_DRAFT);
@@ -1330,6 +1343,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         title={activeActionPanel === 'approve' ? 'Approve Project Changes' : 'Request Project Rework'}
         placement="right"
         width={460}
+        getContainer={portalContainer || document.body}
         open={activeActionPanel !== null}
         onClose={() => setActiveActionPanel(null)}
       >
@@ -1471,6 +1485,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         title="Ask agent"
         placement="right"
         width={480}
+        getContainer={portalContainer || document.body}
         open={chatOpen}
         onClose={() => setChatOpen(false)}
         styles={{ body: { display: 'flex', flexDirection: 'column', padding: 0, height: '100%' } }}
@@ -1539,6 +1554,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
           </Button>
         </div>
       </Drawer>
-    </div>
+      </div>
+    </ConfigProvider>
   );
 }
