@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -46,6 +48,11 @@ import ru.hgd.sdlc.skill.infrastructure.SkillVersionRepository;
 public class PublicationPrPollService {
     private static final Logger log = LoggerFactory.getLogger(PublicationPrPollService.class);
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String SCM_PROVIDER_GITHUB = "github";
+    private static final String SCM_PROVIDER_GITEA = "gitea";
+    private static final String DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
+    private static final Pattern GITHUB_OR_GITEA_UI_PR_PATH = Pattern.compile("^/([^/]+)/([^/]+)/(?:pull|pulls)/(\\d+)$");
+    private static final Pattern API_PR_PATH = Pattern.compile("^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\\d+)$");
 
     private final PublicationRequestRepository publicationRequestRepository;
     private final PublicationJobRepository publicationJobRepository;
@@ -81,7 +88,15 @@ public class PublicationPrPollService {
             return;
         }
 
-        String token = valueOrDefault(SettingsService.CATALOG_GIT_PASSWORD_KEY, "");
+        String provider = normalizeScmProvider(valueOrDefault(SettingsService.CATALOG_SCM_PROVIDER_KEY, SCM_PROVIDER_GITHUB));
+        String apiBaseUrl = normalizeScmApiBaseUrl(
+                provider,
+                valueOrDefault(
+                        SettingsService.CATALOG_SCM_API_BASE_URL_KEY,
+                        SCM_PROVIDER_GITHUB.equals(provider) ? DEFAULT_GITHUB_API_BASE_URL : ""
+                )
+        );
+        String token = valueOrDefault(SettingsService.CATALOG_SCM_API_TOKEN_KEY, "");
         String defaultBranch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
         for (PublicationRequest request : publishing) {
             Optional<String> prUrlOpt = latestPrUrl(request.getId());
@@ -93,7 +108,7 @@ public class PublicationPrPollService {
                 continue;
             }
             try {
-                PrState state = fetchPrState(pr, token);
+                PrState state = fetchPrState(pr, token, provider, apiBaseUrl);
                 if (state == null) {
                     continue;
                 }
@@ -115,18 +130,27 @@ public class PublicationPrPollService {
                 .findFirst();
     }
 
-    private PrState fetchPrState(PrCoordinates pr, String token) throws IOException, InterruptedException {
+    private PrState fetchPrState(
+            PrCoordinates pr,
+            String token,
+            String provider,
+            String apiBaseUrl
+    ) throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create("https://api.github.com/repos/" + pr.owner() + "/" + pr.repo() + "/pulls/" + pr.number()))
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
+                .uri(URI.create(apiBaseUrl + "/repos/" + pr.owner() + "/" + pr.repo() + "/pulls/" + pr.number()))
                 .GET();
+        if (SCM_PROVIDER_GITEA.equals(provider)) {
+            builder.header("Accept", "application/json");
+        } else {
+            builder.header("Accept", "application/vnd.github+json");
+            builder.header("X-GitHub-Api-Version", "2022-11-28");
+        }
         if (token != null && !token.isBlank()) {
-            builder.header("Authorization", "Bearer " + token);
+            builder.header("Authorization", SCM_PROVIDER_GITEA.equals(provider) ? "token " + token : "Bearer " + token);
         }
         HttpResponse<String> response = HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            log.warn("GitHub PR poll failed (HTTP {}): {}", response.statusCode(), truncate(response.body(), 500));
+            log.warn("PR poll failed (HTTP {}): {}", response.statusCode(), truncate(response.body(), 500));
             return null;
         }
         Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
@@ -233,19 +257,50 @@ public class PublicationPrPollService {
     private PrCoordinates parsePrUrl(String prUrl) {
         try {
             URI uri = URI.create(prUrl.trim());
-            if (!"github.com".equalsIgnoreCase(uri.getHost())) {
-                return null;
+            String path = uri.getPath() == null ? "" : uri.getPath().trim();
+            Matcher apiMatcher = API_PR_PATH.matcher(path);
+            if (apiMatcher.matches()) {
+                return new PrCoordinates(
+                        apiMatcher.group(1),
+                        apiMatcher.group(2),
+                        Integer.parseInt(apiMatcher.group(3))
+                );
             }
-            String[] parts = uri.getPath().split("/");
-            // /owner/repo/pull/number
-            if (parts.length < 5 || !"pull".equalsIgnoreCase(parts[3])) {
-                return null;
+            Matcher uiMatcher = GITHUB_OR_GITEA_UI_PR_PATH.matcher(path);
+            if (uiMatcher.matches()) {
+                return new PrCoordinates(
+                        uiMatcher.group(1),
+                        uiMatcher.group(2),
+                        Integer.parseInt(uiMatcher.group(3))
+                );
             }
-            return new PrCoordinates(parts[1], parts[2], Integer.parseInt(parts[4]));
+            return null;
         } catch (Exception ex) {
             log.warn("Cannot parse pr_url '{}': {}", prUrl, ex.getMessage());
             return null;
         }
+    }
+
+    private String normalizeScmProvider(String rawProvider) {
+        if (rawProvider == null || rawProvider.isBlank()) {
+            return SCM_PROVIDER_GITHUB;
+        }
+        String normalized = rawProvider.trim().toLowerCase(Locale.ROOT);
+        if (SCM_PROVIDER_GITEA.equals(normalized)) {
+            return SCM_PROVIDER_GITEA;
+        }
+        return SCM_PROVIDER_GITHUB;
+    }
+
+    private String normalizeScmApiBaseUrl(String provider, String rawBaseUrl) {
+        if (rawBaseUrl == null || rawBaseUrl.isBlank()) {
+            if (SCM_PROVIDER_GITHUB.equals(provider)) {
+                return DEFAULT_GITHUB_API_BASE_URL;
+            }
+            return "";
+        }
+        String normalized = rawBaseUrl.trim();
+        return normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
     }
 
     private String valueOrDefault(String key, String fallback) {

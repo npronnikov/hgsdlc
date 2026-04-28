@@ -259,6 +259,10 @@ export default function FlowDebugger() {
   const [publishing, setPublishing] = useState(false);
   const [applyingVersion, setApplyingVersion] = useState(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
+  const [publishModeOptions, setPublishModeOptions] = useState([
+    { value: 'local', label: 'Local (commit only)' },
+    { value: 'branch', label: 'Branch (push branch)' },
+  ]);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState(null);
   const [infoScope, setInfoScope] = useState('flow');
@@ -299,10 +303,18 @@ export default function FlowDebugger() {
     setLoadError(null);
     setLoading(true);
     try {
-      const [flowData, versionsData, projectsData] = await Promise.all([
+      const [flowData, versionsData, projectsData, publishModesData] = await Promise.all([
         apiRequest(`/flows/${baseFlowId}`),
         apiRequest(`/flows/${baseFlowId}/versions`),
         apiRequest('/projects'),
+        apiRequest('/settings/publish-modes?context=debug'),
+      ]);
+      const availableModes = Array.isArray(publishModesData?.options)
+        ? publishModesData.options.filter((item) => item?.value && item?.label)
+        : [];
+      setPublishModeOptions(availableModes.length > 0 ? availableModes : [
+        { value: 'local', label: 'Local (commit only)' },
+        { value: 'branch', label: 'Branch (push branch)' },
       ]);
       const nextVersions = versionsData || [];
       const draftVersion = nextVersions.find(isDraftVersion);
@@ -447,7 +459,7 @@ export default function FlowDebugger() {
     runDraftForm.setFieldsValue({
       feature_request: '',
       target_branch: selectedProject?.default_branch || 'main',
-      publish_mode: 'local',
+      publish_mode: publishModeOptions?.[0]?.value || 'local',
     });
     setRunDraftModalOpen(true);
   };
@@ -466,6 +478,18 @@ export default function FlowDebugger() {
       }
     }
   };
+
+  const prModeEnabled = useMemo(
+    () => (publishModeOptions || []).some((item) => item.value === 'pr'),
+    [publishModeOptions]
+  );
+
+  useEffect(() => {
+    const availableValues = new Set((publishModeOptions || []).map((item) => item.value));
+    if (runDraftPublishMode && !availableValues.has(runDraftPublishMode)) {
+      runDraftForm.setFieldValue('publish_mode', publishModeOptions?.[0]?.value || 'local');
+    }
+  }, [publishModeOptions, runDraftForm, runDraftPublishMode]);
 
   const publishDraft = async ({ release = false } = {}) => {
     if (!flow || !draftVersion) {
@@ -1228,11 +1252,7 @@ export default function FlowDebugger() {
             rules={[{ required: true, message: 'Select publish mode' }]}
           >
             <Select
-              options={[
-                { value: 'local', label: 'Local (commit only)' },
-                { value: 'branch', label: 'Branch (push branch)' },
-                { value: 'pr', label: 'PR (push + create PR)' },
-              ]}
+              options={publishModeOptions}
             />
           </Form.Item>
           {(runDraftPublishMode === 'branch' || runDraftPublishMode === 'pr') && (

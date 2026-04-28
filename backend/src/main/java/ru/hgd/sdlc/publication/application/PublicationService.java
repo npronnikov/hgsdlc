@@ -3,7 +3,6 @@ package ru.hgd.sdlc.publication.application;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -12,6 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,6 +54,10 @@ public class PublicationService {
     private static final String TEAM_SCOPE = "team";
     private static final String DB_SOURCE_REF = "db";
     private static final String DEFAULT_CODING_AGENT = "gigacode";
+    private static final String DEFAULT_PUSH_USER = "x-access-token";
+    private static final String SCM_PROVIDER_GITHUB = "github";
+    private static final String SCM_PROVIDER_GITEA = "gitea";
+    private static final String DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
 
     private final PublicationRequestRepository publicationRequestRepository;
     private final PublicationApprovalRepository publicationApprovalRepository;
@@ -691,8 +696,7 @@ public class PublicationService {
         runGit(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(skill): " + skill.getCanonicalName()));
         String commitSha = runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
 
-        String pushUrl = authenticatedRepoUrl(settings.repoUrl(), settings.gitUsername(), settings.gitPasswordOrPat());
-        runGit(List.of("git", "-C", repoPath.toString(), "push", pushUrl, branchName));
+        pushBranch(repoPath, settings, branchName);
 
         job.setStep("create_pr");
         publicationJobRepository.save(job);
@@ -730,8 +734,7 @@ public class PublicationService {
         runGit(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
         runGit(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(rule): " + rule.getCanonicalName()));
         String commitSha = runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
-        String pushUrl = authenticatedRepoUrl(settings.repoUrl(), settings.gitUsername(), settings.gitPasswordOrPat());
-        runGit(List.of("git", "-C", repoPath.toString(), "push", pushUrl, branchName));
+        pushBranch(repoPath, settings, branchName);
 
         job.setStep("create_pr");
         publicationJobRepository.save(job);
@@ -769,8 +772,7 @@ public class PublicationService {
         runGit(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
         runGit(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(flow): " + flow.getCanonicalName()));
         String commitSha = runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
-        String pushUrl = authenticatedRepoUrl(settings.repoUrl(), settings.gitUsername(), settings.gitPasswordOrPat());
-        runGit(List.of("git", "-C", repoPath.toString(), "push", pushUrl, branchName));
+        pushBranch(repoPath, settings, branchName);
 
         job.setStep("create_pr");
         publicationJobRepository.save(job);
@@ -950,10 +952,13 @@ public class PublicationService {
     }
 
     private PrResult createPullRequest(CatalogGitSettings settings, String branchName, String canonicalName) {
-        if (settings.gitPasswordOrPat() == null || settings.gitPasswordOrPat().isBlank()) {
-            throw new ValidationException("git_password_or_pat is required for PR mode");
+        if (settings.scmApiToken() == null || settings.scmApiToken().isBlank()) {
+            throw new ValidationException("scm_api_token is required for PR mode");
         }
-        RepoCoordinates repo = parseGitHubRepo(settings.repoUrl());
+        if (settings.scmApiBaseUrl() == null || settings.scmApiBaseUrl().isBlank()) {
+            throw new ValidationException("scm_api_base_url is required for PR mode");
+        }
+        RepoCoordinates repo = parseRepoCoordinates(settings.repoUrl());
         try {
             Map<String, Object> payload = Map.of(
                     "title", "Publish " + canonicalName,
@@ -961,42 +966,52 @@ public class PublicationService {
                     "base", settings.defaultBranch(),
                     "body", "Automated publication from SDLC"
             );
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create("https://api.github.com/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
+            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                    .uri(URI.create(settings.scmApiBaseUrl() + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
                     .timeout(Duration.ofSeconds(30))
-                    .header("Accept", "application/vnd.github+json")
-                    .header("Authorization", "Bearer " + settings.gitPasswordOrPat())
-                    .header("X-GitHub-Api-Version", "2022-11-28")
-                    .header("Content-Type", "application/json")
+                    .header("Content-Type", "application/json");
+            if (SCM_PROVIDER_GITEA.equals(settings.scmProvider())) {
+                requestBuilder.header("Accept", "application/json");
+                requestBuilder.header("Authorization", "token " + settings.scmApiToken());
+            } else {
+                requestBuilder.header("Accept", "application/vnd.github+json");
+                requestBuilder.header("Authorization", "Bearer " + settings.scmApiToken());
+                requestBuilder.header("X-GitHub-Api-Version", "2022-11-28");
+            }
+            HttpRequest request = requestBuilder
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload)))
                     .build();
             HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new ValidationException("GitHub PR creation failed: HTTP " + response.statusCode() + " " + truncate(response.body(), 1000));
+                throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + truncate(response.body(), 1000));
             }
             Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
             Object prUrl = parsed.get("html_url");
+            if (prUrl == null) {
+                prUrl = parsed.get("url");
+            }
             Object number = parsed.get("number");
             return new PrResult(prUrl == null ? null : String.valueOf(prUrl), number instanceof Number n ? n.intValue() : null);
         } catch (IOException | InterruptedException ex) {
-            throw new ValidationException("GitHub PR creation failed: " + ex.getMessage());
+            throw new ValidationException("PR creation failed: " + ex.getMessage());
         }
     }
 
-    private RepoCoordinates parseGitHubRepo(String repoUrl) {
+    private RepoCoordinates parseRepoCoordinates(String repoUrl) {
         if (repoUrl == null || repoUrl.isBlank()) {
             throw new ValidationException("catalog_repo_url is required");
         }
         String trimmed = repoUrl.trim();
         String path;
-        if (trimmed.startsWith("git@github.com:")) {
-            path = trimmed.substring("git@github.com:".length());
+        if (trimmed.startsWith("git@")) {
+            int separatorIndex = trimmed.indexOf(':');
+            if (separatorIndex < 0 || separatorIndex + 1 >= trimmed.length()) {
+                throw new ValidationException("Repository URL must include owner/repo: " + repoUrl);
+            }
+            path = trimmed.substring(separatorIndex + 1);
         } else {
             try {
                 URI parsed = URI.create(trimmed);
-                if (!"github.com".equalsIgnoreCase(parsed.getHost())) {
-                    throw new ValidationException("Only github.com is supported for PR mode");
-                }
                 path = parsed.getPath();
                 if (path.startsWith("/")) {
                     path = path.substring(1);
@@ -1019,7 +1034,12 @@ public class PublicationService {
         String repoUrl = valueOrDefault(SettingsService.CATALOG_REPO_URL_KEY, "");
         String branch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
         String username = valueOrDefault(SettingsService.CATALOG_GIT_USERNAME_KEY, "");
-        String password = valueOrDefault(SettingsService.CATALOG_GIT_PASSWORD_KEY, "");
+        String scmProvider = normalizeScmProvider(valueOrDefault(SettingsService.CATALOG_SCM_PROVIDER_KEY, SCM_PROVIDER_GITHUB));
+        String scmApiBaseUrl = normalizeScmApiBaseUrl(
+                scmProvider,
+                valueOrDefault(SettingsService.CATALOG_SCM_API_BASE_URL_KEY, SCM_PROVIDER_GITHUB.equals(scmProvider) ? DEFAULT_GITHUB_API_BASE_URL : "")
+        );
+        String scmApiToken = valueOrDefault(SettingsService.CATALOG_SCM_API_TOKEN_KEY, "");
         String workspaceRoot = valueOrDefault(SettingsService.WORKSPACE_ROOT_KEY, "/tmp/workspace");
         if (repoUrl.isBlank()) {
             throw new ValidationException("catalog_repo_url is required");
@@ -1027,7 +1047,15 @@ public class PublicationService {
         if (branch.isBlank()) {
             throw new ValidationException("catalog_default_branch is required");
         }
-        return new CatalogGitSettings(repoUrl, branch, username, password, workspaceRoot);
+        return new CatalogGitSettings(
+                repoUrl,
+                branch,
+                username,
+                scmProvider,
+                scmApiBaseUrl,
+                scmApiToken,
+                workspaceRoot
+        );
     }
 
     private String valueOrDefault(String key, String fallback) {
@@ -1084,21 +1112,60 @@ public class PublicationService {
         runGit(List.of("git", "-C", repoPath.toString(), "config", "user.email", email));
     }
 
-    private String authenticatedRepoUrl(String repoUrl, String username, String passwordOrPat) {
-        if (repoUrl == null || repoUrl.isBlank() || passwordOrPat == null || passwordOrPat.isBlank()) {
-            return repoUrl;
+    private void pushBranch(Path repoPath, CatalogGitSettings settings, String branchName) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of("git", "-C", repoPath.toString()));
+        if (isHttpRepoUrl(settings.repoUrl()) && settings.scmApiToken() != null && !settings.scmApiToken().isBlank()) {
+            String username = (settings.gitUsername() == null || settings.gitUsername().isBlank())
+                    ? DEFAULT_PUSH_USER
+                    : settings.gitUsername();
+            command.add("-c");
+            command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, settings.scmApiToken()));
+        }
+        command.addAll(List.of("push", "--set-upstream", "origin", branchName));
+        runGit(command);
+    }
+
+    private boolean isHttpRepoUrl(String repoUrl) {
+        if (repoUrl == null || repoUrl.isBlank()) {
+            return false;
         }
         try {
             URI uri = URI.create(repoUrl);
-            if (!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme())) {
-                return repoUrl;
-            }
-            String user = (username == null || username.isBlank()) ? "x-access-token" : username;
-            String userInfo = user + ":" + passwordOrPat;
-            return new URI(uri.getScheme(), userInfo, uri.getHost(), uri.getPort(), uri.getPath(), uri.getQuery(), uri.getFragment()).toString();
-        } catch (IllegalArgumentException | URISyntaxException ex) {
-            return repoUrl;
+            String scheme = uri.getScheme();
+            return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
+        } catch (IllegalArgumentException ex) {
+            return false;
         }
+    }
+
+    private String encodeBasicAuth(String username, String token) {
+        String value = username + ":" + token;
+        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String normalizeScmProvider(String provider) {
+        if (provider == null || provider.isBlank()) {
+            return SCM_PROVIDER_GITHUB;
+        }
+        String normalized = provider.trim().toLowerCase(Locale.ROOT);
+        if (!SCM_PROVIDER_GITHUB.equals(normalized) && !SCM_PROVIDER_GITEA.equals(normalized)) {
+            throw new ValidationException("scm_provider must be github or gitea");
+        }
+        return normalized;
+    }
+
+    private String normalizeScmApiBaseUrl(String provider, String apiBaseUrl) {
+        if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
+            if (SCM_PROVIDER_GITHUB.equals(provider)) {
+                return DEFAULT_GITHUB_API_BASE_URL;
+            }
+            return "";
+        }
+        String normalized = apiBaseUrl.trim();
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            throw new ValidationException("scm_api_base_url must start with http:// or https://");
+        }
+        return normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
     }
 
     private void runGit(List<String> command) throws IOException, InterruptedException {
@@ -1147,7 +1214,9 @@ public class PublicationService {
             String repoUrl,
             String defaultBranch,
             String gitUsername,
-            String gitPasswordOrPat,
+            String scmProvider,
+            String scmApiBaseUrl,
+            String scmApiToken,
             String workspaceRoot
     ) {}
 

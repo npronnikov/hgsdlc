@@ -88,7 +88,9 @@ export default function Settings() {
         catalog_default_branch: data?.catalog_default_branch || 'main',
         catalog_verify_checksum: data?.catalog_verify_checksum ?? true,
         git_username: data?.git_username || '',
-        git_password_or_pat: data?.git_password_or_pat || '',
+        scm_provider: data?.scm_provider || 'github',
+        scm_api_base_url: data?.scm_api_base_url || 'https://api.github.com',
+        scm_api_token: data?.scm_api_token || '',
         local_git_username: data?.local_git_username || '',
         local_git_email: data?.local_git_email || '',
       };
@@ -113,7 +115,9 @@ export default function Settings() {
         catalog_default_branch: 'main',
         catalog_verify_checksum: true,
         git_username: '',
-        git_password_or_pat: '',
+        scm_provider: 'github',
+        scm_api_base_url: 'https://api.github.com',
+        scm_api_token: '',
         local_git_username: '',
         local_git_email: '',
       });
@@ -222,7 +226,9 @@ export default function Settings() {
           catalog_default_branch: values.catalog_default_branch,
           catalog_verify_checksum: values.catalog_verify_checksum ?? true,
           git_username: values.git_username,
-          git_password_or_pat: values.git_password_or_pat,
+          scm_provider: values.scm_provider,
+          scm_api_base_url: values.scm_api_base_url,
+          scm_api_token: values.scm_api_token,
           local_git_username: values.local_git_username,
           local_git_email: values.local_git_email,
         }),
@@ -537,11 +543,22 @@ export default function Settings() {
             </div>
             <Title level={5} style={{ marginTop: 8 }}>Remote Authentication Settings</Title>
             <div className="catalog-settings-grid">
-              <Form.Item label="Git username" name="git_username">
+              <Form.Item label="SCM provider" name="scm_provider" initialValue="github">
+                <Select
+                  options={[
+                    { value: 'github', label: 'GitHub' },
+                    { value: 'gitea', label: 'Gitea' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item label="SCM API base URL" name="scm_api_base_url">
+                <Input placeholder="https://api.github.com or https://gitea.example.com/api/v1" />
+              </Form.Item>
+              <Form.Item label="SCM Username" name="git_username">
                 <Input placeholder="git-bot" />
               </Form.Item>
-              <Form.Item label="Git password / PAT" name="git_password_or_pat">
-                <Input.Password placeholder="Personal access token" />
+              <Form.Item label="SCM API token" name="scm_api_token" extra="Used for PR creation and HTTPS push when repo URL is HTTPS.">
+                <Input.Password placeholder="API token (GitHub/Gitea)" />
               </Form.Item>
             </div>
             <Title level={5} style={{ marginTop: 8 }}>Local Authentication Settings</Title>

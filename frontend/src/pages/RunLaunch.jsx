@@ -200,6 +200,7 @@ export default function RunLaunch() {
   const [selectedFlowCanonical, setSelectedFlowCanonical] = useState(null);
   const [layoutDirection, setLayoutDirection] = useState('TB');
   const [launchConfig, setLaunchConfig] = useState(null);
+  const [publishModeOptions, setPublishModeOptions] = useState([{ value: 'branch', label: 'Branch' }]);
   const [launching, setLaunching] = useState(false);
   const projectIdValue = Form.useWatch('project_id', form);
   const targetBranchValue = Form.useWatch('target_branch', form);
@@ -210,10 +211,15 @@ export default function RunLaunch() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [projectData, flowData] = await Promise.all([
+        const [projectData, flowData, publishModesData] = await Promise.all([
           apiRequest('/projects'),
           apiRequest('/flows'),
+          apiRequest('/settings/publish-modes?context=run_launch'),
         ]);
+        const availableModes = Array.isArray(publishModesData?.options)
+          ? publishModesData.options.filter((item) => item?.value && item?.label)
+          : [];
+        setPublishModeOptions(availableModes.length > 0 ? availableModes : [{ value: 'branch', label: 'Branch' }]);
         const activeProjects = (projectData || []).filter(
           (project) => (project?.status || '').toLowerCase() === 'active'
         );
@@ -256,6 +262,14 @@ export default function RunLaunch() {
       form.setFieldValue('target_branch', project.default_branch || 'main');
     }
   }, [selectedProjectId, projects, form]);
+
+  useEffect(() => {
+    const availableValues = new Set((publishModeOptions || []).map((item) => item.value));
+    if (publishModeValue && !availableValues.has(publishModeValue)) {
+      form.setFieldValue('publish_mode', publishModeOptions?.[0]?.value || 'branch');
+      form.setFieldValue('pr_commit_strategy', undefined);
+    }
+  }, [form, publishModeOptions, publishModeValue]);
 
   const projectOptions = useMemo(
     () => projects.map((project) => ({ value: project.id, label: project.name })),
@@ -352,6 +366,11 @@ export default function RunLaunch() {
       setLaunching(false);
     }
   };
+
+  const prModeEnabled = useMemo(
+    () => (publishModeOptions || []).some((item) => item.value === 'pr'),
+    [publishModeOptions]
+  );
 
   const canLaunch = Boolean(
     projectIdValue
@@ -450,10 +469,7 @@ export default function RunLaunch() {
                     initialValue="branch"
                   >
                     <Select
-                      options={[
-                        { value: 'branch', label: 'Branch' },
-                        { value: 'pr', label: 'Pull Request' },
-                      ]}
+                      options={publishModeOptions}
                       onChange={(value) => {
                         if (value === 'pr' && !form.getFieldValue('pr_commit_strategy')) {
                           form.setFieldValue('pr_commit_strategy', 'squash');
@@ -471,7 +487,7 @@ export default function RunLaunch() {
                   </Form.Item>
                 </Col>
               </Row>
-              {publishModeValue === 'pr' && (
+              {prModeEnabled && publishModeValue === 'pr' && (
                 <Form.Item
                   label="PR commit strategy"
                   name="pr_commit_strategy"

@@ -104,6 +104,9 @@ public abstract class RuntimeIntegrationTestBase {
                 "",
                 "",
                 "",
+                "github",
+                "https://api.github.com",
+                "test-token",
                 "Runtime Test",
                 "runtime-test@example.com",
                 "test"

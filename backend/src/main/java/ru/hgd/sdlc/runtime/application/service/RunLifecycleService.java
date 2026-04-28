@@ -158,6 +158,7 @@ public class RunLifecycleService {
         AiSessionMode aiSessionMode = resolveAiSessionMode(command.aiSessionMode());
         String runSessionId = aiSessionMode == AiSessionMode.SHARED_RUN_SESSION ? UUID.randomUUID().toString() : null;
         RunPublishMode publishMode = resolvePublishMode(command.publishMode());
+        validatePublishModeAvailability(publishMode);
         PrCommitStrategy prCommitStrategy = resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
         String workBranch = resolveWorkBranch(runId, command.workBranch(), command.targetBranch());
         RunPublishStatus initialPublishStatus = RunPublishStatus.PENDING;
@@ -925,7 +926,7 @@ public class RunLifecycleService {
         if ("pr".equals(normalized)) {
             return RunPublishMode.PR;
         }
-        throw new ValidationException("publish_mode must be branch or pr");
+        throw new ValidationException("publish_mode must be local, branch or pr");
     }
 
     private PrCommitStrategy resolvePrCommitStrategy(RunPublishMode publishMode, String rawStrategy) {
@@ -937,6 +938,18 @@ public class RunLifecycleService {
             return PrCommitStrategy.SQUASH;
         }
         throw new ValidationException("pr_commit_strategy must be squash");
+    }
+
+    private void validatePublishModeAvailability(RunPublishMode publishMode) {
+        if (publishMode != RunPublishMode.PR) {
+            return;
+        }
+        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
+        String scmApiBaseUrl = trimToNull(settings.scmApiBaseUrl());
+        String scmApiToken = trimToNull(settings.scmApiToken());
+        if (scmApiBaseUrl == null || scmApiBaseUrl.isBlank() || scmApiToken == null || scmApiToken.isBlank()) {
+            throw new ValidationException("publish_mode=pr is unavailable: configure scm_api_base_url and scm_api_token");
+        }
     }
 
     private String resolveWorkBranch(UUID runId, String rawWorkBranch, String rawTargetBranch) {

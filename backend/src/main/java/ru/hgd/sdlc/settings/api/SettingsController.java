@@ -35,6 +35,16 @@ public class SettingsController {
         return toResponse(settings);
     }
 
+    @GetMapping("/publish-modes")
+    public PublishModesResponse getAvailablePublishModes(
+            @RequestParam(value = "context", required = false) String context
+    ) {
+        List<PublishModeOptionResponse> options = settingsService.listAvailablePublishModes(context).stream()
+                .map((option) -> new PublishModeOptionResponse(option.value(), option.label()))
+                .toList();
+        return new PublishModesResponse(options);
+    }
+
     @GetMapping("/runtime/agent-command")
     public AgentCommandResponse getRuntimeAgentCommand(
             @RequestParam("coding_agent") String codingAgent
@@ -113,6 +123,9 @@ public class SettingsController {
                 request.gitCertificateKey(),
                 request.gitUsername(),
                 request.gitPasswordOrPat(),
+                request.scmProvider(),
+                request.scmApiBaseUrl(),
+                request.scmApiToken(),
                 request.localGitUsername(),
                 request.localGitEmail(),
                 user == null ? "system" : user.getUsername()
@@ -156,7 +169,8 @@ public class SettingsController {
                 s.agentSettingsJson(), s.agentSettingsJsonTemplate(), s.agentSettingsJsonEnabled(),
                 s.catalogRepoUrl(), s.catalogDefaultBranch(), s.catalogVerifyChecksum(), s.publishMode(),
                 s.gitSshPrivateKey(), s.gitSshPublicKey(), s.gitSshPassphrase(),
-                s.gitCertificate(), s.gitCertificateKey(), s.gitUsername(), s.gitPasswordOrPat(),
+                s.gitCertificate(), s.gitCertificateKey(), s.gitUsername(),
+                s.scmProvider(), s.scmApiBaseUrl(), s.scmApiToken(),
                 s.localGitUsername(), s.localGitEmail(), s.updatedAt(), s.updatedBy()
         );
     }
@@ -198,7 +212,9 @@ public class SettingsController {
             @JsonProperty("git_certificate") String gitCertificate,
             @JsonProperty("git_certificate_key") String gitCertificateKey,
             @JsonProperty("git_username") String gitUsername,
-            @JsonProperty("git_password_or_pat") String gitPasswordOrPat,
+            @JsonProperty("scm_provider") String scmProvider,
+            @JsonProperty("scm_api_base_url") String scmApiBaseUrl,
+            @JsonProperty("scm_api_token") String scmApiToken,
             @JsonProperty("local_git_username") String localGitUsername,
             @JsonProperty("local_git_email") String localGitEmail,
             @JsonProperty("updated_at") Instant updatedAt,
@@ -215,6 +231,15 @@ public class SettingsController {
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled
     ) {}
 
+    public record PublishModesResponse(
+            @JsonProperty("options") List<PublishModeOptionResponse> options
+    ) {}
+
+    public record PublishModeOptionResponse(
+            @JsonProperty("value") String value,
+            @JsonProperty("label") String label
+    ) {}
+
     public record CatalogSettingsRequest(
             @JsonProperty("catalog_repo_url") String catalogRepoUrl,
             @JsonProperty("catalog_default_branch") String catalogDefaultBranch,
@@ -227,6 +252,9 @@ public class SettingsController {
             @JsonProperty("git_certificate_key") String gitCertificateKey,
             @JsonProperty("git_username") String gitUsername,
             @JsonProperty("git_password_or_pat") String gitPasswordOrPat,
+            @JsonProperty("scm_provider") String scmProvider,
+            @JsonProperty("scm_api_base_url") String scmApiBaseUrl,
+            @JsonProperty("scm_api_token") String scmApiToken,
             @JsonProperty("local_git_username") String localGitUsername,
             @JsonProperty("local_git_email") String localGitEmail
     ) {}

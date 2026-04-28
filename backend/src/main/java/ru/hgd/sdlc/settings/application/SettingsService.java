@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
@@ -36,6 +38,9 @@ public class SettingsService {
     public static final String CATALOG_GIT_CERTIFICATE_KEY = "catalog.git.certificate_key";
     public static final String CATALOG_GIT_USERNAME_KEY = "catalog.git.username";
     public static final String CATALOG_GIT_PASSWORD_KEY = "catalog.git.password_or_pat";
+    public static final String CATALOG_SCM_PROVIDER_KEY = "catalog.scm.provider";
+    public static final String CATALOG_SCM_API_BASE_URL_KEY = "catalog.scm.api_base_url";
+    public static final String CATALOG_SCM_API_TOKEN_KEY = "catalog.scm.api_token";
     public static final String CATALOG_LOCAL_GIT_USERNAME_KEY = "catalog.local_git.username";
     public static final String CATALOG_LOCAL_GIT_EMAIL_KEY = "catalog.local_git.email";
     public static final String DEFAULT_LOCAL_GIT_USERNAME = "hgsdlc";
@@ -49,6 +54,8 @@ public class SettingsService {
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
     private static final boolean DEFAULT_CATALOG_VERIFY_CHECKSUM = true;
     private static final String DEFAULT_CATALOG_PUBLISH_MODE = "pr";
+    private static final String DEFAULT_CATALOG_SCM_PROVIDER = "github";
+    private static final String DEFAULT_CATALOG_GITHUB_API_BASE_URL = "https://api.github.com";
 
     private final SystemSettingRepository repository;
 
@@ -208,6 +215,21 @@ public class SettingsService {
                 .orElse(DEFAULT_CATALOG_VERIFY_CHECKSUM);
     }
 
+    public List<PublishModeOption> listAvailablePublishModes(String contextRaw) {
+        String context = contextRaw == null ? "" : contextRaw.trim().toLowerCase(Locale.ROOT);
+        boolean includeLocal = "debug".equals(context);
+        boolean prAvailable = isPrPublishModeAvailable();
+        List<PublishModeOption> options = new ArrayList<>();
+        if (includeLocal) {
+            options.add(new PublishModeOption("local", "Local (commit only)"));
+        }
+        options.add(new PublishModeOption("branch", includeLocal ? "Branch (push branch)" : "Branch"));
+        if (prAvailable) {
+            options.add(new PublishModeOption("pr", includeLocal ? "PR (push + create PR)" : "Pull Request"));
+        }
+        return List.copyOf(options);
+    }
+
     // ---- Runtime settings — updates ----
 
     public SystemSetting updateWorkspaceRoot(String workspaceRoot, String actorId) {
@@ -335,6 +357,12 @@ public class SettingsService {
         Optional<SystemSetting> certKey             = repository.findById(CATALOG_GIT_CERTIFICATE_KEY);
         Optional<SystemSetting> gitUser             = repository.findById(CATALOG_GIT_USERNAME_KEY);
         Optional<SystemSetting> gitPassword         = repository.findById(CATALOG_GIT_PASSWORD_KEY);
+        Optional<SystemSetting> scmProviderSetting  = repository.findById(CATALOG_SCM_PROVIDER_KEY);
+        Optional<SystemSetting> scmApiBaseUrlSetting = repository.findById(CATALOG_SCM_API_BASE_URL_KEY);
+        Optional<SystemSetting> scmApiTokenSetting  = repository.findById(CATALOG_SCM_API_TOKEN_KEY);
+        LegacyTokenMigrationResult migration = migrateLegacyGitPasswordToScmToken(gitPassword, scmApiTokenSetting);
+        gitPassword = migration.gitPasswordSetting();
+        scmApiTokenSetting = migration.scmApiTokenSetting();
         Optional<SystemSetting> localGitUser        = repository.findById(CATALOG_LOCAL_GIT_USERNAME_KEY);
         Optional<SystemSetting> localGitEmail       = repository.findById(CATALOG_LOCAL_GIT_EMAIL_KEY);
         Optional<SystemSetting> promptLanguageSetting = repository.findById(PROMPT_LANGUAGE_KEY);
@@ -353,11 +381,20 @@ public class SettingsService {
                 catalogRepoUrl.orElse(null), catalogBranch.orElse(null), catalogVerifyChecksum.orElse(null), publishMode.orElse(null),
                 sshPrivate.orElse(null), sshPublic.orElse(null), sshPass.orElse(null),
                 cert.orElse(null), certKey.orElse(null), gitUser.orElse(null), gitPassword.orElse(null),
+                scmProviderSetting.orElse(null), scmApiBaseUrlSetting.orElse(null), scmApiTokenSetting.orElse(null),
                 localGitUser.orElse(null), localGitEmail.orElse(null), promptLanguageSetting.orElse(null),
                 agentLaunchCommandSetting.orElse(null), agentInitCommandSetting.orElse(null),
                 agentAutoInitWhenNoRuleSetting.orElse(null), agentSettingsJsonSetting.orElse(null),
                 agentSettingsJsonEnabledSetting.orElse(null)
         );
+        String resolvedScmProvider = scmProviderSetting.map(SystemSetting::getSettingValue)
+                .map(this::normalizeScmProvider)
+                .orElse(DEFAULT_CATALOG_SCM_PROVIDER);
+        String resolvedScmApiBaseUrl = normalizeScmApiBaseUrl(
+                resolvedScmProvider,
+                scmApiBaseUrlSetting.map(SystemSetting::getSettingValue).orElse(null)
+        );
+        String resolvedScmApiToken = trimToEmpty(scmApiTokenSetting.map(SystemSetting::getSettingValue).orElse(null));
         return new RuntimeSettings(
                 workspaceSetting.map(SystemSetting::getSettingValue).orElse(getWorkspaceRoot()),
                 effectiveCodingAgent,
@@ -380,7 +417,10 @@ public class SettingsService {
                 cert.map(SystemSetting::getSettingValue).orElse(""),
                 certKey.map(SystemSetting::getSettingValue).orElse(""),
                 gitUser.map(SystemSetting::getSettingValue).orElse(""),
-                gitPassword.map(SystemSetting::getSettingValue).orElse(""),
+                "",
+                resolvedScmProvider,
+                resolvedScmApiBaseUrl,
+                resolvedScmApiToken,
                 resolveSettingValue(localGitUser, DEFAULT_LOCAL_GIT_USERNAME),
                 resolveSettingValue(localGitEmail, DEFAULT_LOCAL_GIT_EMAIL),
                 latestSetting == null ? null : latestSetting.getUpdatedAt(),
@@ -480,7 +520,19 @@ public class SettingsService {
                 repository.findById(CATALOG_GIT_CERTIFICATE).map(SystemSetting::getSettingValue).orElse(""),
                 repository.findById(CATALOG_GIT_CERTIFICATE_KEY).map(SystemSetting::getSettingValue).orElse(""),
                 repository.findById(CATALOG_GIT_USERNAME_KEY).map(SystemSetting::getSettingValue).orElse(""),
-                repository.findById(CATALOG_GIT_PASSWORD_KEY).map(SystemSetting::getSettingValue).orElse(""),
+                "",
+                repository.findById(CATALOG_SCM_PROVIDER_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .map(this::normalizeScmProvider)
+                        .orElse(DEFAULT_CATALOG_SCM_PROVIDER),
+                normalizeScmApiBaseUrl(
+                        repository.findById(CATALOG_SCM_PROVIDER_KEY)
+                                .map(SystemSetting::getSettingValue)
+                                .map(this::normalizeScmProvider)
+                                .orElse(DEFAULT_CATALOG_SCM_PROVIDER),
+                        repository.findById(CATALOG_SCM_API_BASE_URL_KEY).map(SystemSetting::getSettingValue).orElse(null)
+                ),
+                trimToEmpty(repository.findById(CATALOG_SCM_API_TOKEN_KEY).map(SystemSetting::getSettingValue).orElse("")),
                 resolveSettingValue(repository.findById(CATALOG_LOCAL_GIT_USERNAME_KEY), DEFAULT_LOCAL_GIT_USERNAME),
                 resolveSettingValue(repository.findById(CATALOG_LOCAL_GIT_EMAIL_KEY), DEFAULT_LOCAL_GIT_EMAIL),
                 latestSetting.getUpdatedAt(),
@@ -501,6 +553,9 @@ public class SettingsService {
             String gitCertificateKey,
             String gitUsername,
             String gitPasswordOrPat,
+            String scmProvider,
+            String scmApiBaseUrl,
+            String scmApiToken,
             String localGitUsername,
             String localGitEmail,
             String actorId
@@ -520,10 +575,25 @@ public class SettingsService {
         SystemSetting cert      = upsert(CATALOG_GIT_CERTIFICATE, gitCertificate == null ? "" : gitCertificate, actorId);
         SystemSetting certKey   = upsert(CATALOG_GIT_CERTIFICATE_KEY, gitCertificateKey == null ? "" : gitCertificateKey, actorId);
         SystemSetting user      = upsert(CATALOG_GIT_USERNAME_KEY, gitUsername == null ? "" : gitUsername.trim(), actorId);
-        SystemSetting pass      = upsert(CATALOG_GIT_PASSWORD_KEY, gitPasswordOrPat == null ? "" : gitPasswordOrPat, actorId);
+        String normalizedScmApiToken = trimToEmpty(scmApiToken);
+        if (normalizedScmApiToken.isBlank()) {
+            normalizedScmApiToken = trimToEmpty(gitPasswordOrPat);
+        }
+        SystemSetting pass      = upsert(CATALOG_GIT_PASSWORD_KEY, "", actorId);
+        String normalizedScmProvider = normalizeScmProvider(scmProvider);
+        SystemSetting scmProviderSetting = upsert(CATALOG_SCM_PROVIDER_KEY, normalizedScmProvider, actorId);
+        SystemSetting scmApiBaseUrlSetting = upsert(
+                CATALOG_SCM_API_BASE_URL_KEY,
+                normalizeScmApiBaseUrl(normalizedScmProvider, scmApiBaseUrl),
+                actorId
+        );
+        SystemSetting scmApiTokenSetting = upsert(CATALOG_SCM_API_TOKEN_KEY, normalizedScmApiToken, actorId);
         SystemSetting localUser = upsert(CATALOG_LOCAL_GIT_USERNAME_KEY, normalizeLocalGitUsername(localGitUsername), actorId);
         SystemSetting localEmail = upsert(CATALOG_LOCAL_GIT_EMAIL_KEY, normalizeLocalGitEmail(localGitEmail), actorId);
-        SystemSetting latest    = latestOf(repo, branch, verifyChecksum, mode, sshPr, sshPb, sshPs, cert, certKey, user, pass, localUser, localEmail);
+        SystemSetting latest    = latestOf(
+                repo, branch, verifyChecksum, mode, sshPr, sshPb, sshPs, cert, certKey, user, pass,
+                scmProviderSetting, scmApiBaseUrlSetting, scmApiTokenSetting, localUser, localEmail
+        );
         return new RuntimeSettings(
                 getWorkspaceRoot(),
                 effectiveCodingAgent,
@@ -546,7 +616,10 @@ public class SettingsService {
                 cert.getSettingValue(),
                 certKey.getSettingValue(),
                 user.getSettingValue(),
-                pass.getSettingValue(),
+                "",
+                scmProviderSetting.getSettingValue(),
+                scmApiBaseUrlSetting.getSettingValue(),
+                scmApiTokenSetting.getSettingValue(),
                 resolveSettingValue(Optional.of(localUser), DEFAULT_LOCAL_GIT_USERNAME),
                 resolveSettingValue(Optional.of(localEmail), DEFAULT_LOCAL_GIT_EMAIL),
                 latest.getUpdatedAt(),
@@ -603,6 +676,69 @@ public class SettingsService {
             throw new ValidationException("publish_mode must be local or pr");
         }
         return normalized;
+    }
+
+    private String normalizeScmProvider(String provider) {
+        String normalized = provider == null ? "" : provider.trim().toLowerCase(Locale.ROOT);
+        if (normalized.isBlank()) {
+            return DEFAULT_CATALOG_SCM_PROVIDER;
+        }
+        if (!normalized.equals("github") && !normalized.equals("gitea")) {
+            throw new ValidationException("scm_provider must be github or gitea");
+        }
+        return normalized;
+    }
+
+    private String normalizeScmApiBaseUrl(String provider, String rawBaseUrl) {
+        String normalizedProvider = normalizeScmProvider(provider);
+        if (rawBaseUrl == null || rawBaseUrl.isBlank()) {
+            if ("github".equals(normalizedProvider)) {
+                return DEFAULT_CATALOG_GITHUB_API_BASE_URL;
+            }
+            return "";
+        }
+        String trimmed = rawBaseUrl.trim();
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            throw new ValidationException("scm_api_base_url must start with http:// or https://");
+        }
+        return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
+    private String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private LegacyTokenMigrationResult migrateLegacyGitPasswordToScmToken(
+            Optional<SystemSetting> gitPasswordSetting,
+            Optional<SystemSetting> scmApiTokenSetting
+    ) {
+        String legacyValue = trimToEmpty(gitPasswordSetting.map(SystemSetting::getSettingValue).orElse(""));
+        String scmTokenValue = trimToEmpty(scmApiTokenSetting.map(SystemSetting::getSettingValue).orElse(""));
+        if (legacyValue.isBlank() || !scmTokenValue.isBlank()) {
+            return new LegacyTokenMigrationResult(gitPasswordSetting, scmApiTokenSetting);
+        }
+        Instant now = Instant.now();
+        SystemSetting tokenSetting = scmApiTokenSetting
+                .orElseGet(() -> SystemSetting.builder().settingKey(CATALOG_SCM_API_TOKEN_KEY).build());
+        tokenSetting.setSettingValue(legacyValue);
+        tokenSetting.setUpdatedAt(now);
+        tokenSetting.setUpdatedBy("system");
+        tokenSetting = repository.save(tokenSetting);
+
+        SystemSetting legacySetting = gitPasswordSetting
+                .orElseGet(() -> SystemSetting.builder().settingKey(CATALOG_GIT_PASSWORD_KEY).build());
+        legacySetting.setSettingValue("");
+        legacySetting.setUpdatedAt(now);
+        legacySetting.setUpdatedBy("system");
+        legacySetting = repository.save(legacySetting);
+        return new LegacyTokenMigrationResult(Optional.of(legacySetting), Optional.of(tokenSetting));
+    }
+
+    private boolean isPrPublishModeAvailable() {
+        RuntimeSettings settings = getRuntimeSettings();
+        String apiBaseUrl = trimToEmpty(settings.scmApiBaseUrl());
+        String apiToken = trimToEmpty(settings.scmApiToken());
+        return !apiBaseUrl.isBlank() && !apiToken.isBlank();
     }
 
     private String normalizeLocalGitUsername(String username) {
@@ -767,9 +903,22 @@ public class SettingsService {
             String gitCertificateKey,
             String gitUsername,
             String gitPasswordOrPat,
+            String scmProvider,
+            String scmApiBaseUrl,
+            String scmApiToken,
             String localGitUsername,
             String localGitEmail,
             Instant updatedAt,
             String updatedBy
+    ) {}
+
+    public record PublishModeOption(
+            String value,
+            String label
+    ) {}
+
+    private record LegacyTokenMigrationResult(
+            Optional<SystemSetting> gitPasswordSetting,
+            Optional<SystemSetting> scmApiTokenSetting
     ) {}
 }

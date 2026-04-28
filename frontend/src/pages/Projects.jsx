@@ -245,6 +245,7 @@ export default function Projects() {
             label="Repository URL"
             name="repo_url"
             rules={[{ required: true, message: 'Enter repository URL' }]}
+            extra="If you use an SSH URL (git@...), SSH keys must be configured on the machine where runtime runs."
           >
             <Input />
           </Form.Item>
