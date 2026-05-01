@@ -6738,6 +6738,10 @@ body {
   display: none !important;
 }
 
+.bench-lab-workbench-action-btn {
+  margin-inline-start: 8px;
+}
+
 .bench-lab-tab-content {
   flex: 1 1 auto;
   min-height: 0;

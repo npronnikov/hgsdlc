@@ -288,6 +288,13 @@ function isFileDifferent(file) {
   return contentA !== contentB;
 }
 
+function resolvePortalContainer() {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  return document.fullscreenElement || document.body;
+}
+
 export default function BenchmarkLab() {
   const { caseId } = useParams();
   const { isDark } = useThemeMode();
@@ -317,6 +324,7 @@ export default function BenchmarkLab() {
   const [graphArm, setGraphArm] = useState('A');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'workbench', 'info', 'verdict']);
   const [isWorkbenchFullscreen, setIsWorkbenchFullscreen] = useState(false);
+  const [portalContainer, setPortalContainer] = useState(() => resolvePortalContainer());
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [resultsSelectedFilePath, setResultsSelectedFilePath] = useState(null);
   const [resultsFileFilter, setResultsFileFilter] = useState('different');
@@ -885,8 +893,10 @@ export default function BenchmarkLab() {
   useEffect(() => {
     const onFullscreenChange = () => {
       setIsWorkbenchFullscreen(document.fullscreenElement === workbenchPanelRef.current);
+      setPortalContainer(resolvePortalContainer());
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
+    onFullscreenChange();
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
@@ -1773,6 +1783,17 @@ export default function BenchmarkLab() {
                 items={tabItems}
                 size="small"
                 className="bench-lab-tabs"
+                tabBarExtraContent={(
+                  <Button
+                    size="small"
+                    type="default"
+                    onClick={() => setReviewPanelOpen(true)}
+                    disabled={!canOpenReviewPanel}
+                    className="bench-lab-workbench-action-btn"
+                  >
+                    {String(selectedRun?.status || '').toUpperCase() === 'COMPLETED' ? 'Review Report' : 'Review Panel'}
+                  </Button>
+                )}
                 tabBarStyle={{ marginBottom: 0, paddingLeft: 12, paddingRight: 12 }}
               />
             </Card>
@@ -1865,16 +1886,6 @@ export default function BenchmarkLab() {
                             <Text style={{ fontSize: 11 }}>{formatDate(selectedRun.completed_at)}</Text>
                           </div>
                         )}
-                      </div>
-                      <div className="bench-lab-info-divider" />
-                      <div className="bench-lab-info-section">
-                        <Button
-                          style={{ width: '100%' }}
-                          onClick={() => setReviewPanelOpen(true)}
-                          disabled={!canOpenReviewPanel}
-                        >
-                          {String(selectedRun.status || '').toUpperCase() === 'COMPLETED' ? 'Review Report' : 'Review Panel'}
-                        </Button>
                       </div>
                     </div>
                   )}
@@ -1992,6 +2003,7 @@ export default function BenchmarkLab() {
         title="Review & Verdict"
         placement="right"
         width={460}
+        getContainer={portalContainer || document.body}
         open={reviewPanelOpen}
         onClose={() => setReviewPanelOpen(false)}
         footer={canEditReview ? (
