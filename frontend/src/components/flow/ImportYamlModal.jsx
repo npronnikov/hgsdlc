@@ -78,7 +78,7 @@ export function ImportYamlModal({ open, onClose, onImport }) {
           value={yamlText}
           onChange={(e) => setYamlText(e.target.value)}
           placeholder="Paste flow YAML here..."
-          style={{ fontFamily: 'monospace', fontSize: 12 }}
+          className="dialog-textarea-mono"
         />
       </div>
     </Modal>

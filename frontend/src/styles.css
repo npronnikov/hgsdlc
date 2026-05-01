@@ -400,6 +400,26 @@ body {
   font-family: "IBM Plex Mono", "JetBrains Mono", monospace;
 }
 
+.dialog-form-stack {
+  display: grid;
+  gap: 12px;
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dialog-input {
+  width: 100%;
+}
+
+.dialog-textarea-mono {
+  font-family: "IBM Plex Mono", "JetBrains Mono", monospace;
+  font-size: 12px;
+}
+
 .hg-layout {
   min-height: 100vh;
   height: 100vh;
@@ -6623,24 +6643,8 @@ body {
 }
 
 .bench-lab-instruction {
-  width: 100%;
   resize: vertical;
-  min-height: 64px;
-  max-height: 200px;
-  padding: 6px 8px;
-  font-size: 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-1);
-  color: var(--text-primary);
-  font-family: inherit;
-  outline: none;
-  transition: border-color 0.2s;
-  box-sizing: border-box;
-}
-
-.bench-lab-instruction:focus {
-  border-color: var(--accent);
+  min-height: 84px;
 }
 
 .bench-lab-runs-list {
@@ -6841,16 +6845,6 @@ body {
 .bench-lab-version-pin {
   color: var(--text-secondary);
   font-size: 10px;
-}
-
-:root[data-theme="dark"] .bench-lab-instruction {
-  background: var(--surface-hover-strong);
-  border-color: var(--surface-hover-strong-border);
-  color: var(--btn-default-text);
-}
-
-:root[data-theme="dark"] .bench-lab-instruction:focus {
-  border-color: var(--primary);
 }
 
 :root[data-theme="dark"] .bench-lab-run-item--selected {

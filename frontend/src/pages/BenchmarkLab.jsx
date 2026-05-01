@@ -3,8 +3,10 @@ import {
   Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
 } from 'antd';
 import {
+  CompressOutlined,
   CheckCircleOutlined, CloseCircleOutlined,
   DownOutlined, EyeInvisibleOutlined, EyeOutlined, ExperimentOutlined,
+  ExpandOutlined,
   MinusCircleOutlined, PlayCircleOutlined, RedoOutlined, ReloadOutlined,
 } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
@@ -314,6 +316,7 @@ export default function BenchmarkLab() {
   const [centerTab, setCenterTab] = useState('graph');
   const [graphArm, setGraphArm] = useState('A');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'workbench', 'info', 'verdict']);
+  const [isWorkbenchFullscreen, setIsWorkbenchFullscreen] = useState(false);
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [resultsSelectedFilePath, setResultsSelectedFilePath] = useState(null);
   const [resultsFileFilter, setResultsFileFilter] = useState('different');
@@ -346,6 +349,7 @@ export default function BenchmarkLab() {
   const mouseDownListenerRef = useRef({ A: null, B: null });
   const selectedFilePathRef = useRef(null);
   const runStatusRef = useRef(null);
+  const workbenchPanelRef = useRef(null);
 
   const monacoTheme = getMonacoThemeName(isDark);
   const selectedRuntimeRunId = useMemo(() => {
@@ -877,6 +881,33 @@ export default function BenchmarkLab() {
   const showLeftColumn = visiblePanels.includes('versions') || visiblePanels.includes('runs');
   const showCenterColumn = visiblePanels.includes('workbench');
   const showRightColumn = visiblePanels.includes('info') || visiblePanels.includes('verdict');
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsWorkbenchFullscreen(document.fullscreenElement === workbenchPanelRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async (ref) => {
+    try {
+      if (!ref.current) {
+        return;
+      }
+      if (document.fullscreenElement === ref.current) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (!document.fullscreenElement) {
+        await ref.current.requestFullscreen();
+      }
+    } catch {
+      // ignore fullscreen API failures
+    }
+  }, []);
 
   const verdictLineCommentsCount = lineComments.length;
 
@@ -1505,8 +1536,8 @@ export default function BenchmarkLab() {
     <div className="bench-lab-page">
       <div className="page-header">
         <Space>
-          <ExperimentOutlined />
           <Title level={4} style={{ margin: 0 }}>
+            <ExperimentOutlined style={{ marginRight: 8 }} />
             Benchmark Lab — {headerCaseTitle}{headerProjectName ? `: on project "${headerProjectName}"` : ''}
           </Title>
           {selectedRun && (
@@ -1517,7 +1548,7 @@ export default function BenchmarkLab() {
         </Space>
         <Space>
           <Button
-            type="primary"
+            type="default"
             icon={<PlayCircleOutlined />}
             onClick={() => setConfigDialogOpen(true)}
           >
@@ -1546,9 +1577,9 @@ export default function BenchmarkLab() {
                       size="small"
                       icon={<EyeInvisibleOutlined />}
                       onClick={() => hidePanel('versions')}
-                    >
-                      Hide
-                    </Button>
+                      aria-label="Hide versions panel"
+                      title="Hide versions panel"
+                    />
                   </div>
                 )}
               >
@@ -1631,9 +1662,9 @@ export default function BenchmarkLab() {
                         size="small"
                         icon={<EyeInvisibleOutlined />}
                         onClick={() => hidePanel('runs')}
-                      >
-                        Hide
-                      </Button>
+                        aria-label="Hide runs panel"
+                        title="Hide runs panel"
+                      />
                     </Space>
                   </div>
                 )}
@@ -1705,22 +1736,33 @@ export default function BenchmarkLab() {
         )}
 
         {showCenterColumn && (
-          <div className="bench-lab-center">
+          <div ref={workbenchPanelRef} className="bench-lab-center">
             <Card
               className="bench-lab-card bench-lab-card--center"
               size="small"
               title={(
                 <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
                   <Text strong style={{ fontSize: 12 }}>Workbench</Text>
-                  <Button
-                    className="flow-debugger-hide-btn"
-                    type="text"
-                    size="small"
-                    icon={<EyeInvisibleOutlined />}
-                    onClick={() => hidePanel('workbench')}
-                  >
-                    Hide
-                  </Button>
+                  <Space size={4}>
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={isWorkbenchFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                      onClick={() => toggleFullscreen(workbenchPanelRef)}
+                      title={isWorkbenchFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                      aria-label={isWorkbenchFullscreen ? 'Exit fullscreen for workbench panel' : 'Fullscreen workbench panel'}
+                    />
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<EyeInvisibleOutlined />}
+                      onClick={() => hidePanel('workbench')}
+                      aria-label="Hide workbench panel"
+                      title="Hide workbench panel"
+                    />
+                  </Space>
                 </div>
               )}
               styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 } }}
@@ -1752,9 +1794,9 @@ export default function BenchmarkLab() {
                       size="small"
                       icon={<EyeInvisibleOutlined />}
                       onClick={() => hidePanel('info')}
-                    >
-                      Hide
-                    </Button>
+                      aria-label="Hide run info panel"
+                      title="Hide run info panel"
+                    />
                   </div>
                 )}
               >
@@ -1853,9 +1895,9 @@ export default function BenchmarkLab() {
                       size="small"
                       icon={<EyeInvisibleOutlined />}
                       onClick={() => hidePanel('verdict')}
-                    >
-                      Hide
-                    </Button>
+                      aria-label="Hide review verdict panel"
+                      title="Hide review verdict panel"
+                    />
                   </div>
                 )}
               >
@@ -1961,7 +2003,6 @@ export default function BenchmarkLab() {
                 icon={<CheckCircleOutlined />}
                 onClick={() => submitVerdict('SKILL_USEFUL')}
                 loading={submittingVerdict}
-                style={{ background: '#52c41a', borderColor: '#52c41a' }}
               >
                 Skill useful
               </Button>
@@ -2088,7 +2129,7 @@ export default function BenchmarkLab() {
           <Space>
             <Button onClick={() => setConfigDialogOpen(false)}>Cancel</Button>
             <Button
-              type="primary"
+              type="default"
               icon={<PlayCircleOutlined />}
               loading={starting}
               disabled={starting || !projectId}
@@ -2115,16 +2156,16 @@ export default function BenchmarkLab() {
                 label: `${project.name}${project.default_branch ? ` (${project.default_branch})` : ''}`,
               }))}
               onChange={setProjectId}
-              style={{ width: '100%' }}
+              className="dialog-input"
             />
           </div>
           <div className="bench-lab-form-row">
             <Text type="secondary" className="bench-lab-form-label">Instruction</Text>
-            <textarea
+            <Input.TextArea
               className="bench-lab-instruction"
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
-              rows={4}
+              autoSize={{ minRows: 4, maxRows: 10 }}
               placeholder="Task for the coding agent…"
             />
           </div>
@@ -2139,7 +2180,7 @@ export default function BenchmarkLab() {
                 value={resolveEffectiveVersionId(versionAId, versionsA) || undefined}
                 onChange={(v) => setVersionAId(v || null)}
                 options={versionOptions(versionsA)}
-                style={{ width: '100%' }}
+                className="dialog-input"
               />
             </div>
           )}
@@ -2154,7 +2195,7 @@ export default function BenchmarkLab() {
                 value={resolveEffectiveVersionId(versionBId, versionsB) || undefined}
                 onChange={(v) => setVersionBId(v || null)}
                 options={versionOptions(versionsB)}
-                style={{ width: '100%' }}
+                className="dialog-input"
               />
             </div>
           )}

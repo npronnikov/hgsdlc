@@ -1217,10 +1217,10 @@ export default function SkillEditor() {
       >
         <Text className="muted">Folder path (only `scripts/*`, `templates/*`, `assets/*`)</Text>
         <Input
+          className="dialog-input"
           value={newFolderPath}
           onChange={(event) => setNewFolderPath(event.target.value)}
           placeholder="scripts/helpers"
-          style={{ marginTop: 8 }}
           autoFocus
         />
       </Modal>
@@ -1237,10 +1237,10 @@ export default function SkillEditor() {
       >
         <Text className="muted">File path (`SKILL.md` already exists at root)</Text>
         <Input
+          className="dialog-input"
           value={newFilePath}
           onChange={(event) => setNewFilePath(event.target.value)}
           placeholder="scripts/my-script.sh"
-          style={{ marginTop: 8 }}
           autoFocus
         />
       </Modal>
@@ -1252,11 +1252,11 @@ export default function SkillEditor() {
         okText="Request"
         cancelText="Cancel"
       >
-        <div style={{ display: 'grid', gap: 12 }}>
-          <div>
+        <div className="dialog-form-stack">
+          <div className="dialog-field">
             <Text className="muted">Version strategy</Text>
             <Select
-              style={{ width: '100%', marginTop: 4 }}
+              className="dialog-input"
               value={publishVariant}
               onChange={setPublishVariant}
               options={[

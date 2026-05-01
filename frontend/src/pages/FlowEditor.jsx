@@ -351,11 +351,11 @@ export default function FlowEditor() {
         okText="Request"
         cancelText="Cancel"
       >
-        <div style={{ display: 'grid', gap: 12 }}>
-          <div>
+        <div className="dialog-form-stack">
+          <div className="dialog-field">
             <Text className="muted">Version strategy</Text>
             <Select
-              style={{ width: '100%', marginTop: 4 }}
+              className="dialog-input"
               value={publishVariant}
               onChange={setPublishVariant}
               options={[
@@ -383,7 +383,7 @@ export default function FlowEditor() {
           value={routeChoice}
           onChange={(value) => setRouteChoice(value)}
           options={routeOptions}
-          style={{ width: '100%' }}
+          className="dialog-input"
         />
       </Modal>
       <ImportYamlModal

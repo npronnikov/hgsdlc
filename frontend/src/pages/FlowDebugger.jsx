@@ -905,7 +905,7 @@ export default function FlowDebugger() {
           ) : (
             hasDraft && (
               <Button
-                type="primary"
+                type="default"
                 icon={<PlayCircleOutlined />}
                 onClick={openRunDraftDialog}
                 loading={starting}
@@ -1233,6 +1233,7 @@ export default function FlowDebugger() {
         open={runDraftModalOpen}
         okText="Run Draft"
         cancelText="Cancel"
+        okButtonProps={{ type: 'default' }}
         confirmLoading={starting}
         onOk={confirmRunDraft}
         onCancel={() => setRunDraftModalOpen(false)}

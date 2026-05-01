@@ -151,11 +151,9 @@ export default function AppShell() {
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
   const benchmarkPathParts = location.pathname.startsWith('/benchmark/') ? location.pathname.split('/') : [];
   const isBenchmarkLabRoute = benchmarkPathParts[2] === 'lab';
-  const benchmarkRunIdFromPath = !isBenchmarkLabRoute && location.pathname.startsWith('/benchmark/') ? location.pathname.split('/')[2] : null;
   const isRuleEditorRoute = location.pathname.startsWith('/rules/');
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
-  const isBenchmarkRunRoute = !isBenchmarkLabRoute && location.pathname.startsWith('/benchmark/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
@@ -175,7 +173,6 @@ export default function AppShell() {
     || (isRuleEditorRoute ? { title: 'Rules', menuKey: '/rules' } : null)
     || (isSkillEditorRoute ? { title: 'Skills', menuKey: '/skills' } : null)
     || (isFlowEditorRoute ? { title: 'Flows', menuKey: '/flows' } : null)
-    || (isBenchmarkRunRoute ? { title: 'Benchmark', menuKey: '/benchmark' } : null)
     || { title: 'Overview', menuKey: '/overview' };
   const selectedKey = meta.menuKey;
   const title = meta.title;
@@ -183,7 +180,6 @@ export default function AppShell() {
   const showRuleIdCrumb = isRuleEditorRoute && ruleIdFromPath && ruleIdFromPath !== 'create';
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
-  const showBenchmarkRunCrumb = isBenchmarkRunRoute && benchmarkRunIdFromPath;
   const displayName = user?.username || 'User';
   const selectedPipelineRunId = searchParams.get('runId') || searchParams.get('ppRunId') || pipelineRuns[0]?.run_id || null;
   const projectNameById = useMemo(() => {
@@ -391,12 +387,6 @@ export default function AppShell() {
                     <>
                       <span>/</span>
                       <button type="button" onClick={() => navigate(location.pathname)}>{flowIdFromPath}</button>
-                    </>
-                  )}
-                  {showBenchmarkRunCrumb && (
-                    <>
-                      <span>/</span>
-                      <button type="button" onClick={() => navigate(location.pathname)}>{benchmarkRunIdFromPath}</button>
                     </>
                   )}
                 </>

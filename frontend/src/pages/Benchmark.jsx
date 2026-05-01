@@ -209,7 +209,7 @@ export default function Benchmark() {
       }
       message.success('Benchmark run started');
       setRunModalOpen(false);
-      navigate(`/benchmark/${run.id}`);
+      navigate(`/benchmark/lab/${runModalCase.id}`);
     } catch (err) {
       message.error(err.message || 'Failed to start run');
     } finally {
@@ -307,7 +307,7 @@ export default function Benchmark() {
                 key={run.id}
                 type="button"
                 className="benchmark-table-run-chip"
-                onClick={(e) => { e.stopPropagation(); navigate(`/benchmark/${run.id}`); }}
+                onClick={(e) => { e.stopPropagation(); navigate(`/benchmark/lab/${run.case_id || bc.id}`); }}
               >
                 <div className="benchmark-table-run-title">
                   {run.artifact_id || run.artifact_type || formatStatus(run.status)}
@@ -386,7 +386,7 @@ export default function Benchmark() {
             style={{ width: 160 }}
           />
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>Refresh</Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
+          <Button type="default" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
             New Case
           </Button>
         </Space>
@@ -439,7 +439,10 @@ export default function Benchmark() {
         open={caseModalOpen}
         title="New Benchmark Case"
         onCancel={() => { setCaseModalOpen(false); caseForm.resetFields(); setArtifactType(null); }}
-        footer={null}
+        onOk={() => caseForm.submit()}
+        okText="Create"
+        cancelText="Cancel"
+        confirmLoading={creating}
         destroyOnClose
       >
         <Form
@@ -535,12 +538,6 @@ export default function Benchmark() {
             rules={[{ required: true, message: 'Instruction is required' }]}
           >
             <Input.TextArea rows={4} placeholder="Add proper error handling to the main API endpoints" />
-          </Form.Item>
-          <Form.Item style={{ marginBottom: 0, textAlign: 'right' }}>
-            <Space>
-              <Button onClick={() => { setCaseModalOpen(false); caseForm.resetFields(); setArtifactType(null); }}>Cancel</Button>
-              <Button type="primary" htmlType="submit" loading={creating}>Create</Button>
-            </Space>
           </Form.Item>
         </Form>
       </Modal>

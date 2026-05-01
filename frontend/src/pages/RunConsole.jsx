@@ -1378,8 +1378,8 @@ function RunDetailView({ runId }) {
     <div className="flow-debugger-page run-console-debug-page">
       <div className="page-header">
         <Space>
-          <DeploymentUnitOutlined />
           <Title level={4} style={{ margin: 0 }}>
+            <DeploymentUnitOutlined style={{ marginRight: 8 }} />
             Run Console - {run.flow_canonical_name || '—'} on project {runProjectName || '—'}
           </Title>
           <StatusTag value={run.status} />
