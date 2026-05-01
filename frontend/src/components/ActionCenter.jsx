@@ -168,7 +168,7 @@ function ApprovalForm({ gate, onComplete }) {
         )}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
-        <Button style={{ borderColor: '#16a34a', color: '#16a34a' }} onClick={approve} loading={activeAction === 'approve'} disabled={activeAction !== null}>Approve</Button>
+        <Button type="primary" onClick={approve} loading={activeAction === 'approve'} disabled={activeAction !== null}>Approve</Button>
         <Button
           type="default"
           danger

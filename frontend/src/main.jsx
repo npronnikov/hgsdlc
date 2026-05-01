@@ -11,19 +11,42 @@ ensureCryptoRandomUUID();
 
 function ThemedApp() {
   const { isDark } = useThemeMode();
+  const palette = isDark
+    ? {
+      primary: '#14b8a6',
+      info: '#38bdf8',
+      success: '#22c55e',
+      warning: '#f59e0b',
+      error: '#ef4444',
+      text: '#e5e7eb',
+      textSecondary: '#cbd5e1',
+      bgLayout: '#0b1220',
+      bgContainer: '#111827',
+    }
+    : {
+      primary: '#0f766e',
+      info: '#0891b2',
+      success: '#16a34a',
+      warning: '#d97706',
+      error: '#dc2626',
+      text: '#111827',
+      textSecondary: '#4b5563',
+      bgLayout: '#f6f7fb',
+      bgContainer: '#ffffff',
+    };
 
   const theme = {
     algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
-      colorPrimary: '#0f766e',
-      colorInfo: '#0ea5e9',
-      colorSuccess: '#16a34a',
-      colorWarning: '#d97706',
-      colorError: '#dc2626',
-      colorText: isDark ? '#e5e7eb' : '#111827',
-      colorTextSecondary: isDark ? '#9ca3af' : '#4b5563',
-      colorBgLayout: isDark ? '#0b1220' : '#f6f7fb',
-      colorBgContainer: isDark ? '#111827' : '#ffffff',
+      colorPrimary: palette.primary,
+      colorInfo: palette.info,
+      colorSuccess: palette.success,
+      colorWarning: palette.warning,
+      colorError: palette.error,
+      colorText: palette.text,
+      colorTextSecondary: palette.textSecondary,
+      colorBgLayout: palette.bgLayout,
+      colorBgContainer: palette.bgContainer,
       borderRadius: 4,
       borderRadiusLG: 6,
       borderRadiusSM: 4,

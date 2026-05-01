@@ -13,21 +13,36 @@
   --primary: #0f766e;
   --primary-hover: #0d9488;
   --primary-active: #115e59;
+  --primary-focus: rgba(15, 118, 110, 0.28);
   --btn-default-bg: #f8fafc;
   --btn-default-border: #cbd5e1;
   --btn-default-text: #334155;
   --btn-default-hover-bg: #f0fdfa;
   --btn-default-hover-border: #14b8a6;
   --btn-default-hover-text: #0f766e;
+  --btn-default-focus: rgba(20, 184, 166, 0.24);
   --btn-primary-text: #f8fffd;
   --btn-primary-shadow: 0 8px 20px -10px rgba(15, 118, 110, 0.45);
   --indigo: #1f2937;
   --success: #16a34a;
   --warning: #d97706;
+  --warning-hover: #b45309;
+  --warning-active: #92400e;
   --danger: #dc2626;
   --danger-hover: #b91c1c;
   --danger-active: #991b1b;
+  --btn-danger-soft-bg: #fff6f6;
+  --btn-danger-soft-hover-bg: #fee2e2;
+  --btn-danger-soft-active-bg: #fecaca;
   --info: #0891b2;
+  --status-running: #2563eb;
+  --status-running-rgb: 37, 99, 235;
+  --status-waiting: #d97706;
+  --status-waiting-rgb: 217, 119, 6;
+  --status-success: #16a34a;
+  --status-failed: #dc2626;
+  --status-contrast: #ffffff;
+  --status-waiting-contrast: #0f172a;
   --code-bg: #f1f5f9;
   --code-bg-elevated: #e2e8f0;
   --code-text: #0f172a;
@@ -50,21 +65,36 @@
   --primary: #14b8a6;
   --primary-hover: #2dd4bf;
   --primary-active: #0f766e;
+  --primary-focus: rgba(45, 212, 191, 0.28);
   --btn-default-bg: #0f172a;
   --btn-default-border: #334155;
   --btn-default-text: #e2e8f0;
   --btn-default-hover-bg: #111f36;
   --btn-default-hover-border: #14b8a6;
   --btn-default-hover-text: #5eead4;
+  --btn-default-focus: rgba(45, 212, 191, 0.24);
   --btn-primary-text: #062b2a;
   --btn-primary-shadow: none;
   --indigo: #cbd5e1;
   --success: #22c55e;
   --warning: #f59e0b;
+  --warning-hover: #fbbf24;
+  --warning-active: #d97706;
   --danger: #ef4444;
   --danger-hover: #f87171;
   --danger-active: #dc2626;
+  --btn-danger-soft-bg: #2a1215;
+  --btn-danger-soft-hover-bg: #43181b;
+  --btn-danger-soft-active-bg: #581c20;
   --info: #38bdf8;
+  --status-running: #60a5fa;
+  --status-running-rgb: 96, 165, 250;
+  --status-waiting: #f59e0b;
+  --status-waiting-rgb: 245, 158, 11;
+  --status-success: #22c55e;
+  --status-failed: #ef4444;
+  --status-contrast: #0f172a;
+  --status-waiting-contrast: #111827;
   --code-bg: #0f172a;
   --code-bg-elevated: #111827;
   --code-text: #e2e8f0;
@@ -92,33 +122,64 @@ body {
   transition: all 0.18s ease;
 }
 
-.ant-btn-primary,
-.ant-btn-default,
-.ant-btn-dashed {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--btn-primary-text);
+.ant-btn-primary {
+  border-color: var(--primary) !important;
+  background: var(--primary) !important;
+  color: var(--btn-primary-text) !important;
   box-shadow: var(--btn-primary-shadow);
 }
 
 .ant-btn-primary:hover,
-.ant-btn-primary:focus,
+.ant-btn-primary:focus {
+  border-color: var(--primary-hover) !important;
+  background: var(--primary-hover) !important;
+  color: var(--btn-primary-text) !important;
+}
+
+.ant-btn-primary:active {
+  border-color: var(--primary-active) !important;
+  background: var(--primary-active) !important;
+  color: var(--btn-primary-text) !important;
+  box-shadow: none;
+}
+
+.ant-btn-primary:focus-visible,
+.ant-btn-primary:focus {
+  outline: none !important;
+  box-shadow: 0 0 0 2px var(--primary-focus), var(--btn-primary-shadow) !important;
+}
+
+.ant-btn-default,
+.ant-btn-dashed {
+  border-color: var(--btn-default-border) !important;
+  background: var(--btn-default-bg) !important;
+  color: var(--btn-default-text) !important;
+  box-shadow: none !important;
+}
+
 .ant-btn-default:hover,
 .ant-btn-default:focus,
 .ant-btn-dashed:hover,
 .ant-btn-dashed:focus {
-  border-color: var(--primary-hover);
-  background: var(--primary-hover);
-  color: var(--btn-primary-text);
+  border-color: var(--btn-default-hover-border) !important;
+  background: var(--btn-default-hover-bg) !important;
+  color: var(--btn-default-hover-text) !important;
 }
 
-.ant-btn-primary:active,
 .ant-btn-default:active,
 .ant-btn-dashed:active {
-  border-color: var(--primary-active);
-  background: var(--primary-active);
-  color: var(--btn-primary-text);
+  border-color: var(--btn-default-hover-border) !important;
+  background: var(--btn-default-hover-bg) !important;
+  color: var(--btn-default-hover-text) !important;
   box-shadow: none;
+}
+
+.ant-btn-default:focus-visible,
+.ant-btn-default:focus,
+.ant-btn-dashed:focus-visible,
+.ant-btn-dashed:focus {
+  outline: none !important;
+  box-shadow: 0 0 0 2px var(--btn-default-focus) !important;
 }
 
 .ant-btn-link {
@@ -130,32 +191,52 @@ body {
   color: var(--primary-hover);
 }
 
-.ant-btn-dangerous.ant-btn-default,
-.ant-btn-dangerous.ant-btn-primary,
-.ant-btn-dangerous.ant-btn-dashed {
+.ant-btn-dangerous.ant-btn-primary {
   border-color: var(--danger) !important;
   background: var(--danger) !important;
   color: #fff !important;
   box-shadow: 0 8px 20px -10px rgba(220, 38, 38, 0.45);
 }
 
-.ant-btn-dangerous.ant-btn-default:hover,
-.ant-btn-dangerous.ant-btn-default:focus,
 .ant-btn-dangerous.ant-btn-primary:hover,
 .ant-btn-dangerous.ant-btn-primary:focus,
-.ant-btn-dangerous.ant-btn-dashed:hover,
-.ant-btn-dangerous.ant-btn-dashed:focus {
+.ant-btn-dangerous.ant-btn-primary:focus-visible {
   border-color: var(--danger-hover) !important;
   background: var(--danger-hover) !important;
   color: #fff !important;
 }
 
-.ant-btn-dangerous.ant-btn-default:active,
-.ant-btn-dangerous.ant-btn-primary:active,
-.ant-btn-dangerous.ant-btn-dashed:active {
+.ant-btn-dangerous.ant-btn-primary:active {
   border-color: var(--danger-active) !important;
   background: var(--danger-active) !important;
   color: #fff !important;
+  box-shadow: none !important;
+}
+
+.ant-btn-dangerous.ant-btn-default,
+.ant-btn-dangerous.ant-btn-dashed {
+  border-color: var(--danger) !important;
+  background: var(--btn-danger-soft-bg) !important;
+  color: var(--danger) !important;
+  box-shadow: none !important;
+}
+
+.ant-btn-dangerous.ant-btn-default:hover,
+.ant-btn-dangerous.ant-btn-default:focus,
+.ant-btn-dangerous.ant-btn-default:focus-visible,
+.ant-btn-dangerous.ant-btn-dashed:hover,
+.ant-btn-dangerous.ant-btn-dashed:focus,
+.ant-btn-dangerous.ant-btn-dashed:focus-visible {
+  border-color: var(--danger-hover) !important;
+  background: var(--btn-danger-soft-hover-bg) !important;
+  color: var(--danger-hover) !important;
+}
+
+.ant-btn-dangerous.ant-btn-default:active,
+.ant-btn-dangerous.ant-btn-dashed:active {
+  border-color: var(--danger-active) !important;
+  background: var(--btn-danger-soft-active-bg) !important;
+  color: var(--danger-active) !important;
   box-shadow: none !important;
 }
 
@@ -212,14 +293,14 @@ body {
 
 .ant-btn.btn-warning-common:hover,
 .ant-btn.btn-warning-common:focus {
-  border-color: #b45309 !important;
-  background: #b45309 !important;
+  border-color: var(--warning-hover) !important;
+  background: var(--warning-hover) !important;
   color: #fff !important;
 }
 
 .ant-btn.btn-warning-common:active {
-  border-color: #92400e !important;
-  background: #92400e !important;
+  border-color: var(--warning-active) !important;
+  background: var(--warning-active) !important;
   color: #fff !important;
   box-shadow: none !important;
 }
@@ -232,25 +313,21 @@ body {
 
 :root:not([data-theme="dark"]) .ant-btn-dangerous.ant-btn-default:disabled,
 :root:not([data-theme="dark"]) .ant-btn-dangerous.ant-btn-default[disabled],
-:root:not([data-theme="dark"]) .ant-btn-dangerous.ant-btn-primary:disabled,
-:root:not([data-theme="dark"]) .ant-btn-dangerous.ant-btn-primary[disabled],
 :root:not([data-theme="dark"]) .ant-btn-dangerous.ant-btn-dashed:disabled,
 :root:not([data-theme="dark"]) .ant-btn-dangerous.ant-btn-dashed[disabled] {
-  color: #fff !important;
-  border-color: #fca5a5 !important;
-  background: #fca5a5 !important;
+  color: #b42318 !important;
+  border-color: #fda29b !important;
+  background: #fff6f6 !important;
   box-shadow: none !important;
 }
 
 :root[data-theme="dark"] .ant-btn-dangerous.ant-btn-default:disabled,
 :root[data-theme="dark"] .ant-btn-dangerous.ant-btn-default[disabled],
-:root[data-theme="dark"] .ant-btn-dangerous.ant-btn-primary:disabled,
-:root[data-theme="dark"] .ant-btn-dangerous.ant-btn-primary[disabled],
 :root[data-theme="dark"] .ant-btn-dangerous.ant-btn-dashed:disabled,
 :root[data-theme="dark"] .ant-btn-dangerous.ant-btn-dashed[disabled] {
-  color: #fee2e2 !important;
+  color: #fda29b !important;
   border-color: #7f1d1d !important;
-  background: #7f1d1d !important;
+  background: #1a2231 !important;
   box-shadow: none !important;
 }
 
@@ -480,15 +557,15 @@ body {
 }
 
 .pipeline-run-indicator.is-red {
-  background: #dc2626;
+  background: var(--status-failed);
 }
 
 .pipeline-run-indicator.is-green {
-  background: #16a34a;
+  background: var(--status-success);
 }
 
 .pipeline-run-indicator.is-amber {
-  background: #d97706;
+  background: var(--status-waiting);
 }
 
 :root[data-theme="dark"] .pipeline-run-item {
@@ -2559,21 +2636,21 @@ body {
 }
 
 @keyframes node-pulse-blue {
-  0%   { box-shadow: 0 0 0 0 rgba(22, 119, 255, 0.45); }
-  70%  { box-shadow: 0 0 0 8px rgba(22, 119, 255, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(22, 119, 255, 0); }
+  0%   { box-shadow: 0 0 0 0 rgba(var(--status-running-rgb), 0.45); }
+  70%  { box-shadow: 0 0 0 8px rgba(var(--status-running-rgb), 0); }
+  100% { box-shadow: 0 0 0 0 rgba(var(--status-running-rgb), 0); }
 }
 
 @keyframes node-pulse-amber {
-  0%   { box-shadow: 0 0 0 0 rgba(250, 173, 20, 0.5); }
-  70%  { box-shadow: 0 0 0 8px rgba(250, 173, 20, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(250, 173, 20, 0); }
+  0%   { box-shadow: 0 0 0 0 rgba(var(--status-waiting-rgb), 0.5); }
+  70%  { box-shadow: 0 0 0 8px rgba(var(--status-waiting-rgb), 0); }
+  100% { box-shadow: 0 0 0 0 rgba(var(--status-waiting-rgb), 0); }
 }
 
-.flow-node.is-running      { border-color: #1677ff; animation: node-pulse-blue 1.6s infinite; }
-.flow-node.is-waiting-gate { border-color: #faad14; animation: node-pulse-amber 2s infinite; }
-.flow-node.is-succeeded    { border-color: #52c41a; }
-.flow-node.is-failed       { border-color: #ff4d4f; }
+.flow-node.is-running      { border-color: var(--status-running); animation: node-pulse-blue 1.6s infinite; }
+.flow-node.is-waiting-gate { border-color: var(--status-waiting); animation: node-pulse-amber 2s infinite; }
+.flow-node.is-succeeded    { border-color: var(--status-success); }
+.flow-node.is-failed       { border-color: var(--status-failed); }
 
 .flow-node-run-badge {
   font-size: 10px;
@@ -2583,9 +2660,9 @@ body {
   line-height: 16px;
 }
 
-.flow-node-run-badge.is-running { background: #1677ff; color: #fff; }
-.flow-node-run-badge.is-waiting { background: #faad14; color: #000; }
-.flow-node-run-badge.is-failed  { background: #ff4d4f; color: #fff; }
+.flow-node-run-badge.is-running { background: var(--status-running); color: var(--status-contrast); }
+.flow-node-run-badge.is-waiting { background: var(--status-waiting); color: var(--status-waiting-contrast); }
+.flow-node-run-badge.is-failed  { background: var(--status-failed); color: var(--status-contrast); }
 
 .react-flow__edge.edge-main path {
   stroke: var(--primary);
