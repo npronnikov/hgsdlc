@@ -2158,12 +2158,54 @@ body {
   height: 100%;
 }
 
+.run-launch-form-card .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.run-launch-form-card .ant-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.run-launch-section {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--surface);
+}
+
+.run-launch-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+
+.run-launch-section .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.run-launch-section-params .run-launch-meta {
+  margin-top: 0;
+}
+
+.run-launch-preview-card .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .run-launch-left-column {
   display: flex;
   flex-direction: column;
   gap: 16px;
   height: 100%;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .run-launch-params-card {
@@ -2181,7 +2223,7 @@ body {
 .run-launch-meta {
   display: grid;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 10px;
   min-height: 0;
 }
 
@@ -2232,12 +2274,6 @@ body {
     flex: 0 0 auto;
   }
 
-  .run-launch-params-card .ant-card-body {
-    flex: 1 1 auto;
-    overflow: auto;
-    min-height: 0;
-  }
-
   .run-launch-preview-card {
     flex: 1 1 auto;
     display: flex;
@@ -2254,6 +2290,10 @@ body {
 
   .run-launch-right {
     max-height: calc(100vh - 160px);
+  }
+
+  .run-launch-form-card .ant-card-body {
+    overflow: visible;
   }
 
   .run-launch-preview-card {
@@ -3985,6 +4025,10 @@ body {
   background: rgba(15, 23, 42, 0.95);
   border-color: var(--border-strong);
   color: var(--text-secondary);
+}
+
+:root[data-theme="dark"] .react-flow__edge-textbg {
+  fill: var(--surface-2);
 }
 
 :root[data-theme="dark"] .flow-context-menu {

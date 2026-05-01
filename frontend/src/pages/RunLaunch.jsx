@@ -1,191 +1,34 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, Form, Input, Radio, Row, Select, Tag, Typography, message } from 'antd';
+import { Button, Card, Col, Form, Input, Row, Select, Tag, Typography, message } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../api/request.js';
-import {
-  Background,
-  Controls,
-  Handle,
-  MarkerType,
-  Position,
-  ReactFlow,
-} from 'reactflow';
+import LiveGraph from '../components/run/LiveGraph.jsx';
 import 'reactflow/dist/style.css';
 import { parse as parseYaml } from 'yaml';
-import dagre from 'dagre';
 import { v4 as uuidv4 } from 'uuid';
 
 const { Title } = Typography;
 
-const NODE_KIND_META = {
-  ai: {
-    label: 'AI Executor',
-    variant: 'executor ai',
-  },
-  command: {
-    label: 'Shell Command',
-    variant: 'executor command',
-  },
-  human_input: {
-    label: 'Human Input Gate',
-    variant: 'gate input',
-  },
-  human_approval: {
-    label: 'Human Approval Gate',
-    variant: 'gate approval',
-  },
-  terminal: {
-    label: 'Stop Flow',
-    variant: 'terminal',
-  },
-};
-
-function FlowNode({ data, selected }) {
-  const visuals = NODE_KIND_META[data.nodeKind] || {};
-  return (
-    <div className={`flow-node ${visuals.variant || data.variant || ''} ${selected ? 'is-selected' : ''}`}>
-      <Handle type="target" position={Position.Left} />
-      <div className="flow-node-header">
-        <div>
-          <div className="flow-node-title">{data.title}</div>
-          <div className="flow-node-meta">{visuals.label || data.typeLabel}</div>
-        </div>
-        {data.isStart && <span className="flow-node-start">Start</span>}
-      </div>
-      <div className="flow-node-id">{data.id}</div>
-      {data.isTerminal && <span className="flow-node-stop">Stop</span>}
-      <Handle type="source" position={Position.Right} />
-    </div>
-  );
-}
-
-const RUN_LAUNCH_NODE_TYPES = { flowNode: FlowNode };
-
-function normalizeNodeKind(node) {
-  const raw = node?.node_kind || node?.nodeKind || node?.type || node?.kind || '';
-  const normalized = String(raw || '').trim().toLowerCase();
-  return normalized === 'external_command' ? 'command' : normalized;
-}
-
-function toNodeData(node, isStart) {
-  const kind = normalizeNodeKind(node);
-  const rawRework = node.on_rework || node.onRework || null;
-  let onRework = null;
-  if (rawRework) {
-    onRework = {
-      nextNode: rawRework.next_node || rawRework.nextNode || '',
-    };
-  }
-  const onReworkRoutes = node.on_rework_routes || node.onReworkRoutes || null;
-  return {
-    id: node.id || '',
-    title: node.title || node.id || '',
-    nodeKind: kind,
-    typeLabel: kind ? kind.replace(/_/g, ' ') : 'node',
-    onSuccess: node.on_success || node.onSuccess || '',
-    onFailure: node.on_failure || node.onFailure || '',
-    onSubmit: node.on_submit || node.onSubmit || '',
-    onApprove: node.on_approve || node.onApprove || '',
-    onRework: onRework || null,
-    onReworkRoutes,
-    isStart: !!isStart,
-    isTerminal: kind === 'terminal',
-  };
-}
-
-function buildEdges(nodes) {
-  const edges = [];
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const addEdge = (source, target, label, routeType) => {
-    if (!source || !target || !nodeIds.has(target)) {
-      return;
-    }
-    edges.push({
-      id: `${source}-${target}-${label}`,
-      source,
-      target,
-      label,
-      type: 'smoothstep',
-      markerEnd: { type: MarkerType.ArrowClosed },
-      className: `edge-${routeType}`,
-      data: { routeType },
-    });
-  };
-
-  nodes.forEach((node) => {
-    const data = node.data || {};
-    if (data.onSuccess) {
-      addEdge(node.id, data.onSuccess, 'on_success', 'main');
-    }
-    if (data.onFailure) {
-      addEdge(node.id, data.onFailure, 'on_failure', 'outcome');
-    }
-    if (data.onSubmit) {
-      addEdge(node.id, data.onSubmit, 'on_submit', 'main');
-    }
-    if (data.onApprove) {
-      addEdge(node.id, data.onApprove, 'on_approve', 'main');
-    }
-    if (data.onRework && data.onRework.nextNode) {
-      addEdge(node.id, data.onRework.nextNode, 'on_rework', 'rework');
-    }
-    if (data.onReworkRoutes && typeof data.onReworkRoutes === 'object') {
-      Object.entries(data.onReworkRoutes).forEach(([mode, target]) => {
-        addEdge(node.id, target, `rework: ${mode}`, 'rework');
-      });
-    }
-  });
-
-  return edges;
-}
-
-function buildFlowPreview(flowYaml, direction = 'TB') {
+function parseFlowSnapshot(flowYaml) {
   if (!flowYaml) {
-    return { nodes: [], edges: [], rawNodes: [] };
+    return { snapshot: null, rawNodes: [] };
   }
   try {
     const parsed = parseYaml(flowYaml);
     const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-    const startNodeId = parsed?.start_node_id || parsed?.startNodeId || '';
-    const nodes = rawNodes.map((node, index) => ({
-      id: node.id || `node-${index + 1}`,
-      type: 'flowNode',
-      position: { x: index * 220, y: 0 },
-      data: toNodeData(node, node.id === startNodeId),
-    }));
-    const edges = buildEdges(nodes);
-    if (nodes.length === 0) {
-      return { nodes, edges, rawNodes };
+    if (rawNodes.length === 0) {
+      return { snapshot: null, rawNodes: [] };
     }
-    const NODE_WIDTH = 220;
-    const NODE_HEIGHT = 90;
-    const graph = new dagre.graphlib.Graph();
-    graph.setDefaultEdgeLabel(() => ({}));
-    graph.setGraph({ rankdir: direction, nodesep: 80, ranksep: 140 });
-    nodes.forEach((node) => {
-      graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
-    });
-    edges.forEach((edge) => {
-      graph.setEdge(edge.source, edge.target);
-    });
-    dagre.layout(graph);
-    const layoutedNodes = nodes.map((node) => {
-      const layout = graph.node(node.id);
-      const isHorizontal = direction === 'LR';
-      return {
-        ...node,
-        targetPosition: isHorizontal ? Position.Left : Position.Top,
-        sourcePosition: isHorizontal ? Position.Right : Position.Bottom,
-        position: {
-          x: layout.x - NODE_WIDTH / 2,
-          y: layout.y - NODE_HEIGHT / 2,
-        },
-      };
-    });
-    return { nodes: layoutedNodes, edges, rawNodes };
-  } catch (err) {
-    return { nodes: [], edges: [], rawNodes: [] };
+    return {
+      snapshot: {
+        start_node_id: parsed?.start_node_id || parsed?.startNodeId || '',
+        nodes: rawNodes,
+      },
+      rawNodes,
+    };
+  } catch (_) {
+    return { snapshot: null, rawNodes: [] };
   }
 }
 
@@ -198,7 +41,6 @@ export default function RunLaunch() {
   const [selectedProjectId, setSelectedProjectId] = useState(null);
   const [selectedFlowId, setSelectedFlowId] = useState(null);
   const [selectedFlowCanonical, setSelectedFlowCanonical] = useState(null);
-  const [layoutDirection, setLayoutDirection] = useState('TB');
   const [launchConfig, setLaunchConfig] = useState(null);
   const [publishModeOptions, setPublishModeOptions] = useState([{ value: 'branch', label: 'Branch' }]);
   const [launching, setLaunching] = useState(false);
@@ -286,7 +128,7 @@ export default function RunLaunch() {
 
   useEffect(() => {
     if (!selectedFlowId) {
-      setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], nodes: [], edges: [] });
+      setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
       return;
     }
     const flow = flows.find((item) => item.flow_id === selectedFlowId);
@@ -297,39 +139,24 @@ export default function RunLaunch() {
       try {
         setLaunchConfig((prev) => ({ ...(prev || {}), loading: true }));
         const flowDetails = await apiRequest(`/flows/${selectedFlowId}`);
-        const flowPreview = buildFlowPreview(flowDetails.flow_yaml, layoutDirection);
-        const nodes = flowPreview.rawNodes || [];
+        const { snapshot, rawNodes } = parseFlowSnapshot(flowDetails.flow_yaml);
         const skills = Array.from(new Set(
-          nodes.flatMap((node) => node.skill_refs || [])
+          rawNodes.flatMap((node) => node.skill_refs || [])
         ));
         setLaunchConfig({
           loading: false,
           flow: flowDetails,
           rules: flowDetails.rule_refs || [],
           skills,
-          nodes: flowPreview.nodes,
-          edges: flowPreview.edges,
-          nodeList: nodes,
+          flowSnapshot: snapshot,
         });
       } catch (err) {
         message.error(err.message || 'Failed to load launch configuration');
-        setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], nodes: [], edges: [], nodeList: [] });
+        setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
       }
     };
     loadLaunchConfig();
   }, [selectedFlowId, flows]);
-
-  useEffect(() => {
-    if (!launchConfig?.flow?.flow_yaml) {
-      return;
-    }
-    const flowPreview = buildFlowPreview(launchConfig.flow.flow_yaml, layoutDirection);
-    setLaunchConfig((prev) => ({
-      ...(prev || {}),
-      nodes: flowPreview.nodes,
-      edges: flowPreview.edges,
-    }));
-  }, [layoutDirection, launchConfig?.flow?.flow_yaml]);
 
   const handleLaunch = async () => {
     try {
@@ -402,153 +229,143 @@ export default function RunLaunch() {
         <Col xs={24} lg={12} className="run-launch-left">
           <div className="run-launch-left-column">
             <Card className="run-launch-form-card">
-            <Form layout="vertical" form={form}>
-              <Row gutter={12}>
-                <Col xs={24} md={12}>
+              <Form layout="vertical" form={form}>
+                <div className="run-launch-section">
+                  <div className="run-launch-section-title">Launch Parameters</div>
+                  <Row gutter={12}>
+                    <Col xs={24} md={12}>
+                      <Form.Item
+                        label="Project"
+                        name="project_id"
+                        rules={[{ required: true, message: 'Select project' }]}
+                      >
+                        <Select
+                          options={projectOptions}
+                          value={selectedProjectId || undefined}
+                          onChange={(value) => {
+                            setSelectedProjectId(value);
+                            form.setFieldValue('project_id', value);
+                          }}
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={12}>
+                      <Form.Item
+                        label="Target branch"
+                        name="target_branch"
+                        rules={[{ required: true, message: 'Specify target branch' }]}
+                      >
+                        <Input />
+                      </Form.Item>
+                    </Col>
+                  </Row>
                   <Form.Item
-                    label="Project"
-                    name="project_id"
-                    rules={[{ required: true, message: 'Select project' }]}
+                    label="Flow"
+                    name="flow_id"
+                    rules={[{ required: true, message: 'Select flow' }]}
                   >
                     <Select
-                      options={projectOptions}
-                      value={selectedProjectId || undefined}
+                      options={flowOptions}
+                      value={selectedFlowId || undefined}
+                      placeholder="Select a Flow to launch"
                       onChange={(value) => {
-                        setSelectedProjectId(value);
-                        form.setFieldValue('project_id', value);
+                        setSelectedFlowId(value);
+                        const flow = flows.find((item) => item.flow_id === value);
+                        setSelectedFlowCanonical(flow?.canonical_name || null);
+                        form.setFieldValue('flow_id', value);
                       }}
                     />
                   </Form.Item>
-                </Col>
-                <Col xs={24} md={12}>
                   <Form.Item
-                    label="Target branch"
-                    name="target_branch"
-                    rules={[{ required: true, message: 'Specify target branch' }]}
+                    label="Feature request"
+                    name="feature_request"
+                    rules={[{ required: true, message: 'Describe feature request' }]}
                   >
+                    <Input.TextArea
+                      rows={6}
+                      placeholder="Describe the requested change"
+                    />
+                  </Form.Item>
+                  <Form.Item name="ai_session_mode" hidden initialValue="isolated_attempt_sessions">
                     <Input />
                   </Form.Item>
-                </Col>
-              </Row>
-              <Form.Item
-                label="Flow"
-                name="flow_id"
-                rules={[{ required: true, message: 'Select flow' }]}
-              >
-                <Select
-                  options={flowOptions}
-                  value={selectedFlowId || undefined}
-                  placeholder="Select a Flow to launch"
-                  onChange={(value) => {
-                    setSelectedFlowId(value);
-                    const flow = flows.find((item) => item.flow_id === value);
-                    setSelectedFlowCanonical(flow?.canonical_name || null);
-                    form.setFieldValue('flow_id', value);
-                  }}
-                />
-              </Form.Item>
-              <Form.Item
-                label="Feature request"
-                name="feature_request"
-                rules={[{ required: true, message: 'Describe feature request' }]}
-              >
-                <Input.TextArea
-                  rows={6}
-                  placeholder="Describe the requested change"
-                />
-              </Form.Item>
-              <Form.Item name="ai_session_mode" hidden initialValue="isolated_attempt_sessions">
-                <Input />
-              </Form.Item>
-              <Row gutter={12}>
-                <Col xs={24} md={12}>
-                  <Form.Item
-                    label="Publish mode"
-                    name="publish_mode"
-                    rules={[{ required: true, message: 'Select publish mode' }]}
-                    initialValue="branch"
-                  >
-                    <Select
-                      options={publishModeOptions}
-                      onChange={(value) => {
-                        if (value === 'pr' && !form.getFieldValue('pr_commit_strategy')) {
-                          form.setFieldValue('pr_commit_strategy', 'squash');
-                        }
-                      }}
-                    />
-                  </Form.Item>
-                </Col>
-                <Col xs={24} md={12}>
-                  <Form.Item
-                    label="Work branch"
-                    name="work_branch"
-                  >
-                    <Input placeholder="run/&lt;runId&gt; (default)" />
-                  </Form.Item>
-                </Col>
-              </Row>
-              {prModeEnabled && publishModeValue === 'pr' && (
-                <Form.Item
-                  label="PR commit strategy"
-                  name="pr_commit_strategy"
-                  initialValue="squash"
-                  rules={[{ required: true, message: 'Select commit strategy' }]}
-                >
-                  <Select
-                    options={[
-                      { value: 'squash', label: 'squash' },
-                    ]}
-                  />
-                </Form.Item>
-              )}
-            </Form>
-            </Card>
-            {selectedFlowId && (
-              <Card className="run-launch-params-card">
-                <div className="run-launch-params-title">Launch Parameters</div>
-                <div className="run-launch-meta">
-                  <div className="run-launch-param-section">
-                    <div className="run-launch-param-header">
-                      <div>Rules</div>
-                      <Tag>{(launchConfig?.rules || []).length}</Tag>
+                  <Row gutter={12}>
+                    <Col xs={24} md={12}>
+                      <Form.Item
+                        label="Publish mode"
+                        name="publish_mode"
+                        rules={[{ required: true, message: 'Select publish mode' }]}
+                        initialValue="branch"
+                      >
+                        <Select
+                          options={publishModeOptions}
+                          onChange={(value) => {
+                            if (value === 'pr' && !form.getFieldValue('pr_commit_strategy')) {
+                              form.setFieldValue('pr_commit_strategy', 'squash');
+                            }
+                          }}
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={12}>
+                      <Form.Item
+                        label="Work branch"
+                        name="work_branch"
+                      >
+                        <Input placeholder="run/&lt;runId&gt; (default)" />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  {prModeEnabled && publishModeValue === 'pr' && (
+                    <Form.Item
+                      label="PR commit strategy"
+                      name="pr_commit_strategy"
+                      initialValue="squash"
+                      rules={[{ required: true, message: 'Select commit strategy' }]}
+                    >
+                      <Select
+                        options={[
+                          { value: 'squash', label: 'squash' },
+                        ]}
+                      />
+                    </Form.Item>
+                  )}
+                </div>
+
+                <div className="run-launch-section run-launch-section-params">
+                  <div className="run-launch-section-title">Flow Parameters</div>
+                  <div className="run-launch-meta">
+                    <div className="run-launch-param-section">
+                      <div className="run-launch-param-header">
+                        <div>Rules</div>
+                        <Tag>{(launchConfig?.rules || []).length}</Tag>
+                      </div>
+                      <div className="mono flow-preview-list">
+                        {(launchConfig?.rules || []).length > 0
+                          ? launchConfig.rules.map((rule) => `> ${rule}`).join('\n')
+                          : '—'}
+                      </div>
                     </div>
-                    <div className="mono flow-preview-list">
-                      {(launchConfig?.rules || []).length > 0
-                        ? launchConfig.rules.map((rule) => `> ${rule}`).join('\n')
-                        : '—'}
-                    </div>
-                  </div>
-                  <div className="run-launch-param-section">
-                    <div className="run-launch-param-header">
-                      <div>Expected skills</div>
-                      <Tag>{(launchConfig?.skills || []).length}</Tag>
-                    </div>
-                    <div className="mono flow-preview-list">
-                      {(launchConfig?.skills || []).length > 0
-                        ? launchConfig.skills.map((skill) => `> ${skill}`).join('\n')
-                        : '—'}
+                    <div className="run-launch-param-section">
+                      <div className="run-launch-param-header">
+                        <div>Expected skills</div>
+                        <Tag>{(launchConfig?.skills || []).length}</Tag>
+                      </div>
+                      <div className="mono flow-preview-list">
+                        {(launchConfig?.skills || []).length > 0
+                          ? launchConfig.skills.map((skill) => `> ${skill}`).join('\n')
+                          : '—'}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </Card>
-            )}
+              </Form>
+            </Card>
           </div>
         </Col>
         <Col xs={24} lg={12} className="run-launch-right">
           <Card className="run-launch-preview-card">
             <div className="flow-launch-dialog">
-              <div className="flow-launch-toolbar">
-                <Radio.Group
-                  value={layoutDirection}
-                  onChange={(event) => setLayoutDirection(event.target.value)}
-                  optionType="button"
-                  buttonStyle="solid"
-                  disabled={!selectedFlowId}
-                >
-                  <Radio.Button value="TB">Vertical</Radio.Button>
-                  <Radio.Button value="LR">Horizontal</Radio.Button>
-                </Radio.Group>
-              </div>
               {launchConfig?.loading && <div className="card-muted">Loading configuration...</div>}
               {!launchConfig?.loading && !selectedFlowId && (
                 <div className="flow-preview-placeholder card-muted">Select a Flow to launch.</div>
@@ -556,24 +373,18 @@ export default function RunLaunch() {
               {!launchConfig?.loading && selectedFlowId && !launchConfig?.flow && (
                 <div className="flow-preview-placeholder card-muted">No Flows available for launch.</div>
               )}
-              {!launchConfig?.loading && launchConfig?.flow && (
+              {!launchConfig?.loading && selectedFlowId && launchConfig?.flow && !launchConfig?.flowSnapshot && (
+                <div className="flow-preview-placeholder card-muted">Flow graph preview is unavailable.</div>
+              )}
+              {!launchConfig?.loading && launchConfig?.flowSnapshot && (
                 <div className="flow-preview-canvas flow-canvas">
-                  <ReactFlow
-                    style={{ width: '100%', height: '100%' }}
-                    nodes={launchConfig.nodes}
-                    edges={launchConfig.edges}
-                    nodeTypes={RUN_LAUNCH_NODE_TYPES}
-                    nodesDraggable={false}
-                    nodesConnectable={false}
-                    zoomOnScroll={false}
-                    panOnScroll
-                    fitView
-                    fitViewOptions={{ padding: 0.2 }}
-                    proOptions={{ hideAttribution: true }}
-                  >
-                    <Background gap={20} color="#e2e8f0" />
-                    <Controls />
-                  </ReactFlow>
+                  <LiveGraph
+                    flowSnapshot={launchConfig.flowSnapshot}
+                    nodeExecutions={[]}
+                    activeNodeId={null}
+                    isActive={false}
+                    onNodeClick={null}
+                  />
                 </div>
               )}
             </div>
