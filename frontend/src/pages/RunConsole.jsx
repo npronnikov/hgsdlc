@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Badge,
   Button,
   Card,
   Col,
   Collapse,
   Descriptions,
+  Dropdown,
   Empty,
   Input,
   List,
@@ -12,6 +14,7 @@ import {
   Row,
   Select,
   Space,
+  Switch,
   Table,
   Tabs,
   Tag,
@@ -23,9 +26,14 @@ import {
   BranchesOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  CompressOutlined,
   CloudUploadOutlined,
   CloseCircleOutlined,
+  DownOutlined,
   DeploymentUnitOutlined,
+  ExpandOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
   LinkOutlined,
   LoadingOutlined,
   MinusCircleOutlined,
@@ -35,10 +43,19 @@ import {
 } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import StatusTag, { formatStatusLabel } from '../components/StatusTag.jsx';
+import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
+import LiveGraph from '../components/run/LiveGraph.jsx';
+import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import { apiRequest } from '../api/request.js';
 
 const { Title, Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
+const RUN_CONSOLE_VIEW_PANELS = [
+  { key: 'run', label: 'Run' },
+  { key: 'graph', label: 'Graph' },
+  { key: 'timeline', label: 'Execution Timeline' },
+  { key: 'info', label: 'Information' },
+];
 const MAX_NOTIFIED_GATES = 20;
 const NOTIFIED_GATES_STORAGE_KEY = 'runConsole.notifiedGates';
 
@@ -919,7 +936,7 @@ function NodeLogTab({ runId, nodeExecutionId }) {
   );
 }
 
-function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
+function RunDetailView({ runId }) {
   const [run, setRun] = useState(null);
   const [nodes, setNodes] = useState([]);
   const [projects, setProjects] = useState([]);
@@ -927,14 +944,18 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
   const [auditEventsCount, setAuditEventsCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
-  const timelineEndRef = useRef(null);
+  const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState(null);
+  const [infoScope, setInfoScope] = useState('flow');
+  const [detailTabKey, setDetailTabKey] = useState('run-info');
+  const [centerTab, setCenterTab] = useState('graph');
+  const [visiblePanels, setVisiblePanels] = useState(['run', 'graph', 'timeline', 'info']);
+  const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
+  const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
+  const [isTimelineFullscreen, setIsTimelineFullscreen] = useState(false);
   const notificationPermissionRequestedRef = useRef(false);
-  const activeTab = searchParams.get('tab') || 'overview';
-  const setActiveTab = (tab) => {
-    const next = new URLSearchParams(searchParams);
-    next.set('tab', tab);
-    setSearchParams(next, { replace: true });
-  };
+  const graphPanelRef = useRef(null);
+  const infoPanelRef = useRef(null);
+  const timelinePanelRef = useRef(null);
 
   const load = async ({ silent = false } = {}) => {
     if (!runId) {
@@ -987,6 +1008,12 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
       localStorage.setItem('lastRunId', runId);
     }
     notificationPermissionRequestedRef.current = false;
+    setSelectedNodeId(null);
+    setSelectedNodeExecutionId(null);
+    setInfoScope('flow');
+    setDetailTabKey('run-info');
+    setCenterTab('graph');
+    setVisiblePanels(['run', 'graph', 'timeline', 'info']);
     load();
   }, [runId]);
 
@@ -1064,16 +1091,29 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
   }, [runId, run?.status]);
 
   useEffect(() => {
-    if (timelineEndRef.current) {
-      timelineEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [nodes.length]);
+    const onFullscreenChange = () => {
+      setIsGraphFullscreen(document.fullscreenElement === graphPanelRef.current);
+      setIsInfoFullscreen(document.fullscreenElement === infoPanelRef.current);
+      setIsTimelineFullscreen(document.fullscreenElement === timelinePanelRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, []);
 
-  const logNodeExecutionId = useMemo(() => {
-    if (selectedNodeId) return selectedNodeId;
-    const active = nodes.find((n) => n.status === 'running');
-    return active?.node_execution_id || null;
-  }, [selectedNodeId, nodes]);
+  const prevGateIdRef = useRef(null);
+  useEffect(() => {
+    const gateId = run?.current_gate?.gate_id;
+    if (gateId && gateId !== prevGateIdRef.current) {
+      setCenterTab('gate');
+      setVisiblePanels((prev) => (prev.includes('graph') ? prev : [...prev, 'graph']));
+    } else if (!gateId && prevGateIdRef.current) {
+      setCenterTab('graph');
+    }
+    prevGateIdRef.current = gateId ?? null;
+  }, [run?.current_gate?.gate_id]);
+
   const projectNamesById = useMemo(() => {
     const next = new Map();
     for (const project of projects) {
@@ -1081,15 +1121,63 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
     }
     return next;
   }, [projects]);
+
   const runProjectName = resolveRunProjectName(
     run,
     run?.project_id ? projectNamesById.get(run.project_id) : null,
   );
-  const currentGate = run?.current_gate || null;
-  const gateGitSummary = currentGate?.payload?.git_summary || null;
-  const gateGitChanges = Array.isArray(currentGate?.payload?.git_changes)
-    ? currentGate.payload.git_changes
-    : [];
+
+  const latestNodeExecByNodeId = useMemo(() => {
+    const latest = {};
+    for (const exec of nodes) {
+      const prev = latest[exec.node_id];
+      if (!prev || new Date(exec.started_at) > new Date(prev.started_at)) {
+        latest[exec.node_id] = exec;
+      }
+    }
+    return latest;
+  }, [nodes]);
+
+  const selectedNodeExecution = useMemo(() => {
+    const byExecutionId = selectedNodeExecutionId
+      ? nodes.find((node) => node.node_execution_id === selectedNodeExecutionId) || null
+      : null;
+    if (byExecutionId) {
+      return byExecutionId;
+    }
+    if (!selectedNodeId) {
+      return null;
+    }
+    return latestNodeExecByNodeId[selectedNodeId] || null;
+  }, [latestNodeExecByNodeId, nodes, selectedNodeExecutionId, selectedNodeId]);
+
+  const selectedNodeModel = useMemo(() => {
+    if (!selectedNodeId) {
+      return null;
+    }
+    const snapshotNodes = run?.flow_snapshot?.nodes || [];
+    const snapshotNode = snapshotNodes.find((node) => node.id === selectedNodeId);
+    if (!snapshotNode) {
+      return { id: selectedNodeId, data: { nodeKind: selectedNodeExecution?.node_kind || '' } };
+    }
+    return {
+      id: snapshotNode.id,
+      data: {
+        title: snapshotNode.title || snapshotNode.id,
+        instruction: snapshotNode.instruction || '',
+        executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
+        producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
+        skillRefs: snapshotNode.skill_refs || snapshotNode.skillRefs || [],
+        nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || selectedNodeExecution?.node_kind || '',
+      },
+    };
+  }, [run?.flow_snapshot?.nodes, selectedNodeExecution?.node_kind, selectedNodeId]);
+
+  useEffect(() => {
+    if (infoScope === 'node' && !selectedNodeModel) {
+      setInfoScope('flow');
+    }
+  }, [infoScope, selectedNodeModel]);
 
   const cancelRun = async () => {
     try {
@@ -1156,49 +1244,146 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
     });
   };
 
+  const hidePanel = useCallback((panelKey) => {
+    setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
+  }, []);
+
+  const showPanel = useCallback((panelKey) => {
+    setVisiblePanels((prev) => (prev.includes(panelKey) ? prev : [...prev, panelKey]));
+  }, []);
+
+  const toggleFullscreen = useCallback(async (ref) => {
+    try {
+      if (!ref.current) {
+        return;
+      }
+      if (document.fullscreenElement === ref.current) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (!document.fullscreenElement) {
+        await ref.current.requestFullscreen();
+      }
+    } catch {
+      // ignore fullscreen API failures
+    }
+  }, []);
+
   if (!run) {
     return <Card loading={loading} />;
   }
 
-  const publishPhaseVisible = isPublishPhaseVisible(run);
-  const isBenchmarkRun = String(run.flow_canonical_name || '').startsWith('benchmark:');
-  const benchmarkGateBlocked = isBenchmarkRun && Boolean(run.current_gate);
-  const publishStages = [
+  const runType = resolveRunType(run);
+  const workspaceRoot = run.workspace_root || runtimeSettings?.workspace_root || '—';
+
+  const runSummaryItems = [
+    { key: 'section-live', section: 'Live' },
+    { key: 'run-status', label: 'Run Status', tone: 'status', value: <StatusTag value={run.status} /> },
+    { key: 'run-type', label: 'Run Type', tone: 'neutral', value: <span className="mono">{runType}</span> },
+    { key: 'current-node', label: 'Current Node', tone: 'neutral', value: <span className="mono">{run.current_node_id || '—'}</span> },
     {
-      key: 'publish',
-      label: 'Publish',
-      status: publishPhaseVisible ? run.publish_status : null,
-      hint: run.publish_mode === 'pr' ? 'Prepare final release commit' : 'Prepare final branch commit',
+      key: 'current-gate',
+      label: 'Current Gate',
+      tone: run.current_gate ? 'gate' : 'neutral',
+      value: run.current_gate
+        ? <StatusTag value={run.current_gate.status} />
+        : <Text type="secondary">—</Text>,
     },
     {
-      key: 'push',
-      label: 'Push',
-      status: publishPhaseVisible ? run.push_status : null,
-      hint: 'Push work branch to remote',
+      key: 'publish-status',
+      label: 'Publish Status',
+      tone: run.publish_status ? 'status' : 'neutral',
+      value: run.publish_status
+        ? <StatusTag value={run.publish_status} />
+        : <Text type="secondary">—</Text>,
     },
-    {
-      key: 'pr',
-      label: 'Pull Request',
-      status: publishPhaseVisible ? run.pr_status : null,
-      hint: 'Open pull request to target branch',
-    },
+    { key: 'section-context', section: 'Context' },
+    { key: 'workflow', label: 'Workflow', tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
+    { key: 'target-branch', label: 'Target Branch', tone: 'neutral', value: <span className="mono">{run.target_branch || '—'}</span> },
+    { key: 'workspace', label: 'Workspace', tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
+    { key: 'coding-agent', label: 'Coding Agent', tone: 'neutral', value: <span className="mono">{runtimeSettings?.coding_agent || '—'}</span> },
+    { key: 'audit-events', label: 'Audit Events', tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
   ];
 
+  const infoPanelTitle = infoScope === 'node' && selectedNodeModel ? (
+    <Space size={8} wrap>
+      <Text strong style={{ fontSize: 13, lineHeight: 1.2 }}>
+        Node: {selectedNodeModel.data?.title || selectedNodeModel.id}
+      </Text>
+      <Tag>{selectedNodeModel.data?.nodeKind || '—'}</Tag>
+      {selectedNodeExecution?.status && (
+        <Tag>
+          {formatStatusLabel(selectedNodeExecution.status)}
+        </Tag>
+      )}
+    </Space>
+  ) : 'Information (Flow)';
+
+  const isRunPanelVisible = visiblePanels.includes('run');
+  const isGraphPanelVisible = visiblePanels.includes('graph');
+  const isTimelinePanelVisible = visiblePanels.includes('timeline');
+  const isInfoPanelVisible = visiblePanels.includes('info');
+  const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
+
+  const gateTab = run?.current_gate ? {
+    key: 'gate',
+    label: (
+      <Space size={4}>
+        <Badge status="processing" />
+        <span>Gate</span>
+      </Space>
+    ),
+  } : null;
+
+  const centerTabs = [
+    { key: 'graph', label: 'Graph' },
+    ...(gateTab ? [gateTab] : []),
+  ];
+
+  const viewsMenu = {
+    className: 'panels-dropdown-menu',
+    items: [
+      {
+        key: 'show',
+        type: 'group',
+        label: 'Show',
+        children: RUN_CONSOLE_VIEW_PANELS.map((panel) => {
+          const visible = visiblePanels.includes(panel.key);
+          return {
+            key: panel.key,
+            icon: (
+              <span className={`flow-debugger-view-menu-icon ${visible ? 'is-visible' : 'is-hidden'}`}>
+                {visible ? <EyeOutlined /> : <EyeInvisibleOutlined />}
+              </span>
+            ),
+            label: (
+              <span className={`flow-debugger-view-menu-label ${visible ? 'is-visible' : 'is-hidden'}`}>
+                {panel.label}
+              </span>
+            ),
+          };
+        }),
+      },
+    ],
+    onClick: ({ key }) => {
+      if (visiblePanels.includes(key)) {
+        hidePanel(key);
+      } else {
+        showPanel(key);
+      }
+    },
+  };
+
   return (
-    <div className="run-console-page run-console-detail-page">
-      <div className="page-header run-console-header">
-        <div className="run-console-title-block">
-          <Title level={3} style={{ margin: 0 }}>
-            <DeploymentUnitOutlined style={{ marginRight: 8 }} />
-            Run Console
+    <div className="flow-debugger-page run-console-debug-page">
+      <div className="page-header">
+        <Space>
+          <DeploymentUnitOutlined />
+          <Title level={4} style={{ margin: 0 }}>
+            Run Console - {run.flow_canonical_name || '—'} on project {runProjectName || '—'}
           </Title>
-          <Text type="secondary">
-            <span className="mono">{formatRunIdLabel(run)}</span>
-          </Text>
-          <Text type="secondary">
-            <span className="mono">{run.flow_canonical_name || '—'}</span> · {runProjectName}
-          </Text>
-        </div>
+          <StatusTag value={run.status} />
+        </Space>
         <Space wrap>
           <Button onClick={() => load()} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
           {run.status === 'publish_failed' && (
@@ -1226,336 +1411,282 @@ function RunDetailView({ navigate, runId, searchParams, setSearchParams }) {
           >
             Stop
           </Button>
+          <Dropdown trigger={['click']} menu={viewsMenu}>
+            <Button>Views <DownOutlined /></Button>
+          </Dropdown>
         </Space>
       </div>
 
-      <div className="run-console-summary-grid run-console-detail-summary-grid">
-        <Card className="run-console-summary-card run-console-summary-card-active">
-          <div className="card-label">Run Status</div>
-          <div className="run-console-summary-value"><StatusTag value={run.status} /></div>
-        </Card>
-        <Card className="run-console-summary-card">
-          <div className="card-label">Current Node</div>
-          <div className="run-console-summary-value mono">{run.current_node_id || '—'}</div>
-        </Card>
-        <Card className="run-console-summary-card run-console-summary-card-waiting">
-          <div className="card-label">Current Gate</div>
-          <div className="run-console-summary-value">{run.current_gate ? <StatusTag value={run.current_gate.status} /> : '—'}</div>
-        </Card>
-        <Card className="run-console-summary-card">
-          <div className="card-label">Workflow</div>
-          <div className="run-console-summary-value mono">{run.flow_canonical_name || '—'}</div>
-        </Card>
-        <Card className="run-console-summary-card">
-          <div className="card-label">Target Branch</div>
-          <div className="run-console-summary-value mono">{run.target_branch || '—'}</div>
-        </Card>
-        <Card className="run-console-summary-card">
-          <div className="card-label">Workspace</div>
-          <div className="run-console-summary-value mono">{run.workspace_root || runtimeSettings?.workspace_root || '—'}</div>
-        </Card>
-        <Card className="run-console-summary-card">
-          <div className="card-label">Coding Agent</div>
-          <div className="run-console-summary-value mono">{runtimeSettings?.coding_agent || '—'}</div>
-        </Card>
-        <Card className="run-console-summary-card">
-          <div className="card-label">Audit Events</div>
-          <div className="run-console-summary-value">{auditEventsCount}</div>
-        </Card>
-      </div>
-
-      <Row gutter={[16, 16]} className="run-console-detail-grid">
-        <Col xs={24} lg={5} className="run-console-detail-col">
-          <Card
-            title={<span style={{ fontSize: 13 }}>Node Timeline</span>}
-            className="timeline-card run-console-timeline-card"
-            size="small"
-            style={{ maxHeight: 640, overflow: 'auto' }}
-            extra={selectedNodeId && (
-              <Button type="default" size="small" onClick={() => setSelectedNodeId(null)} className="run-console-clear-btn">
-                Clear
-              </Button>
-            )}
-          >
-            {nodes.length === 0 ? (
-              <Empty description="Wait for node to be started" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            ) : (
-              <Timeline
-                items={nodes.map((item) => {
-                  const isActive = item.node_execution_id === selectedNodeId;
-                  return {
-                    color: nodeTimelineColor(item.status),
-                    dot: nodeTimelineIcon(item.status),
-                    children: (
-                      <div
-                        className={`node-timeline-item${isActive ? ' is-active' : ''}`}
-                        onClick={() => setSelectedNodeId(isActive ? null : item.node_execution_id)}
-                      >
-                        <div className="node-timeline-name">{item.node_id}</div>
-                        <div className="node-timeline-meta">
-                          <Tag color={nodeTimelineColor(item.status)} style={{ fontSize: 10, lineHeight: '16px', padding: '0 4px' }}>{formatStatusLabel(item.status)}</Tag>
-                          {item.attempt_no > 1 && <span className="mono" style={{ fontSize: 10 }}>#{item.attempt_no}</span>}
-                        </div>
+      <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
+        {isRunPanelVisible && (
+          <div className="flow-debugger-left-column run-console-debug-left-column">
+            <Card className="flow-debugger-side-card run-console-debug-run-card">
+              <div className="flow-debugger-panel-head">
+                <Text strong style={{ fontSize: 12 }}>Run</Text>
+                <Button
+                  className="flow-debugger-hide-btn"
+                  type="text"
+                  size="small"
+                  icon={<EyeInvisibleOutlined />}
+                  onClick={() => hidePanel('run')}
+                  title="Hide"
+                  aria-label="Hide run panel"
+                />
+              </div>
+              <div className="run-console-debug-run-body">
+                {runSummaryItems.map((item) => {
+                  if (item.section) {
+                    return (
+                      <div key={item.key} className="run-console-debug-run-section">
+                        <span>{item.section}</span>
                       </div>
-                    ),
-                  };
-                })}
-              />
-            )}
-            <div ref={timelineEndRef} />
-          </Card>
-        </Col>
-
-        <Col xs={24} lg={13} className="run-console-detail-col">
-          <Card className="run-console-main-card">
-            <Tabs
-              activeKey={activeTab}
-              onChange={setActiveTab}
-              items={[
-                {
-                  key: 'overview',
-                  label: 'Overview',
-                  children: (
-                    <Row gutter={[12, 12]}>
-                      <Col span={8}>
-                        <Card className="metric-card">
-                          <Text className="card-label" type="secondary">Changed files</Text>
-                          <div className="metric-value">{run.current_gate?.payload?.git_summary?.files_changed ?? '—'}</div>
-                        </Card>
-                      </Col>
-                      <Col span={8}>
-                        <Card className="metric-card">
-                          <Text className="card-label" type="secondary">Node executions</Text>
-                          <div className="metric-value">{selectedNodeId ? 1 : nodes.length}</div>
-                        </Card>
-                      </Col>
-                      <Col span={8}>
-                        <Card className="metric-card">
-                          <Text className="card-label" type="secondary">Audit events</Text>
-                          <div className="metric-value">{auditEventsCount}</div>
-                        </Card>
-                      </Col>
-                      <Col span={24}>
-                        <Card>
-                          <Title level={5}>Git summary for active gate</Title>
-                          {run.current_gate ? (
-                            <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                              <Space size={16} wrap>
-                                <Text><Text strong>Files:</Text> {gateGitSummary?.files_changed ?? 0}</Text>
-                                <Text style={{ color: '#16a34a' }}><Text strong style={{ color: '#16a34a' }}>+</Text>{gateGitSummary?.added_lines ?? 0}</Text>
-                                <Text style={{ color: '#dc2626' }}><Text strong style={{ color: '#dc2626' }}>-</Text>{gateGitSummary?.removed_lines ?? 0}</Text>
-                                <Tag>{gateGitSummary?.status_label || '—'}</Tag>
-                              </Space>
-                              <Collapse
-                                size="small"
-                                items={[
-                                  {
-                                    key: 'files',
-                                    label: `Changed files (${gateGitChanges.length})`,
-                                    children: (
-                                      <Table
-                                        size="small"
-                                        pagination={false}
-                                        rowKey={(record) => record.path}
-                                        dataSource={gateGitChanges}
-                                        columns={[
-                                          { title: 'Path', dataIndex: 'path', key: 'path', render: (v) => <span className="mono">{v}</span> },
-                                          { title: 'Status', dataIndex: 'status', key: 'status', width: 110 },
-                                          { title: '+', dataIndex: 'added', key: 'added', width: 70, render: (v) => <span style={{ color: '#16a34a' }}>{v || 0}</span> },
-                                          { title: '-', dataIndex: 'removed', key: 'removed', width: 70, render: (v) => <span style={{ color: '#dc2626' }}>{v || 0}</span> },
-                                        ]}
-                                      />
-                                    ),
-                                  },
-                                ]}
-                              />
-                            </Space>
-                          ) : (
-                            <Text type="secondary">No active gate</Text>
-                          )}
-                        </Card>
-                      </Col>
-                    </Row>
-                  ),
-                },
-                {
-                  key: 'publish',
-                  label: 'Publish',
-                  children: (
-                    <div className="publish-tab-layout">
-                      <Card className="publish-hero-card" bordered={false}>
-                        <div className="publish-hero-head">
-                          <div>
-                            <Text className="publish-eyebrow">Delivery</Text>
-                            <Title level={4} className="publish-hero-title">{publishHeadline(run)}</Title>
-                            <Text type="secondary">{publishSubtitle(run)}</Text>
-                          </div>
-                          <Space wrap size={[8, 8]} className="publish-hero-tags">
-                            <StatusTag value={run.publish_mode} />
-                            {publishPhaseVisible && <StatusTag value={run.publish_status} />}
-                          </Space>
-                        </div>
-                        <Row gutter={[10, 10]} className="publish-meta-grid">
-                          <Col xs={24} md={12} xl={6}>
-                            <div className="publish-meta-card">
-                              <Text className="publish-meta-label">Work branch</Text>
-                              <div className="publish-meta-value mono">{run.work_branch || '—'}</div>
-                            </div>
-                          </Col>
-                          <Col xs={24} md={12} xl={6}>
-                            <div className="publish-meta-card">
-                              <Text className="publish-meta-label">PR strategy</Text>
-                              <div className="publish-meta-value">{run.pr_commit_strategy || '—'}</div>
-                            </div>
-                          </Col>
-                          <Col xs={24} md={12} xl={6}>
-                            <div className="publish-meta-card">
-                              <Text className="publish-meta-label">Final commit</Text>
-                              <div className="publish-meta-value mono">{shortSha(run.publish_commit_sha)}</div>
-                            </div>
-                          </Col>
-                          <Col xs={24} md={12} xl={6}>
-                            <div className="publish-meta-card">
-                              <Text className="publish-meta-label">PR</Text>
-                              <div className="publish-meta-value">
-                                {run.pr_number ? `#${run.pr_number}` : '—'}
-                              </div>
-                            </div>
-                          </Col>
-                        </Row>
-                      </Card>
-
-                      <Row gutter={[10, 10]}>
-                        {publishStages.map((stage) => (
-                          <Col xs={24} lg={8} key={stage.key}>
-                            <div className={`publish-stage-card ${publishStageClass(stage.status)}`}>
-                              <div className="publish-stage-head">
-                                <span className="publish-stage-icon">{publishStageIcon(stage.key, stage.status)}</span>
-                                <div>
-                                  <div className="publish-stage-label">{stage.label}</div>
-                                  <Text className="publish-stage-hint">{stage.hint}</Text>
-                                </div>
-                              </div>
-                              <div className="publish-stage-footer">
-                                {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">Not started</Text>}
-                              </div>
-                            </div>
-                          </Col>
-                        ))}
-                      </Row>
-
-                      {run.pr_url && (
-                        <Card size="small" className="publish-link-card">
-                          <Space size={8} wrap>
-                            <LinkOutlined />
-                            <Text strong>Pull request:</Text>
-                            <a href={run.pr_url} target="_blank" rel="noreferrer" className="publish-pr-link">{run.pr_url}</a>
-                          </Space>
-                        </Card>
-                      )}
-
-                      {(run.publish_error_step || run.error_message) && (
-                        <Card size="small" className="publish-error-card">
-                          <Space direction="vertical" size={6} style={{ width: '100%' }}>
-                            <Text strong className="publish-error-title">Publish diagnostics</Text>
-                            <Text>
-                              <Text strong>Step:</Text> {run.publish_error_step || '—'}
-                            </Text>
-                            <pre className="code-block publish-error-message">{run.error_message || 'No error message'}</pre>
-                          </Space>
-                        </Card>
-                      )}
-
-                      <Collapse
-                        size="small"
-                        items={[
-                          {
-                            key: 'technical',
-                            label: 'Technical details',
-                            children: (
-                              <Descriptions bordered size="small" column={1}>
-                                <Descriptions.Item label="Work branch">{run.work_branch || '—'}</Descriptions.Item>
-                                <Descriptions.Item label="Publish mode">{run.publish_mode || '—'}</Descriptions.Item>
-                                <Descriptions.Item label="PR commit strategy">{run.pr_commit_strategy || '—'}</Descriptions.Item>
-                                <Descriptions.Item label="Publish error step">{run.publish_error_step || '—'}</Descriptions.Item>
-                                <Descriptions.Item label="Final commit SHA">{run.publish_commit_sha || '—'}</Descriptions.Item>
-                                <Descriptions.Item label="PR URL">
-                                  {run.pr_url ? (
-                                    <a href={run.pr_url} target="_blank" rel="noreferrer">{run.pr_url}</a>
-                                  ) : '—'}
-                                </Descriptions.Item>
-                                <Descriptions.Item label="PR number">{run.pr_number ?? '—'}</Descriptions.Item>
-                              </Descriptions>
-                            ),
-                          },
-                        ]}
-                      />
+                    );
+                  }
+                  return (
+                    <div key={item.key} className={`run-console-debug-run-row${item.tone ? ` is-${item.tone}` : ''}`}>
+                      <div className="run-console-debug-run-label">{item.label}</div>
+                      <div className="run-console-debug-run-value">{item.value}</div>
                     </div>
-                  ),
-                },
-                {
-                  key: 'audit',
-                  label: 'Audit',
-                  children: (
-                    <AuditTab runId={runId} nodes={nodes} preFilterNodeId={selectedNodeId} />
-                  ),
-                },
-                {
-                  key: 'log',
-                  label: 'Log',
-                  children: (
-                    <NodeLogTab runId={runId} nodeExecutionId={logNodeExecutionId} />
-                  ),
-                },
-              ]}
-            />
-          </Card>
-        </Col>
+                  );
+                })}
+              </div>
+            </Card>
+          </div>
+        )}
 
-        <Col xs={24} lg={6} className="run-console-detail-col">
-          <Card size="small" title="Human Gate" className="run-console-gate-card">
-            {run.current_gate ? (
-              <Space direction="vertical" size={10} style={{ width: '100%' }}>
-                <Text>
-                  You are in <Text strong>{run.current_gate.gate_kind}</Text>
-                </Text>
-                {benchmarkGateBlocked && (
-                  <Text type="secondary">
-                    Gate completion is blocked for benchmark runs. Run will be completed after verdict submission in Benchmark.
-                  </Text>
-                )}
-                <Text className="muted">Instruction</Text>
-                <pre className="code-block" style={{ maxHeight: 200, overflow: 'auto' }}>
-                  {run.current_gate.payload?.user_instructions || '—'}
-                </pre>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
-                  <Button
-                    type="default"
-                    disabled={benchmarkGateBlocked}
-                    onClick={() => navigate(`/human-gate?runId=${runId}&gateId=${run.current_gate.gate_id}&gateKind=${run.current_gate.gate_kind}`)}
-                  >
-                    Go to Gate
-                  </Button>
-                </div>
-              </Space>
-            ) : (
-              <Text type="secondary">No active gate</Text>
+        {(isGraphPanelVisible || isInfoPanelVisible) && (
+          <div className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}`}>
+            {isGraphPanelVisible && (
+              <div ref={graphPanelRef} className="flow-debugger-graph-shell">
+                <Card className="flow-debugger-center-card">
+                  <div className="flow-debugger-panel-head">
+                    <Text strong style={{ fontSize: 12 }}>Graph</Text>
+                    <Space size={4}>
+                      <Button
+                        className="flow-debugger-hide-btn"
+                        type="text"
+                        size="small"
+                        icon={isGraphFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                        onClick={() => toggleFullscreen(graphPanelRef)}
+                        title={isGraphFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                        aria-label={isGraphFullscreen ? 'Exit fullscreen for graph panel' : 'Fullscreen graph panel'}
+                      />
+                      <Button
+                        className="flow-debugger-hide-btn"
+                        type="text"
+                        size="small"
+                        icon={<EyeInvisibleOutlined />}
+                        onClick={() => hidePanel('graph')}
+                        title="Hide"
+                        aria-label="Hide graph panel"
+                      />
+                    </Space>
+                  </div>
+                  <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '0 4px', flexShrink: 0 }}>
+                    {centerTabs.map((tab) => (
+                      <div
+                        key={tab.key}
+                        style={{
+                          padding: '8px 12px',
+                          cursor: 'pointer',
+                          fontSize: 13,
+                          borderBottom: centerTab === tab.key ? '2px solid #1677ff' : '2px solid transparent',
+                          color: centerTab === tab.key ? '#1677ff' : undefined,
+                          userSelect: 'none',
+                        }}
+                        onClick={() => setCenterTab(tab.key)}
+                      >
+                        {tab.label}
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ flex: 1, minHeight: 0 }}>
+                    {centerTab === 'graph' && (
+                      run.flow_snapshot ? (
+                        <LiveGraph
+                          flowSnapshot={run.flow_snapshot}
+                          nodeExecutions={nodes}
+                          activeNodeId={run.current_node_id}
+                          isActive={ACTIVE_RUN_STATUSES.includes(run.status)}
+                          onNodeClick={(node) => {
+                            setSelectedNodeId(node?.id || null);
+                            setSelectedNodeExecutionId(null);
+                            setInfoScope('node');
+                            setDetailTabKey('info');
+                          }}
+                        />
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                          <Text type="secondary">Flow snapshot is unavailable for this run</Text>
+                        </div>
+                      )
+                    )}
+                    {centerTab === 'gate' && run.current_gate && (
+                      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                        <HumanGatePanel
+                          runId={runId}
+                          gateId={run.current_gate.gate_id}
+                          onResolved={() => {
+                            load({ silent: true });
+                            setCenterTab('graph');
+                          }}
+                          compact
+                        />
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              </div>
             )}
-          </Card>
-        </Col>
-      </Row>
+
+            {isInfoPanelVisible && (
+              <div ref={infoPanelRef} className="flow-debugger-info-shell">
+                <Card
+                  className="flow-debugger-bottom-card"
+                  size="small"
+                  title={(
+                    <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                      <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
+                      <Space size={8}>
+                        <Switch
+                          checked={infoScope === 'node'}
+                          onChange={(checked) => setInfoScope(checked ? 'node' : 'flow')}
+                          disabled={!selectedNodeModel}
+                          checkedChildren="Node"
+                          unCheckedChildren="Flow"
+                          style={{ width: 'fit-content' }}
+                        />
+                        <Button
+                          className="flow-debugger-hide-btn"
+                          type="text"
+                          size="small"
+                          icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                          onClick={() => toggleFullscreen(infoPanelRef)}
+                          title={isInfoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                          aria-label={isInfoFullscreen ? 'Exit fullscreen for information panel' : 'Fullscreen information panel'}
+                        />
+                        <Button
+                          className="flow-debugger-hide-btn"
+                          type="text"
+                          size="small"
+                          icon={<EyeInvisibleOutlined />}
+                          onClick={() => hidePanel('info')}
+                          title="Hide"
+                          aria-label="Hide information panel"
+                        />
+                      </Space>
+                    </div>
+                  )}
+                >
+                  <NodeDetailPanel
+                    nodeModel={infoScope === 'node' ? selectedNodeModel : null}
+                    nodeExecution={infoScope === 'node' ? selectedNodeExecution : null}
+                    runId={runId}
+                    run={run}
+                    nodeExecutions={nodes}
+                    activeTabKey={detailTabKey}
+                    onTabChange={setDetailTabKey}
+                    onRunUpdated={async () => {
+                      await load({ silent: true });
+                    }}
+                  />
+                </Card>
+              </div>
+            )}
+          </div>
+        )}
+
+        {isTimelinePanelVisible && (
+          <div ref={timelinePanelRef} className="flow-debugger-right-column run-console-debug-right-column">
+            <Card
+              className="flow-debugger-right-card"
+              size="small"
+              title={(
+                <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                  <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
+                  <Space size={4}>
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<ReloadOutlined />}
+                      onClick={() => load({ silent: true })}
+                      title="Refresh"
+                      aria-label="Refresh timeline panel"
+                    />
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={isTimelineFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                      onClick={() => toggleFullscreen(timelinePanelRef)}
+                      title={isTimelineFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                      aria-label={isTimelineFullscreen ? 'Exit fullscreen for timeline panel' : 'Fullscreen timeline panel'}
+                    />
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<EyeInvisibleOutlined />}
+                      onClick={() => hidePanel('timeline')}
+                      title="Hide"
+                      aria-label="Hide timeline panel"
+                    />
+                  </Space>
+                </div>
+              )}
+            >
+              <div className="run-console-debug-timeline-body">
+                {nodes.length === 0 ? (
+                  <Text type="secondary" style={{ fontSize: 12 }}>No executions yet</Text>
+                ) : (
+                  [...nodes].reverse().map((exec) => {
+                    const isActive = exec.node_execution_id === selectedNodeExecutionId;
+                    return (
+                      <button
+                        key={exec.node_execution_id}
+                        type="button"
+                        className={`run-console-debug-exec-item${isActive ? ' is-active' : ''}`}
+                        onClick={() => {
+                          setSelectedNodeId(exec.node_id || null);
+                          setSelectedNodeExecutionId(exec.node_execution_id || null);
+                          setInfoScope('node');
+                          setDetailTabKey(exec.status === 'failed' ? 'audit' : 'log');
+                        }}
+                      >
+                        <span
+                          className="run-console-debug-exec-dot"
+                          style={{ background: nodeTimelineColor(exec.status) }}
+                        />
+                        <span className="run-console-debug-exec-main">
+                          <span className="run-console-debug-exec-node">{exec.node_id}</span>
+                          <span className="run-console-debug-exec-meta">
+                            <Tag style={{ margin: 0, fontSize: 10 }}>{exec.node_kind}</Tag>
+                            <span className="mono">#{exec.attempt_no}</span>
+                            <span>{formatStatusLabel(exec.status)}</span>
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </Card>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 export default function RunConsole() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId');
 
   if (!runId) {
     return <RunListView navigate={navigate} />;
   }
 
-  return <RunDetailView navigate={navigate} runId={runId} searchParams={searchParams} setSearchParams={setSearchParams} />;
+  return <RunDetailView runId={runId} />;
 }

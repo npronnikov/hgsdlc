@@ -240,6 +240,8 @@ export default function NodeDetailPanel({
   runId,
   run = null,
   nodeExecutions = [],
+  activeTabKey = null,
+  onTabChange = null,
   onRunUpdated,
 }) {
   const { isDark } = useThemeMode();
@@ -422,168 +424,176 @@ export default function NodeDetailPanel({
       },
     ];
 
+    const runTabItems = [
+      {
+        key: 'run-info',
+        label: 'Run Info',
+        children: (
+          <Descriptions size="small" column={1} bordered>
+            <Descriptions.Item label="Run Status">
+              {run?.status ? <StatusTag value={run.status} /> : '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="Current Node">
+              <span className="mono">{run?.current_node_id || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Workflow">
+              <span className="mono">{run?.flow_canonical_name || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Target Branch">
+              <span className="mono">{run?.target_branch || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Work Branch">
+              <span className="mono">{run?.work_branch || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Publish Mode">
+              {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
+            </Descriptions.Item>
+          </Descriptions>
+        ),
+      },
+      {
+        key: 'publish',
+        label: 'Publish',
+        children: (
+          <div className="publish-tab-layout">
+            <Card className="publish-hero-card" bordered={false}>
+              <div className="publish-hero-head">
+                <div>
+                  <Text className="publish-eyebrow">Delivery</Text>
+                  <Title level={4} className="publish-hero-title">{publishHeadline(run)}</Title>
+                  <Text type="secondary">{publishSubtitle(run)}</Text>
+                </div>
+                <Space wrap size={[8, 8]} className="publish-hero-tags">
+                  <StatusTag value={run?.publish_mode} />
+                  {publishPhaseVisible && <StatusTag value={run?.publish_status} />}
+                  {run?.status === 'publish_failed' && (
+                    <Button type="primary" onClick={retryPublish} loading={retryPublishLoading}>
+                      Retry publish
+                    </Button>
+                  )}
+                </Space>
+              </div>
+              <Row gutter={[10, 10]} className="publish-meta-grid">
+                <Col xs={24} md={12} xl={6}>
+                  <div className="publish-meta-card">
+                    <Text className="publish-meta-label">Work branch</Text>
+                    <div className="publish-meta-value mono">{run?.work_branch || '—'}</div>
+                  </div>
+                </Col>
+                <Col xs={24} md={12} xl={6}>
+                  <div className="publish-meta-card">
+                    <Text className="publish-meta-label">PR strategy</Text>
+                    <div className="publish-meta-value">{run?.pr_commit_strategy || '—'}</div>
+                  </div>
+                </Col>
+                <Col xs={24} md={12} xl={6}>
+                  <div className="publish-meta-card">
+                    <Text className="publish-meta-label">Final commit</Text>
+                    <div className="publish-meta-value mono">{shortSha(run?.publish_commit_sha)}</div>
+                  </div>
+                </Col>
+                <Col xs={24} md={12} xl={6}>
+                  <div className="publish-meta-card">
+                    <Text className="publish-meta-label">PR</Text>
+                    <div className="publish-meta-value">
+                      {run?.pr_number ? `#${run.pr_number}` : '—'}
+                    </div>
+                  </div>
+                </Col>
+              </Row>
+            </Card>
+
+            <Row gutter={[10, 10]}>
+              {publishStages.map((stage) => (
+                <Col xs={24} lg={8} key={stage.key}>
+                  <div className={`publish-stage-card ${publishStageClass(stage.status)}`}>
+                    <div className="publish-stage-head">
+                      <span className="publish-stage-icon">{publishStageIcon(stage.key, stage.status)}</span>
+                      <div>
+                        <div className="publish-stage-label">{stage.label}</div>
+                        <Text className="publish-stage-hint">{stage.hint}</Text>
+                      </div>
+                    </div>
+                    <div className="publish-stage-footer">
+                      {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">Not started</Text>}
+                    </div>
+                  </div>
+                </Col>
+              ))}
+            </Row>
+
+            {run?.pr_url && (
+              <Card size="small" className="publish-link-card">
+                <Space size={8} wrap>
+                  <LinkOutlined />
+                  <Text strong>Pull request:</Text>
+                  <a href={run.pr_url} target="_blank" rel="noreferrer" className="publish-pr-link">{run.pr_url}</a>
+                </Space>
+              </Card>
+            )}
+
+            {(run?.publish_error_step || run?.error_message) && (
+              <Card size="small" className="publish-error-card">
+                <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                  <Text strong className="publish-error-title">Publish diagnostics</Text>
+                  <Text>
+                    <Text strong>Step:</Text> {run?.publish_error_step || '—'}
+                  </Text>
+                  <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
+                </Space>
+              </Card>
+            )}
+
+            <Collapse
+              size="small"
+              items={[
+                {
+                  key: 'technical',
+                  label: 'Technical details',
+                  children: (
+                    <Descriptions bordered size="small" column={1}>
+                      <Descriptions.Item label="Work branch">{run?.work_branch || '—'}</Descriptions.Item>
+                      <Descriptions.Item label="Publish mode">{run?.publish_mode || '—'}</Descriptions.Item>
+                      <Descriptions.Item label="PR commit strategy">{run?.pr_commit_strategy || '—'}</Descriptions.Item>
+                      <Descriptions.Item label="Publish error step">{run?.publish_error_step || '—'}</Descriptions.Item>
+                      <Descriptions.Item label="Final commit SHA">{run?.publish_commit_sha || '—'}</Descriptions.Item>
+                      <Descriptions.Item label="PR URL">
+                        {run?.pr_url ? (
+                          <a href={run.pr_url} target="_blank" rel="noreferrer">{run.pr_url}</a>
+                        ) : '—'}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="PR number">{run?.pr_number ?? '—'}</Descriptions.Item>
+                    </Descriptions>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        ),
+      },
+      {
+        key: 'audit',
+        label: 'Audit',
+        children: (
+          <AuditTab
+            runId={runId}
+            nodeExecutions={nodeExecutions}
+          />
+        ),
+      },
+    ];
+
+    const runActiveTab = activeTabKey && runTabItems.some((item) => item.key === activeTabKey)
+      ? activeTabKey
+      : undefined;
+
     return (
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
         <Tabs
+          activeKey={runActiveTab}
+          onChange={onTabChange || undefined}
           style={{ flex: 1, overflow: 'auto', padding: '0 8px' }}
-          items={[
-            {
-              key: 'run-info',
-              label: 'Run Info',
-              children: (
-                <Descriptions size="small" column={1} bordered>
-                  <Descriptions.Item label="Run Status">
-                    {run?.status ? <StatusTag value={run.status} /> : '—'}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Current Node">
-                    <span className="mono">{run?.current_node_id || '—'}</span>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Workflow">
-                    <span className="mono">{run?.flow_canonical_name || '—'}</span>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Target Branch">
-                    <span className="mono">{run?.target_branch || '—'}</span>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Work Branch">
-                    <span className="mono">{run?.work_branch || '—'}</span>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Publish Mode">
-                    {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
-                  </Descriptions.Item>
-                </Descriptions>
-              ),
-            },
-            {
-              key: 'publish',
-              label: 'Publish',
-              children: (
-                <div className="publish-tab-layout">
-                  <Card className="publish-hero-card" bordered={false}>
-                    <div className="publish-hero-head">
-                      <div>
-                        <Text className="publish-eyebrow">Delivery</Text>
-                        <Title level={4} className="publish-hero-title">{publishHeadline(run)}</Title>
-                        <Text type="secondary">{publishSubtitle(run)}</Text>
-                      </div>
-                      <Space wrap size={[8, 8]} className="publish-hero-tags">
-                        <StatusTag value={run?.publish_mode} />
-                        {publishPhaseVisible && <StatusTag value={run?.publish_status} />}
-                        {run?.status === 'publish_failed' && (
-                          <Button type="primary" onClick={retryPublish} loading={retryPublishLoading}>
-                            Retry publish
-                          </Button>
-                        )}
-                      </Space>
-                    </div>
-                    <Row gutter={[10, 10]} className="publish-meta-grid">
-                      <Col xs={24} md={12} xl={6}>
-                        <div className="publish-meta-card">
-                          <Text className="publish-meta-label">Work branch</Text>
-                          <div className="publish-meta-value mono">{run?.work_branch || '—'}</div>
-                        </div>
-                      </Col>
-                      <Col xs={24} md={12} xl={6}>
-                        <div className="publish-meta-card">
-                          <Text className="publish-meta-label">PR strategy</Text>
-                          <div className="publish-meta-value">{run?.pr_commit_strategy || '—'}</div>
-                        </div>
-                      </Col>
-                      <Col xs={24} md={12} xl={6}>
-                        <div className="publish-meta-card">
-                          <Text className="publish-meta-label">Final commit</Text>
-                          <div className="publish-meta-value mono">{shortSha(run?.publish_commit_sha)}</div>
-                        </div>
-                      </Col>
-                      <Col xs={24} md={12} xl={6}>
-                        <div className="publish-meta-card">
-                          <Text className="publish-meta-label">PR</Text>
-                          <div className="publish-meta-value">
-                            {run?.pr_number ? `#${run.pr_number}` : '—'}
-                          </div>
-                        </div>
-                      </Col>
-                    </Row>
-                  </Card>
-
-                  <Row gutter={[10, 10]}>
-                    {publishStages.map((stage) => (
-                      <Col xs={24} lg={8} key={stage.key}>
-                        <div className={`publish-stage-card ${publishStageClass(stage.status)}`}>
-                          <div className="publish-stage-head">
-                            <span className="publish-stage-icon">{publishStageIcon(stage.key, stage.status)}</span>
-                            <div>
-                              <div className="publish-stage-label">{stage.label}</div>
-                              <Text className="publish-stage-hint">{stage.hint}</Text>
-                            </div>
-                          </div>
-                          <div className="publish-stage-footer">
-                            {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">Not started</Text>}
-                          </div>
-                        </div>
-                      </Col>
-                    ))}
-                  </Row>
-
-                  {run?.pr_url && (
-                    <Card size="small" className="publish-link-card">
-                      <Space size={8} wrap>
-                        <LinkOutlined />
-                        <Text strong>Pull request:</Text>
-                        <a href={run.pr_url} target="_blank" rel="noreferrer" className="publish-pr-link">{run.pr_url}</a>
-                      </Space>
-                    </Card>
-                  )}
-
-                  {(run?.publish_error_step || run?.error_message) && (
-                    <Card size="small" className="publish-error-card">
-                      <Space direction="vertical" size={6} style={{ width: '100%' }}>
-                        <Text strong className="publish-error-title">Publish diagnostics</Text>
-                        <Text>
-                          <Text strong>Step:</Text> {run?.publish_error_step || '—'}
-                        </Text>
-                        <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
-                      </Space>
-                    </Card>
-                  )}
-
-                  <Collapse
-                    size="small"
-                    items={[
-                      {
-                        key: 'technical',
-                        label: 'Technical details',
-                        children: (
-                          <Descriptions bordered size="small" column={1}>
-                            <Descriptions.Item label="Work branch">{run?.work_branch || '—'}</Descriptions.Item>
-                            <Descriptions.Item label="Publish mode">{run?.publish_mode || '—'}</Descriptions.Item>
-                            <Descriptions.Item label="PR commit strategy">{run?.pr_commit_strategy || '—'}</Descriptions.Item>
-                            <Descriptions.Item label="Publish error step">{run?.publish_error_step || '—'}</Descriptions.Item>
-                            <Descriptions.Item label="Final commit SHA">{run?.publish_commit_sha || '—'}</Descriptions.Item>
-                            <Descriptions.Item label="PR URL">
-                              {run?.pr_url ? (
-                                <a href={run.pr_url} target="_blank" rel="noreferrer">{run.pr_url}</a>
-                              ) : '—'}
-                            </Descriptions.Item>
-                            <Descriptions.Item label="PR number">{run?.pr_number ?? '—'}</Descriptions.Item>
-                          </Descriptions>
-                        ),
-                      },
-                    ]}
-                  />
-                </div>
-              ),
-            },
-            {
-              key: 'audit',
-              label: 'Audit',
-              children: (
-                <AuditTab
-                  runId={runId}
-                  nodeExecutions={nodeExecutions}
-                />
-              ),
-            },
-          ]}
+          items={runTabItems}
         />
       </div>
     );
@@ -851,19 +861,27 @@ export default function NodeDetailPanel({
     <Text type="secondary">No execution yet</Text>
   );
 
+  const detailTabItems = [
+    { key: 'config', label: 'Node Instruction', children: configTab },
+    { key: 'prompt', label: 'Prompt', children: promptTab },
+    ...(isAiNode ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
+    { key: 'log', label: 'Log', children: logTab },
+    { key: 'info', label: 'Info', children: infoTab },
+    { key: 'audit', label: 'Audit', children: auditTab },
+  ];
+
+  const detailActiveTab = activeTabKey && detailTabItems.some((item) => item.key === activeTabKey)
+    ? activeTabKey
+    : undefined;
+
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <Tabs
+        activeKey={detailActiveTab}
+        onChange={onTabChange || undefined}
         className="node-detail-tabs"
         style={{ flex: 1, minHeight: 0 }}
-        items={[
-          { key: 'config', label: 'Node Instruction', children: configTab },
-          { key: 'prompt', label: 'Prompt', children: promptTab },
-          ...(isAiNode ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
-          { key: 'log', label: 'Log', children: logTab },
-          { key: 'info', label: 'Info', children: infoTab },
-          { key: 'audit', label: 'Audit', children: auditTab },
-        ]}
+        items={detailTabItems}
       />
     </div>
   );

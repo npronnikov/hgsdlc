@@ -2816,6 +2816,190 @@ body {
   gap: 12px;
 }
 
+.run-console-debug-page {
+  gap: 0;
+}
+
+.run-console-debug-body {
+  padding-top: 0;
+}
+
+.run-console-debug-title-stack {
+  display: grid;
+  gap: 2px;
+}
+
+.run-console-debug-left-column {
+  width: 280px;
+  min-width: 240px;
+}
+
+.run-console-debug-run-card {
+  flex: 1 1 auto;
+}
+
+.run-console-debug-run-card .ant-card-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  overflow: auto;
+}
+
+.run-console-debug-run-body {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.run-console-debug-run-section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.run-console-debug-run-section::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--border);
+}
+
+.run-console-debug-run-row {
+  display: grid;
+  gap: 4px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(160deg, var(--surface) 0%, var(--surface-3) 100%);
+}
+
+.run-console-debug-run-row.is-status {
+  border-color: rgba(37, 99, 235, 0.3);
+}
+
+.run-console-debug-run-row.is-gate {
+  border-color: rgba(217, 119, 6, 0.3);
+}
+
+.run-console-debug-run-row.is-metric {
+  border-color: rgba(15, 118, 110, 0.3);
+}
+
+.run-console-debug-run-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.run-console-debug-run-value {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.run-console-debug-run-value .ant-tag {
+  margin-inline-end: 0;
+}
+
+:root[data-theme="dark"] .run-console-debug-run-row {
+  background: var(--surface-2);
+}
+
+.run-console-debug-right-column {
+  width: 300px;
+  min-width: 250px;
+}
+
+.run-console-debug-right-column:fullscreen {
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+}
+
+.run-console-debug-right-column:fullscreen .flow-debugger-right-card {
+  height: 100%;
+  border-radius: 0;
+}
+
+.run-console-debug-right-column:fullscreen .flow-debugger-right-card .ant-card-body {
+  height: 100%;
+}
+
+.run-console-debug-timeline-body {
+  padding: 8px 10px;
+  display: grid;
+  gap: 4px;
+  overflow: auto;
+}
+
+.run-console-debug-exec-item {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  width: 100%;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.run-console-debug-exec-item:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+}
+
+.run-console-debug-exec-item.is-active {
+  border-color: rgba(37, 99, 235, 0.36);
+  background: rgba(37, 99, 235, 0.08);
+}
+
+.run-console-debug-exec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-top: 5px;
+  flex: 0 0 8px;
+}
+
+.run-console-debug-exec-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.run-console-debug-exec-node {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-console-debug-exec-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 .run-console-header {
   align-items: flex-start;
 }
@@ -4926,6 +5110,35 @@ body {
 }
 
 @media (max-width: 1100px) {
+  .run-console-debug-body {
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .run-console-debug-left-column,
+  .run-console-debug-right-column {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+  }
+
+  .run-console-debug-page .flow-debugger-graph-shell {
+    min-height: 360px;
+  }
+
+  .run-console-debug-page .flow-debugger-info-shell {
+    height: auto;
+    flex: 0 0 auto;
+  }
+
+  .run-console-debug-page .flow-debugger-bottom-card {
+    min-height: 320px;
+  }
+
+  .run-console-debug-timeline-body {
+    max-height: 320px;
+  }
+
   .run-console-header {
     flex-direction: column;
     align-items: stretch;
