@@ -1705,6 +1705,21 @@ body {
   height: 100%;
 }
 
+.catalog-empty-state {
+  height: 100%;
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+}
+
+.catalog-empty-state-text {
+  max-width: 560px;
+  color: var(--text-muted);
+}
+
 .resource-card {
   border-radius: var(--radius-md);
   border: 1px solid rgba(15, 23, 42, 0.08);

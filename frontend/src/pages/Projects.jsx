@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Dropdown, Form, Input, Modal, Space, Switch, Typography, message } from 'antd';
-import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import { Button, Card, Dropdown, Form, Input, Modal, Select, Space, Typography, message } from 'antd';
+import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined, ProjectOutlined } from '@ant-design/icons';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
-const { Title, Text } = Typography;
+const { Title } = Typography;
 const canCreateProject = (role) => role === 'ADMIN' || role === 'FLOW_CONFIGURATOR' || role === 'PRODUCT_OWNER';
 
 export default function Projects() {
@@ -16,7 +16,7 @@ export default function Projects() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(null);
   const [viewingProject, setViewingProject] = useState(null);
-  const [showInactive, setShowInactive] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('active');
   const [form] = Form.useForm();
 
   const loadProjects = async () => {
@@ -148,25 +148,32 @@ export default function Projects() {
   };
 
   const visibleProjects = useMemo(
-    () => (showInactive ? projects : projects.filter((project) => project.status === 'active')),
-    [projects, showInactive]
+    () => projects.filter((project) => (
+      statusFilter === 'active'
+        ? project.status === 'active'
+        : project.status !== 'active'
+    )),
+    [projects, statusFilter]
   );
 
 
   return (
     <div className="cards-page">
       <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Projects</Title>
+        <Title level={3} style={{ margin: 0 }}>
+          <ProjectOutlined style={{ marginRight: 8 }} />
+          Projects
+        </Title>
         <Space size={12}>
-          <Space size={8}>
-            <Text type="secondary">Show inactive</Text>
-            <Switch
-              checked={showInactive}
-              onChange={setShowInactive}
-              checkedChildren="On"
-              unCheckedChildren="Off"
-            />
-          </Space>
+          <Select
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { value: 'active', label: 'Active' },
+              { value: 'inactive', label: 'Inactive' },
+            ]}
+            style={{ width: 130 }}
+          />
           {canCreateProject(user?.role) ? (
             <Button type="default" icon={<PlusOutlined />} onClick={openCreate}>New project</Button>
           ) : null}
@@ -175,6 +182,12 @@ export default function Projects() {
       <div className="cards-fullscreen">
         {loading ? (
           <div className="card-muted">Loading...</div>
+        ) : visibleProjects.length === 0 ? (
+          <div className="catalog-empty-state">
+            <div className="card-muted catalog-empty-state-text">
+              no projects is found press new project to create project
+            </div>
+          </div>
         ) : (
           <div className="cards-grid">
             {visibleProjects.map((project) => (
@@ -214,9 +227,6 @@ export default function Projects() {
                 </div>
               </Card>
             ))}
-            {visibleProjects.length === 0 && (
-              <div className="card-muted">No projects found.</div>
-            )}
           </div>
         )}
       </div>

@@ -272,6 +272,12 @@ export default function Skills() {
       <div className="cards-fullscreen">
         {loading ? (
           <div className="card-muted">Loading...</div>
+        ) : skills.length === 0 ? (
+          <div className="catalog-empty-state">
+            <div className="card-muted catalog-empty-state-text">
+              No skills found. Press "New Skill" to create a new skill.
+            </div>
+          </div>
         ) : (
           <div className="cards-grid">
             {skills.map((skill) => (
@@ -331,31 +337,32 @@ export default function Skills() {
                 </div>
               </Card>
             ))}
-            {skills.length === 0 && <div className="card-muted">Skills not found.</div>}
           </div>
         )}
-        <div className="skills-list-footer">
-          <div className="skills-list-footer-center">
-            {!loading && skills.length > 0 && (
-              <Button
-                type="default"
-                onClick={() => loadSkills({ cursor: nextCursor, append: true })}
-                loading={loadingMore}
-                disabled={!hasMore || loadingMore}
-              >
-                {hasMore ? 'Load more' : 'No more skills'}
-              </Button>
-            )}
+        {!loading && skills.length > 0 && (
+          <div className="skills-list-footer">
+            <div className="skills-list-footer-center">
+              {hasMore && (
+                <Button
+                  type="default"
+                  onClick={() => loadSkills({ cursor: nextCursor, append: true })}
+                  loading={loadingMore}
+                  disabled={loadingMore}
+                >
+                  Load more
+                </Button>
+              )}
+            </div>
+            <div className="skills-list-footer-right">
+              <Select
+                value={pageLimit}
+                onChange={(value) => setPageLimit(clampPageLimit(value))}
+                options={PAGE_LIMIT_OPTIONS.map((value) => ({ value, label: `${value} / page` }))}
+                className="catalog-toolbar-size"
+              />
+            </div>
           </div>
-          <div className="skills-list-footer-right">
-            <Select
-              value={pageLimit}
-              onChange={(value) => setPageLimit(clampPageLimit(value))}
-              options={PAGE_LIMIT_OPTIONS.map((value) => ({ value, label: `${value} / page` }))}
-              className="catalog-toolbar-size"
-            />
-          </div>
-        </div>
+        )}
       </div>
 
       <Modal
