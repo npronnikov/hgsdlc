@@ -922,9 +922,76 @@ body {
   border-radius: var(--radius-lg);
 }
 
+.metric-card-clickable {
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.metric-card-clickable:hover {
+  border-color: var(--primary) !important;
+}
+
+.overview-header {
+  align-items: flex-start;
+}
+
+.overview-health-card {
+  border-radius: var(--radius-lg);
+}
+
+.overview-health-card .ant-card-body {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.overview-health-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.overview-health-status.is-healthy {
+  color: var(--success);
+}
+
+.overview-health-status.is-degraded {
+  color: var(--warning);
+}
+
+.overview-health-status.is-blocked {
+  color: var(--danger);
+}
+
+.overview-metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.overview-metric-icon {
+  color: var(--text-muted);
+  font-size: 16px;
+}
+
+.overview-metric-card .ant-card-body {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.overview-metric-card .card-label {
+  font-size: 11px;
+}
+
 .metric-value {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
+  line-height: 1.15;
+  margin: 4px 0;
+}
+
+.overview-metric-card .ant-typography-secondary {
+  font-size: 12px;
 }
 
 .card-label {
@@ -938,6 +1005,33 @@ body {
   background: transparent;
   border-radius: var(--radius-md);
   padding: 12px;
+}
+
+.overview-list-item {
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: background-color 0.2s ease;
+}
+
+.overview-list-item:hover {
+  background: var(--surface-2);
+}
+
+.overview-detail-card .ant-card-head {
+  min-height: 40px;
+}
+
+.overview-detail-card .ant-card-head-title {
+  padding: 8px 0;
+}
+
+.overview-detail-card .ant-card-head-wrapper {
+  align-items: center;
+}
+
+.overview-detail-card .ant-card-body {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 .code-block {
