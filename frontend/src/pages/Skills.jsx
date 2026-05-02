@@ -1,43 +1,137 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Drawer, Dropdown, Input, Modal, Select, Space, Typography, message } from 'antd';
-import { FilterOutlined, MoreOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Card, Dropdown, Input, Modal, Select, Space, Typography, message } from 'antd';
+import {
+  MoreOutlined,
+  PlusOutlined,
+  RobotOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
 const { Title, Text } = Typography;
-const PAGE_LIMIT = 24;
+const PAGE_LIMIT_DEFAULT = 12;
+const PAGE_LIMIT_OPTIONS = [12, 24, 48, 96];
+const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode'];
+const STATUS_OPTIONS = ['published', 'draft'];
 
 const truncateCardName = (value, max = 25) => {
   if (!value) return '';
   return value.length > max ? `${value.slice(0, Math.max(0, max - 3))}...` : value;
 };
 
+const normalizeOptional = (value) => {
+  const normalized = String(value || '').trim();
+  return normalized || null;
+};
+
+const normalizeAgent = (value) => {
+  const normalized = normalizeOptional(value);
+  return normalized ? normalized.toLowerCase() : null;
+};
+
+const clampPageLimit = (value) => {
+  if (value == null || String(value).trim() === '') {
+    return PAGE_LIMIT_DEFAULT;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return PAGE_LIMIT_DEFAULT;
+  }
+  return Math.min(100, Math.max(1, Math.trunc(parsed)));
+};
+
+const parseFiltersFromSearchParams = (params) => ({
+  search: params.get('search') || '',
+  codingAgent: normalizeAgent(params.get('codingAgent')),
+  status: normalizeOptional(params.get('status')),
+});
+
+const parsePageLimitFromSearchParams = (params) => clampPageLimit(params.get('limit'));
+
+const areFiltersEqual = (left, right) => (
+  left.search === right.search
+  && left.codingAgent === right.codingAgent
+  && left.status === right.status
+);
+
+const buildSearchParams = (filters, pageLimit) => {
+  const params = new URLSearchParams();
+  if (filters.search.trim()) params.set('search', filters.search.trim());
+  if (filters.codingAgent) params.set('codingAgent', filters.codingAgent);
+  if (filters.status) params.set('status', filters.status);
+  if (pageLimit !== PAGE_LIMIT_DEFAULT) params.set('limit', String(pageLimit));
+  return params;
+};
+
 export default function Skills() {
-  const defaultFilters = {
-    search: '',
-    codingAgent: null,
-    status: null,
-    teamCode: null,
-    scope: null,
-    platformCode: null,
-    skillKind: null,
-    lifecycleStatus: 'active',
-    tag: null,
-  };
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [runtimeCodingAgent, setRuntimeCodingAgent] = useState(null);
+  const [runtimeLoaded, setRuntimeLoaded] = useState(false);
+  const defaultAgentAppliedRef = useRef(false);
+  const initialHasCodingAgentFilterRef = useRef(searchParams.has('codingAgent'));
+
   const [skills, setSkills] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [nextCursor, setNextCursor] = useState(null);
   const [hasMore, setHasMore] = useState(false);
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [filters, setFilters] = useState(defaultFilters);
+  const [filters, setFilters] = useState(() => parseFiltersFromSearchParams(searchParams));
+  const [pageLimit, setPageLimit] = useState(() => parsePageLimitFromSearchParams(searchParams));
   const [deprecateTarget, setDeprecateTarget] = useState(null);
   const [deprecating, setDeprecating] = useState(false);
   const navigate = useNavigate();
   const { user } = useAuth();
   const canManageCatalog = user?.roles?.includes('ADMIN') || user?.roles?.includes('FLOW_CONFIGURATOR');
+
+  useEffect(() => {
+    const parsedFilters = parseFiltersFromSearchParams(searchParams);
+    const parsedLimit = parsePageLimitFromSearchParams(searchParams);
+    setFilters((prev) => (areFiltersEqual(prev, parsedFilters) ? prev : parsedFilters));
+    setPageLimit((prev) => (prev === parsedLimit ? prev : parsedLimit));
+  }, [searchParams]);
+
+  useEffect(() => {
+    const nextParams = buildSearchParams(filters, pageLimit);
+    if (nextParams.toString() !== searchParams.toString()) {
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [filters, pageLimit, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    let active = true;
+    const loadRuntimeSettings = async () => {
+      try {
+        const data = await apiRequest('/settings/runtime');
+        if (!active) return;
+        setRuntimeCodingAgent(normalizeAgent(data?.coding_agent));
+      } catch {
+        if (!active) return;
+        setRuntimeCodingAgent(null);
+      } finally {
+        if (active) {
+          setRuntimeLoaded(true);
+        }
+      }
+    };
+    loadRuntimeSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (defaultAgentAppliedRef.current || !runtimeLoaded) {
+      return;
+    }
+    defaultAgentAppliedRef.current = true;
+    if (initialHasCodingAgentFilterRef.current || !runtimeCodingAgent) {
+      return;
+    }
+    setFilters((prev) => (prev.codingAgent ? prev : { ...prev, codingAgent: runtimeCodingAgent }));
+  }, [runtimeCodingAgent, runtimeLoaded]);
 
   const loadSkills = async ({ cursor = null, append = false } = {}) => {
     if (append) {
@@ -47,17 +141,12 @@ export default function Skills() {
     }
     try {
       const params = new URLSearchParams();
-      params.set('limit', String(PAGE_LIMIT));
+      params.set('limit', String(pageLimit));
       if (cursor) params.set('cursor', cursor);
       if (filters.search.trim()) params.set('search', filters.search.trim());
       if (filters.codingAgent) params.set('codingAgent', filters.codingAgent);
       if (filters.status) params.set('status', filters.status);
-      if (filters.teamCode) params.set('teamCode', filters.teamCode);
-      if (filters.scope) params.set('scope', filters.scope);
-      if (filters.platformCode) params.set('platformCode', filters.platformCode);
-      if (filters.skillKind) params.set('skillKind', filters.skillKind);
-      if (filters.lifecycleStatus) params.set('lifecycleStatus', filters.lifecycleStatus);
-      if (filters.tag) params.set('tag', filters.tag);
+      params.set('lifecycleStatus', 'active');
 
       const data = await apiRequest(`/skills/query?${params.toString()}`);
       const mapped = (data.items || []).map((skill) => ({
@@ -100,47 +189,23 @@ export default function Skills() {
     }, 250);
     return () => clearTimeout(handle);
   }, [
+    pageLimit,
     filters.search,
     filters.codingAgent,
     filters.status,
-    filters.teamCode,
-    filters.scope,
-    filters.platformCode,
-    filters.skillKind,
-    filters.lifecycleStatus,
-    filters.tag,
   ]);
 
-  const codingAgents = useMemo(() => Array.from(new Set(skills.map((s) => s.codingAgent).filter(Boolean))), [skills]);
-  const statuses = useMemo(() => Array.from(new Set(skills.map((s) => s.status).filter(Boolean))), [skills]);
-  const teamCodes = useMemo(() => Array.from(new Set(skills.map((s) => s.teamCode).filter(Boolean))), [skills]);
-  const scopes = useMemo(() => Array.from(new Set(skills.map((s) => s.scope).filter(Boolean))), [skills]);
-  const platforms = useMemo(() => Array.from(new Set(skills.map((s) => s.platformCode).filter(Boolean))), [skills]);
-  const skillKinds = useMemo(() => Array.from(new Set(skills.map((s) => s.skillKind).filter(Boolean))), [skills]);
-  const lifecycleOptions = useMemo(
-    () => [
-      { value: 'active', label: 'active' },
-      { value: 'deprecated', label: 'deprecated' },
-    ],
-    [],
-  );
-  const tags = useMemo(() => Array.from(new Set(skills.flatMap((s) => s.tags || []).filter(Boolean))), [skills]);
-  const activeFilters = useMemo(() => {
-    const items = [];
-    if (filters.search.trim()) items.push({ key: 'search', label: `Search: ${filters.search.trim()}` });
-    if (filters.codingAgent) items.push({ key: 'codingAgent', label: `Agent: ${filters.codingAgent}` });
-    if (filters.status) items.push({ key: 'status', label: `Status: ${filters.status}` });
-    if (filters.teamCode) items.push({ key: 'teamCode', label: `Team: ${filters.teamCode}` });
-    if (filters.scope) items.push({ key: 'scope', label: `Scope: ${filters.scope}` });
-    if (filters.platformCode) items.push({ key: 'platformCode', label: `Platform: ${filters.platformCode}` });
-    if (filters.skillKind) items.push({ key: 'skillKind', label: `Type: ${filters.skillKind}` });
-    if (filters.lifecycleStatus && filters.lifecycleStatus !== 'active') {
-      items.push({ key: 'lifecycleStatus', label: `Lifecycle: ${filters.lifecycleStatus}` });
-    }
-    if (filters.tag) items.push({ key: 'tag', label: `Tag: ${filters.tag}` });
-    return items;
-  }, [filters]);
+  const codingAgents = useMemo(() => {
+    const merged = new Set(DEFAULT_CODING_AGENTS);
+    if (runtimeCodingAgent) merged.add(runtimeCodingAgent);
+    skills.forEach((skill) => {
+      const value = normalizeAgent(skill.codingAgent);
+      if (value) merged.add(value);
+    });
+    return Array.from(merged).sort();
+  }, [runtimeCodingAgent, skills]);
 
+  const statuses = useMemo(() => STATUS_OPTIONS, []);
   const canDeprecate = (skill) => (
     canManageCatalog
     && skill?.status === 'published'
@@ -169,36 +234,41 @@ export default function Skills() {
           <RobotOutlined style={{ marginRight: 8 }} />
           Skills
         </Title>
-        <Space>
-          {canManageCatalog ? (
-            <Button type="default" icon={<PlusOutlined />} onClick={() => navigate('/skills/create')}>New Skill</Button>
-          ) : null}
-          <Button type="default" icon={<FilterOutlined />} onClick={() => setIsFilterOpen(true)}>Filter</Button>
-        </Space>
-      </div>
-      {activeFilters.length > 0 && (
-        <div className="active-filters-row">
-          {activeFilters.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className="active-filter-chip"
-              onClick={() => setFilters((prev) => ({ ...prev, [item.key]: defaultFilters[item.key] }))}
-              title="Clear filter"
-            >
-              <span>{item.label}</span>
-              <span className="active-filter-chip-close">x</span>
-            </button>
-          ))}
-          <Button
-            size="small"
-            type="default"
-            onClick={() => setFilters(defaultFilters)}
-          >
-            Clear all
-          </Button>
+        <div className="skills-header-controls">
+          <div className="catalog-toolbar catalog-toolbar-inline">
+            <Input
+              allowClear
+              value={filters.search}
+              onChange={(event) => setFilters((prev) => ({ ...prev, search: event.target.value }))}
+              placeholder="Search skills"
+              prefix={<SearchOutlined />}
+              className="catalog-toolbar-search"
+            />
+            <Select
+              allowClear
+              value={filters.status}
+              onChange={(value) => setFilters((prev) => ({ ...prev, status: value || null }))}
+              options={statuses.map((value) => ({ value, label: formatStatusLabel(value) }))}
+              placeholder="Status"
+              className="catalog-toolbar-select"
+            />
+            <Select
+              allowClear
+              value={filters.codingAgent}
+              onChange={(value) => setFilters((prev) => ({ ...prev, codingAgent: value || null }))}
+              options={codingAgents.map((value) => ({ value, label: value }))}
+              placeholder="Agent"
+              className="catalog-toolbar-select"
+            />
+          </div>
+          <Space>
+            {canManageCatalog ? (
+              <Button type="default" icon={<PlusOutlined />} onClick={() => navigate('/skills/create')}>New Skill</Button>
+            ) : null}
+          </Space>
         </div>
-      )}
+      </div>
+
       <div className="cards-fullscreen">
         {loading ? (
           <div className="card-muted">Loading...</div>
@@ -264,49 +334,30 @@ export default function Skills() {
             {skills.length === 0 && <div className="card-muted">Skills not found.</div>}
           </div>
         )}
-        {!loading && skills.length > 0 && (
-          <div style={{ display: 'flex', justifyContent: 'center', marginTop: 16 }}>
-            <Button
-              type="default"
-              onClick={() => loadSkills({ cursor: nextCursor, append: true })}
-              loading={loadingMore}
-              disabled={!hasMore || loadingMore}
-            >
-              {hasMore ? 'Load more' : 'No more skills'}
-            </Button>
+        <div className="skills-list-footer">
+          <div className="skills-list-footer-center">
+            {!loading && skills.length > 0 && (
+              <Button
+                type="default"
+                onClick={() => loadSkills({ cursor: nextCursor, append: true })}
+                loading={loadingMore}
+                disabled={!hasMore || loadingMore}
+              >
+                {hasMore ? 'Load more' : 'No more skills'}
+              </Button>
+            )}
           </div>
-        )}
-      </div>
-
-      <Drawer title="Skills filter" placement="right" open={isFilterOpen} onClose={() => setIsFilterOpen(false)} width={360} className="filter-drawer">
-        <div className="filter-drawer-body filter-grid">
-          <div className="filter-row filter-row-span-2">
-            <Text className="muted">Search</Text>
-            <Input
-              value={filters.search}
-              onChange={(event) => setFilters((prev) => ({ ...prev, search: event.target.value }))}
-              placeholder="Name, ID, description"
+          <div className="skills-list-footer-right">
+            <Select
+              value={pageLimit}
+              onChange={(value) => setPageLimit(clampPageLimit(value))}
+              options={PAGE_LIMIT_OPTIONS.map((value) => ({ value, label: `${value} / page` }))}
+              className="catalog-toolbar-size"
             />
           </div>
-          <div className="filter-row"><Text className="muted">Coding Agent</Text><Select allowClear value={filters.codingAgent} onChange={(value) => setFilters((prev) => ({ ...prev, codingAgent: value || null }))} options={codingAgents.map((value) => ({ value, label: value }))} placeholder="Select agent" /></div>
-          <div className="filter-row"><Text className="muted">Status</Text><Select allowClear value={filters.status} onChange={(value) => setFilters((prev) => ({ ...prev, status: value || null }))} options={statuses.map((value) => ({ value, label: formatStatusLabel(value) }))} placeholder="Select status" /></div>
-          <div className="filter-row"><Text className="muted">Team</Text><Select allowClear value={filters.teamCode} onChange={(value) => setFilters((prev) => ({ ...prev, teamCode: value || null }))} options={teamCodes.map((value) => ({ value, label: value }))} placeholder="Select team" /></div>
-          <div className="filter-row"><Text className="muted">Scope</Text><Select allowClear value={filters.scope} onChange={(value) => setFilters((prev) => ({ ...prev, scope: value || null }))} options={scopes.map((value) => ({ value, label: value }))} placeholder="Select scope" /></div>
-          <div className="filter-row"><Text className="muted">Platform</Text><Select allowClear value={filters.platformCode} onChange={(value) => setFilters((prev) => ({ ...prev, platformCode: value || null }))} options={platforms.map((value) => ({ value, label: value }))} placeholder="Select platform" /></div>
-          <div className="filter-row"><Text className="muted">Type</Text><Select allowClear value={filters.skillKind} onChange={(value) => setFilters((prev) => ({ ...prev, skillKind: value || null }))} options={skillKinds.map((value) => ({ value, label: value }))} placeholder="Select type" /></div>
-          <div className="filter-row"><Text className="muted">Lifecycle</Text><Select value={filters.lifecycleStatus} onChange={(value) => setFilters((prev) => ({ ...prev, lifecycleStatus: value || 'active' }))} options={lifecycleOptions} placeholder="Select lifecycle" /></div>
-          <div className="filter-row filter-row-span-2"><Text className="muted">Tag</Text><Select allowClear showSearch value={filters.tag} onChange={(value) => setFilters((prev) => ({ ...prev, tag: value || null }))} options={tags.map((value) => ({ value, label: value }))} placeholder="Select tag" /></div>
         </div>
-        <div className="filter-drawer-footer">
-          <Button
-            type="default"
-            onClick={() => setFilters(defaultFilters)}
-          >
-            Reset
-          </Button>
-          <Button type="default" onClick={() => setIsFilterOpen(false)}>Apply</Button>
-        </div>
-      </Drawer>
+      </div>
+
       <Modal
         title="Deprecate skill?"
         open={!!deprecateTarget}
