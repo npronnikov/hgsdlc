@@ -30,7 +30,15 @@ public class OverviewController {
                         data.metrics().awaitingDecisionGates(),
                         data.metrics().publishedFlows(),
                         data.metrics().draftFlows(),
-                        data.metrics().auditEvents24h()
+                        data.metrics().auditEvents24h(),
+                        data.metrics().failedRuns24h(),
+                        data.metrics().medianGateWaitMinutes(),
+                        data.metrics().oldestAwaitingDecisionGateMinutes()
+                ),
+                new HealthResponse(
+                        data.health().status(),
+                        data.health().reason(),
+                        data.health().observedAt()
                 ),
                 data.recentRuns().stream()
                         .map((item) -> new RecentRunResponse(
@@ -57,6 +65,7 @@ public class OverviewController {
 
     public record OverviewResponse(
             @JsonProperty("metrics") MetricsResponse metrics,
+            @JsonProperty("health") HealthResponse health,
             @JsonProperty("recent_runs") List<RecentRunResponse> recentRuns,
             @JsonProperty("gate_inbox") List<GateInboxResponse> gateInbox
     ) {
@@ -68,7 +77,17 @@ public class OverviewController {
             @JsonProperty("awaiting_decision_gates") long awaitingDecisionGates,
             @JsonProperty("published_flows") long publishedFlows,
             @JsonProperty("draft_flows") long draftFlows,
-            @JsonProperty("audit_events_24h") long auditEvents24h
+            @JsonProperty("audit_events_24h") long auditEvents24h,
+            @JsonProperty("failed_runs_24h") long failedRuns24h,
+            @JsonProperty("median_gate_wait_minutes") long medianGateWaitMinutes,
+            @JsonProperty("oldest_awaiting_decision_gate_minutes") long oldestAwaitingDecisionGateMinutes
+    ) {
+    }
+
+    public record HealthResponse(
+            @JsonProperty("status") String status,
+            @JsonProperty("reason") String reason,
+            @JsonProperty("observed_at") Instant observedAt
     ) {
     }
 

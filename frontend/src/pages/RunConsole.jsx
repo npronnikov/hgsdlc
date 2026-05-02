@@ -50,6 +50,7 @@ import { apiRequest } from '../api/request.js';
 
 const { Title, Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
+const FAILED_GROUP_STATUSES = ['failed', 'publish_failed', 'cancelled'];
 const RUN_CONSOLE_VIEW_PANELS = [
   { key: 'run', label: 'Run' },
   { key: 'graph', label: 'Graph' },
@@ -597,13 +598,13 @@ function AuditTab({ runId, nodes, preFilterNodeId }) {
   );
 }
 
-function RunListView({ navigate }) {
+function RunListView({ navigate, initialStatusFilter, initialProjectFilter, initialSearchText }) {
   const [runs, setRuns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState(null);
-  const [projectFilter, setProjectFilter] = useState(null);
+  const [searchText, setSearchText] = useState(initialSearchText || '');
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter || null);
+  const [projectFilter, setProjectFilter] = useState(initialProjectFilter || null);
 
   const load = async () => {
     setLoading(true);
@@ -641,7 +642,13 @@ function RunListView({ navigate }) {
         project_name: projectNames.get(run.project_id) || run.project_id || '—',
       }))
       .filter((run) => {
-        if (statusFilter && run.status !== statusFilter) {
+        if (statusFilter === 'active' && !ACTIVE_RUN_STATUSES.includes(run.status)) {
+          return false;
+        }
+        if (statusFilter === 'failed_group' && !FAILED_GROUP_STATUSES.includes(run.status)) {
+          return false;
+        }
+        if (statusFilter && !['active', 'failed_group'].includes(statusFilter) && run.status !== statusFilter) {
           return false;
         }
         if (projectFilter && run.project_id !== projectFilter) {
@@ -668,7 +675,11 @@ function RunListView({ navigate }) {
 
   const statusOptions = useMemo(() => {
     const set = new Set(runs.map((run) => run.status).filter(Boolean));
-    return Array.from(set).map((value) => ({ value, label: formatStatusLabel(value) }));
+    return [
+      { value: 'active', label: 'Active (created/running/waiting)' },
+      { value: 'failed_group', label: 'Failed Group (failed/publish_failed/cancelled)' },
+      ...Array.from(set).map((value) => ({ value, label: formatStatusLabel(value) })),
+    ];
   }, [runs]);
 
   const projectOptions = useMemo(() => projects.map((project) => ({
@@ -1683,9 +1694,20 @@ export default function RunConsole() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId');
+  const statusFilter = searchParams.get('status');
+  const projectFilter = searchParams.get('projectId');
+  const searchText = searchParams.get('search');
 
   if (!runId) {
-    return <RunListView navigate={navigate} />;
+    return (
+      <RunListView
+        key={`${statusFilter || ''}:${projectFilter || ''}:${searchText || ''}`}
+        navigate={navigate}
+        initialStatusFilter={statusFilter}
+        initialProjectFilter={projectFilter}
+        initialSearchText={searchText}
+      />
+    );
   }
 
   return <RunDetailView runId={runId} />;

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Col, Empty, Input, Row, Select, Space, Table, Typography, message } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -25,6 +25,28 @@ function normalizeSearch(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+function normalizeOptional(value) {
+  const normalized = String(value || '').trim();
+  return normalized || null;
+}
+
+function buildSearchParams({ searchText, statusFilter, kindFilter, roleFilter }) {
+  const params = new URLSearchParams();
+  if (searchText?.trim()) {
+    params.set('search', searchText.trim());
+  }
+  if (statusFilter) {
+    params.set('status', statusFilter);
+  }
+  if (kindFilter) {
+    params.set('kind', kindFilter);
+  }
+  if (roleFilter) {
+    params.set('role', roleFilter);
+  }
+  return params;
+}
+
 function pickInstruction(gate) {
   if (!gate?.payload || typeof gate.payload !== 'object') {
     return '—';
@@ -37,12 +59,17 @@ function pickInstruction(gate) {
 
 export default function GatesInbox() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialSearchText = searchParams.get('search') || '';
+  const initialStatusFilter = normalizeOptional(searchParams.get('status'));
+  const initialKindFilter = normalizeOptional(searchParams.get('kind'));
+  const initialRoleFilter = normalizeOptional(searchParams.get('role'));
   const [gates, setGates] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState(null);
-  const [kindFilter, setKindFilter] = useState(null);
-  const [roleFilter, setRoleFilter] = useState(null);
+  const [searchText, setSearchText] = useState(initialSearchText);
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const [kindFilter, setKindFilter] = useState(initialKindFilter);
+  const [roleFilter, setRoleFilter] = useState(initialRoleFilter);
 
   const load = async () => {
     setLoading(true);
@@ -88,6 +115,13 @@ export default function GatesInbox() {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    const next = buildSearchParams({ searchText, statusFilter, kindFilter, roleFilter });
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [kindFilter, roleFilter, searchParams, searchText, setSearchParams, statusFilter]);
 
   const statusOptions = useMemo(() => {
     const set = new Set(gates.map((item) => item.status).filter(Boolean));

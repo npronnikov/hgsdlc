@@ -38,6 +38,9 @@ const colorMap = {
   agent: '#4f46e5',
   produced: '#16a34a',
   mutation: '#d97706',
+  healthy: '#16a34a',
+  degraded: '#d97706',
+  blocked: '#dc2626',
 };
 
 export function formatStatusLabel(value) {

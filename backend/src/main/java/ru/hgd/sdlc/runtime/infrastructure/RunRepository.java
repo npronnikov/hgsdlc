@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.infrastructure;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -13,7 +14,11 @@ import ru.hgd.sdlc.runtime.domain.RunStatus;
 public interface RunRepository extends JpaRepository<RunEntity, UUID> {
     List<RunEntity> findAllByOrderByCreatedAtDesc();
 
+    List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
+
     long countByStatusIn(Collection<RunStatus> statuses);
+
+    long countByStatusInAndCreatedAtGreaterThanEqual(Collection<RunStatus> statuses, Instant createdAt);
 
     boolean existsByProjectIdAndTargetBranchAndStatusIn(
             UUID projectId,
