@@ -1562,7 +1562,7 @@ export default function BenchmarkLab() {
             icon={<PlayCircleOutlined />}
             onClick={() => setConfigDialogOpen(true)}
           >
-            Run Configuration
+            Run Benchmark
           </Button>
           <Dropdown trigger={['click']} menu={viewsMenu}>
             <Button>
@@ -2133,7 +2133,7 @@ export default function BenchmarkLab() {
       </Drawer>
 
       <Modal
-        title="Run Configuration"
+        title="Run Benchmark"
         open={configDialogOpen}
         onCancel={() => setConfigDialogOpen(false)}
         width={560}

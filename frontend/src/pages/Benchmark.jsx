@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Button, Card, Col, Empty, Form, Input, Modal, Popconfirm,
-  Row, Select, Space, Table, Tag, Typography, message,
+  Alert, Button, Card, Col, Empty, Form, Grid, Input, Modal, Popconfirm,
+  Popover, Row, Select, Space, Table, Tag, Typography, message,
 } from 'antd';
 import { DeleteOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -14,6 +14,37 @@ const CODING_AGENT_OPTIONS = [
   { value: 'gigacode', label: 'gigacode' },
   { value: 'claude', label: 'claude' },
 ];
+const RUNS_PREVIEW_LIMIT = 2;
+const SORT_OPTIONS = [
+  { value: 'activity_desc', label: 'Latest activity' },
+  { value: 'status_asc', label: 'Run status' },
+  { value: 'created_desc', label: 'Created (newest)' },
+];
+const SORT_DEFAULT = 'activity_desc';
+
+const normalizeOptional = (value) => {
+  const normalized = String(value || '').trim();
+  return normalized || null;
+};
+
+const parseSortMode = (value) => {
+  const normalized = normalizeOptional(value);
+  return SORT_OPTIONS.some((opt) => opt.value === normalized) ? normalized : SORT_DEFAULT;
+};
+
+const parseBenchmarkFiltersFromSearchParams = (params) => ({
+  searchText: params.get('search') || '',
+  statusFilter: normalizeOptional(params.get('status')),
+  sortMode: parseSortMode(params.get('sort')),
+});
+
+const buildBenchmarkSearchParams = ({ searchText, statusFilter, sortMode }) => {
+  const params = new URLSearchParams();
+  if (searchText.trim()) params.set('search', searchText.trim());
+  if (statusFilter) params.set('status', statusFilter);
+  if (sortMode && sortMode !== SORT_DEFAULT) params.set('sort', sortMode);
+  return params;
+};
 
 function normalizeCodingAgent(value) {
   if (value == null) return null;
@@ -41,7 +72,10 @@ function formatWithoutArtifactLabel(artifactType) {
 }
 
 export default function Benchmark() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const screens = Grid.useBreakpoint();
+  const initialFilters = useMemo(() => parseBenchmarkFiltersFromSearchParams(searchParams), [searchParams]);
 
   const [cases, setCases] = useState([]);
   const [runs, setRuns] = useState([]);
@@ -50,8 +84,9 @@ export default function Benchmark() {
   const [rules, setRules] = useState([]);
   const [runtimeCodingAgent, setRuntimeCodingAgent] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [searchText, setSearchText] = useState('');
-  const [statusFilter, setStatusFilter] = useState(null);
+  const [searchText, setSearchText] = useState(initialFilters.searchText);
+  const [statusFilter, setStatusFilter] = useState(initialFilters.statusFilter);
+  const [sortMode, setSortMode] = useState(initialFilters.sortMode);
 
   // New Case modal
   const [caseModalOpen, setCaseModalOpen] = useState(false);
@@ -112,6 +147,20 @@ export default function Benchmark() {
   };
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    const parsed = parseBenchmarkFiltersFromSearchParams(searchParams);
+    setSearchText((prev) => (prev === parsed.searchText ? prev : parsed.searchText));
+    setStatusFilter((prev) => (prev === parsed.statusFilter ? prev : parsed.statusFilter));
+    setSortMode((prev) => (prev === parsed.sortMode ? prev : parsed.sortMode));
+  }, [searchParams]);
+
+  useEffect(() => {
+    const nextParams = buildBenchmarkSearchParams({ searchText, statusFilter, sortMode });
+    if (nextParams.toString() !== searchParams.toString()) {
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [searchText, statusFilter, sortMode, searchParams, setSearchParams]);
 
   const artifactOptions = useMemo(() => {
     const selectedAgent = normalizeCodingAgent(caseFormCodingAgent);
@@ -218,6 +267,11 @@ export default function Benchmark() {
   };
 
   const projectName = (id) => projects.find((p) => p.id === id)?.name || id;
+  const caseDisplayName = (bc) => bc.name || bc.instruction.slice(0, 60);
+  const toTime = (value) => {
+    const parsed = Date.parse(value || '');
+    return Number.isNaN(parsed) ? 0 : parsed;
+  };
 
   // Runs per case for summary column
   const runsByCaseId = useMemo(() => {
@@ -226,13 +280,24 @@ export default function Benchmark() {
       if (!map[r.case_id]) map[r.case_id] = [];
       map[r.case_id].push(r);
     }
+    Object.keys(map).forEach((caseId) => {
+      map[caseId].sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    });
     return map;
   }, [runs]);
+
+  const latestRunByCaseId = useMemo(() => {
+    const map = {};
+    Object.keys(runsByCaseId).forEach((caseId) => {
+      map[caseId] = runsByCaseId[caseId]?.[0] || null;
+    });
+    return map;
+  }, [runsByCaseId]);
 
   // Table rows = cases
   const rows = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    return cases.filter((bc) => {
+    const filtered = cases.filter((bc) => {
       if (statusFilter) {
         const caseRuns = runsByCaseId[bc.id] || [];
         if (!caseRuns.some((r) => r.status === statusFilter)) return false;
@@ -241,7 +306,24 @@ export default function Benchmark() {
       return [bc.name, bc.instruction, bc.artifact_id, bc.artifact_id_b, bc.artifact_type, projectName(bc.project_id)]
         .filter(Boolean).join(' ').toLowerCase().includes(q);
     });
-  }, [cases, searchText, statusFilter, runsByCaseId]);
+    return filtered.sort((a, b) => {
+      const latestA = latestRunByCaseId[a.id];
+      const latestB = latestRunByCaseId[b.id];
+      const activityA = Math.max(toTime(latestA?.created_at), toTime(a.created_at));
+      const activityB = Math.max(toTime(latestB?.created_at), toTime(b.created_at));
+      if (sortMode === 'status_asc') {
+        const statusA = String(latestA?.status || '').toLowerCase();
+        const statusB = String(latestB?.status || '').toLowerCase();
+        const byStatus = statusA.localeCompare(statusB);
+        if (byStatus !== 0) return byStatus;
+        return activityB - activityA;
+      }
+      if (sortMode === 'created_desc') {
+        return toTime(b.created_at) - toTime(a.created_at);
+      }
+      return activityB - activityA;
+    });
+  }, [cases, searchText, statusFilter, runsByCaseId, latestRunByCaseId, sortMode]);
 
   const statusOptions = useMemo(() => {
     const set = new Set(runs.map((r) => r.status).filter(Boolean));
@@ -256,36 +338,126 @@ export default function Benchmark() {
     completed: runs.filter((r) => r.status === 'COMPLETED').length,
   }), [cases, runs]);
 
+  const rowClassName = (bc) => {
+    const latestStatus = latestRunByCaseId[bc.id]?.status;
+    const statusClass = latestStatus ? `benchmark-table-row-status-${String(latestStatus).toLowerCase()}` : '';
+    return ['benchmark-table-row', 'benchmark-table-row--clickable', statusClass].filter(Boolean).join(' ');
+  };
+
+  const renderRunChip = (run, bc) => (
+    <button
+      key={run.id}
+      type="button"
+      className="benchmark-table-run-chip"
+      onClick={(e) => { e.stopPropagation(); navigate(`/benchmark/lab/${run.case_id || bc.id}`); }}
+    >
+      <div className="benchmark-table-run-title">
+        {run.artifact_id || run.artifact_type || formatStatus(run.status)}
+        {' vs '}
+        {run.artifact_id_b || formatWithoutArtifactLabel(run.artifact_type)}
+      </div>
+      <div className="benchmark-table-run-meta">
+        <StatusTag value={String(run.status || '').toLowerCase()} />
+        {run.human_verdict && <Tag>{formatStatus(run.human_verdict)}</Tag>}
+      </div>
+    </button>
+  );
+
+  const renderRunsBlock = (bc) => {
+    const caseRuns = runsByCaseId[bc.id] || [];
+    if (caseRuns.length === 0) return <Text type="secondary" className="benchmark-table-empty-runs">No runs</Text>;
+    const previewRuns = caseRuns.slice(0, RUNS_PREVIEW_LIMIT);
+    const extraCount = Math.max(0, caseRuns.length - RUNS_PREVIEW_LIMIT);
+    return (
+      <div className="benchmark-table-runs">
+        {previewRuns.map((run) => renderRunChip(run, bc))}
+        {extraCount > 0 && (
+          <Popover
+            trigger="click"
+            placement="bottomRight"
+            overlayClassName="benchmark-table-runs-popover"
+            content={(
+              <div className="benchmark-table-runs-more-list">
+                {caseRuns.slice(RUNS_PREVIEW_LIMIT).map((run) => renderRunChip(run, bc))}
+              </div>
+            )}
+          >
+            <Button
+              size="small"
+              className="benchmark-table-runs-more-btn"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {`+${extraCount} more`}
+            </Button>
+          </Popover>
+        )}
+      </div>
+    );
+  };
+
+  const renderCaseActions = (bc, compact = false) => (
+    <Space size={8} className={compact ? 'benchmark-mobile-actions' : ''} onClick={(e) => e.stopPropagation()}>
+      <Button
+        className="benchmark-table-action-btn benchmark-table-action-btn-primary"
+        icon={<PlayCircleOutlined />}
+        onClick={() => openRunModal(bc)}
+        disabled={!bc.artifact_type || !bc.artifact_id}
+        title={(!bc.artifact_type || !bc.artifact_id) ? 'No artifact A configured' : 'Start run'}
+      >
+        Run
+      </Button>
+      <Popconfirm
+        title={`Delete case "${caseDisplayName(bc)}"?`}
+        onConfirm={() => handleDeleteCase(bc.id)}
+        okText="Delete"
+        okButtonProps={{ danger: true }}
+      >
+        <Button className="benchmark-table-action-btn benchmark-table-action-btn-danger" icon={<DeleteOutlined />} danger>
+          Delete
+        </Button>
+      </Popconfirm>
+    </Space>
+  );
+
   const columns = [
     {
       title: 'Case',
       key: 'case',
-      width: 220,
-      render: (_, bc) => (
-        <div className="benchmark-table-case">
-          <div className="benchmark-table-case-main">{bc.name || bc.instruction.slice(0, 60)}</div>
-          <div className="benchmark-table-case-meta">
-            <span>{projectName(bc.project_id)}</span>
-            {bc.artifact_type && (
-              <div className="benchmark-table-artifact-compact">
-                <div className="benchmark-table-artifact-line">
-                  <span className="benchmark-table-artifact-label">Run A:</span>
-                  <span className="benchmark-table-artifact-value">{bc.artifact_id}</span>
+      width: 260,
+      render: (_, bc) => {
+        const caseRunsCount = (runsByCaseId[bc.id] || []).length;
+        const latestRun = latestRunByCaseId[bc.id];
+        return (
+          <div className="benchmark-table-case">
+            <div className="benchmark-table-case-head">
+              <div className="benchmark-table-case-main">{caseDisplayName(bc)}</div>
+              <span className="benchmark-table-case-count">{`${caseRunsCount} run${caseRunsCount === 1 ? '' : 's'}`}</span>
+            </div>
+            <div className="benchmark-table-case-meta">
+              <span className="benchmark-table-project-chip">{projectName(bc.project_id)}</span>
+              <span className="benchmark-table-created-meta">{`Created ${formatDate(bc.created_at)}`}</span>
+              {latestRun?.created_at && <span className="benchmark-table-created-meta">{`Last run ${formatDate(latestRun.created_at)}`}</span>}
+              {bc.artifact_type && (
+                <div className="benchmark-table-artifact-compact">
+                  <div className="benchmark-table-artifact-line">
+                    <span className="benchmark-table-artifact-label">Run A:</span>
+                    <span className="benchmark-table-artifact-value">{bc.artifact_id}</span>
+                  </div>
+                  <div className="benchmark-table-artifact-line">
+                    <span className="benchmark-table-artifact-label">Run B:</span>
+                    <span className="benchmark-table-artifact-value">{bc.artifact_id_b || formatWithoutArtifactLabel(bc.artifact_type)}</span>
+                  </div>
                 </div>
-                <div className="benchmark-table-artifact-line">
-                  <span className="benchmark-table-artifact-label">Run B:</span>
-                  <span className="benchmark-table-artifact-value">{bc.artifact_id_b || formatWithoutArtifactLabel(bc.artifact_type)}</span>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       title: 'Instruction',
       key: 'instruction',
-      width: 420,
+      width: 360,
       render: (_, bc) => (
         <Paragraph className="benchmark-table-instruction" ellipsis={{ rows: 2, tooltip: bc.instruction }}>
           {bc.instruction}
@@ -296,71 +468,21 @@ export default function Benchmark() {
       title: 'Runs',
       key: 'runs',
       width: 340,
-      render: (_, bc) => {
-        const caseRuns = [...(runsByCaseId[bc.id] || [])]
-          .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
-        if (caseRuns.length === 0) return <Text type="secondary" className="benchmark-table-empty-runs">No runs</Text>;
-        return (
-          <div className="benchmark-table-runs">
-            {caseRuns.map((run) => (
-              <button
-                key={run.id}
-                type="button"
-                className="benchmark-table-run-chip"
-                onClick={(e) => { e.stopPropagation(); navigate(`/benchmark/lab/${run.case_id || bc.id}`); }}
-              >
-                <div className="benchmark-table-run-title">
-                  {run.artifact_id || run.artifact_type || formatStatus(run.status)}
-                  {' vs '}
-                  {run.artifact_id_b || formatWithoutArtifactLabel(run.artifact_type)}
-                </div>
-                <div className="benchmark-table-run-meta">
-                  <StatusTag value={String(run.status || '').toLowerCase()} />
-                  {run.human_verdict && <Tag>{formatStatus(run.human_verdict)}</Tag>}
-                </div>
-              </button>
-            ))}
-          </div>
-        );
-      },
-    },
-    {
-      title: 'Created',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      width: 140,
-      responsive: ['xl'],
-      render: (v) => <span className="mono benchmark-table-created">{formatDate(v)}</span>,
+      render: (_, bc) => renderRunsBlock(bc),
     },
     {
       title: '',
       key: 'actions',
-      width: 100,
-      render: (_, bc) => (
-        <Space size={4} onClick={(e) => e.stopPropagation()}>
-          <Button
-            size="small"
-            icon={<PlayCircleOutlined />}
-            onClick={() => openRunModal(bc)}
-            disabled={!bc.artifact_type || !bc.artifact_id}
-            title={(!bc.artifact_type || !bc.artifact_id) ? 'No artifact A configured' : 'Start run'}
-          />
-          <Popconfirm
-            title="Delete this benchmark case?"
-            onConfirm={() => handleDeleteCase(bc.id)}
-            okText="Delete"
-            okButtonProps={{ danger: true }}
-          >
-            <Button size="small" icon={<DeleteOutlined />} danger />
-          </Popconfirm>
-        </Space>
-      ),
+      width: 188,
+      render: (_, bc) => renderCaseActions(bc),
     },
   ];
 
+  const isDesktopTable = screens.lg;
+
   return (
     <div className="cards-page gates-inbox-page">
-      <div className="page-header gates-inbox-header">
+      <div className="page-header gates-inbox-header benchmark-header">
         <div className="gates-inbox-title">
           <Title level={3} style={{ margin: 0 }}>
             <ExperimentOutlined style={{ marginRight: 8 }} />
@@ -384,6 +506,12 @@ export default function Benchmark() {
             onChange={(v) => setStatusFilter(v || null)}
             options={statusOptions}
             style={{ width: 160 }}
+          />
+          <Select
+            value={sortMode}
+            onChange={setSortMode}
+            options={SORT_OPTIONS}
+            style={{ width: 170 }}
           />
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>Refresh</Button>
           <Button type="default" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
@@ -420,18 +548,69 @@ export default function Benchmark() {
       </Row>
 
       <Card className="gates-inbox-table-card benchmark-table-card">
-        <Table
-          columns={columns}
-          dataSource={rows}
-          rowKey="id"
-          loading={loading}
-          pagination={{ pageSize: 15, showSizeChanger: false }}
-          tableLayout="fixed"
-          scroll={{ x: 800 }}
-          locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No benchmark cases" /> }}
-          rowClassName={() => 'benchmark-table-row benchmark-table-row--clickable'}
-          onRow={(bc) => ({ onClick: () => navigate(`/benchmark/lab/${bc.id}`) })}
-        />
+        {isDesktopTable ? (
+          <Table
+            columns={columns}
+            dataSource={rows}
+            rowKey="id"
+            loading={loading}
+            pagination={{ pageSize: 15, showSizeChanger: false }}
+            tableLayout="fixed"
+            scroll={{ x: 900 }}
+            locale={{
+              emptyText: (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="No benchmark cases"
+                >
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
+                    Create Case
+                  </Button>
+                </Empty>
+              ),
+            }}
+            rowClassName={rowClassName}
+            onRow={(bc) => ({ onClick: () => navigate(`/benchmark/lab/${bc.id}`) })}
+          />
+        ) : (
+          <div className="benchmark-mobile-list">
+            {rows.length === 0 ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No benchmark cases">
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
+                  Create Case
+                </Button>
+              </Empty>
+            ) : (
+              rows.map((bc) => {
+                const latestRun = latestRunByCaseId[bc.id];
+                const caseRunsCount = (runsByCaseId[bc.id] || []).length;
+                return (
+                  <Card
+                    key={bc.id}
+                    size="small"
+                    className={`benchmark-mobile-card ${rowClassName(bc)}`}
+                    onClick={() => navigate(`/benchmark/lab/${bc.id}`)}
+                  >
+                    <div className="benchmark-mobile-head">
+                      <div className="benchmark-table-case-main">{caseDisplayName(bc)}</div>
+                      <span className="benchmark-table-case-count">{`${caseRunsCount} run${caseRunsCount === 1 ? '' : 's'}`}</span>
+                    </div>
+                    <Paragraph className="benchmark-table-instruction" ellipsis={{ rows: 3, tooltip: bc.instruction }}>
+                      {bc.instruction}
+                    </Paragraph>
+                    <div className="benchmark-table-case-meta">
+                      <span className="benchmark-table-project-chip">{projectName(bc.project_id)}</span>
+                      <span className="benchmark-table-created-meta">{`Created ${formatDate(bc.created_at)}`}</span>
+                      {latestRun?.created_at && <span className="benchmark-table-created-meta">{`Last run ${formatDate(latestRun.created_at)}`}</span>}
+                    </div>
+                    <div className="benchmark-mobile-runs">{renderRunsBlock(bc)}</div>
+                    <div className="benchmark-mobile-actions-wrap">{renderCaseActions(bc, true)}</div>
+                  </Card>
+                );
+              })
+            )}
+          </div>
+        )}
       </Card>
 
       {/* New Case Modal */}
@@ -582,7 +761,7 @@ export default function Benchmark() {
             <Space>
               <Button onClick={() => { setRunModalOpen(false); runForm.resetFields(); }}>Cancel</Button>
               <Button type="primary" htmlType="submit" loading={startingRun} icon={<PlayCircleOutlined />}>
-                Start
+                Run
               </Button>
             </Space>
           </Form.Item>
