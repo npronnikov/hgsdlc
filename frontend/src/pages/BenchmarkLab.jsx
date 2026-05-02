@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
+  Badge, Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
 } from 'antd';
 import {
   CompressOutlined,
@@ -1328,7 +1328,12 @@ export default function BenchmarkLab() {
     },
     ...(isResultsReady ? [{
       key: 'results',
-      label: `Results${fileComparison.length > 0 ? ` (${diffFiles.length} changed)` : ''}`,
+      label: (
+        <Space size={4}>
+          <Badge status="processing" />
+          <span>{`Results${fileComparison.length > 0 ? ` (${diffFiles.length} changed)` : ''}`}</span>
+        </Space>
+      ),
       children: (
         <div className="bench-lab-tab-content">
           <div className="bench-lab-results-layout">
