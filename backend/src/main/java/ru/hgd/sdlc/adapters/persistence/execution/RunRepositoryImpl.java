@@ -1,0 +1,76 @@
+package ru.hgd.sdlc.adapters.persistence.execution;
+
+import org.springframework.data.domain.Pageable;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+@Transactional
+public class RunRepositoryImpl implements ExecutionRunRepository {
+    private final RunJpaRepository repository;
+    public RunRepositoryImpl(RunJpaRepository repository) {
+        this.repository = repository;
+    }
+    @Override
+    public Optional<RunEntity> findById(UUID id) {
+        return repository.findById(id);
+    }
+    @Override
+    public RunEntity save(RunEntity run) {
+        return repository.save(run);
+    }
+    @Override
+    public List<RunEntity> findAllByOrderByCreatedAtDesc() {
+        return repository.findAllByOrderByCreatedAtDesc();
+    }
+    @Override
+    public List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable) {
+        return repository.findAllByOrderByCreatedAtDesc(pageable);
+    }
+    @Override
+    public long countByStatusIn(Collection<RunStatus> statuses) {
+        return repository.countByStatusIn(statuses);
+    }
+    @Override
+    public long countByStatusInAndCreatedAtGreaterThanEqual(Collection<RunStatus> statuses, Instant createdAt) {
+        return repository.countByStatusInAndCreatedAtGreaterThanEqual(statuses, createdAt);
+    }
+    @Override
+    public boolean existsByProjectIdAndTargetBranchAndStatusIn(
+            UUID projectId,
+            String targetBranch,
+            Collection<RunStatus> statuses
+    ) {
+        return repository.existsByProjectIdAndTargetBranchAndStatusIn(projectId, targetBranch, statuses);
+    }
+    @Override
+    public boolean existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+            UUID projectId,
+            String targetBranch,
+            Collection<RunStatus> statuses
+    ) {
+        return repository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(projectId, targetBranch, statuses);
+    }
+    @Override
+    public List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses) {
+        return repository.findByStatusInOrderByCreatedAtAsc(statuses);
+    }
+    @Override
+    public List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId) {
+        return repository.findByProjectIdOrderByCreatedAtDesc(projectId);
+    }
+    @Override
+    public List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
+            String flowCanonicalName,
+            boolean debugMode,
+            Pageable pageable
+    ) {
+        return repository.findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(flowCanonicalName, debugMode, pageable);
+    }
+}

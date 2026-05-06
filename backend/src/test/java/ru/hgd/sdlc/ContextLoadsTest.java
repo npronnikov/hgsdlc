@@ -2,9 +2,10 @@ package ru.hgd.sdlc;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.test.context.ActiveProfiles;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @ActiveProfiles("test")
 class ContextLoadsTest {
     @Test

@@ -405,7 +405,8 @@ ru.hgd.sdlc
 ```
 
 **Правила применения**:
-- `2xx` ответы всегда возвращают `ApiResponse<T>`; для пустых ответов использовать `ApiResponse<Void>` с `data: null`.
+- `2xx` ответы возвращают `ApiResponse<T>`, **кроме** `204 No Content`.
+- Для операций без тела ответа использовать `204 No Content` без body (без `ApiResponse<Void>`).
 - `4xx/5xx` ответы всегда возвращают `ApiError` из `GlobalExceptionHandler`.
 - Коды HTTP сохраняются по бизнес-семантике endpoint’ов; меняется только envelope.
 - Все DTO контроллеров остаются в `adapters.rest.*` и маппятся через `*WebMapper`.
@@ -415,6 +416,7 @@ ru.hgd.sdlc
 |----------|---------------------|--------------------|-------------------|------------------|------|
 | `POST /api/runs` | `RunCreateResponse` | `ApiResponse<RunCreateResponse>` | `String` | `ApiError` | `RuntimeApiContractTest` |
 | `POST/PUT` rule/skill/flow draft endpoints | `DTO`/`void` | `ApiResponse<DTO|Void>` | `String` | `ApiError` | `ApiSmokeTest` + domain tests |
+| `DELETE` endpoints (logout/delete/archive-draft) | `void` | `204 No Content` (empty body) | `String` | `ApiError` | `ApiSmokeTest` + domain tests |
 | `GET /api/overview` | `OverviewResponse` | `ApiResponse<OverviewResponse>` | n/a | `ApiError` (если исключение) | `ApiSmokeTest` |
 
 ### 2) Стратегия миграции тестов (по PR)
@@ -525,5 +527,5 @@ ru.hgd.sdlc
 - [ ] `./gradlew build` в `backend` проходит полностью.
 - [ ] Все 14 контроллеров переведены в `adapters.rest` с `GlobalExceptionHandler`.
 - [ ] Отдельные `*Entity`/`*EntityMapper` не введены (domain class = JPA entity).
-- [ ] Все API и тесты переведены на единый формат `ApiResponse<T>/ApiError`.
+- [ ] Все API и тесты переведены на единый формат `ApiResponse<T>/ApiError` (исключение: `204 No Content` без body).
 - [ ] Функциональность `idempotency` и `dashboard` сохранена в целевой структуре.

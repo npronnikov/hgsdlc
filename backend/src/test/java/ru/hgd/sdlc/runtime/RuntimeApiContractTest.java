@@ -16,18 +16,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
-import ru.hgd.sdlc.project.domain.Project;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.runtime.domain.GateInstanceEntity;
-import ru.hgd.sdlc.runtime.domain.GateStatus;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
@@ -56,70 +57,70 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(get("/api/runs/{runId}", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.run_id").isString())
-                .andExpect(jsonPath("$.project_id").isString())
-                .andExpect(jsonPath("$.target_branch").value("main"))
-                .andExpect(jsonPath("$.flow_canonical_name").isString())
-                .andExpect(jsonPath("$.status").isString())
-                .andExpect(jsonPath("$.current_node_id").isString())
-                .andExpect(jsonPath("$.feature_request").isString())
-                .andExpect(jsonPath("$.resource_version").isNumber())
-                .andExpect(jsonPath("$.current_gate.gate_id").isString())
-                .andExpect(jsonPath("$.current_gate.gate_kind").value("human_approval"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_mode").value("keep"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes_selectable").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_discard_available").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_discard_unavailable_reason").doesNotExist());
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andExpect(jsonPath("$.data.project_id").isString())
+                .andExpect(jsonPath("$.data.target_branch").value("main"))
+                .andExpect(jsonPath("$.data.flow_canonical_name").isString())
+                .andExpect(jsonPath("$.data.status").isString())
+                .andExpect(jsonPath("$.data.current_node_id").isString())
+                .andExpect(jsonPath("$.data.feature_request").isString())
+                .andExpect(jsonPath("$.data.resource_version").isNumber())
+                .andExpect(jsonPath("$.data.current_gate.gate_id").isString())
+                .andExpect(jsonPath("$.data.current_gate.gate_kind").value("human_approval"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_mode").value("keep"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes_selectable").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_unavailable_reason").doesNotExist());
 
         mockMvc.perform(get("/api/runs")
                         .param("limit", "20")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].run_id").isString())
-                .andExpect(jsonPath("$[0].status").isString())
-                .andExpect(jsonPath("$[0].current_gate.gate_id").isString());
+                .andExpect(jsonPath("$.data[0].run_id").isString())
+                .andExpect(jsonPath("$.data[0].status").isString())
+                .andExpect(jsonPath("$.data[0].current_gate.gate_id").isString());
 
         mockMvc.perform(get("/api/runs/{runId}/gates/current", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.gate_id").isString())
-                .andExpect(jsonPath("$.run_id").isString())
-                .andExpect(jsonPath("$.node_execution_id").isString())
-                .andExpect(jsonPath("$.node_id").isString())
-                .andExpect(jsonPath("$.gate_kind").value("human_approval"))
-                .andExpect(jsonPath("$.status").isString())
-                .andExpect(jsonPath("$.resource_version").isNumber());
+                .andExpect(jsonPath("$.data.gate_id").isString())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andExpect(jsonPath("$.data.node_execution_id").isString())
+                .andExpect(jsonPath("$.data.node_id").isString())
+                .andExpect(jsonPath("$.data.gate_kind").value("human_approval"))
+                .andExpect(jsonPath("$.data.status").isString())
+                .andExpect(jsonPath("$.data.resource_version").isNumber());
 
         mockMvc.perform(get("/api/gates/inbox")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].gate_id").isString())
-                .andExpect(jsonPath("$[0].status").isString())
-                .andExpect(jsonPath("$[0].payload.git_summary").exists())
-                .andExpect(jsonPath("$[0].payload.rework_mode").value("keep"));
+                .andExpect(jsonPath("$.data[0].gate_id").isString())
+                .andExpect(jsonPath("$.data[0].status").isString())
+                .andExpect(jsonPath("$.data[0].payload.git_summary").exists())
+                .andExpect(jsonPath("$.data[0].payload.rework_mode").value("keep"));
 
         mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.gate_id").isString())
-                .andExpect(jsonPath("$.run_id").isString())
-                .andExpect(jsonPath("$.gate_kind").value("human_approval"))
-                .andExpect(jsonPath("$.git_changes").isArray())
-                .andExpect(jsonPath("$.git_summary.files_changed").isNumber())
-                .andExpect(jsonPath("$.git_summary.status_label").isString())
-                .andExpect(jsonPath("$.status_label").isString());
+                .andExpect(jsonPath("$.data.gate_id").isString())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andExpect(jsonPath("$.data.gate_kind").value("human_approval"))
+                .andExpect(jsonPath("$.data.git_changes").isArray())
+                .andExpect(jsonPath("$.data.git_summary.files_changed").isNumber())
+                .andExpect(jsonPath("$.data.git_summary.status_label").isString())
+                .andExpect(jsonPath("$.data.status_label").isString());
 
         mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
                         .param("path", "README.md")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.gate_id").isString())
-                .andExpect(jsonPath("$.run_id").isString())
-                .andExpect(jsonPath("$.path").value("README.md"))
-                .andExpect(jsonPath("$.patch").isString())
-                .andExpect(jsonPath("$.original_content").isString())
-                .andExpect(jsonPath("$.modified_content").isString());
+                .andExpect(jsonPath("$.data.gate_id").isString())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andExpect(jsonPath("$.data.path").value("README.md"))
+                .andExpect(jsonPath("$.data.patch").isString())
+                .andExpect(jsonPath("$.data.original_content").isString())
+                .andExpect(jsonPath("$.data.modified_content").isString());
     }
 
     @Test
@@ -140,69 +141,69 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approveBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.transition").value("on_approve"));
+                .andExpect(jsonPath("$.data.transition").value("on_approve"));
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
 
         MvcResult nodesResult = mockMvc.perform(get("/api/runs/{runId}/nodes", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].node_execution_id").isString())
-                .andExpect(jsonPath("$[0].run_id").isString())
-                .andExpect(jsonPath("$[0].node_id").isString())
-                .andExpect(jsonPath("$[0].node_kind").isString())
-                .andExpect(jsonPath("$[0].attempt_no").isNumber())
+                .andExpect(jsonPath("$.data[0].node_execution_id").isString())
+                .andExpect(jsonPath("$.data[0].run_id").isString())
+                .andExpect(jsonPath("$.data[0].node_id").isString())
+                .andExpect(jsonPath("$.data[0].node_kind").isString())
+                .andExpect(jsonPath("$.data[0].attempt_no").isNumber())
                 .andReturn();
-        JsonNode nodes = parseJson(readBody(nodesResult));
+        JsonNode nodes = parseJson(readBody(nodesResult)).path("data");
         String commandNodeExecutionId = nodes.get(0).path("node_execution_id").asText();
 
         MvcResult artifactsResult = mockMvc.perform(get("/api/runs/{runId}/artifacts", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].artifact_version_id").isString())
-                .andExpect(jsonPath("$[0].run_id").isString())
-                .andExpect(jsonPath("$[0].artifact_key").isString())
-                .andExpect(jsonPath("$[0].path").isString())
-                .andExpect(jsonPath("$[0].scope").isString())
-                .andExpect(jsonPath("$[0].kind").isString())
-                .andExpect(jsonPath("$[0].version_no").isNumber())
+                .andExpect(jsonPath("$.data[0].artifact_version_id").isString())
+                .andExpect(jsonPath("$.data[0].run_id").isString())
+                .andExpect(jsonPath("$.data[0].artifact_key").isString())
+                .andExpect(jsonPath("$.data[0].path").isString())
+                .andExpect(jsonPath("$.data[0].scope").isString())
+                .andExpect(jsonPath("$.data[0].kind").isString())
+                .andExpect(jsonPath("$.data[0].version_no").isNumber())
                 .andReturn();
-        JsonNode artifacts = parseJson(readBody(artifactsResult));
+        JsonNode artifacts = parseJson(readBody(artifactsResult)).path("data");
         String artifactVersionId = artifacts.get(0).path("artifact_version_id").asText();
 
         mockMvc.perform(get("/api/runs/{runId}/artifacts/{artifactVersionId}/content", runId, artifactVersionId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.artifact_version_id").isString())
-                .andExpect(jsonPath("$.run_id").isString())
-                .andExpect(jsonPath("$.artifact_key").isString())
-                .andExpect(jsonPath("$.path").isString())
-                .andExpect(jsonPath("$.content").isString());
+                .andExpect(jsonPath("$.data.artifact_version_id").isString())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andExpect(jsonPath("$.data.artifact_key").isString())
+                .andExpect(jsonPath("$.data.path").isString())
+                .andExpect(jsonPath("$.data.content").isString());
 
         mockMvc.perform(get("/api/runs/{runId}/audit", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].event_id").isString())
-                .andExpect(jsonPath("$[0].run_id").isString())
-                .andExpect(jsonPath("$[0].sequence_no").isNumber())
-                .andExpect(jsonPath("$[0].event_type").isString())
-                .andExpect(jsonPath("$[0].actor_type").isString())
-                .andExpect(jsonPath("$[0].payload").exists());
+                .andExpect(jsonPath("$.data[0].event_id").isString())
+                .andExpect(jsonPath("$.data[0].run_id").isString())
+                .andExpect(jsonPath("$.data[0].sequence_no").isNumber())
+                .andExpect(jsonPath("$.data[0].event_type").isString())
+                .andExpect(jsonPath("$.data[0].actor_type").isString())
+                .andExpect(jsonPath("$.data[0].payload").exists());
 
         mockMvc.perform(get("/api/runs/{runId}/audit/query", runId)
                         .param("limit", "20")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.events").isArray())
-                .andExpect(jsonPath("$.has_more").isBoolean());
+                .andExpect(jsonPath("$.data.events").isArray())
+                .andExpect(jsonPath("$.data.has_more").isBoolean());
 
         mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", runId, commandNodeExecutionId)
                         .header("Authorization", "Bearer " + token)
                         .param("offset", "0"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").isString())
-                .andExpect(jsonPath("$.offset").isNumber())
-                .andExpect(jsonPath("$.running").isBoolean());
+                .andExpect(jsonPath("$.data.content").isString())
+                .andExpect(jsonPath("$.data.offset").isNumber())
+                .andExpect(jsonPath("$.data.running").isBoolean());
     }
 
     @Test
@@ -219,12 +220,12 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(get("/api/runs/{runId}", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.current_gate.gate_kind").value("human_approval"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_mode").value("keep"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes_selectable").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_discard_available").value(false))
-                .andExpect(jsonPath("$.current_gate.payload.rework_discard_unavailable_reason").value("target_checkpoint_not_found"));
+                .andExpect(jsonPath("$.data.current_gate.gate_kind").value("human_approval"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_mode").value("keep"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes_selectable").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(false))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_unavailable_reason").value("target_checkpoint_not_found"));
     }
 
     @Test
@@ -241,14 +242,14 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         MvcResult runResult = mockMvc.perform(get("/api/runs/{runId}", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.current_gate.gate_kind").value("human_approval"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_mode").value("keep"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes_selectable").value(false))
-                .andExpect(jsonPath("$.current_gate.payload.rework_discard_available").value(false))
-                .andExpect(jsonPath("$.current_gate.payload.rework_discard_unavailable_reason").value("rework_target_checkpoint_disabled"))
+                .andExpect(jsonPath("$.data.current_gate.gate_kind").value("human_approval"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_mode").value("keep"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes_selectable").value(false))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(false))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_unavailable_reason").value("rework_target_checkpoint_disabled"))
                 .andReturn();
-        JsonNode runJson = parseJson(readBody(runResult));
+        JsonNode runJson = parseJson(readBody(runResult)).path("data");
         JsonNode currentGate = runJson.path("current_gate");
 
         String reworkBody = objectMapper.writeValueAsString(Map.of(
@@ -264,7 +265,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.transition").value("on_rework"));
+                .andExpect(jsonPath("$.data.transition").value("on_rework"));
     }
 
     @Test
@@ -281,13 +282,13 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         MvcResult runResult = mockMvc.perform(get("/api/runs/{runId}", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.current_gate.gate_kind").value("human_input"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_mode").value("keep"))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_keep_changes_selectable").value(true))
-                .andExpect(jsonPath("$.current_gate.payload.rework_discard_available").value(true))
+                .andExpect(jsonPath("$.data.current_gate.gate_kind").value("human_input"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_mode").value("keep"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes_selectable").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(true))
                 .andReturn();
-        JsonNode runJson = parseJson(readBody(runResult));
+        JsonNode runJson = parseJson(readBody(runResult)).path("data");
         JsonNode currentGate = runJson.path("current_gate");
 
         String reworkBody = objectMapper.writeValueAsString(Map.of(
@@ -302,7 +303,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.transition").value("on_rework"));
+                .andExpect(jsonPath("$.data.transition").value("on_rework"));
     }
 
     @Test
@@ -319,9 +320,9 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.run_id").isString())
-                .andExpect(jsonPath("$.status").value("running"))
-                .andExpect(jsonPath("$.resource_version").isNumber());
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andExpect(jsonPath("$.data.status").value("running"))
+                .andExpect(jsonPath("$.data.resource_version").isNumber());
     }
 
     @Test
@@ -338,9 +339,9 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.run_id").isString())
-                .andExpect(jsonPath("$.status").value("running"))
-                .andExpect(jsonPath("$.resource_version").isNumber());
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andExpect(jsonPath("$.data.status").value("running"))
+                .andExpect(jsonPath("$.data.resource_version").isNumber());
     }
 
     @Test
@@ -391,7 +392,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andReturn();
 
-        JsonNode runs = parseJson(readBody(listResult));
+        JsonNode runs = parseJson(readBody(listResult)).path("data");
         assertEquals(2, runs.size());
         for (JsonNode run : runs) {
             assertTrue(run.path("debug_mode").asBoolean());
@@ -408,8 +409,8 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .param("limit", "1")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(1))
-                .andExpect(jsonPath("$[0].debug_mode").value(true));
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].debug_mode").value(true));
     }
 
     @Test
@@ -740,6 +741,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("run_id").asText());
+        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
     }
 }

@@ -5,19 +5,19 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.flow.domain.NodeModel;
-import ru.hgd.sdlc.runtime.application.service.NodeExecutionRouter;
-import ru.hgd.sdlc.runtime.application.service.NodeExecutor;
-import ru.hgd.sdlc.runtime.application.service.RunStepService;
-import ru.hgd.sdlc.runtime.domain.NodeExecutionEntity;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
+import ru.hgd.sdlc.application.execution.NodeExecutorPort;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 
 class NodeExecutionRouterTest {
 
     @Test
     void dispatchesToMatchingExecutor() {
         AtomicBoolean called = new AtomicBoolean(false);
-        NodeExecutor aiExecutor = new NodeExecutor() {
+        NodeExecutorPort aiExecutor = new NodeExecutorPort() {
             @Override
             public String nodeKind() {
                 return "ai";

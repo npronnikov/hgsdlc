@@ -10,11 +10,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class AuthControllerTest {
@@ -32,18 +33,18 @@ class AuthControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(loginPayload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.token").exists())
-                .andExpect(jsonPath("$.user.username").value("test"))
+                .andExpect(jsonPath("$.data.token").exists())
+                .andExpect(jsonPath("$.data.user.username").value("test"))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
 
-        String extracted = objectMapper.readTree(token).get("token").asText();
+        String extracted = objectMapper.readTree(token).path("data").path("token").asText();
 
         mockMvc.perform(get("/api/auth/me")
                         .header("Authorization", "Bearer " + extracted))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.username").value("test"));
+                .andExpect(jsonPath("$.data.username").value("test"));
 
         mockMvc.perform(post("/api/auth/logout")
                         .header("Authorization", "Bearer " + extracted))

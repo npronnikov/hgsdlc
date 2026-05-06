@@ -1,0 +1,589 @@
+package ru.hgd.sdlc.adapters.rest.runtime;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
+import ru.hgd.sdlc.application.execution.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.ExecutionQueryUseCase;
+import ru.hgd.sdlc.application.execution.dto.*;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api")
+public class RuntimeController {
+    private final ExecutionCommandUseCase executionCommandUseCase;
+    private final ExecutionQueryUseCase executionQueryUseCase;
+    private final RuntimeRestMapper mapper;
+
+    public RuntimeController(
+            ExecutionCommandUseCase executionCommandUseCase,
+            ExecutionQueryUseCase executionQueryUseCase,
+            RuntimeRestMapper mapper
+    ) {
+        this.executionCommandUseCase = executionCommandUseCase;
+        this.executionQueryUseCase = executionQueryUseCase;
+        this.mapper = mapper;
+    }
+
+    @PostMapping("/runs")
+    @Idempotent(scope = "runs.create")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RunCreateResponse createRun(
+            @RequestBody RunCreateRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        RunEntity run = executionCommandUseCase.createRun(mapper.toCreateRunCommand(request), user);
+        RunCreateResponse created = mapper.toRunCreateResponse(run);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            UUID createdRunId = run.getId();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    executionCommandUseCase.dispatchStartRun(createdRunId);
+                }
+            });
+        } else {
+            executionCommandUseCase.dispatchStartRun(run.getId());
+        }
+        return created;
+    }
+
+    @GetMapping("/runs/{runId}")
+    public RunResponse getRun(@PathVariable UUID runId) {
+        RunEntity run = executionQueryUseCase.findRun(runId);
+        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+        return mapper.toRunResponseWithFlowSnapshot(run, currentGate);
+    }
+
+    @GetMapping("/runs")
+    public List<RunResponse> listRuns(@RequestParam(name = "limit", defaultValue = "20") int limit) {
+        return executionQueryUseCase.findRuns(limit).stream()
+                .map((run) -> mapper.toRunResponse(
+                        run,
+                        executionQueryUseCase.findCurrentGate(run.getId()).orElse(null)
+                ))
+                .toList();
+    }
+
+    @GetMapping("/runs/debug")
+    public List<RunResponse> listDebugRuns(
+            @RequestParam String canonicalName,
+            @RequestParam(name = "limit", defaultValue = "50") int limit
+    ) {
+        return executionQueryUseCase.findDebugRuns(canonicalName, limit).stream()
+                .map(run -> mapper.toRunResponse(
+                        run,
+                        executionQueryUseCase.findCurrentGate(run.getId()).orElse(null)
+                ))
+                .toList();
+    }
+
+    @PostMapping("/runs/{runId}/resume")
+    public RunResponse resumeRun(@PathVariable UUID runId) {
+        RunEntity run = executionCommandUseCase.resumeRun(runId);
+        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+        return mapper.toRunResponse(run, currentGate);
+    }
+
+    @PostMapping("/runs/{runId}/cancel")
+    public RunResponse cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        RunEntity run = executionCommandUseCase.cancelRun(runId, user);
+        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+        return mapper.toRunResponse(run, currentGate);
+    }
+
+    @PostMapping("/runs/{runId}/retry")
+    public RunResponse retryRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        RunEntity run = executionCommandUseCase.retryRun(runId, user);
+        executionCommandUseCase.dispatchProcessRunStep(runId);
+        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+        return mapper.toRunResponse(run, currentGate);
+    }
+
+    @PostMapping("/runs/{runId}/give-up")
+    public RunResponse giveUpRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        RunEntity run = executionCommandUseCase.giveUpRun(runId, user);
+        executionCommandUseCase.dispatchProcessRunStep(runId);
+        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+        return mapper.toRunResponse(run, currentGate);
+    }
+
+    @PostMapping("/runs/{runId}/publish/retry")
+    public RunResponse retryPublish(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        RunEntity run = executionCommandUseCase.retryPublish(runId, user);
+        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+        return mapper.toRunResponse(run, currentGate);
+    }
+
+    @GetMapping("/runs/{runId}/nodes")
+    public List<NodeExecutionResponse> listNodes(@PathVariable UUID runId) {
+        return executionQueryUseCase.findNodeExecutions(runId).stream().map(mapper::toNodeExecutionResponse).toList();
+    }
+
+    @GetMapping("/runs/{runId}/artifacts")
+    public List<ArtifactResponse> listArtifacts(@PathVariable UUID runId) {
+        return executionQueryUseCase.findArtifacts(runId).stream().map(mapper::toArtifactResponse).toList();
+    }
+
+    @GetMapping("/runs/{runId}/artifacts/{artifactVersionId}/content")
+    public ArtifactContentResponse getArtifactContent(
+            @PathVariable UUID runId,
+            @PathVariable UUID artifactVersionId
+    ) {
+        ArtifactContentResult result = executionQueryUseCase.findArtifactContent(runId, artifactVersionId);
+        return mapper.toArtifactContentResponse(result);
+    }
+
+    @GetMapping("/runs/{runId}/gates")
+    public List<GateSummaryResponse> listGates(@PathVariable UUID runId) {
+        return executionQueryUseCase.findGatesByRunId(runId).stream()
+                .map(mapper::toGateSummaryResponse).toList();
+    }
+
+    @GetMapping("/runs/{runId}/gates/current")
+    public GateSummaryResponse currentGate(@PathVariable UUID runId) {
+        return executionQueryUseCase.findCurrentGate(runId)
+                .map(mapper::toGateSummaryResponse)
+                .orElse(null);
+    }
+
+    @GetMapping("/gates/inbox")
+    public List<GateSummaryResponse> gateInbox(@AuthenticationPrincipal User user) {
+        return executionQueryUseCase.findGateInbox(user).stream().map(mapper::toGateSummaryResponse).toList();
+    }
+
+    @PostMapping("/gates/{gateId}/submit-input")
+    public GateActionResponse submitInput(
+            @PathVariable UUID gateId,
+            @RequestBody GateSubmitInputRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        GateActionResult result = executionCommandUseCase.submitInput(
+                gateId,
+                mapper.toSubmitInputCommand(request),
+                user
+        );
+        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        return mapper.toGateActionResponse(result, "on_submit");
+    }
+
+    @PostMapping("/gates/{gateId}/approve")
+    public GateActionResponse approveGate(
+            @PathVariable UUID gateId,
+            @RequestBody GateApproveRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        GateActionResult result = executionCommandUseCase.approveGate(
+                gateId,
+                mapper.toApproveGateCommand(request),
+                user
+        );
+        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        return mapper.toGateActionResponse(result, "on_approve");
+    }
+
+    @PostMapping("/gates/{gateId}/request-rework")
+    public GateActionResponse requestRework(
+            @PathVariable UUID gateId,
+            @RequestBody GateReworkRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        GateActionResult result = executionCommandUseCase.requestRework(
+                gateId,
+                mapper.toReworkGateCommand(request),
+                user
+        );
+        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        return mapper.toGateActionResponse(result, "on_rework");
+    }
+
+    @GetMapping("/gates/{gateId}/changes")
+    public GateChangesResponse gateChanges(
+            @PathVariable UUID gateId,
+            @AuthenticationPrincipal User user
+    ) {
+        GateChangesResult result = executionQueryUseCase.findGateChanges(gateId, user);
+        return mapper.toGateChangesResponse(result);
+    }
+
+    @GetMapping("/gates/{gateId}/diff")
+    public GateDiffResponse gateDiff(
+            @PathVariable UUID gateId,
+            @RequestParam("path") String path,
+            @AuthenticationPrincipal User user
+    ) {
+        GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, user);
+        return mapper.toGateDiffResponse(result);
+    }
+
+    @GetMapping("/gates/{gateId}/chat")
+    public List<ChatMessageResponse> getGateChat(@PathVariable UUID gateId) {
+        return executionCommandUseCase.getGateChatHistory(gateId).stream()
+                .map(mapper::toChatMessageResponse)
+                .toList();
+    }
+
+    @PostMapping("/gates/{gateId}/ask")
+    public AskResponse askGate(
+            @PathVariable UUID gateId,
+            @RequestBody GateAskRequest request
+    ) {
+        GateAskResult result = executionCommandUseCase.askGate(gateId, request.question(), request.selectedDiff());
+        return mapper.toAskResponse(result);
+    }
+
+    @GetMapping("/runs/{runId}/audit")
+    public List<AuditEventResponse> listAudit(@PathVariable UUID runId) {
+        return executionQueryUseCase.findAuditEvents(runId).stream().map(mapper::toAuditEventResponse).toList();
+    }
+
+    @GetMapping("/runs/{runId}/audit/{eventId}")
+    public AuditEventResponse getAuditEvent(@PathVariable UUID runId, @PathVariable UUID eventId) {
+        return mapper.toAuditEventResponse(executionQueryUseCase.findAuditEvent(runId, eventId));
+    }
+
+    @GetMapping("/runs/{runId}/audit/query")
+    public AuditQueryResponse queryAudit(
+            @PathVariable UUID runId,
+            @RequestParam(required = false) UUID nodeExecutionId,
+            @RequestParam(required = false) String eventType,
+            @RequestParam(required = false) String actorType,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(defaultValue = "100") int limit
+    ) {
+        AuditQueryResult result = executionQueryUseCase.findAuditEvents(
+                runId, nodeExecutionId, eventType, actorType, cursor, limit
+        );
+        return mapper.toAuditQueryResponse(result);
+    }
+
+    @GetMapping("/runs/{runId}/nodes/{nodeExecutionId}/log")
+    public NodeLogResponse getNodeLog(
+            @PathVariable UUID runId,
+            @PathVariable UUID nodeExecutionId,
+            @RequestParam(defaultValue = "0") long offset
+    ) {
+        NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset);
+        return new NodeLogResponse(result.content(), result.offset(), result.running());
+    }
+    public record RunCreateRequest(
+            @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("target_branch") String targetBranch,
+            @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("feature_request") String featureRequest,
+            @JsonProperty("ai_session_mode") String aiSessionMode,
+            @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("work_branch") String workBranch,
+            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("debug_mode") Boolean debugMode
+    ) {}
+
+    public record RunCreateResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("status") String status,
+            @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("ai_session_mode") String aiSessionMode,
+            @JsonProperty("run_session_id") String runSessionId,
+            @JsonProperty("resource_version") long resourceVersion
+    ) {}
+
+    public record RunResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("target_branch") String targetBranch,
+            @JsonProperty("work_branch") String workBranch,
+            @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("publish_status") String publishStatus,
+            @JsonProperty("push_status") String pushStatus,
+            @JsonProperty("pr_status") String prStatus,
+            @JsonProperty("publish_error_step") String publishErrorStep,
+            @JsonProperty("publish_commit_sha") String publishCommitSha,
+            @JsonProperty("pr_url") String prUrl,
+            @JsonProperty("pr_number") Integer prNumber,
+            @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("ai_session_mode") String aiSessionMode,
+            @JsonProperty("run_session_id") String runSessionId,
+            @JsonProperty("status") String status,
+            @JsonProperty("current_node_id") String currentNodeId,
+            @JsonProperty("feature_request") String featureRequest,
+            @JsonProperty("workspace_root") String workspaceRoot,
+            @JsonProperty("error_code") String errorCode,
+            @JsonProperty("error_message") String errorMessage,
+            @JsonProperty("created_by") String createdBy,
+            @JsonProperty("created_at") Instant createdAt,
+            @JsonProperty("started_at") Instant startedAt,
+            @JsonProperty("finished_at") Instant finishedAt,
+            @JsonProperty("resource_version") long resourceVersion,
+            @JsonProperty("current_gate") GateSummaryResponse currentGate,
+            @JsonProperty("debug_mode") boolean debugMode,
+            @JsonProperty("flow_snapshot") Object flowSnapshot
+    ) {
+        static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
+            return from(run, currentGate, null);
+        }
+
+        static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
+            return new RunResponse(
+                    run.getId(),
+                    run.getProjectId(),
+                    run.getTargetBranch(),
+                    run.getWorkBranch(),
+                    run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(),
+                    run.getPrCommitStrategy() == null ? null : run.getPrCommitStrategy().name().toLowerCase(),
+                    run.getPublishStatus() == null ? null : run.getPublishStatus().name().toLowerCase(),
+                    run.getPushStatus() == null ? null : run.getPushStatus().name().toLowerCase(),
+                    run.getPrStatus() == null ? null : run.getPrStatus().name().toLowerCase(),
+                    run.getPublishErrorStep(),
+                    run.getPublishCommitSha(),
+                    run.getPrUrl(),
+                    run.getPrNumber(),
+                    run.getFlowCanonicalName(),
+                    run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
+                    run.getRunSessionId(),
+                    run.getStatus().name().toLowerCase(),
+                    run.getCurrentNodeId(),
+                    run.getFeatureRequest(),
+                    run.getWorkspaceRoot(),
+                    run.getErrorCode(),
+                    run.getErrorMessage(),
+                    run.getCreatedBy(),
+                    run.getCreatedAt(),
+                    run.getStartedAt(),
+                    run.getFinishedAt(),
+                    run.getResourceVersion(),
+                    currentGate,
+                    run.isDebugMode(),
+                    flowSnapshot
+            );
+        }
+    }
+
+    public record NodeExecutionResponse(
+            @JsonProperty("node_execution_id") UUID nodeExecutionId,
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("node_id") String nodeId,
+            @JsonProperty("node_kind") String nodeKind,
+            @JsonProperty("attempt_no") int attemptNo,
+            @JsonProperty("status") String status,
+            @JsonProperty("started_at") Instant startedAt,
+            @JsonProperty("finished_at") Instant finishedAt,
+            @JsonProperty("error_code") String errorCode,
+            @JsonProperty("error_message") String errorMessage,
+            @JsonProperty("checkpoint_enabled") boolean checkpointEnabled,
+            @JsonProperty("checkpoint_commit_sha") String checkpointCommitSha,
+            @JsonProperty("checkpoint_created_at") Instant checkpointCreatedAt,
+            @JsonProperty("agent_session_id") String agentSessionId,
+            @JsonProperty("step_summary_json") String stepSummaryJson,
+            @JsonProperty("resource_version") long resourceVersion
+    ) {
+        static NodeExecutionResponse from(ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution) {
+            return new NodeExecutionResponse(
+                    execution.getId(),
+                    execution.getRunId(),
+                    execution.getNodeId(),
+                    execution.getNodeKind(),
+                    execution.getAttemptNo(),
+                    execution.getStatus().name().toLowerCase(),
+                    execution.getStartedAt(),
+                    execution.getFinishedAt(),
+                    execution.getErrorCode(),
+                    execution.getErrorMessage(),
+                    execution.isCheckpointEnabled(),
+                    execution.getCheckpointCommitSha(),
+                    execution.getCheckpointCreatedAt(),
+                    execution.getAgentSessionId(),
+                    execution.getStepSummaryJson(),
+                    execution.getResourceVersion()
+            );
+        }
+    }
+
+    public record GateSummaryResponse(
+            @JsonProperty("gate_id") UUID gateId,
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("node_execution_id") UUID nodeExecutionId,
+            @JsonProperty("node_id") String nodeId,
+            @JsonProperty("gate_kind") String gateKind,
+            @JsonProperty("status") String status,
+            @JsonProperty("assignee_role") String assigneeRole,
+            @JsonProperty("payload") Object payload,
+            @JsonProperty("opened_at") Instant openedAt,
+            @JsonProperty("closed_at") Instant closedAt,
+            @JsonProperty("resource_version") long resourceVersion
+    ) {}
+
+    public record ArtifactResponse(
+            @JsonProperty("artifact_version_id") UUID artifactVersionId,
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("node_id") String nodeId,
+            @JsonProperty("artifact_key") String artifactKey,
+            @JsonProperty("path") String path,
+            @JsonProperty("scope") String scope,
+            @JsonProperty("kind") String kind,
+            @JsonProperty("checksum") String checksum,
+            @JsonProperty("size_bytes") Long sizeBytes,
+            @JsonProperty("version_no") int versionNo,
+            @JsonProperty("created_at") Instant createdAt
+    ) {
+        static ArtifactResponse from(ArtifactVersionEntity artifact) {
+            return new ArtifactResponse(
+                    artifact.getId(),
+                    artifact.getRunId(),
+                    artifact.getNodeId(),
+                    artifact.getArtifactKey(),
+                    artifact.getPath(),
+                    artifact.getScope().name().toLowerCase(),
+                    artifact.getKind().name().toLowerCase(),
+                    artifact.getChecksum(),
+                    artifact.getSizeBytes(),
+                    artifact.getVersionNo(),
+                    artifact.getCreatedAt()
+            );
+        }
+    }
+
+    public record AuditQueryResponse(
+            @JsonProperty("events") List<AuditEventResponse> events,
+            @JsonProperty("next_cursor") Long nextCursor,
+            @JsonProperty("has_more") boolean hasMore
+    ) {}
+
+    public record AuditEventResponse(
+            @JsonProperty("event_id") UUID eventId,
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("node_execution_id") UUID nodeExecutionId,
+            @JsonProperty("gate_id") UUID gateId,
+            @JsonProperty("sequence_no") long sequenceNo,
+            @JsonProperty("event_type") String eventType,
+            @JsonProperty("event_time") Instant eventTime,
+            @JsonProperty("actor_type") String actorType,
+            @JsonProperty("actor_id") String actorId,
+            @JsonProperty("payload") Object payload
+    ) {}
+
+    public record SubmittedArtifactRequest(
+            @JsonProperty("artifact_key") String artifactKey,
+            @JsonProperty("path") String path,
+            @JsonProperty("scope") String scope,
+            @JsonProperty("content_base64") String contentBase64
+    ) {}
+
+    public record GateSubmitInputRequest(
+            @JsonProperty("expected_gate_version") Long expectedGateVersion,
+            @JsonProperty("artifacts") List<SubmittedArtifactRequest> artifacts,
+            @JsonProperty("comment") String comment
+    ) {}
+
+    public record GateApproveRequest(
+            @JsonProperty("expected_gate_version") Long expectedGateVersion,
+            @JsonProperty("comment") String comment,
+            @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds
+    ) {}
+
+    public record GateReworkRequest(
+            @JsonProperty("expected_gate_version") Long expectedGateVersion,
+            @JsonProperty("comment") String comment,
+            @JsonProperty("instruction") String instruction,
+            @JsonProperty("keep_changes") Boolean keepChanges,
+            @JsonProperty("session_policy") String sessionPolicy,
+            @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds
+    ) {}
+
+    public record ArtifactContentResponse(
+            @JsonProperty("artifact_version_id") UUID artifactVersionId,
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("artifact_key") String artifactKey,
+            @JsonProperty("path") String path,
+            @JsonProperty("content") String content
+    ) {}
+
+    public record NodeLogResponse(
+            @JsonProperty("content") String content,
+            @JsonProperty("offset") long offset,
+            @JsonProperty("running") boolean running
+    ) {}
+
+    public record GateActionResponse(
+            @JsonProperty("gate_id") UUID gateId,
+            @JsonProperty("status") String status,
+            @JsonProperty("resource_version") long resourceVersion,
+            @JsonProperty("next_run_status") String nextRunStatus,
+            @JsonProperty("transition") String transition
+    ) {
+        static GateActionResponse from(GateInstanceEntity gate, RunEntity run, String transition) {
+            return new GateActionResponse(
+                    gate.getId(),
+                    gate.getStatus().name().toLowerCase(),
+                    gate.getResourceVersion(),
+                    run.getStatus().name().toLowerCase(),
+                    transition
+            );
+        }
+    }
+
+    public record GitChangeResponse(
+            @JsonProperty("path") String path,
+            @JsonProperty("status") String status,
+            @JsonProperty("added") int added,
+            @JsonProperty("removed") int removed,
+            @JsonProperty("is_binary") boolean binary
+    ) {}
+
+    public record GitSummaryResponse(
+            @JsonProperty("files_changed") int filesChanged,
+            @JsonProperty("added_lines") int addedLines,
+            @JsonProperty("removed_lines") int removedLines,
+            @JsonProperty("status_label") String statusLabel
+    ) {}
+
+    public record GateChangesResponse(
+            @JsonProperty("gate_id") UUID gateId,
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("gate_kind") String gateKind,
+            @JsonProperty("gate_status") String gateStatus,
+            @JsonProperty("status_label") String statusLabel,
+            @JsonProperty("git_changes") List<GitChangeResponse> gitChanges,
+            @JsonProperty("git_summary") GitSummaryResponse gitSummary
+    ) {}
+
+    public record GateDiffResponse(
+            @JsonProperty("gate_id") UUID gateId,
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("path") String path,
+            @JsonProperty("patch") String patch,
+            @JsonProperty("original_content") String originalContent,
+            @JsonProperty("modified_content") String modifiedContent
+    ) {}
+
+    public record ChatMessageResponse(
+            @JsonProperty("id") UUID id,
+            @JsonProperty("role") String role,
+            @JsonProperty("content") String content,
+            @JsonProperty("created_at") Instant createdAt
+    ) {}
+
+    public record GateAskRequest(
+            @JsonProperty("question") String question,
+            @JsonProperty("selected_diff") String selectedDiff
+    ) {}
+
+    public record AskResponse(
+            @JsonProperty("answer") String answer
+    ) {}
+}

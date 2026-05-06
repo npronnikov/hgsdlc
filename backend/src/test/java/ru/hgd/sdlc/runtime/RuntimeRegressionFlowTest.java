@@ -16,27 +16,28 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
-import ru.hgd.sdlc.project.domain.Project;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.runtime.domain.GateInstanceEntity;
-import ru.hgd.sdlc.runtime.domain.GateStatus;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.domain.RunPublishStatus;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
-import ru.hgd.sdlc.runtime.infrastructure.NodeExecutionRepository;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     @Autowired
-    private NodeExecutionRepository nodeExecutionRepository;
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
     private String token;
     private Project project;
@@ -64,7 +65,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode nodes = parseJson(readBody(nodesResult));
+        JsonNode nodes = parseJson(readBody(nodesResult)).path("data");
         Assertions.assertEquals(2, nodes.size());
         Assertions.assertEquals("ai", nodes.get(0).path("node_kind").asText());
         Assertions.assertEquals("succeeded", nodes.get(0).path("status").asText());
@@ -83,7 +84,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasFailureTransition = false;
         for (JsonNode event : events) {
             if ("transition_applied".equals(event.path("event_type").asText())
@@ -107,7 +108,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
 
-        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> executions =
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         long aiAttempts = executions.stream().filter((exec) -> "ai-start".equals(exec.getNodeId())).count();
         Assertions.assertEquals(3, aiAttempts, "attempts=2 should result in total 3 AI runs");
@@ -116,7 +117,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         int scheduledRetries = 0;
         boolean hasFailureTransition = false;
         for (JsonNode event : events) {
@@ -144,7 +145,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
 
-        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> executions =
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         long aiAttempts = executions.stream().filter((exec) -> "ai-start".equals(exec.getNodeId())).count();
         Assertions.assertEquals(1, aiAttempts, "Expected no auto-retries for NODE_VALIDATION_FAILED mismatch");
@@ -153,7 +154,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasAutoRetryAudit = false;
         for (JsonNode event : events) {
             if ("node_auto_retry_scheduled".equals(event.path("event_type").asText())) {
@@ -198,7 +199,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasGateSubmit = false;
         for (JsonNode event : events) {
             if ("gate_input_submitted".equals(event.path("event_type").asText())) {
@@ -233,7 +234,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.transition").value("on_rework"));
+                .andExpect(jsonPath("$.data.transition").value("on_rework"));
 
         GateInstanceEntity secondGate = waitForDifferentGate(runId, firstGate.getId(), Duration.ofSeconds(10));
         Assertions.assertEquals(GateStatus.AWAITING_INPUT, secondGate.getStatus());
@@ -254,7 +255,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(submitBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.transition").value("on_submit"));
+                .andExpect(jsonPath("$.data.transition").value("on_submit"));
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
 
@@ -262,7 +263,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasGateReworkRequested = false;
         boolean hasCheckpointReset = false;
         boolean hasGateSubmit = false;
@@ -341,7 +342,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
 
-        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> executions =
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         long writerAttempts = executions.stream().filter((exec) -> "ai-write".equals(exec.getNodeId())).count();
         long criticAttempts = executions.stream().filter((exec) -> "ai-critic".equals(exec.getNodeId())).count();
@@ -352,7 +353,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasAiReworkRequested = false;
         boolean hasOnReworkTransition = false;
         for (JsonNode event : events) {
@@ -384,7 +385,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasLoopExhausted = false;
         boolean hasOnFailureTransition = false;
         for (JsonNode event : events) {
@@ -413,7 +414,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode nodes = parseJson(readBody(nodesResult));
+        JsonNode nodes = parseJson(readBody(nodesResult)).path("data");
         Assertions.assertEquals(1, nodes.size());
         Assertions.assertEquals("terminal", nodes.get(0).path("node_kind").asText());
         Assertions.assertEquals("succeeded", nodes.get(0).path("status").asText());
@@ -436,7 +437,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode auditEvents = parseJson(readBody(auditResult));
+        JsonNode auditEvents = parseJson(readBody(auditResult)).path("data");
         boolean hasWaitingPublishAudit = false;
         for (JsonNode event : auditEvents) {
             if ("run_waiting_publish".equals(event.path("event_type").asText())) {
@@ -487,7 +488,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
 
         // Verify exactly one AI execution with attempt_no=1 failed
-        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> nodesBefore =
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> nodesBefore =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         Assertions.assertEquals(1, nodesBefore.size());
         Assertions.assertEquals(1, nodesBefore.get(0).getAttemptNo());
@@ -498,7 +499,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("running"));
+                .andExpect(jsonPath("$.data.status").value("running"));
 
         // Wait for second attempt to fail (same cause — stub won't change README.md)
         RunEntity failedAgain = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
@@ -506,7 +507,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failedAgain.getErrorCode());
 
         // Verify second attempt has attempt_no=2
-        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> nodesAfter =
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> nodesAfter =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         Assertions.assertEquals(2, nodesAfter.size());
         Assertions.assertEquals(1, nodesAfter.get(0).getAttemptNo());
@@ -519,7 +520,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasRetryAudit = false;
         for (JsonNode event : events) {
             if ("run_retry_requested".equals(event.path("event_type").asText())) {
@@ -543,7 +544,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
         Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
 
-        List<ru.hgd.sdlc.runtime.domain.NodeExecutionEntity> nodesAfter =
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> nodesAfter =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         long aiAttempts = nodesAfter.stream().filter((exec) -> "ai-start".equals(exec.getNodeId())).count();
         Assertions.assertEquals(3, aiAttempts, "attempts=2 should produce total 3 attempts before final failure");
@@ -567,7 +568,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("running"));
+                .andExpect(jsonPath("$.data.status").value("running"));
 
         RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
         Assertions.assertEquals(RunStatus.FAILED, completed.getStatus());
@@ -577,7 +578,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
-        JsonNode events = parseJson(readBody(auditResult));
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasGiveUpAudit = false;
         for (JsonNode event : events) {
             if ("run_give_up_requested".equals(event.path("event_type").asText())) {
@@ -1134,6 +1135,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("run_id").asText());
+        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
     }
 }

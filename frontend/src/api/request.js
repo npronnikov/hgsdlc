@@ -17,10 +17,20 @@ export async function apiRequest(path, options = {}) {
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
-      throw new Error('401-Unauthorized: user is not authorized');
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const payload = await response.json();
+      if (payload?.status === 'error') {
+        const code = payload.error?.code;
+        const message = payload.error?.message || response.statusText;
+        throw new Error(code ? `${code}: ${message}` : message);
+      }
     }
+
     const message = await response.text();
+    if (response.status === 401) {
+      throw new Error(message || '401-Unauthorized: user is not authorized');
+    }
     throw new Error(message || response.statusText);
   }
 
@@ -30,7 +40,11 @@ export async function apiRequest(path, options = {}) {
 
   const contentType = response.headers.get('content-type');
   if (contentType && contentType.includes('application/json')) {
-    return response.json();
+    const payload = await response.json();
+    if (payload?.status === 'ok' && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+      return payload.data;
+    }
+    return payload;
   }
 
   return response.text();

@@ -1,7 +1,13 @@
 {
-  "artifact_key" : "README",
-  "artifact_version_id" : "<uuid>",
-  "content" : "# Runtime integration test\nsnapshot line\n",
-  "path" : "<path>/workspace/<uuid>/README.md",
-  "run_id" : "<uuid>"
+  "data" : {
+    "artifact_key" : "README",
+    "artifact_version_id" : "<uuid>",
+    "content" : "# Runtime integration test\nsnapshot line\n",
+    "path" : "<path>/workspace/<uuid>/README.md",
+    "run_id" : "<uuid>"
+  },
+  "meta" : {
+    "timestamp" : "<instant>"
+  },
+  "status" : "ok"
 }

@@ -1,7 +1,13 @@
 {
-  "gate_id" : "<uuid>",
-  "next_run_status" : "running",
-  "resource_version" : 1,
-  "status" : "approved",
-  "transition" : "on_approve"
+  "data" : {
+    "gate_id" : "<uuid>",
+    "next_run_status" : "running",
+    "resource_version" : 1,
+    "status" : "approved",
+    "transition" : "on_approve"
+  },
+  "meta" : {
+    "timestamp" : "<instant>"
+  },
+  "status" : "ok"
 }

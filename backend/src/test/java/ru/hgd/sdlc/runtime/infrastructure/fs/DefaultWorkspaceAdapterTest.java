@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.runtime.infrastructure.fs;
+package ru.hgd.sdlc.adapters.plugin.shared;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -7,7 +7,7 @@ import java.nio.file.StandardCopyOption;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import ru.hgd.sdlc.runtime.application.port.WorkspacePort;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
 class DefaultWorkspaceAdapterTest {
 

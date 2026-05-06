@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.runtime.application;
+package ru.hgd.sdlc.application.execution;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,14 +12,13 @@ import java.util.Map;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.task.TaskExecutor;
-import ru.hgd.sdlc.common.ChecksumUtil;
-import ru.hgd.sdlc.flow.domain.PathRequirement;
-import ru.hgd.sdlc.rule.infrastructure.RuleVersionRepository;
-import ru.hgd.sdlc.runtime.application.port.WorkspacePort;
-import ru.hgd.sdlc.runtime.domain.NodeExecutionEntity;
-import ru.hgd.sdlc.settings.application.SettingsService;
-import ru.hgd.sdlc.skill.infrastructure.SkillFileRepository;
-import ru.hgd.sdlc.skill.infrastructure.SkillVersionRepository;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.application.settings.SettingsService;
 
 @TestConfiguration
 public class RuntimeIntegrationTestConfig {
@@ -29,18 +28,42 @@ public class RuntimeIntegrationTestConfig {
     }
 
     @Bean
-    public CodingAgentStrategy stubCodingAgentStrategy(RuleVersionRepository ruleVersionRepository, SkillVersionRepository skillVersionRepository, SkillFileRepository skillFileRepository, RuntimeStepTxService runtimeStepTxService, AgentPromptBuilder agentPromptBuilder, CatalogContentResolver catalogContentResolver, WorkspacePort workspacePort, SettingsService settingsService) {
-        return new StubCodingAgentStrategy(ruleVersionRepository, skillVersionRepository, skillFileRepository, runtimeStepTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
+    public CodingAgentPort stubCodingAgentStrategy(
+            RuleRepository ruleRepository,
+            SkillRepository skillRepository,
+            RuntimeStepTxService runtimeStepTxService,
+            AgentPromptBuilder agentPromptBuilder,
+            CatalogContentResolver catalogContentResolver,
+            WorkspacePort workspacePort,
+            SettingsService settingsService
+    ) {
+        return new StubCodingAgentStrategy(
+                ruleRepository,
+                skillRepository,
+                runtimeStepTxService,
+                agentPromptBuilder,
+                catalogContentResolver,
+                workspacePort,
+                settingsService
+        );
 
     }
 
-    private static final class StubCodingAgentStrategy extends CodingAgentStrategy {
+    private static final class StubCodingAgentStrategy extends CodingAgentPort {
         private static final String FAIL_MARKER = "[[FAIL]]";
         private static final String REWORK_ONCE_MARKER = "[[CRITIC_REWORK_ONCE]]";
         private static final String ALWAYS_REWORK_MARKER = "[[CRITIC_ALWAYS_REWORK]]";
 
-        public StubCodingAgentStrategy(RuleVersionRepository ruleVersionRepository, SkillVersionRepository skillVersionRepository, SkillFileRepository skillFileRepository, RuntimeStepTxService runtimeStepTxService, AgentPromptBuilder agentPromptBuilder, CatalogContentResolver catalogContentResolver, WorkspacePort workspacePort, SettingsService settingsService) {
-            super(ruleVersionRepository, skillVersionRepository, skillFileRepository, runtimeStepTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
+        public StubCodingAgentStrategy(
+                RuleRepository ruleRepository,
+                SkillRepository skillRepository,
+                RuntimeStepTxService runtimeStepTxService,
+                AgentPromptBuilder agentPromptBuilder,
+                CatalogContentResolver catalogContentResolver,
+                WorkspacePort workspacePort,
+                SettingsService settingsService
+        ) {
+            super(ruleRepository, skillRepository, runtimeStepTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
         }
 
         @Override

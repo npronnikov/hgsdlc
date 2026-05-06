@@ -13,19 +13,20 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
-import ru.hgd.sdlc.project.domain.Project;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.runtime.domain.GateInstanceEntity;
-import ru.hgd.sdlc.runtime.domain.GateStatus;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.runtime.support.RuntimeSnapshotAssertions;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
@@ -65,7 +66,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isCreated())
                 .andReturn();
         String createResponse = readBody(createResult);
-        UUID runId = UUID.fromString(parseJson(createResponse).path("run_id").asText());
+        UUID runId = UUID.fromString(parseJson(createResponse).path("data").path("run_id").asText());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
@@ -85,7 +86,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn());
-        JsonNode nodesJson = parseJson(nodesWaiting);
+        JsonNode nodesJson = parseJson(nodesWaiting).path("data");
         String commandNodeExecutionId = nodesJson.get(0).path("node_execution_id").asText();
 
         String currentGate = readBody(mockMvc.perform(get("/api/runs/{runId}/gates/current", runId)
@@ -132,7 +133,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn());
-        JsonNode artifactsJson = parseJson(artifacts);
+        JsonNode artifactsJson = parseJson(artifacts).path("data");
         String artifactVersionId = artifactsJson.get(0).path("artifact_version_id").asText();
 
         String artifactContent = readBody(mockMvc.perform(get("/api/runs/{runId}/artifacts/{artifactVersionId}/content", runId, artifactVersionId)

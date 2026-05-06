@@ -6,11 +6,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.flow.application.FlowValidator;
-import ru.hgd.sdlc.flow.domain.ExecutionContextEntry;
-import ru.hgd.sdlc.flow.domain.FlowModel;
-import ru.hgd.sdlc.flow.domain.NodeModel;
-import ru.hgd.sdlc.flow.domain.PathRequirement;
+import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
+import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 
 class FlowValidatorTest {
 

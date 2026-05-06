@@ -1,0 +1,45 @@
+package ru.hgd.sdlc.adapters.persistence.execution;
+
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+@Transactional
+public class GateInstanceRepositoryImpl implements ExecutionGateInstanceRepository {
+    private final GateInstanceJpaRepository repository;
+    public GateInstanceRepositoryImpl(GateInstanceJpaRepository repository) {
+        this.repository = repository;
+    }
+    @Override
+    public Optional<GateInstanceEntity> findById(UUID id) {
+        return repository.findById(id);
+    }
+    @Override
+    public GateInstanceEntity save(GateInstanceEntity gate) {
+        return repository.save(gate);
+    }
+    @Override
+    public Optional<GateInstanceEntity> findFirstByRunIdAndStatusInOrderByOpenedAtDesc(
+            UUID runId,
+            Collection<GateStatus> statuses
+    ) {
+        return repository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, statuses);
+    }
+    @Override
+    public long countByStatusIn(Collection<GateStatus> statuses) {
+        return repository.countByStatusIn(statuses);
+    }
+    @Override
+    public List<GateInstanceEntity> findByStatusInOrderByOpenedAtAsc(Collection<GateStatus> statuses) {
+        return repository.findByStatusInOrderByOpenedAtAsc(statuses);
+    }
+    @Override
+    public List<GateInstanceEntity> findByRunIdOrderByOpenedAtDesc(UUID runId) {
+        return repository.findByRunIdOrderByOpenedAtDesc(runId);
+    }
+}

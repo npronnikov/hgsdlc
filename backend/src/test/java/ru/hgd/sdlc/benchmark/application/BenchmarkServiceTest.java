@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.benchmark.application;
+package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -9,53 +9,51 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.core.task.TaskExecutor;
-import ru.hgd.sdlc.benchmark.domain.BenchmarkCaseEntity;
-import ru.hgd.sdlc.benchmark.domain.BenchmarkStatus;
-import ru.hgd.sdlc.benchmark.domain.BenchmarkRunEntity;
-import ru.hgd.sdlc.benchmark.infrastructure.BenchmarkCaseRepository;
-import ru.hgd.sdlc.benchmark.infrastructure.BenchmarkRunRepository;
-import ru.hgd.sdlc.common.ValidationException;
-import ru.hgd.sdlc.project.domain.Project;
-import ru.hgd.sdlc.project.infrastructure.ProjectRepository;
-import ru.hgd.sdlc.rule.domain.RuleProvider;
-import ru.hgd.sdlc.rule.domain.RuleStatus;
-import ru.hgd.sdlc.rule.domain.RuleVersion;
-import ru.hgd.sdlc.rule.infrastructure.RuleVersionRepository;
-import ru.hgd.sdlc.runtime.application.RuntimeStepTxService;
-import ru.hgd.sdlc.runtime.application.service.GateDecisionService;
-import ru.hgd.sdlc.runtime.application.service.RunLifecycleService;
-import ru.hgd.sdlc.runtime.application.service.RuntimeCommandService;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
-import ru.hgd.sdlc.runtime.infrastructure.GateInstanceRepository;
-import ru.hgd.sdlc.runtime.infrastructure.RunRepository;
-import ru.hgd.sdlc.settings.application.SettingsService;
-import ru.hgd.sdlc.skill.infrastructure.SkillVersionRepository;
+import ru.hgd.sdlc.domain.benchmark.BenchmarkCaseEntity;
+import ru.hgd.sdlc.domain.benchmark.BenchmarkStatus;
+import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
+import ru.hgd.sdlc.domain.benchmark.ArtifactType;
+import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.domain.catalog.rule.RuleProvider;
+import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
+import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
+import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
+import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.service.GateDecisionService;
+import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 
 class BenchmarkServiceTest {
 
     @Test
     void startRunInfersAgentFromRuleArtifacts() {
-        BenchmarkCaseRepository caseRepository = Mockito.mock(BenchmarkCaseRepository.class);
-        BenchmarkRunRepository benchmarkRunRepository = Mockito.mock(BenchmarkRunRepository.class);
+        BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        SkillVersionRepository skillVersionRepository = Mockito.mock(SkillVersionRepository.class);
-        RuleVersionRepository ruleVersionRepository = Mockito.mock(RuleVersionRepository.class);
-        RunRepository runtimeRunRepository = Mockito.mock(RunRepository.class);
-        GateInstanceRepository gateInstanceRepository = Mockito.mock(GateInstanceRepository.class);
+        SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
+        ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
+        ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
-                caseRepository,
-                benchmarkRunRepository,
+                benchmarkRepository,
                 projectRepository,
-                skillVersionRepository,
-                ruleVersionRepository,
+                skillRepository,
+                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runtimeStepTxService,
@@ -96,14 +94,14 @@ class BenchmarkServiceTest {
                 .status(RuleStatus.PUBLISHED)
                 .build();
 
-        Mockito.when(caseRepository.findById(caseId)).thenReturn(Optional.of(benchCase));
+        Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
-        Mockito.when(ruleVersionRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
+        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
                 Mockito.eq("rule-a"),
                 Mockito.any(RuleStatus.class)
         )).thenReturn(Optional.of(ruleA));
-        Mockito.when(benchmarkRunRepository.save(Mockito.any(BenchmarkRunEntity.class)))
+        Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
         BenchmarkRunEntity run = service.startRun(caseId, null, null, null, null, null, "tester");
@@ -113,26 +111,24 @@ class BenchmarkServiceTest {
 
     @Test
     void startRunRejectsDifferentAgentsForRuleArtifacts() {
-        BenchmarkCaseRepository caseRepository = Mockito.mock(BenchmarkCaseRepository.class);
-        BenchmarkRunRepository benchmarkRunRepository = Mockito.mock(BenchmarkRunRepository.class);
+        BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        SkillVersionRepository skillVersionRepository = Mockito.mock(SkillVersionRepository.class);
-        RuleVersionRepository ruleVersionRepository = Mockito.mock(RuleVersionRepository.class);
-        RunRepository runtimeRunRepository = Mockito.mock(RunRepository.class);
-        GateInstanceRepository gateInstanceRepository = Mockito.mock(GateInstanceRepository.class);
+        SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
+        ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
+        ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
-                caseRepository,
-                benchmarkRunRepository,
+                benchmarkRepository,
                 projectRepository,
-                skillVersionRepository,
-                ruleVersionRepository,
+                skillRepository,
+                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runtimeStepTxService,
@@ -179,13 +175,13 @@ class BenchmarkServiceTest {
                 .status(RuleStatus.PUBLISHED)
                 .build();
 
-        Mockito.when(caseRepository.findById(caseId)).thenReturn(Optional.of(benchCase));
+        Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
-        Mockito.when(ruleVersionRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
+        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
                 Mockito.eq("rule-a"),
                 Mockito.any(RuleStatus.class)
         )).thenReturn(Optional.of(ruleA));
-        Mockito.when(ruleVersionRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
+        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
                 Mockito.eq("rule-b"),
                 Mockito.any(RuleStatus.class)
         )).thenReturn(Optional.of(ruleB));
@@ -199,26 +195,24 @@ class BenchmarkServiceTest {
 
     @Test
     void rerunUsesSourceRunParametersWhenOverridesAreMissing() {
-        BenchmarkCaseRepository caseRepository = Mockito.mock(BenchmarkCaseRepository.class);
-        BenchmarkRunRepository benchmarkRunRepository = Mockito.mock(BenchmarkRunRepository.class);
+        BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        SkillVersionRepository skillVersionRepository = Mockito.mock(SkillVersionRepository.class);
-        RuleVersionRepository ruleVersionRepository = Mockito.mock(RuleVersionRepository.class);
-        RunRepository runtimeRunRepository = Mockito.mock(RunRepository.class);
-        GateInstanceRepository gateInstanceRepository = Mockito.mock(GateInstanceRepository.class);
+        SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
+        ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
+        ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
-                caseRepository,
-                benchmarkRunRepository,
+                benchmarkRepository,
                 projectRepository,
-                skillVersionRepository,
-                ruleVersionRepository,
+                skillRepository,
+                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runtimeStepTxService,
@@ -242,10 +236,10 @@ class BenchmarkServiceTest {
         BenchmarkRunEntity sourceRun = BenchmarkRunEntity.builder()
                 .id(sourceRunId)
                 .caseId(caseId)
-                .artifactType(ru.hgd.sdlc.benchmark.domain.ArtifactType.RULE)
+                .artifactType(ArtifactType.RULE)
                 .artifactId("rule-a")
                 .artifactVersionId(sourceVersionA)
-                .artifactBType(ru.hgd.sdlc.benchmark.domain.ArtifactType.RULE)
+                .artifactBType(ArtifactType.RULE)
                 .artifactBId("rule-b")
                 .artifactBVersionId(sourceVersionB)
                 .codingAgent("gigacode")
@@ -295,14 +289,14 @@ class BenchmarkServiceTest {
                 .status(RuleStatus.PUBLISHED)
                 .build();
 
-        Mockito.when(benchmarkRunRepository.findById(sourceRunId)).thenReturn(Optional.of(sourceRun));
+        Mockito.when(benchmarkRepository.findRunById(sourceRunId)).thenReturn(Optional.of(sourceRun));
         Mockito.when(runtimeRunRepository.findById(sourceRunAId)).thenReturn(Optional.of(sourceRuntimeRun));
-        Mockito.when(caseRepository.findById(caseId)).thenReturn(Optional.of(benchCase));
+        Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(sourceProjectId)).thenReturn(Optional.of(sourceProject));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
-        Mockito.when(ruleVersionRepository.findById(sourceVersionA)).thenReturn(Optional.of(ruleA));
-        Mockito.when(ruleVersionRepository.findById(sourceVersionB)).thenReturn(Optional.of(ruleB));
-        Mockito.when(benchmarkRunRepository.save(Mockito.any(BenchmarkRunEntity.class)))
+        Mockito.when(ruleRepository.findById(sourceVersionA)).thenReturn(Optional.of(ruleA));
+        Mockito.when(ruleRepository.findById(sourceVersionB)).thenReturn(Optional.of(ruleB));
+        Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
         BenchmarkRunEntity rerun = service.rerun(sourceRunId, null, null, null, null, null, "tester");
@@ -340,26 +334,24 @@ class BenchmarkServiceTest {
 
     @Test
     void listAllRunsTransitionsRunningBenchmarkToWaitingComparison() {
-        BenchmarkCaseRepository caseRepository = Mockito.mock(BenchmarkCaseRepository.class);
-        BenchmarkRunRepository benchmarkRunRepository = Mockito.mock(BenchmarkRunRepository.class);
+        BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        SkillVersionRepository skillVersionRepository = Mockito.mock(SkillVersionRepository.class);
-        RuleVersionRepository ruleVersionRepository = Mockito.mock(RuleVersionRepository.class);
-        RunRepository runtimeRunRepository = Mockito.mock(RunRepository.class);
-        GateInstanceRepository gateInstanceRepository = Mockito.mock(GateInstanceRepository.class);
+        SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
+        ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
+        ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
-                caseRepository,
-                benchmarkRunRepository,
+                benchmarkRepository,
                 projectRepository,
-                skillVersionRepository,
-                ruleVersionRepository,
+                skillRepository,
+                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runtimeStepTxService,
@@ -381,7 +373,7 @@ class BenchmarkServiceTest {
                 .runAId(runAId)
                 .runBId(runBId)
                 .artifactId("artifact-a")
-                .artifactType(ru.hgd.sdlc.benchmark.domain.ArtifactType.RULE)
+                .artifactType(ArtifactType.RULE)
                 .codingAgent("qwen")
                 .createdBy("tester")
                 .createdAt(Instant.now())
@@ -390,13 +382,13 @@ class BenchmarkServiceTest {
         RunEntity runA = RunEntity.builder().id(runAId).status(RunStatus.WAITING_GATE).build();
         RunEntity runB = RunEntity.builder().id(runBId).status(RunStatus.WAITING_GATE).build();
 
-        Mockito.when(benchmarkRunRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(benchmarkRun));
+        Mockito.when(benchmarkRepository.findAllRunsByOrderByCreatedAtDesc()).thenReturn(List.of(benchmarkRun));
         Mockito.when(runtimeRunRepository.findById(runAId)).thenReturn(Optional.of(runA));
         Mockito.when(runtimeRunRepository.findById(runBId)).thenReturn(Optional.of(runB));
         Mockito.when(diffService.computeGitDiff(runA)).thenReturn("diff-a");
         Mockito.when(diffService.computeGitDiff(runB)).thenReturn("diff-b");
         Mockito.when(diffService.computeDiffOfDiffs("diff-a", "diff-b")).thenReturn("diff-of-diffs");
-        Mockito.when(benchmarkRunRepository.save(Mockito.any(BenchmarkRunEntity.class)))
+        Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
         List<BenchmarkRunEntity> runs = service.listAllRuns();
@@ -410,26 +402,24 @@ class BenchmarkServiceTest {
 
     @Test
     void listRunsByCaseTransitionsRunningBenchmarkToFailedWhenAnyRunFails() {
-        BenchmarkCaseRepository caseRepository = Mockito.mock(BenchmarkCaseRepository.class);
-        BenchmarkRunRepository benchmarkRunRepository = Mockito.mock(BenchmarkRunRepository.class);
+        BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        SkillVersionRepository skillVersionRepository = Mockito.mock(SkillVersionRepository.class);
-        RuleVersionRepository ruleVersionRepository = Mockito.mock(RuleVersionRepository.class);
-        RunRepository runtimeRunRepository = Mockito.mock(RunRepository.class);
-        GateInstanceRepository gateInstanceRepository = Mockito.mock(GateInstanceRepository.class);
+        SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
+        ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
+        ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
-                caseRepository,
-                benchmarkRunRepository,
+                benchmarkRepository,
                 projectRepository,
-                skillVersionRepository,
-                ruleVersionRepository,
+                skillRepository,
+                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runtimeStepTxService,
@@ -452,7 +442,7 @@ class BenchmarkServiceTest {
                 .runAId(runAId)
                 .runBId(runBId)
                 .artifactId("artifact-a")
-                .artifactType(ru.hgd.sdlc.benchmark.domain.ArtifactType.RULE)
+                .artifactType(ArtifactType.RULE)
                 .codingAgent("qwen")
                 .createdBy("tester")
                 .createdAt(Instant.now())
@@ -461,10 +451,10 @@ class BenchmarkServiceTest {
         RunEntity runA = RunEntity.builder().id(runAId).status(RunStatus.FAILED).build();
         RunEntity runB = RunEntity.builder().id(runBId).status(RunStatus.WAITING_GATE).build();
 
-        Mockito.when(benchmarkRunRepository.findByCaseIdOrderByCreatedAtDesc(caseId)).thenReturn(List.of(benchmarkRun));
+        Mockito.when(benchmarkRepository.findRunsByCaseIdOrderByCreatedAtDesc(caseId)).thenReturn(List.of(benchmarkRun));
         Mockito.when(runtimeRunRepository.findById(runAId)).thenReturn(Optional.of(runA));
         Mockito.when(runtimeRunRepository.findById(runBId)).thenReturn(Optional.of(runB));
-        Mockito.when(benchmarkRunRepository.save(Mockito.any(BenchmarkRunEntity.class)))
+        Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
         List<BenchmarkRunEntity> runs = service.listRunsByCase(caseId);

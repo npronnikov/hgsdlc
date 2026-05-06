@@ -1,5 +1,11 @@
 {
-  "content" : "",
-  "offset" : 0,
-  "running" : false
+  "data" : {
+    "content" : "",
+    "offset" : 0,
+    "running" : false
+  },
+  "meta" : {
+    "timestamp" : "<instant>"
+  },
+  "status" : "ok"
 }

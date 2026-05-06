@@ -1,0 +1,13 @@
+package ru.hgd.sdlc.application.settings.port.out;
+
+import ru.hgd.sdlc.domain.settings.SystemSetting;
+
+import java.util.Optional;
+
+public interface SettingsRepository {
+    Optional<SystemSetting> findById(String key);
+
+    boolean existsById(String key);
+
+    SystemSetting save(SystemSetting setting);
+}

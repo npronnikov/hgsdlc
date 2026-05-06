@@ -1,0 +1,147 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkCaseJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.catalog.rule.RuleJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.catalog.rule.RuleRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.catalog.skill.TagJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.*;
+import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
+import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
+import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
+import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.execution.*;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+
+@Configuration
+public class PersistenceAdaptersConfig {
+    @Bean
+    public BenchmarkRepository benchmarkRepository(
+            BenchmarkCaseJpaRepository benchmarkCaseRepository,
+            BenchmarkRunJpaRepository benchmarkRunRepository
+    ) {
+        return new BenchmarkRepositoryImpl(benchmarkCaseRepository, benchmarkRunRepository);
+    }
+
+    @Bean
+    public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {
+        return new SettingsRepositoryImpl(settingsRepository);
+    }
+
+    @Bean
+    public PublicationRepository publicationRepository(
+            PublicationRequestJpaRepository publicationRequestRepository,
+            PublicationApprovalJpaRepository publicationApprovalRepository,
+            PublicationJobJpaRepository publicationJobRepository
+    ) {
+        return new PublicationRepositoryImpl(
+                publicationRequestRepository,
+                publicationApprovalRepository,
+                publicationJobRepository
+        );
+    }
+
+    @Bean
+    public AuthSessionRepository authSessionRepository(AuthSessionJpaRepository authSessionRepository) {
+        return new AuthSessionRepositoryImpl(authSessionRepository);
+    }
+
+    @Bean
+    public UserRepository userRepository(UserJpaRepository userRepository) {
+        return new UserRepositoryImpl(userRepository);
+    }
+
+    @Bean
+    public SkillRepository skillRepository(
+            SkillJpaRepository skillRepository,
+            SkillFileJpaRepository skillFileRepository,
+            TagJpaRepository tagRepository
+    ) {
+        return new SkillRepositoryImpl(skillRepository, skillFileRepository, tagRepository);
+    }
+
+    @Bean
+    public RuleRepository ruleRepository(RuleJpaRepository ruleRepository) {
+        return new RuleRepositoryImpl(ruleRepository);
+    }
+
+    @Bean
+    public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository) {
+        return new IdempotencyRepositoryImpl(idempotencyRepository);
+    }
+
+    @Bean
+    public ProjectRepository projectRepository(ProjectJpaRepository projectRepository) {
+        return new ProjectRepositoryImpl(projectRepository);
+    }
+
+    @Bean
+    public ExecutionNodeExecutionRepository executionNodeExecutionRepository(
+            NodeExecutionJpaRepository nodeExecutionRepository
+    ) {
+        return new NodeExecutionRepositoryImpl(nodeExecutionRepository);
+    }
+
+    @Bean
+    public ExecutionAuditEventRepository executionAuditEventRepository(AuditEventJpaRepository auditEventRepository) {
+        return new AuditEventRepositoryImpl(auditEventRepository);
+    }
+
+    @Bean
+    public ExecutionGateChatMessageRepository executionGateChatMessageRepository(
+            GateChatMessageJpaRepository gateChatMessageRepository
+    ) {
+        return new GateChatMessageRepositoryImpl(gateChatMessageRepository);
+    }
+
+    @Bean
+    public ExecutionArtifactVersionRepository executionArtifactVersionRepository(
+            ArtifactVersionJpaRepository artifactVersionRepository
+    ) {
+        return new ArtifactVersionRepositoryImpl(artifactVersionRepository);
+    }
+
+    @Bean
+    public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository) {
+        return new RunRepositoryImpl(runRepository);
+    }
+
+    @Bean
+    public ExecutionGateInstanceRepository executionGateInstanceRepository(
+            GateInstanceJpaRepository gateInstanceRepository
+    ) {
+        return new GateInstanceRepositoryImpl(gateInstanceRepository);
+    }
+
+    @Bean
+    public WorkflowRepository workflowRepository(WorkflowJpaRepository workflowRepository) {
+        return new WorkflowRepositoryImpl(workflowRepository);
+    }
+}

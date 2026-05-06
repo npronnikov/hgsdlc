@@ -19,17 +19,18 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import ru.hgd.sdlc.runtime.domain.NodeExecutionEntity;
-import ru.hgd.sdlc.runtime.domain.NodeExecutionStatus;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
-import ru.hgd.sdlc.runtime.infrastructure.NodeExecutionRepository;
-import ru.hgd.sdlc.runtime.infrastructure.RunRepository;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class NodeLogEndpointTest {
@@ -40,10 +41,10 @@ class NodeLogEndpointTest {
     private ObjectMapper objectMapper;
 
     @Autowired
-    private RunRepository runRepository;
+    private ExecutionRunRepository runRepository;
 
     @Autowired
-    private NodeExecutionRepository nodeExecutionRepository;
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
     @TempDir
     Path tempDir;
@@ -60,7 +61,7 @@ class NodeLogEndpointTest {
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        authToken = objectMapper.readTree(response).get("token").asText();
+        authToken = objectMapper.readTree(response).path("data").path("token").asText();
     }
 
     @Test
@@ -84,24 +85,24 @@ class NodeLogEndpointTest {
                         .header("Authorization", "Bearer " + authToken)
                         .param("offset", "0"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").value("Привет мир!"))
-                .andExpect(jsonPath("$.running").value(true))
+                .andExpect(jsonPath("$.data.content").value("Привет мир!"))
+                .andExpect(jsonPath("$.data.running").value(true))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
 
         JsonNode firstResponse = objectMapper.readTree(firstResponseBody);
-        long firstOffset = firstResponse.get("offset").asLong();
+        long firstOffset = firstResponse.path("data").path("offset").asLong();
         long expectedFirstOffset = (logContent).getBytes(StandardCharsets.UTF_8).length;
         org.junit.jupiter.api.Assertions.assertEquals(expectedFirstOffset, firstOffset);
 
-        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
                         .header("Authorization", "Bearer " + authToken)
                         .param("offset", String.valueOf(firstOffset)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").value("?"))
-                .andExpect(jsonPath("$.offset").value((int) (expectedFirstOffset + tailWithoutNewline.getBytes(StandardCharsets.UTF_8).length)))
-                .andExpect(jsonPath("$.running").value(true));
+                .andExpect(jsonPath("$.data.content").value("?"))
+                .andExpect(jsonPath("$.data.offset").value((int) (expectedFirstOffset + tailWithoutNewline.getBytes(StandardCharsets.UTF_8).length)))
+                .andExpect(jsonPath("$.data.running").value(true));
     }
 
     @Test
@@ -112,11 +113,11 @@ class NodeLogEndpointTest {
         Files.createDirectories(nodeDir);
         Files.writeString(nodeDir.resolve("agent.stdout.log"), "plain stderr-like warning\n", StandardCharsets.UTF_8);
 
-        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content").value("plain stderr-like warning\n"))
-                .andExpect(jsonPath("$.running").value(false));
+                .andExpect(jsonPath("$.data.content").value("plain stderr-like warning\n"))
+                .andExpect(jsonPath("$.data.running").value(false));
     }
 
     private RunEntity createRun() {

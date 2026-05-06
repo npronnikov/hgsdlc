@@ -23,22 +23,22 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import ru.hgd.sdlc.flow.domain.FlowApprovalStatus;
-import ru.hgd.sdlc.flow.domain.FlowLifecycleStatus;
-import ru.hgd.sdlc.flow.domain.FlowStatus;
-import ru.hgd.sdlc.flow.domain.FlowVersion;
-import ru.hgd.sdlc.flow.infrastructure.FlowVersionRepository;
-import ru.hgd.sdlc.project.domain.Project;
-import ru.hgd.sdlc.project.domain.ProjectStatus;
-import ru.hgd.sdlc.project.infrastructure.ProjectRepository;
-import ru.hgd.sdlc.publication.domain.PublicationStatus;
-import ru.hgd.sdlc.runtime.domain.GateInstanceEntity;
-import ru.hgd.sdlc.runtime.domain.GateStatus;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
-import ru.hgd.sdlc.runtime.infrastructure.GateInstanceRepository;
-import ru.hgd.sdlc.runtime.infrastructure.RunRepository;
-import ru.hgd.sdlc.settings.application.SettingsService;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
 
 public abstract class RuntimeIntegrationTestBase {
     @Autowired
@@ -57,13 +57,13 @@ public abstract class RuntimeIntegrationTestBase {
     protected ProjectRepository projectRepository;
 
     @Autowired
-    protected FlowVersionRepository flowVersionRepository;
+    protected WorkflowJpaRepository flowVersionRepository;
 
     @Autowired
-    protected RunRepository runRepository;
+    protected ExecutionRunRepository runRepository;
 
     @Autowired
-    protected GateInstanceRepository gateInstanceRepository;
+    protected ExecutionGateInstanceRepository gateInstanceRepository;
 
     @TempDir
     protected Path tempDir;
@@ -125,7 +125,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        return objectMapper.readTree(response).path("token").asText();
+        return objectMapper.readTree(response).path("data").path("token").asText();
     }
 
     protected Project createProject(String repoUrl) {
@@ -254,7 +254,7 @@ public abstract class RuntimeIntegrationTestBase {
                         .content(body))
                 .andExpect(status().isCreated())
                 .andReturn();
-        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("run_id").asText());
+        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
     }
 
     protected RunEntity waitForRunStatus(UUID runId, Duration timeout, RunStatus... statuses) {

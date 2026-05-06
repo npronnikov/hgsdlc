@@ -1,0 +1,141 @@
+package ru.hgd.sdlc.adapters.rest.settings;
+
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.settings.CatalogService;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.command.RepairCatalogCommand;
+import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
+import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
+import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
+
+import java.util.List;
+
+@Component
+public class SettingsRestMapper {
+    public ListPublishModesQuery toListPublishModesQuery(String context) {
+        return new ListPublishModesQuery(context);
+    }
+
+    public UpdateRuntimeSettingsCommand toUpdateRuntimeSettingsCommand(
+            SettingsController.RuntimeSettingsRequest request,
+            String actorId,
+            String resolvedAgentLaunchCommand,
+            String resolvedAgentInitCommand
+    ) {
+        return new UpdateRuntimeSettingsCommand(
+                request.workspaceRoot(),
+                request.codingAgent(),
+                request.aiTimeoutSeconds(),
+                request.allowParallelRuns(),
+                request.promptLanguage(),
+                resolvedAgentLaunchCommand,
+                resolvedAgentInitCommand,
+                request.autoInitWhenNoRule(),
+                request.agentSettingsJson(),
+                request.agentSettingsJsonEnabled(),
+                actorId
+        );
+    }
+
+    public UpdateCatalogSettingsCommand toUpdateCatalogSettingsCommand(
+            SettingsController.CatalogSettingsRequest request,
+            String actorId
+    ) {
+        return new UpdateCatalogSettingsCommand(
+                request.catalogRepoUrl(),
+                request.catalogDefaultBranch(),
+                request.catalogVerifyChecksum(),
+                request.publishMode(),
+                request.gitSshPrivateKey(),
+                request.gitSshPublicKey(),
+                request.gitSshPassphrase(),
+                request.gitCertificate(),
+                request.gitCertificateKey(),
+                request.gitUsername(),
+                request.gitPasswordOrPat(),
+                request.scmProvider(),
+                request.scmApiBaseUrl(),
+                request.scmApiToken(),
+                request.localGitUsername(),
+                request.localGitEmail(),
+                actorId
+        );
+    }
+
+    public RepairCatalogCommand toRepairCatalogCommand(String actorId, SettingsController.RepairRequest request) {
+        return new RepairCatalogCommand(actorId, request == null ? null : request.mode());
+    }
+
+    public SettingsController.RuntimeSettingsResponse toRuntimeSettingsResponse(SettingsService.RuntimeSettings settings) {
+        return new SettingsController.RuntimeSettingsResponse(
+                settings.workspaceRoot(),
+                settings.codingAgent(),
+                settings.aiTimeoutSeconds(),
+                settings.allowParallelRuns(),
+                settings.promptLanguage(),
+                settings.agentLaunchCommand(),
+                settings.agentInitCommand(),
+                settings.autoInitWhenNoRule(),
+                settings.agentSettingsJson(),
+                settings.agentSettingsJsonTemplate(),
+                settings.agentSettingsJsonEnabled(),
+                settings.catalogRepoUrl(),
+                settings.catalogDefaultBranch(),
+                settings.catalogVerifyChecksum(),
+                settings.publishMode(),
+                settings.gitSshPrivateKey(),
+                settings.gitSshPublicKey(),
+                settings.gitSshPassphrase(),
+                settings.gitCertificate(),
+                settings.gitCertificateKey(),
+                settings.gitUsername(),
+                settings.scmProvider(),
+                settings.scmApiBaseUrl(),
+                settings.scmApiToken(),
+                settings.localGitUsername(),
+                settings.localGitEmail(),
+                settings.updatedAt(),
+                settings.updatedBy()
+        );
+    }
+
+    public SettingsController.PublishModesResponse toPublishModesResponse(List<SettingsService.PublishModeOption> options) {
+        return new SettingsController.PublishModesResponse(
+                options.stream()
+                        .map((option) -> new SettingsController.PublishModeOptionResponse(option.value(), option.label()))
+                        .toList()
+        );
+    }
+
+    public SettingsController.AgentCommandResponse toAgentCommandResponse(SettingsService.AgentCommandResult commandResult) {
+        return new SettingsController.AgentCommandResponse(
+                commandResult.codingAgent(),
+                commandResult.agentLaunchCommand(),
+                commandResult.agentInitCommand(),
+                commandResult.autoInitWhenNoRule(),
+                commandResult.agentSettingsJson(),
+                commandResult.agentSettingsJsonTemplate(),
+                commandResult.agentSettingsJsonEnabled()
+        );
+    }
+
+    public SettingsController.RepairResponse toRepairResponse(CatalogService.RepairResult result) {
+        return new SettingsController.RepairResponse(
+                result.status(),
+                result.message(),
+                result.startedAt(),
+                result.finishedAt(),
+                result.mode(),
+                result.requestedBy(),
+                result.scannedRules(),
+                result.scannedSkills(),
+                result.scannedFlows(),
+                result.inserted(),
+                result.updated(),
+                result.skipped(),
+                result.errors() == null ? List.of() : result.errors().stream()
+                        .map(err -> new SettingsController.RepairErrorItem(err.path(), err.message()))
+                        .toList()
+        );
+    }
+}

@@ -18,18 +18,19 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import ru.hgd.sdlc.runtime.domain.ArtifactKind;
-import ru.hgd.sdlc.runtime.domain.ArtifactScope;
-import ru.hgd.sdlc.runtime.domain.ArtifactVersionEntity;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
-import ru.hgd.sdlc.runtime.infrastructure.ArtifactVersionRepository;
-import ru.hgd.sdlc.runtime.infrastructure.RunRepository;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class ArtifactContentEndpointTest {
@@ -40,10 +41,10 @@ class ArtifactContentEndpointTest {
     private ObjectMapper objectMapper;
 
     @Autowired
-    private RunRepository runRepository;
+    private ExecutionRunRepository runRepository;
 
     @Autowired
-    private ArtifactVersionRepository artifactVersionRepository;
+    private ExecutionArtifactVersionRepository artifactVersionRepository;
 
     @TempDir
     Path tempDir;
@@ -60,7 +61,7 @@ class ArtifactContentEndpointTest {
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        authToken = objectMapper.readTree(response).get("token").asText();
+        authToken = objectMapper.readTree(response).path("data").path("token").asText();
     }
 
     @Test
@@ -73,9 +74,9 @@ class ArtifactContentEndpointTest {
                         run.getId(), artifact.getId())
                         .header("Authorization", "Bearer " + authToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.artifact_version_id").value(artifact.getId().toString()))
-                .andExpect(jsonPath("$.artifact_key").value("questions"))
-                .andExpect(jsonPath("$.content").value("# Questions\n\n## Q1: What database?\n"));
+                .andExpect(jsonPath("$.data.artifact_version_id").value(artifact.getId().toString()))
+                .andExpect(jsonPath("$.data.artifact_key").value("questions"))
+                .andExpect(jsonPath("$.data.content").value("# Questions\n\n## Q1: What database?\n"));
     }
 
     @Test

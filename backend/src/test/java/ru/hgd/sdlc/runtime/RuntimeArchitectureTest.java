@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 
 class RuntimeArchitectureTest {
     private static final JavaClasses RUNTIME_CLASSES = new ClassFileImporter()
-            .importPackages("ru.hgd.sdlc.runtime");
+            .importPackages("ru.hgd.sdlc");
 
     @Test
     void apiDependsOnlyOnRuntimeCommandAndQueryServices() {
@@ -31,25 +31,33 @@ class RuntimeArchitectureTest {
                         || packageName.startsWith("com.fasterxml.")) {
                     return true;
                 }
-                if (packageName.startsWith("ru.hgd.sdlc.runtime.api")) {
+                if (packageName.startsWith("ru.hgd.sdlc.adapters.rest.runtime")) {
                     return true;
                 }
-                if (packageName.startsWith("ru.hgd.sdlc.runtime.domain")) {
+                if (packageName.startsWith("ru.hgd.sdlc.adapters.rest.idempotency")) {
                     return true;
                 }
-                if (packageName.startsWith("ru.hgd.sdlc.runtime.application.dto")) {
+                if (packageName.startsWith("ru.hgd.sdlc.domain.execution")) {
                     return true;
                 }
-                if (packageName.startsWith("ru.hgd.sdlc.runtime.application.command")) {
+                if (packageName.startsWith("ru.hgd.sdlc.application.execution")
+                        && ("ExecutionCommandUseCase".equals(simpleName)
+                        || "ExecutionQueryUseCase".equals(simpleName))) {
                     return true;
                 }
-                if (packageName.startsWith("ru.hgd.sdlc.runtime.application.service")) {
+                if (packageName.startsWith("ru.hgd.sdlc.application.execution.dto")) {
+                    return true;
+                }
+                if (packageName.startsWith("ru.hgd.sdlc.application.execution.command")) {
+                    return true;
+                }
+                if (packageName.startsWith("ru.hgd.sdlc.application.execution.service")) {
                     return "RuntimeCommandService".equals(simpleName)
                             || "RuntimeQueryService".equals(simpleName);
                 }
-                if (packageName.startsWith("ru.hgd.sdlc.auth.domain")
-                        || packageName.startsWith("ru.hgd.sdlc.common")
-                        || packageName.startsWith("ru.hgd.sdlc.idempotency.application")) {
+                if (packageName.startsWith("ru.hgd.sdlc.domain.auth")
+                        || packageName.startsWith("ru.hgd.sdlc.domain.shared")
+                        || packageName.startsWith("ru.hgd.sdlc.application.idempotency")) {
                     return true;
                 }
                 return false;
@@ -58,7 +66,7 @@ class RuntimeArchitectureTest {
 
         classes()
                 .that()
-                .resideInAPackage("..runtime.api..")
+                .resideInAPackage("..adapters.rest.runtime..")
                 .should()
                 .onlyDependOnClassesThat(allowedDependencies)
                 .check(RUNTIME_CLASSES);
@@ -75,7 +83,7 @@ class RuntimeArchitectureTest {
                 .haveSimpleName("NodeLogService")
                 .should()
                 .dependOnClassesThat()
-                .resideInAnyPackage("..runtime.application.command..")
+                .resideInAnyPackage("..application.execution.command..")
                 .check(RUNTIME_CLASSES);
     }
 
@@ -106,7 +114,7 @@ class RuntimeArchitectureTest {
     void applicationServicesMustNotUseDirectCliOrFsApis() {
         noClasses()
                 .that()
-                .resideInAPackage("..runtime.application.service..")
+                .resideInAPackage("..application.execution.service..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("java.nio.file.Files")
@@ -114,7 +122,7 @@ class RuntimeArchitectureTest {
 
         noClasses()
                 .that()
-                .resideInAPackage("..runtime.application.service..")
+                .resideInAPackage("..application.execution.service..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("java.lang.ProcessBuilder")
@@ -122,7 +130,7 @@ class RuntimeArchitectureTest {
 
         noClasses()
                 .that()
-                .resideInAPackage("..runtime.application.service..")
+                .resideInAPackage("..application.execution.service..")
                 .should()
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("java.io.RandomAccessFile")

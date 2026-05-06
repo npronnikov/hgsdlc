@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.runtime.infrastructure.process;
+package ru.hgd.sdlc.adapters.plugin.shared;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -8,8 +8,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.runtime.application.port.ProcessExecutionPort;
-import ru.hgd.sdlc.runtime.infrastructure.RunRepository;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
 
 class DefaultProcessExecutionAdapterTest {
 
@@ -18,7 +18,7 @@ class DefaultProcessExecutionAdapterTest {
 
     @Test
     void executesCommandAndReadsLogs() throws Exception {
-        RunRepository runRepository = Mockito.mock(RunRepository.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
         Path stdout = tempDir.resolve("logs/stdout.log");
         Path stderr = tempDir.resolve("logs/stderr.log");
@@ -44,7 +44,7 @@ class DefaultProcessExecutionAdapterTest {
 
     @Test
     void throwsOnTimeout() {
-        RunRepository runRepository = Mockito.mock(RunRepository.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
         Path stdout = tempDir.resolve("timeout/stdout.log");
         Path stderr = tempDir.resolve("timeout/stderr.log");

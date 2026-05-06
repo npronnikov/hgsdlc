@@ -17,25 +17,26 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
-import ru.hgd.sdlc.common.ConflictException;
-import ru.hgd.sdlc.project.domain.Project;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.runtime.application.RuntimeStepTxService;
-import ru.hgd.sdlc.runtime.application.command.CreateRunCommand;
-import ru.hgd.sdlc.runtime.application.service.RuntimeCommandService;
-import ru.hgd.sdlc.runtime.domain.AiSessionMode;
-import ru.hgd.sdlc.runtime.domain.RunPublishMode;
-import ru.hgd.sdlc.runtime.domain.RunPublishStatus;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
-import ru.hgd.sdlc.runtime.infrastructure.AuditEventRepository;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
@@ -47,7 +48,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     private RuntimeStepTxService runtimeStepTxService;
 
     @Autowired
-    private AuditEventRepository auditEventRepository;
+    private ExecutionAuditEventRepository auditEventRepository;
 
     private String token;
     private Project project;
@@ -199,7 +200,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
 
         JsonNode first = parseJson(readBody(firstResult));
         JsonNode second = parseJson(readBody(secondResult));
-        assertEquals(first.path("run_id").asText(), second.path("run_id").asText());
+        assertEquals(first.path("data").path("run_id").asText(), second.path("data").path("run_id").asText());
         assertEquals(1, runRepository.findByProjectIdOrderByCreatedAtDesc(project.getId()).size());
     }
 

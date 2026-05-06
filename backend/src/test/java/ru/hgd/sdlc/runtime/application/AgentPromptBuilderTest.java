@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.runtime.application;
+package ru.hgd.sdlc.application.execution;
 
 import java.util.List;
 import java.util.Map;
@@ -7,12 +7,12 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.core.io.ClassPathResource;
-import ru.hgd.sdlc.flow.domain.FlowModel;
-import ru.hgd.sdlc.flow.domain.NodeModel;
-import ru.hgd.sdlc.flow.domain.PathRequirement;
-import ru.hgd.sdlc.runtime.domain.NodeExecutionEntity;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.settings.application.SettingsService;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.settings.SettingsService;
 
 class AgentPromptBuilderTest {
 

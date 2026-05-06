@@ -1,0 +1,18 @@
+package ru.hgd.sdlc.adapters.plugin.executor;
+import ru.hgd.sdlc.application.execution.NodeExecutorPort;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+public class HumanInputNodeExecutor implements NodeExecutorPort {
+    @Override
+    public String nodeKind() {
+        return "human_input";
+    }
+    @Override
+    public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return stepService.skipOrOpenGate(run, node, execution, GateKind.HUMAN_INPUT, GateStatus.AWAITING_INPUT);
+    }
+}

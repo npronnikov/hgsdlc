@@ -8,23 +8,24 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
-import ru.hgd.sdlc.project.domain.Project;
-import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.runtime.domain.ArtifactVersionEntity;
-import ru.hgd.sdlc.runtime.domain.RunStatus;
-import ru.hgd.sdlc.runtime.infrastructure.ArtifactVersionRepository;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
-@SpringBootTest
+@SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
 class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
 
     @Autowired
-    private ArtifactVersionRepository artifactVersionRepository;
+    private ExecutionArtifactVersionRepository artifactVersionRepository;
 
     private String token;
     private Project project;

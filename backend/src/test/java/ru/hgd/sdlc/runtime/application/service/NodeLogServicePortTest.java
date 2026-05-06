@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.runtime.application.service;
+package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -9,14 +9,14 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.runtime.application.dto.NodeLogResult;
-import ru.hgd.sdlc.runtime.application.port.WorkspacePort;
-import ru.hgd.sdlc.runtime.domain.NodeExecutionEntity;
-import ru.hgd.sdlc.runtime.domain.NodeExecutionStatus;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.infrastructure.NodeExecutionRepository;
-import ru.hgd.sdlc.runtime.infrastructure.RunRepository;
-import ru.hgd.sdlc.settings.application.SettingsService;
+import ru.hgd.sdlc.application.execution.dto.NodeLogResult;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
 
 class NodeLogServicePortTest {
 
@@ -24,8 +24,8 @@ class NodeLogServicePortTest {
     void readsRawLogViaWorkspacePort() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID nodeExecutionId = UUID.randomUUID();
-        RunRepository runRepository = Mockito.mock(RunRepository.class);
-        NodeExecutionRepository nodeExecutionRepository = Mockito.mock(NodeExecutionRepository.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
@@ -71,8 +71,8 @@ class NodeLogServicePortTest {
     void parsesAiChunkViaWorkspacePort() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID nodeExecutionId = UUID.randomUUID();
-        RunRepository runRepository = Mockito.mock(RunRepository.class);
-        NodeExecutionRepository nodeExecutionRepository = Mockito.mock(NodeExecutionRepository.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(

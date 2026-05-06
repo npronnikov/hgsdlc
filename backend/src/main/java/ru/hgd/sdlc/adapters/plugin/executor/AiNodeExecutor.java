@@ -1,0 +1,16 @@
+package ru.hgd.sdlc.adapters.plugin.executor;
+import ru.hgd.sdlc.application.execution.NodeExecutorPort;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+public class AiNodeExecutor implements NodeExecutorPort {
+    @Override
+    public String nodeKind() {
+        return "ai";
+    }
+    @Override
+    public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return stepService.executeAiNode(run, node, execution);
+    }
+}

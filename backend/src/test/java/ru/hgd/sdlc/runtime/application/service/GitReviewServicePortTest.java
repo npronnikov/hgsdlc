@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.runtime.application.service;
+package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -11,18 +11,18 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.auth.domain.Role;
-import ru.hgd.sdlc.auth.domain.User;
-import ru.hgd.sdlc.runtime.application.dto.GateChangesResult;
-import ru.hgd.sdlc.runtime.application.port.ProcessExecutionPort;
-import ru.hgd.sdlc.runtime.application.port.WorkspacePort;
-import ru.hgd.sdlc.runtime.domain.GateInstanceEntity;
-import ru.hgd.sdlc.runtime.domain.GateKind;
-import ru.hgd.sdlc.runtime.domain.GateStatus;
-import ru.hgd.sdlc.runtime.domain.RunEntity;
-import ru.hgd.sdlc.runtime.infrastructure.GateInstanceRepository;
-import ru.hgd.sdlc.runtime.infrastructure.RunRepository;
-import ru.hgd.sdlc.settings.application.SettingsService;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.application.execution.dto.GateChangesResult;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
 
 class GitReviewServicePortTest {
 
@@ -30,8 +30,8 @@ class GitReviewServicePortTest {
     void collectGateChangesUsesGitAndWorkspacePorts() throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
-        RunRepository runRepository = Mockito.mock(RunRepository.class);
-        GateInstanceRepository gateInstanceRepository = Mockito.mock(GateInstanceRepository.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);

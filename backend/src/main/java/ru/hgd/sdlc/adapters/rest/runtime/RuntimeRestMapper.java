@@ -1,0 +1,204 @@
+package ru.hgd.sdlc.adapters.rest.runtime;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.command.*;
+import ru.hgd.sdlc.application.execution.dto.*;
+import ru.hgd.sdlc.domain.execution.*;
+
+import java.util.List;
+
+@Component
+public class RuntimeRestMapper {
+    private final ObjectMapper objectMapper;
+
+    public RuntimeRestMapper(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
+    public CreateRunCommand toCreateRunCommand(RuntimeController.RunCreateRequest request) {
+        return new CreateRunCommand(
+                request.projectId(),
+                request.targetBranch(),
+                request.flowCanonicalName(),
+                request.featureRequest(),
+                request.aiSessionMode(),
+                request.publishMode(),
+                request.workBranch(),
+                request.prCommitStrategy(),
+                request.debugMode()
+        );
+    }
+
+    public RuntimeController.RunCreateResponse toRunCreateResponse(RunEntity run) {
+        return new RuntimeController.RunCreateResponse(
+                run.getId(),
+                run.getStatus().name().toLowerCase(),
+                run.getFlowCanonicalName(),
+                run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
+                run.getRunSessionId(),
+                run.getResourceVersion()
+        );
+    }
+
+    public RuntimeController.RunResponse toRunResponse(RunEntity run, GateInstanceEntity currentGate) {
+        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate));
+    }
+
+    public RuntimeController.RunResponse toRunResponseWithFlowSnapshot(RunEntity run, GateInstanceEntity currentGate) {
+        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate), parseJson(run.getFlowSnapshotJson()));
+    }
+
+    public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateInstanceEntity gate) {
+        if (gate == null) {
+            return null;
+        }
+        return new RuntimeController.GateSummaryResponse(
+                gate.getId(),
+                gate.getRunId(),
+                gate.getNodeExecutionId(),
+                gate.getNodeId(),
+                gate.getGateKind().name().toLowerCase(),
+                gate.getStatus().name().toLowerCase(),
+                gate.getAssigneeRole(),
+                parseJson(gate.getPayloadJson()),
+                gate.getOpenedAt(),
+                gate.getClosedAt(),
+                gate.getResourceVersion()
+        );
+    }
+
+    public RuntimeController.NodeExecutionResponse toNodeExecutionResponse(NodeExecutionEntity execution) {
+        return RuntimeController.NodeExecutionResponse.from(execution);
+    }
+
+    public RuntimeController.ArtifactResponse toArtifactResponse(ru.hgd.sdlc.domain.execution.ArtifactVersionEntity artifact) {
+        return RuntimeController.ArtifactResponse.from(artifact);
+    }
+
+    public RuntimeController.ArtifactContentResponse toArtifactContentResponse(ArtifactContentResult result) {
+        return new RuntimeController.ArtifactContentResponse(
+                result.artifact().getId(),
+                result.artifact().getRunId(),
+                result.artifact().getArtifactKey(),
+                result.artifact().getPath(),
+                result.content()
+        );
+    }
+
+    public SubmitInputCommand toSubmitInputCommand(RuntimeController.GateSubmitInputRequest request) {
+        return new SubmitInputCommand(
+                request.expectedGateVersion(),
+                request.artifacts() == null ? List.of() : request.artifacts().stream()
+                        .map((artifact) -> new SubmittedArtifact(
+                                artifact.artifactKey(),
+                                artifact.path(),
+                                artifact.scope(),
+                                artifact.contentBase64()
+                        ))
+                        .toList(),
+                request.comment()
+        );
+    }
+
+    public ApproveGateCommand toApproveGateCommand(RuntimeController.GateApproveRequest request) {
+        return new ApproveGateCommand(
+                request.expectedGateVersion(),
+                request.comment(),
+                request.reviewedArtifactVersionIds()
+        );
+    }
+
+    public ReworkGateCommand toReworkGateCommand(RuntimeController.GateReworkRequest request) {
+        return new ReworkGateCommand(
+                request.expectedGateVersion(),
+                request.comment(),
+                request.instruction(),
+                request.keepChanges(),
+                request.sessionPolicy(),
+                request.reviewedArtifactVersionIds()
+        );
+    }
+
+    public RuntimeController.GateActionResponse toGateActionResponse(GateActionResult result, String transition) {
+        return RuntimeController.GateActionResponse.from(result.gate(), result.run(), transition);
+    }
+
+    public RuntimeController.GateChangesResponse toGateChangesResponse(GateChangesResult result) {
+        return new RuntimeController.GateChangesResponse(
+                result.gateId(),
+                result.runId(),
+                result.gateKind(),
+                result.gateStatus(),
+                result.statusLabel(),
+                result.gitChanges().stream()
+                        .map((item) -> new RuntimeController.GitChangeResponse(
+                                item.path(),
+                                item.status(),
+                                item.added(),
+                                item.removed(),
+                                item.binary()
+                        ))
+                        .toList(),
+                new RuntimeController.GitSummaryResponse(
+                        result.filesChanged(),
+                        result.addedLines(),
+                        result.removedLines(),
+                        result.statusLabel()
+                )
+        );
+    }
+
+    public RuntimeController.GateDiffResponse toGateDiffResponse(GateDiffResult result) {
+        return new RuntimeController.GateDiffResponse(
+                result.gateId(),
+                result.runId(),
+                result.path(),
+                result.patch(),
+                result.originalContent(),
+                result.modifiedContent()
+        );
+    }
+
+    public RuntimeController.ChatMessageResponse toChatMessageResponse(GateChatMessageEntity msg) {
+        return new RuntimeController.ChatMessageResponse(msg.getId(), msg.getRole(), msg.getContent(), msg.getCreatedAt());
+    }
+
+    public RuntimeController.AskResponse toAskResponse(GateAskResult result) {
+        return new RuntimeController.AskResponse(result.answer());
+    }
+
+    public RuntimeController.AuditEventResponse toAuditEventResponse(AuditEventEntity event) {
+        return new RuntimeController.AuditEventResponse(
+                event.getId(),
+                event.getRunId(),
+                event.getNodeExecutionId(),
+                event.getGateId(),
+                event.getSequenceNo(),
+                event.getEventType(),
+                event.getEventTime(),
+                event.getActorType().name().toLowerCase(),
+                event.getActorId(),
+                parseJson(event.getPayloadJson())
+        );
+    }
+
+    public RuntimeController.AuditQueryResponse toAuditQueryResponse(AuditQueryResult result) {
+        return new RuntimeController.AuditQueryResponse(
+                result.events().stream().map(this::toAuditEventResponse).toList(),
+                result.nextCursor(),
+                result.hasMore()
+        );
+    }
+
+    private Object parseJson(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(rawJson, Object.class);
+        } catch (Exception ex) {
+            return rawJson;
+        }
+    }
+}
