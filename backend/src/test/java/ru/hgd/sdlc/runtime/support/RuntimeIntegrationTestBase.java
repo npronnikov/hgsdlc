@@ -36,8 +36,8 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.application.execution.ExecutionGateInstanceRepository;
-import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 public abstract class RuntimeIntegrationTestBase {

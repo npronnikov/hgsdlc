@@ -9,13 +9,13 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.execution.dto.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.application.execution.ExecutionNodeExecutionRepository;
-import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 class NodeLogServicePortTest {

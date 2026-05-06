@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 

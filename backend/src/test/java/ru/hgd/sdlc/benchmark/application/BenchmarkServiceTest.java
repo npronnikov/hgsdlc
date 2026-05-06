@@ -22,13 +22,13 @@ import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
-import ru.hgd.sdlc.application.execution.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.application.execution.ExecutionGateInstanceRepository;
-import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 

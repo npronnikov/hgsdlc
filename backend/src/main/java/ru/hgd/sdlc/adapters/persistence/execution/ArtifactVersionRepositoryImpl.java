@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 
 import java.util.List;

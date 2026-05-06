@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.execution.ExecutionGateChatMessageRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
 import ru.hgd.sdlc.domain.execution.GateChatMessageEntity;
 
 import java.util.List;

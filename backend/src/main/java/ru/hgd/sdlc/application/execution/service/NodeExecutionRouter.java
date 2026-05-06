@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.execution.NodeExecutorPort;
+import ru.hgd.sdlc.application.execution.port.out.NodeExecutorPort;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;

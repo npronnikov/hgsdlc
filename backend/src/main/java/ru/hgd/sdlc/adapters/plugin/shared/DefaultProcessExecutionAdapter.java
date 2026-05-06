@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
-import ru.hgd.sdlc.application.execution.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;

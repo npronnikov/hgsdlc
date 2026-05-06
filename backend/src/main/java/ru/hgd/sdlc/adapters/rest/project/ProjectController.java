@@ -3,7 +3,7 @@ package ru.hgd.sdlc.adapters.rest.project;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
-import ru.hgd.sdlc.application.execution.list.ExecutionListUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueryUseCase;
 

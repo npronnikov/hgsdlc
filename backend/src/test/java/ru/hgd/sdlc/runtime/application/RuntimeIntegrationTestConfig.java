@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.application.execution;
 
+import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
+import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

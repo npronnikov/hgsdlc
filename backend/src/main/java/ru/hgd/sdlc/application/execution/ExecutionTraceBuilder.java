@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution;
 
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.execution.dto.CommandResult;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 

@@ -45,7 +45,7 @@ class RuntimeArchitectureTest {
                         || "ExecutionQueryUseCase".equals(simpleName))) {
                     return true;
                 }
-                if (packageName.startsWith("ru.hgd.sdlc.application.execution.dto")) {
+                if (packageName.startsWith("ru.hgd.sdlc.application.execution.result")) {
                     return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.command")) {

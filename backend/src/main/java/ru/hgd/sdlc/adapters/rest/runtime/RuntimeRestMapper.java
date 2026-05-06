@@ -3,7 +3,7 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.*;
-import ru.hgd.sdlc.application.execution.dto.*;
+import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.domain.execution.*;
 
 import java.util.List;

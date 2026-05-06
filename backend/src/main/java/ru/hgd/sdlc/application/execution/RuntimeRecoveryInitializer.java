@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution;
 
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;

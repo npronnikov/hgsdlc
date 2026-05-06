@@ -1,5 +1,5 @@
 package ru.hgd.sdlc.adapters.plugin.executor;
-import ru.hgd.sdlc.application.execution.NodeExecutorPort;
+import ru.hgd.sdlc.application.execution.port.out.NodeExecutorPort;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.execution.GateKind;
