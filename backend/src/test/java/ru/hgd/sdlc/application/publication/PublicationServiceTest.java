@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.publication.PublicationEntityType;
+import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -235,6 +236,60 @@ class PublicationServiceTest {
     }
 
     @Test
+    void retrySkillPublicationSucceedsForFailedRequest() {
+        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        PublicationRequest failedRequest = pendingRequest("skill-retry", "1.0", PublicationEntityType.SKILL, "alice");
+        failedRequest.setStatus(PublicationStatus.FAILED);
+        SkillVersion skill = teamScopeSkill("skill-retry", "1.0");
+
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.SKILL, "skill-retry", "1.0"
+        )).thenReturn(Optional.of(failedRequest));
+        Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-retry", "1.0"))
+                .thenReturn(Optional.of(skill));
+        Mockito.when(publicationRepository.saveRequest(Mockito.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        Mockito.when(publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(Mockito.any()))
+                .thenReturn(List.of());
+        Mockito.when(skillRepository.save(Mockito.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        service.retrySkillPublication("skill-retry", "1.0", approver);
+
+        Assertions.assertEquals(PublicationStatus.PUBLISHED, failedRequest.getStatus());
+        Assertions.assertEquals(PublicationStatus.PUBLISHED, skill.getPublicationStatus());
+    }
+
+    @Test
+    void approveSkillPublicationTeamScopeSetsPublished() {
+        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        PublicationRequest request = pendingRequest("skill-team", "1.0", PublicationEntityType.SKILL, "alice");
+        SkillVersion skill = teamScopeSkill("skill-team", "1.0");
+
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.SKILL, "skill-team", "1.0"
+        )).thenReturn(Optional.of(request));
+        Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-team", "1.0"))
+                .thenReturn(Optional.of(skill));
+        Mockito.when(publicationRepository.saveRequest(Mockito.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        Mockito.when(publicationRepository.saveApproval(Mockito.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+        Mockito.when(publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(Mockito.any()))
+                .thenReturn(List.of());
+        Mockito.when(skillRepository.save(Mockito.any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        SkillVersion result = service.approveSkillPublication("skill-team", "1.0", approver);
+
+        Assertions.assertEquals(PublicationStatus.PUBLISHED, request.getStatus());
+        Assertions.assertEquals(PublicationStatus.PUBLISHED, result.getPublicationStatus());
+        Mockito.verify(publicationRepository, Mockito.never()).saveJob(
+                Mockito.argThat(job -> job != null && "git_prepare".equals(((PublicationJob) job).getStep()))
+        );
+    }
+
+    @Test
     void listRequestsFiltersByStatusWhenProvided() {
         List<PublicationRequest> pending = List.of(
                 pendingRequest("skill-a", "1.0", PublicationEntityType.SKILL, "alice")
@@ -288,6 +343,22 @@ class PublicationServiceTest {
                 .status(SkillStatus.PUBLISHED)
                 .name(skillId)
                 .description("Test skill")
+                .publicationStatus(PublicationStatus.PENDING_APPROVAL)
+                .savedBy("test")
+                .savedAt(Instant.now())
+                .build();
+    }
+
+    private SkillVersion teamScopeSkill(String skillId, String version) {
+        return SkillVersion.builder()
+                .id(UUID.randomUUID())
+                .skillId(skillId)
+                .version(version)
+                .canonicalName(skillId + "@" + version)
+                .status(SkillStatus.PUBLISHED)
+                .name(skillId)
+                .description("Team scope skill")
+                .scope("team")
                 .publicationStatus(PublicationStatus.PENDING_APPROVAL)
                 .savedBy("test")
                 .savedAt(Instant.now())
