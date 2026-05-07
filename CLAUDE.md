@@ -52,33 +52,45 @@ cd backend && ./gradlew test
 
 ## Архитектура выполнения Flow
 
-`RunStepService` — ядро исполнения; итерирует граф пошагово (максимум 128 итераций по умолчанию).  
+`RunStepService` (`application/execution/service/`) — ядро исполнения; итерирует граф пошагово.  
 Маршрутизация нод: `NodeExecutionRouter` диспетчеризует выполнение по стратегии на основе `node.kind`:
 
 | kind | исполнитель |
 |------|-------------|
-| `ai` | `CodingAgentNodeExecutor` → стратегии `ClaudeCodingAgentStrategy` / `QwenCodingAgentStrategy` / `GigacodeCodingAgentStrategy` |
+| `ai` | `AiNodeExecutor` → стратегии `ClaudeCodingAgentStrategy` / `QwenCodingAgentStrategy` / `GigacodeCodingAgentStrategy` |
 | `command` | `CommandNodeExecutor` |
 | `human_approval` | `HumanApprovalNodeExecutor` (создаёт гейт, ждёт решения) |
 | `human_input` | `HumanInputNodeExecutor` (создаёт гейт, ждёт данных) |
 | `terminal` | завершение flow |
 
-Flow в YAML → `FlowYamlParser` → `FlowModel`. Артефакты и аудит пишутся в `runtime/` пакет.
+Исполнители нод живут в `adapters/plugin/executor/`, стратегии агентов — в `adapters/plugin/agent/`.  
+Flow в YAML → `FlowYamlParser` → `FlowModel` (`domain/catalog/workflow/`).
 
-## Структура пакетов backend
+## Структура пакетов backend (гексагональная архитектура)
 
 ```
 ru.hgd.sdlc.
-  auth/          — аутентификация, сессии, роли
-  flow/          — парсинг YAML, доменная модель flow
-  runtime/       — выполнение flow, ноды, гейты, артефакты, аудит
-  rule/ skill/   — каталог правил и скиллов
-  publication/   — pipeline публикации в git/БД
-  benchmark/     — A/B бенчмарк запусков
-  project/       — проекты
-  common/        — утилиты (исключения, валидация, YAML-парсинг)
-  platform/      — security config, auth filter
+  domain/        — JPA-сущности, value objects (без Spring/Jackson)
+    catalog/     — rule/, skill/, workflow/ (FlowVersion и др.)
+    execution/   — сущности выполнения (Run, Gate, Artifact, AuditLog)
+    auth/  benchmark/  project/  publication/  settings/  ...
+  application/   — use cases, порты (port/in, port/out), commands, results
+    execution/service/  — RunStepService, NodeExecutionRouter, GateDecisionService ...
+    catalog/  auth/  benchmark/  publication/  settings/  ...
+  adapters/
+    rest/        — REST-контроллеры (по доменам)
+    persistence/ — JPA-репозитории и persistence-адаптеры
+    plugin/
+      executor/  — AiNodeExecutor, CommandNodeExecutor, HumanApprovalNodeExecutor ...
+      agent/     — ClaudeCodingAgentStrategy, QwenCodingAgentStrategy ...
+      shared/    — DefaultWorkspaceAdapter, DefaultProcessExecutionAdapter ...
+  bootstrap/     — инициализация приложения (seed-данные, startup)
 ```
+
+Слоёвые правила принудительно проверяются тестом `ArchitectureTest` (ArchUnit):
+- `domain` не зависит от Spring/Jackson/application/adapters
+- `application` не зависит от adapters/jakarta.persistence/spring.web
+- `adapters.rest` не зависит от `adapters.persistence`
 
 ## Liquibase — важное правило
 
