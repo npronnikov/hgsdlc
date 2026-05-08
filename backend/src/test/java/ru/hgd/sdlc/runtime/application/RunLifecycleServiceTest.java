@@ -1,0 +1,214 @@
+package ru.hgd.sdlc.runtime.application;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+class RunLifecycleServiceTest {
+
+    private ExecutionRunRepository runRepository;
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private ProjectRepository projectRepository;
+    private WorkflowRepository flowVersionRepository;
+    private RuntimeStepTxService runtimeStepTxService;
+    private RunStepService runStepService;
+    private FlowYamlParser flowYamlParser;
+    private SettingsService settingsService;
+    private CatalogContentResolver catalogContentResolver;
+    private WorkspacePort workspacePort;
+    private IdentityPort identityPort;
+    private RunPublishService runPublishService;
+    private RunLifecycleService service;
+
+    @BeforeEach
+    void setUp() {
+        runRepository = Mockito.mock(ExecutionRunRepository.class);
+        nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        projectRepository = Mockito.mock(ProjectRepository.class);
+        flowVersionRepository = Mockito.mock(WorkflowRepository.class);
+        runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        runStepService = Mockito.mock(RunStepService.class);
+        flowYamlParser = Mockito.mock(FlowYamlParser.class);
+        settingsService = Mockito.mock(SettingsService.class);
+        catalogContentResolver = Mockito.mock(CatalogContentResolver.class);
+        workspacePort = Mockito.mock(WorkspacePort.class);
+        identityPort = Mockito.mock(IdentityPort.class);
+        runPublishService = Mockito.mock(RunPublishService.class);
+
+        service = new RunLifecycleService(
+                runRepository,
+                nodeExecutionRepository,
+                projectRepository,
+                flowVersionRepository,
+                runtimeStepTxService,
+                runStepService,
+                flowYamlParser,
+                new ObjectMapper(),
+                settingsService,
+                catalogContentResolver,
+                Mockito.mock(ProcessExecutionPort.class),
+                workspacePort,
+                Mockito.mock(ClockPort.class),
+                identityPort,
+                runPublishService
+        );
+    }
+
+    @Test
+    void createRunFlowNotFoundThrowsNotFoundException() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId, "main", "missing-flow@1.0", "Implement feature",
+                "isolated_attempt_sessions", "local", null, null, false
+        );
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .repoUrl("https://git.example.com/repo.git")
+                .defaultBranch("main")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("missing-flow@1.0"))
+                .thenReturn(Optional.empty());
+
+        Assertions.assertThrows(NotFoundException.class, () -> service.createRun(command, user));
+    }
+
+    @Test
+    void createRunDuplicateActiveRunThrowsConflictException() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId, "main", "my-flow@1.0", "Implement feature",
+                "isolated_attempt_sessions", "local", null, null, false
+        );
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .repoUrl("https://git.example.com/repo.git")
+                .defaultBranch("main")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("claude")
+                .title("My Flow")
+                .startNodeId("start")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("start")
+                .nodes(List.of(NodeModel.builder().id("start").nodeKind("terminal").build()))
+                .build();
+
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(false);
+        Mockito.when(runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+                Mockito.eq(projectId), Mockito.eq("main"), Mockito.any()
+        )).thenReturn(true);
+
+        Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, user));
+    }
+
+    @Test
+    void cancelRunDelegatesToRuntimeStepTxService() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity cancelled = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.CANCELLED)
+                .build();
+
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
+        Mockito.when(runtimeStepTxService.cancelRun(runId, "dev")).thenReturn(cancelled);
+
+        RunEntity result = service.cancelRun(runId, user);
+
+        Assertions.assertEquals(RunStatus.CANCELLED, result.getStatus());
+        Mockito.verify(runtimeStepTxService).cancelRun(runId, "dev");
+    }
+
+    @Test
+    void retryRunNotFailedThrowsConflictException() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity runningRun = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRun));
+
+        Assertions.assertThrows(ConflictException.class, () -> service.retryRun(runId, user));
+    }
+
+    @Test
+    void resumeRunWaitingPublishDispatchesPublish() {
+        UUID runId = UUID.randomUUID();
+        RunEntity waitingRun = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_PUBLISH)
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(waitingRun));
+
+        service.resumeRun(runId);
+
+        Mockito.verify(runPublishService).dispatchPublish(runId);
+    }
+}

@@ -18,6 +18,11 @@
 | `runtime/CommandNodeExecutorTest` | 3 | nodeKind()="command"; делегирует executeCommandNode(); возвращает false при false от stepService |
 | `runtime/HumanApprovalNodeExecutorTest` | 3 | nodeKind()="human_approval"; вызывает skipOrOpenGate(HUMAN_APPROVAL, AWAITING_DECISION); true при skip (debug) |
 | `runtime/RuntimeControllerTest` | 9 | 401 без токена (GET runs, GET run, POST approve); 404 на несуществующий run; 201 при создании run; 400 без Idempotency-Key; cancel run на gate; список runs; gate inbox |
+| `runtime/HumanInputNodeExecutorTest` | 3 | nodeKind()="human_input"; вызывает skipOrOpenGate(HUMAN_INPUT, AWAITING_INPUT); true при skip (debug) |
+| `runtime/application/RunLifecycleServiceTest` | 5 | flow not found → NotFoundException; дубликат активного run → ConflictException; cancel делегирует в runtimeStepTxService; retry не-FAILED → ConflictException; WAITING_PUBLISH → dispatchPublish |
+| `catalog/FlowServiceTest` | 2 | пустой flowYaml → ValidationException; listLatest предпочитает PUBLISHED над DRAFT |
+| `catalog/RuleServiceTest` | 1 | resource_version mismatch при существующем draft → ConflictException |
+| `catalog/SkillServiceTest` | 1 | requestDeprecation для не-ACTIVE lifecycle → ValidationException |
 
 ---
 
@@ -47,7 +52,7 @@
 
 ---
 
-### P2 — Важно
+### P2 — Реализовано ✓
 
 #### `RunLifecycleService` (unit, Mockito)
 
@@ -61,14 +66,14 @@
 | `resumeRunRequiresWaitingStatus` | run не в WAITING_GATE → ValidationException |
 | `retryRunRequiresFailedStatus` | run не в FAILED → ConflictException |
 
-#### `HumanInputNodeExecutor` (unit, Mockito)
+#### `HumanInputNodeExecutor` (unit, Mockito) ✓
 
 Аналогично `HumanApprovalNodeExecutorTest`, но:
 - `nodeKind()` = "human_input"
 - вызывает `skipOrOpenGate(HUMAN_INPUT, AWAITING_INPUT)`
 - при skip создаёт output файлы (`on_submit` переход)
 
-#### `FlowService` / `RuleService` / `SkillService` lifecycle (unit, Mockito)
+#### `FlowService` / `RuleService` / `SkillService` lifecycle (unit, Mockito) ✓
 
 | Тест | Сценарий |
 |---|---|
