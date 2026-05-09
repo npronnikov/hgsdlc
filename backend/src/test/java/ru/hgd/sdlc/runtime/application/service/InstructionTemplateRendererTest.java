@@ -1,0 +1,78 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+
+import java.util.Map;
+
+class InstructionTemplateRendererTest {
+
+    private final InstructionTemplateRenderer renderer = new InstructionTemplateRenderer();
+
+    @Test
+    void plainInstructionWithoutFtlIsUnchanged() {
+        String instruction = "Proceed with implementation and run tests.";
+        String rendered = renderer.renderInstruction(instruction, Map.of("step", Map.of()));
+        Assertions.assertEquals(instruction, rendered);
+    }
+
+    @Test
+    void supportsIfElseWithStepContext() {
+        String instruction = """
+                <#if step.ai_review.verdict == "rework">
+                Fix: ${step.ai_review.rework_instruction!"(empty)"}
+                <#else>
+                Proceed.
+                </#if>
+                """;
+        Map<String, Object> model = Map.of(
+                "step",
+                Map.of(
+                        "ai_review",
+                        Map.of(
+                                "verdict", "rework",
+                                "rework_instruction", "Adjust validation and retry"
+                        )
+                )
+        );
+
+        String rendered = renderer.renderInstruction(instruction, model);
+        Assertions.assertTrue(rendered.contains("Fix: Adjust validation and retry"));
+    }
+
+    @Test
+    void supportsDefaultFallbackOperator() {
+        String instruction = "Fix: ${step.ai_review.rework_instruction!\"(empty)\"}";
+        Map<String, Object> model = Map.of(
+                "step",
+                Map.of("ai_review", Map.of("verdict", "rework"))
+        );
+
+        String rendered = renderer.renderInstruction(instruction, model);
+        Assertions.assertEquals("Fix: (empty)", rendered);
+    }
+
+    @Test
+    void missingVariableThrowsTemplateVarUnresolved() {
+        String instruction = "${step.ai_review.verdict}";
+
+        InstructionTemplateRenderer.TemplateRenderException ex = Assertions.assertThrows(
+                InstructionTemplateRenderer.TemplateRenderException.class,
+                () -> renderer.renderInstruction(instruction, Map.of("step", Map.of()))
+        );
+
+        Assertions.assertEquals("TEMPLATE_VAR_UNRESOLVED", ex.getErrorCode());
+    }
+
+    @Test
+    void invalidTemplateSyntaxThrowsTemplateSyntaxError() {
+        String instruction = "<#if step.ai_review.verdict == \"rework\">Fix";
+
+        InstructionTemplateRenderer.TemplateRenderException ex = Assertions.assertThrows(
+                InstructionTemplateRenderer.TemplateRenderException.class,
+                () -> renderer.renderInstruction(instruction, Map.of("step", Map.of()))
+        );
+
+        Assertions.assertEquals("TEMPLATE_SYNTAX_ERROR", ex.getErrorCode());
+    }
+}

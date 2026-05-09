@@ -6,6 +6,10 @@ const RULES = [
   { re: /Request body is required/i, msg: 'Request body is required' },
   { re: /Authenticated user is required/i, msg: 'Authenticated user is required' },
   { re: /Unsupported coding_agent: (.+)/i, msg: (_, agent) => `Unsupported coding_agent: ${agent}` },
+  { re: /TEMPLATE_VAR_UNRESOLVED/i, msg: 'Instruction template has unresolved variable. Use ?? or !default for optional fields.' },
+  { re: /Instruction template variable is unresolved/i, msg: 'Instruction template has unresolved variable. Use ?? or !default for optional fields.' },
+  { re: /TEMPLATE_SYNTAX_ERROR/i, msg: 'Instruction template syntax error. Check FTL operators and block structure.' },
+  { re: /Instruction template syntax error/i, msg: 'Instruction template syntax error. Check FTL operators and block structure.' },
 
   { re: /rule_markdown is required/i, msg: 'Rule markdown is required' },
   { re: /title is required/i, msg: 'Title is required' },

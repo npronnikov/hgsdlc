@@ -12,8 +12,10 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.StepSummaryContextResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -24,6 +26,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -42,6 +45,8 @@ class RunStepServiceTest {
     private WorkspacePort workspacePort;
     private ClockPort clockPort;
     private RunPublishService runPublishService;
+    private InstructionTemplateRenderer instructionTemplateRenderer;
+    private StepSummaryContextResolver stepSummaryContextResolver;
     private RunStepService service;
 
     @BeforeEach
@@ -58,6 +63,8 @@ class RunStepServiceTest {
         workspacePort = Mockito.mock(WorkspacePort.class);
         clockPort = Mockito.mock(ClockPort.class);
         runPublishService = Mockito.mock(RunPublishService.class);
+        instructionTemplateRenderer = Mockito.mock(InstructionTemplateRenderer.class);
+        stepSummaryContextResolver = Mockito.mock(StepSummaryContextResolver.class);
 
         service = new RunStepService(
                 runRepository,
@@ -73,6 +80,8 @@ class RunStepServiceTest {
                 workspacePort,
                 clockPort,
                 runPublishService,
+                instructionTemplateRenderer,
+                stepSummaryContextResolver,
                 List.of(),
                 128,
                 16384
@@ -169,6 +178,7 @@ class RunStepServiceTest {
                 auditEventRepository, runtimeStepTxService, executionTraceBuilder,
                 new ObjectMapper(), settingsService, nodeExecutionRouter,
                 processExecutionPort, workspacePort, clockPort, runPublishService,
+                instructionTemplateRenderer, stepSummaryContextResolver,
                 List.of(), 3, 16384
         );
 
@@ -191,6 +201,43 @@ class RunStepServiceTest {
         Mockito.verify(nodeExecutionRouter, Mockito.times(3)).execute(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
+    }
+
+    @Test
+    void executeAiNodeMapsTemplateRenderErrorToNodeFailureException() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .flowSnapshotJson(commandFlowJson("ai-step"))
+                .build();
+        NodeExecutionEntity execution = nodeExecFor(runId, "ai-step", "ai");
+
+        ru.hgd.sdlc.application.catalog.workflow.result.NodeModel node =
+                ru.hgd.sdlc.application.catalog.workflow.result.NodeModel.builder()
+                        .id("ai-step")
+                        .type("ai")
+                        .nodeKind("ai")
+                        .instruction("${step.ai_review.verdict}")
+                        .executionContext(List.of())
+                        .checkpointBeforeRun(false)
+                        .build();
+
+        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(node.getInstruction())).thenReturn(true);
+        Mockito.when(stepSummaryContextResolver.resolve(Mockito.eq(runId), Mockito.any())).thenReturn(Map.of("step", Map.of()));
+        Mockito.when(instructionTemplateRenderer.renderInstruction(Mockito.eq(node.getInstruction()), Mockito.anyMap()))
+                .thenThrow(new InstructionTemplateRenderer.TemplateRenderException(
+                        "TEMPLATE_VAR_UNRESOLVED",
+                        "Instruction template variable is unresolved: step.ai_review.verdict",
+                        null
+                ));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.executeAiNode(run, node, execution)
+        );
+        Assertions.assertEquals("TEMPLATE_VAR_UNRESOLVED", ex.getErrorCode());
+        Assertions.assertTrue(ex.getMessage().contains("Instruction template variable is unresolved"));
     }
 
     private RunEntity runningRunWithFlow(UUID runId, String currentNodeId) {

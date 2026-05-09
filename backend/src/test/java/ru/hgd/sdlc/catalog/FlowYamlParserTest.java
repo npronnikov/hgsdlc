@@ -225,6 +225,47 @@ class FlowYamlParserTest {
         Assertions.assertTrue(model.getRuleRefs().isEmpty());
     }
 
+    @Test
+    void aiInstructionWithFtlSyntaxParsesWithoutExtraFields() {
+        String yaml = """
+                id: ftl-flow
+                version: "1.0"
+                canonical_name: ftl-flow@1.0
+                title: FTL Flow
+                status: published
+                start_node_id: ai-apply
+                nodes:
+                  - id: ai-apply
+                    title: Apply
+                    type: ai
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      <#if step.ai_review.verdict == "rework">
+                      Fix: ${step.ai_review.rework_instruction!"(empty)"}
+                      <#else>
+                      Proceed.
+                      </#if>
+                    on_success: done
+                    on_failure: failed
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                  - id: failed
+                    title: Failed
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+        FlowModel model = parser.parse(yaml);
+        Assertions.assertEquals(3, model.getNodes().size());
+        Assertions.assertTrue(model.getNodes().get(0).getInstruction().contains("step.ai_review.verdict"));
+    }
+
     private String terminalOnlyFlowYaml(String flowId) {
         return """
                 id: %s

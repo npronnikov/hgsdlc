@@ -55,6 +55,7 @@ dependencies {
 
     // Cryptography (optional, for enhanced Ed25519 support)
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
+    implementation("org.freemarker:freemarker:2.3.34")
 
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")

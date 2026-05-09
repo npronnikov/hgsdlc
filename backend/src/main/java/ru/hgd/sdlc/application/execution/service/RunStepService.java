@@ -63,6 +63,8 @@ public class RunStepService {
     private final WorkspacePort workspacePort;
     private final ClockPort clockPort;
     private final RunPublishService runPublishService;
+    private final InstructionTemplateRenderer instructionTemplateRenderer;
+    private final StepSummaryContextResolver stepSummaryContextResolver;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
     private final int maxTickIterations;
     private final int maxInlineArtifactTokens;
@@ -82,6 +84,8 @@ public class RunStepService {
             WorkspacePort workspacePort,
             ClockPort clockPort,
             RunPublishService runPublishService,
+            InstructionTemplateRenderer instructionTemplateRenderer,
+            StepSummaryContextResolver stepSummaryContextResolver,
             List<CodingAgentPort> codingAgentStrategies,
             @Value("${runtime.max-tick-iterations:128}") Integer maxTickIterations,
             @Value("${runtime.max-inline-artifact-tokens:16384}") Integer maxInlineArtifactTokens) {
@@ -98,6 +102,8 @@ public class RunStepService {
         this.workspacePort = workspacePort;
         this.clockPort = clockPort;
         this.runPublishService = runPublishService;
+        this.instructionTemplateRenderer = instructionTemplateRenderer;
+        this.stepSummaryContextResolver = stepSummaryContextResolver;
         this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
                 : codingAgentStrategies)
                 .stream()
@@ -282,6 +288,7 @@ public class RunStepService {
 
     public boolean executeAiNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         FlowModel flowModel = parseFlowSnapshot(run);
+        renderAiNodeInstructionTemplate(run, flowModel, node);
         String pendingReworkInstruction = trimToNull(run.getPendingReworkInstruction());
         List<Map<String, Object>> resolvedContext = resolveExecutionContext(run, node);
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run.getId());
@@ -507,6 +514,24 @@ public class RunStepService {
         }
         applyTransition(run, execution, null, node.getOnSuccess(), "on_success");
         return true;
+    }
+
+    private void renderAiNodeInstructionTemplate(RunEntity run, FlowModel flowModel, NodeModel node) {
+        String instruction = node == null ? null : node.getInstruction();
+        if (!instructionTemplateRenderer.hasTemplateSyntax(instruction)) {
+            return;
+        }
+        try {
+            Map<String, Object> model = stepSummaryContextResolver.resolve(run.getId(), flowModel);
+            String renderedInstruction = instructionTemplateRenderer.renderInstruction(instruction, model);
+            node.setInstruction(renderedInstruction);
+        } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
+            throw new NodeFailureException(
+                    ex.getErrorCode(),
+                    ex.getMessage(),
+                    false
+            );
+        }
     }
 
     public boolean executeCommandNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
