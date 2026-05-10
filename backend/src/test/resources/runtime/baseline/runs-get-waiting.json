@@ -57,7 +57,6 @@
       "fail_on_missing_expected_mutation" : true,
       "id" : "baseline-flow",
       "nodes" : [ {
-        "allow_retry" : null,
         "allowed_actions" : null,
         "allowed_roles" : null,
         "checkpoint_before_run" : false,
@@ -78,13 +77,17 @@
         "input_artifact" : null,
         "instruction" : "echo \"snapshot line\" >> README.md\n",
         "max_failure_transitions" : null,
-        "max_rework_iterations" : null,
         "node_kind" : null,
-        "on_approve" : null,
-        "on_failure" : null,
-        "on_rework" : null,
-        "on_submit" : null,
-        "on_success" : "review-change",
+        "on_failure" : {
+          "max_loop_count" : null,
+          "session_policy" : null,
+          "transition" : "complete"
+        },
+        "on_success" : {
+          "max_loop_count" : null,
+          "session_policy" : null,
+          "transition" : "review-change"
+        },
         "output_artifact" : null,
         "produced_artifacts" : [ {
           "modifiable" : true,
@@ -101,7 +104,6 @@
         "type" : "command",
         "user_instructions" : null
       }, {
-        "allow_retry" : null,
         "allowed_actions" : null,
         "allowed_roles" : [ "FLOW_CONFIGURATOR" ],
         "checkpoint_before_run" : null,
@@ -117,15 +119,17 @@
         "input_artifact" : null,
         "instruction" : "Review snapshot changes.\n",
         "max_failure_transitions" : null,
-        "max_rework_iterations" : null,
         "node_kind" : null,
-        "on_approve" : "complete",
-        "on_failure" : null,
-        "on_rework" : {
-          "next_node" : "implement-change"
+        "on_approve" : {
+          "max_loop_count" : null,
+          "session_policy" : null,
+          "transition" : "complete"
         },
-        "on_submit" : null,
-        "on_success" : null,
+        "on_rework" : {
+          "max_loop_count" : null,
+          "session_policy" : null,
+          "transition" : "implement-change"
+        },
         "output_artifact" : null,
         "produced_artifacts" : [ ],
         "response_schema" : null,
@@ -137,7 +141,6 @@
         "type" : "human_approval",
         "user_instructions" : null
       }, {
-        "allow_retry" : null,
         "allowed_actions" : null,
         "allowed_roles" : null,
         "checkpoint_before_run" : null,
@@ -153,13 +156,7 @@
         "input_artifact" : null,
         "instruction" : null,
         "max_failure_transitions" : null,
-        "max_rework_iterations" : null,
         "node_kind" : null,
-        "on_approve" : null,
-        "on_failure" : null,
-        "on_rework" : null,
-        "on_submit" : null,
-        "on_success" : null,
         "output_artifact" : null,
         "produced_artifacts" : [ ],
         "response_schema" : null,

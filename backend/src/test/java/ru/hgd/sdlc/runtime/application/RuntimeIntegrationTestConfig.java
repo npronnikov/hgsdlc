@@ -105,7 +105,7 @@ public class RuntimeIntegrationTestConfig {
                 boolean startNode = request.flowModel() != null
                         && request.flowModel().getStartNodeId() != null
                         && request.flowModel().getStartNodeId().equals(request.node().getId());
-                String rework = request.run().getPendingReworkInstruction();
+                String rework = request.reworkInstruction();
                 boolean taskIsRework = rework != null && !rework.isBlank();
                 String task = taskIsRework ? rework : request.node().getInstruction();
                 AgentPromptBuilder.AgentInput agentInput = new AgentPromptBuilder.AgentInput(
@@ -226,12 +226,9 @@ public class RuntimeIntegrationTestConfig {
             Map<String, Object> summary = new LinkedHashMap<>();
             summary.put("step_id", request.node().getId());
             summary.put("attempt", request.execution().getAttemptNo());
-            summary.put("status", "completed");
+            summary.put("status", "done");
             summary.put("actions", List.of("stub ai output"));
-            summary.put("verdict", directive.verdict());
-            if (directive.reworkInstruction() != null) {
-                summary.put("rework_instruction", directive.reworkInstruction());
-            }
+            summary.put("route", directive.route());
             Path stepSummaryPath = nodeExecutionRoot.resolve("step-summary.json");
             writeFile(stepSummaryPath, new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(summary));
         }
@@ -241,13 +238,13 @@ public class RuntimeIntegrationTestConfig {
                 return null;
             }
             if (instruction.contains(ALWAYS_REWORK_MARKER)) {
-                return new StepSummaryDirective("rework", "Fix critical issues and rerun checks.");
+                return new StepSummaryDirective("on_rework");
             }
             if (instruction.contains(REWORK_ONCE_MARKER)) {
                 if (attemptNo <= 1) {
-                    return new StepSummaryDirective("rework", "Apply critic changes and retry.");
+                    return new StepSummaryDirective("on_rework");
                 }
-                return new StepSummaryDirective("approve", null);
+                return new StepSummaryDirective("on_success");
             }
             return null;
         }
@@ -267,10 +264,7 @@ public class RuntimeIntegrationTestConfig {
             }
         }
 
-        private record StepSummaryDirective(
-                String verdict,
-                String reworkInstruction
-        ) {
-        }
+        private record StepSummaryDirective(String route) {}
+
     }
 }

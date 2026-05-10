@@ -6,7 +6,9 @@
     "id",
     "title",
     "type",
-    "checkpoint_before_run"
+    "checkpoint_before_run",
+    "on_success",
+    "on_failure"
   ],
   "properties": {
     "id": { "type": "string", "minLength": 1 },
@@ -31,11 +33,21 @@
     "command_engine": { "type": "string" },
     "command_spec": { "type": "object" },
     "success_exit_codes": { "type": "array" },
-    "on_success": { "type": "string" },
+    "on_success": { "$ref": "#/$defs/handler_config" },
+    "on_failure": { "$ref": "#/$defs/handler_config" },
     "retry_policy": { "type": "object" },
     "idempotent": { "type": "boolean" }
   },
   "$defs": {
+    "handler_config": {
+      "type": "object",
+      "required": ["transition"],
+      "properties": {
+        "transition": { "type": "string", "minLength": 1 },
+        "max_loop_count": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
     "execution_context_entry": {
       "type": "object",
       "required": ["type", "required"],

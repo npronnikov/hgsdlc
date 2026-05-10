@@ -214,8 +214,8 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         if (data.onFailure === selectedNodeId) nextData.onFailure = trimmed;
         if (data.onSubmit === selectedNodeId) nextData.onSubmit = trimmed;
         if (data.onApprove === selectedNodeId) nextData.onApprove = trimmed;
-        if (data.onRework?.nextNode === selectedNodeId) {
-          nextData.onRework = { ...data.onRework, nextNode: trimmed };
+        if (data.onRework?.transition === selectedNodeId) {
+          nextData.onRework = { ...data.onRework, transition: trimmed };
         }
         return { ...node, data: nextData };
       })
@@ -296,8 +296,8 @@ export function useFlowEditor({ flowId, isCreateMode }) {
           if (data.onFailure === nodeId) nextData.onFailure = '';
           if (data.onSubmit === nodeId) nextData.onSubmit = '';
           if (data.onApprove === nodeId) nextData.onApprove = '';
-          if (data.onRework?.nextNode === nodeId) {
-            nextData.onRework = { ...data.onRework, nextNode: '' };
+          if (data.onRework?.transition === nodeId) {
+            nextData.onRework = { ...data.onRework, transition: '' };
           }
           return { ...node, data: nextData };
         })
@@ -313,10 +313,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const getRouteOptions = (node) => {
     const data = node?.data || {};
     const kind = data.nodeKind || data.type;
-    const parsedMaxReworkIterations = Number(data.maxReworkIterations);
-    const hasAiReworkTarget = typeof data.onRework?.nextNode === 'string'
-      && data.onRework.nextNode.trim().length > 0;
-    const aiReworkEnabled = Number.isInteger(parsedMaxReworkIterations) && parsedMaxReworkIterations > 0;
+    const hasAiReworkTarget = typeof data.onRework?.transition === 'string'
+      && data.onRework.transition.trim().length > 0;
+    const aiReworkEnabled = (data.onRework?.maxLoopCount ?? 0) > 0;
     if (kind === 'ai') {
       const options = [
         { value: 'on_success', label: 'on_success' },
@@ -373,7 +372,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         } else if (routeKey === 'on_approve') {
           data.onApprove = targetId;
         } else if (routeKey === 'on_rework') {
-          data.onRework = { ...(data.onRework || DEFAULT_REWORK), nextNode: targetId };
+          data.onRework = { ...(data.onRework || DEFAULT_REWORK), transition: targetId };
         }
         return { ...node, data };
       })
@@ -401,7 +400,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
           data.onApprove = null;
         } else if (label === 'on_rework' || label.startsWith('rework')) {
           if (data.onRework) {
-            data.onRework = { ...data.onRework, nextNode: '' };
+            data.onRework = { ...data.onRework, transition: '' };
           }
         }
         return { ...node, data };
@@ -431,7 +430,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       onSubmit: '',
       onApprove: '',
       onRework: { ...DEFAULT_REWORK },
-      maxReworkIterations: null,
     };
   };
 
@@ -698,22 +696,16 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         lines.push('    allowed_roles:');
         normalizedAllowedRoles.forEach((role) => lines.push(`      - ${role}`));
       }
-      const parsedMaxReworkIterations = Number(data.maxReworkIterations);
-      const hasAiReworkLimit = nodeKind === 'ai'
-        && Number.isInteger(parsedMaxReworkIterations)
-        && parsedMaxReworkIterations > 0;
-      const hasAiReworkTarget = nodeKind === 'ai'
-        && typeof data.onRework?.nextNode === 'string'
-        && data.onRework.nextNode.trim().length > 0;
-      const aiCriticModeEnabled = nodeKind === 'ai' && (hasAiReworkLimit || hasAiReworkTarget);
+      const hasAiReworkTransition = nodeKind === 'ai'
+        && typeof data.onRework?.transition === 'string'
+        && data.onRework.transition.trim().length > 0;
+      const aiCriticModeEnabled = nodeKind === 'ai'
+        && (hasAiReworkTransition || (data.onRework?.maxLoopCount ?? 0) > 0);
       if (nodeKind === 'command') {
         lines.push(`    checkpoint_before_run: ${!!data.checkpointBeforeRun}`);
       }
       if (nodeKind === 'ai') {
         lines.push(`    checkpoint_before_run: ${aiCriticModeEnabled ? false : !!data.checkpointBeforeRun}`);
-      }
-      if (hasAiReworkLimit) {
-        lines.push(`    max_rework_iterations: ${parsedMaxReworkIterations}`);
       }
       if (nodeKind === 'ai' && data.retryPolicy) {
         const attempts = Number.parseInt(data.retryPolicy.attempts, 10);
@@ -765,27 +757,27 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         lines.push('    expected_mutations: []');
       }
       if (data.onSuccess) {
-        lines.push(`    on_success: ${data.onSuccess}`);
+        lines.push('    on_success:');
+        lines.push(`      transition: ${data.onSuccess}`);
       }
       if (data.onFailure) {
-        lines.push(`    on_failure: ${data.onFailure}`);
+        lines.push('    on_failure:');
+        lines.push(`      transition: ${data.onFailure}`);
       }
       if (data.onSubmit) {
-        lines.push(`    on_submit: ${data.onSubmit}`);
+        lines.push('    on_submit:');
+        lines.push(`      transition: ${data.onSubmit}`);
       }
       if (data.onApprove) {
-        lines.push(`    on_approve: ${data.onApprove}`);
+        lines.push('    on_approve:');
+        lines.push(`      transition: ${data.onApprove}`);
       }
-      const shouldSerializeOnRework = data.onRework
-        && data.onRework.nextNode
-        && (
-          nodeKind === 'human_approval'
-          || nodeKind === 'human_input'
-          || (nodeKind === 'ai' && hasAiReworkLimit)
-        );
-      if (shouldSerializeOnRework) {
+      if (data.onRework?.transition && (nodeKind === 'human_approval' || nodeKind === 'human_input' || nodeKind === 'ai')) {
         lines.push('    on_rework:');
-        lines.push(`      next_node: ${data.onRework.nextNode}`);
+        lines.push(`      transition: ${data.onRework.transition}`);
+        if ((data.onRework.maxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
+        }
       }
     });
     return lines.join('\n');

@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
@@ -651,23 +652,26 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
             }
         }
 
+        Map<String, HandlerConfig> aiNodeHandlers = new LinkedHashMap<>();
+        aiNodeHandlers.put("on_success", HandlerConfig.builder().transition("approval_node").build());
+        aiNodeHandlers.put("on_failure", HandlerConfig.builder().transition("end_node").build());
         NodeModel aiNode = NodeModel.builder()
                 .id("ai_node")
                 .type("ai")
                 .instruction(instruction)
                 .skillRefs(skillRefs.isEmpty() ? null : skillRefs)
-                .onSuccess("approval_node")
-                .onFailure("end_node")
-                .allowRetry(true)
+                .handlers(aiNodeHandlers)
                 .build();
 
+        Map<String, HandlerConfig> approvalNodeHandlers = new LinkedHashMap<>();
+        approvalNodeHandlers.put("on_approve", HandlerConfig.builder().transition("end_node").build());
+        approvalNodeHandlers.put("on_rework", HandlerConfig.builder().transition("ai_node").build());
         NodeModel approvalNode = NodeModel.builder()
                 .id("approval_node")
                 .type("human_approval")
                 .allowedRoles(List.of("TECH_APPROVER", "ADMIN"))
                 .userInstructions("Benchmark comparison: review changes")
-                .onApprove("end_node")
-                .onRework(NodeModel.OnRework.builder().nextNode("ai_node").build())
+                .handlers(approvalNodeHandlers)
                 .build();
 
         NodeModel terminalNode = NodeModel.builder()

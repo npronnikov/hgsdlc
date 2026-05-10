@@ -38,10 +38,6 @@ public class RunEntity {
     @Column(name = "run_session_id", length = 255)
     private String runSessionId;
 
-    @Convert(converter = ReworkSessionPolicyConverter.class)
-    @Column(name = "pending_rework_session_policy", length = 64)
-    private ReworkSessionPolicy pendingReworkSessionPolicy;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "publish_mode", nullable = false, length = 16)
     @Builder.Default
@@ -91,9 +87,6 @@ public class RunEntity {
 
     @Column(name = "feature_request", nullable = false, columnDefinition = "TEXT")
     private String featureRequest;
-
-    @Column(name = "pending_rework_instruction", columnDefinition = "TEXT")
-    private String pendingReworkInstruction;
 
     @Column(name = "context_file_manifest_json", columnDefinition = "TEXT")
     private String contextFileManifestJson;

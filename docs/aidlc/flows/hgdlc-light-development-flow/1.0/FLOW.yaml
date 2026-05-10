@@ -32,8 +32,10 @@ nodes:
         required: true
         modifiable: false
     expected_mutations: []
-    on_success: human-answer-questions
-    on_failure: terminal-complete
+    on_success:
+      transition: human-answer-questions
+    on_failure:
+      transition: terminal-complete
     allow_retry: true
     retry_policy:
       attempts: 3
@@ -62,9 +64,10 @@ nodes:
         path: questions.md
         required: true
     expected_mutations: []
-    on_submit: ai-implementation-plan
+    on_submit:
+      transition: ai-implementation-plan
     on_rework:
-      next_node: ai-clarifying-questions
+      transition: ai-clarifying-questions
 
   # ── Шаг 3: Построение плана имплементации ────────────────────────────────
   - id: ai-implementation-plan
@@ -92,8 +95,10 @@ nodes:
         required: true
         modifiable: false
     expected_mutations: []
-    on_success: approve-implementation-plan
-    on_failure: terminal-complete
+    on_success:
+      transition: approve-implementation-plan
+    on_failure:
+      transition: terminal-complete
     allow_retry: true
     retry_policy:
       attempts: 3
@@ -118,9 +123,10 @@ nodes:
       Апруй для начала разработки или верни на доработку с конкретными замечаниями.
     produced_artifacts: []
     expected_mutations: []
-    on_approve: ai-develop
+    on_approve:
+      transition: ai-develop
     on_rework:
-      next_node: ai-implementation-plan
+      transition: ai-implementation-plan
 
   # ── Шаг 5: Разработка ─────────────────────────────────────────────────────
   - id: ai-develop
@@ -143,28 +149,29 @@ nodes:
         modifiable: false
         transfer_mode: by_ref
     instruction: |
+      <#if (step["ai-code-review"])?? && (step["ai-code-review"]["rework_instruction"])??>${step["ai-code-review"]["rework_instruction"]}
+      <#else>
       Выполни план имплементации из implementation-plan.md шаг за шагом:
         - Находи первый невыполненный шаг [ ] и реализуй его.
         - После выполнения помечай шаг [x] и обновляй implementation-plan.md.
         - После каждого слоя запускай команду верификации из плана.
-        - Если присутствует code-review-report.md — это доработка по замечаниям
-          ревью: сначала устрани все Critical и Required замечания из отчёта,
-          затем убедись, что план по-прежнему выполнен.
         - Не создавай копии файлов с суффиксами _modified, _new и т.п. —
           изменяй файлы непосредственно.
+      </#if>
     skill_refs: []
     produced_artifacts: []
     expected_mutations: []
-    on_success: ai-code-review
-    on_failure: terminal-complete
+    on_success:
+      transition: ai-code-review
+    on_failure:
+      transition: terminal-complete
     allow_retry: true
 
   # ── Шаг 6: Ревью кода ─────────────────────────────────────────────────────
   - id: ai-code-review
-    title: Ревью кода и вынесение вердикта
+    title: Ревью кода
     type: ai
     checkpoint_before_run: false
-    max_rework_iterations: 3
     execution_context:
       - type: artifact_ref
         node_id: ai-implementation-plan
@@ -186,22 +193,21 @@ nodes:
       (корректность, читаемость, архитектура, безопасность, производительность).
       Сохрани отчёт в code-review-report.md.
 
-      После завершения ревью вынеси вердикт и заполни step-summary.
+      После завершения ревью заполни step-summary.
       Добавь в step-summary для этой ноды:
-      - verdict: одно из значений "approve" или "rework"
+      - route: "on_rework" если есть замечания severity "critical" или "major"; "on_success" если только "minor" / "info" или замечаний нет
       - actions: непустой массив выполненных действий ревью
-      - issues: массив замечаний (пустой для approve; для rework — минимум одно замечание)
-      - rework_instruction: обязательно, если verdict="rework"; конкретный нумерованный список исправлений по файлам/строкам
+      - issues: массив замечаний (пустой если нет; для on_rework — минимум одно замечание)
+      - rework_instruction: строка, обязательна если route="on_rework"; конкретный нумерованный список исправлений по файлам/строкам (читается FTL-шаблоном на шаге разработки)
 
       Примеры заполнения:
       - actions: ["провёл ревью кода по пяти осям", "выполнил оценку на наличие критических и требуемых замечаний"]
+      - route: "on_rework"
       - issues: [
         {"severity": "critical", "file": "path/to/File.java", "line": 42, "message": "описание проблемы"},
         {"severity": "major", "file": "path/to/File.java", "message": "описание проблемы"}
         ]
       - rework_instruction: "Конкретный список исправлений:\n1. {файл:строка — что именно исправить}\n2. ..."
-
-      Правило вердикта: severity "critical" или "major" → rework; только "minor" / "info" → approve.
 
     skill_refs:
       - hgdlc-code-review@1.0
@@ -211,10 +217,13 @@ nodes:
         required: true
         modifiable: false
     expected_mutations: []
-    on_success: approve-final-code
-    on_failure: approve-final-code
+    on_success:
+      transition: approve-final-code
+    on_failure:
+      transition: approve-final-code
     on_rework:
-      next_node: ai-develop
+      transition: ai-develop
+      max_loop_count: 3
     allow_retry: true
     retry_policy:
       attempts: 3
@@ -238,9 +247,10 @@ nodes:
       Апрувь для завершения флоу или верни на доработку с конкретными замечаниями.
     produced_artifacts: []
     expected_mutations: []
-    on_approve: terminal-complete
+    on_approve:
+      transition: terminal-complete
     on_rework:
-      next_node: ai-develop
+      transition: ai-develop
 
   # ── Терминальная нода ─────────────────────────────────────────────────────
   - id: terminal-complete

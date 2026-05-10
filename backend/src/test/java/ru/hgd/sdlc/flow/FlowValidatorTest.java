@@ -3,18 +3,50 @@ package ru.hgd.sdlc.flow;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 
 class FlowValidatorTest {
 
     private final FlowValidator validator = new FlowValidator();
+
+    private static HandlerConfig hc(String transition) {
+        return HandlerConfig.builder().transition(transition).build();
+    }
+
+    private static HandlerConfig hc(String transition, int maxLoopCount) {
+        return HandlerConfig.builder().transition(transition).maxLoopCount(maxLoopCount).build();
+    }
+
+    private static Map<String, HandlerConfig> aiHandlers(String onSuccess, String onFailure) {
+        Map<String, HandlerConfig> m = new LinkedHashMap<>();
+        m.put("on_success", hc(onSuccess));
+        m.put("on_failure", hc(onFailure));
+        return m;
+    }
+
+    private static Map<String, HandlerConfig> humanInputHandlers(String onSubmit, String onRework) {
+        Map<String, HandlerConfig> m = new LinkedHashMap<>();
+        m.put("on_submit", hc(onSubmit));
+        m.put("on_rework", hc(onRework));
+        return m;
+    }
+
+    private static Map<String, HandlerConfig> humanApprovalHandlers(String onApprove, String onRework) {
+        Map<String, HandlerConfig> m = new LinkedHashMap<>();
+        m.put("on_approve", hc(onApprove));
+        m.put("on_rework", hc(onRework));
+        return m;
+    }
 
     @Test
     void humanInputRequiresAtLeastOneModifiablePredecessorArtifact() {
@@ -23,8 +55,7 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .onSuccess("input")
-                .onFailure("end")
+                .handlers(aiHandlers("input", "end"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -46,8 +77,7 @@ class FlowValidatorTest {
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).build()
                 ))
-                .onSubmit("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("producer").build())
+                .handlers(humanInputHandlers("end", "producer"))
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -74,12 +104,14 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .onSuccess("input")
-                .onFailure("end")
+                .handlers(aiHandlers("input", "end"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
                 .build();
+        Map<String, HandlerConfig> inputHandlers = new LinkedHashMap<>();
+        inputHandlers.put("on_submit", hc("end"));
+        inputHandlers.put("on_rework", hc("producer", 3));
         NodeModel input = NodeModel.builder()
                 .id("input")
                 .type("human_input")
@@ -97,8 +129,7 @@ class FlowValidatorTest {
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).build()
                 ))
-                .onSubmit("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("producer").build())
+                .handlers(inputHandlers)
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -125,12 +156,14 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .onSuccess("input")
-                .onFailure("end")
+                .handlers(aiHandlers("input", "end"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
                 .build();
+        Map<String, HandlerConfig> inputHandlers = new LinkedHashMap<>();
+        inputHandlers.put("on_submit", hc("end"));
+        // no on_rework intentionally
         NodeModel input = NodeModel.builder()
                 .id("input")
                 .type("human_input")
@@ -148,7 +181,7 @@ class FlowValidatorTest {
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).build()
                 ))
-                .onSubmit("end")
+                .handlers(inputHandlers)
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -175,8 +208,7 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .onSuccess("input")
-                .onFailure("end")
+                .handlers(aiHandlers("input", "end"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -195,8 +227,7 @@ class FlowValidatorTest {
                                 .nodeId("")
                                 .build()
                 ))
-                .onSubmit("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("producer").build())
+                .handlers(humanInputHandlers("end", "producer"))
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -223,8 +254,7 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .onSuccess("input")
-                .onFailure("end")
+                .handlers(aiHandlers("input", "end"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -246,8 +276,7 @@ class FlowValidatorTest {
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("answers.md").scope("run").required(true).build()
                 ))
-                .onSubmit("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("producer").build())
+                .handlers(humanInputHandlers("end", "producer"))
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -275,18 +304,20 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("Generate A")
-                .onSuccess("input")
-                .onFailure("producer-b")
+                .handlers(aiHandlers("input", "producer-b"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
                 .build();
+        Map<String, HandlerConfig> producerBHandlers = new LinkedHashMap<>();
+        producerBHandlers.put("on_success", hc("input"));
+        producerBHandlers.put("on_failure", hc("end"));
         NodeModel producerB = NodeModel.builder()
                 .id("producer-b")
                 .type("command")
                 .executionContext(List.of())
                 .instruction("Generate B")
-                .onSuccess("input")
+                .handlers(producerBHandlers)
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -303,8 +334,7 @@ class FlowValidatorTest {
                                 .required(true)
                                 .modifiable(true)
                                 .nodeId("producer-a")
-                                .build()
-                        ,
+                                .build(),
                         ExecutionContextEntry.builder()
                                 .type("artifact_ref")
                                 .scope("run")
@@ -317,8 +347,7 @@ class FlowValidatorTest {
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).build()
                 ))
-                .onSubmit("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("producer-a").build())
+                .handlers(humanInputHandlers("end", "producer-a"))
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -353,8 +382,7 @@ class FlowValidatorTest {
                                 .transferMode("by_value")
                                 .build()
                 ))
-                .onApprove("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("src").build())
+                .handlers(humanApprovalHandlers("end", "src"))
                 .producedArtifacts(List.of())
                 .expectedMutations(List.of())
                 .build();
@@ -363,8 +391,7 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("generate")
-                .onSuccess("approval")
-                .onFailure("end")
+                .handlers(aiHandlers("approval", "end"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("input.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -394,15 +421,13 @@ class FlowValidatorTest {
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("generate")
-                .onSuccess("approval")
-                .onFailure("end")
+                .handlers(aiHandlers("approval", "end"))
                 .build();
         NodeModel approval = NodeModel.builder()
                 .id("approval")
                 .type("human_approval")
                 .executionContext(List.of())
-                .onApprove("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("end").build())
+                .handlers(humanApprovalHandlers("end", "end"))
                 .producedArtifacts(List.of())
                 .expectedMutations(List.of())
                 .build();
@@ -426,20 +451,25 @@ class FlowValidatorTest {
 
     @Test
     void reworkDiscardToCheckpointedCommandTargetPassesValidation() {
+        Map<String, HandlerConfig> executorHandlers = new LinkedHashMap<>();
+        executorHandlers.put("on_success", hc("approval"));
+        executorHandlers.put("on_failure", hc("end"));
         NodeModel executor = NodeModel.builder()
                 .id("executor")
                 .type("command")
                 .executionContext(List.of())
                 .instruction("echo ok")
                 .checkpointBeforeRun(true)
-                .onSuccess("approval")
+                .handlers(executorHandlers)
                 .build();
+        Map<String, HandlerConfig> approvalHandlers = new LinkedHashMap<>();
+        approvalHandlers.put("on_approve", hc("end"));
+        approvalHandlers.put("on_rework", hc("executor"));
         NodeModel approval = NodeModel.builder()
                 .id("approval")
                 .type("human_approval")
                 .executionContext(List.of())
-                .onApprove("end")
-                .onRework(NodeModel.OnRework.builder().nextNode("executor").build())
+                .handlers(approvalHandlers)
                 .producedArtifacts(List.of())
                 .expectedMutations(List.of())
                 .build();
@@ -462,23 +492,24 @@ class FlowValidatorTest {
     }
 
     @Test
-    void aiNodeWithOnReworkRequiresMaxReworkIterations() {
+    void cyclicEdgeWithoutMaxLoopCountFailsValidation() {
         NodeModel writer = NodeModel.builder()
                 .id("writer")
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("write")
-                .onSuccess("critic")
-                .onFailure("end")
+                .handlers(aiHandlers("critic", "end"))
                 .build();
+        Map<String, HandlerConfig> criticHandlers = new LinkedHashMap<>();
+        criticHandlers.put("on_success", hc("end"));
+        criticHandlers.put("on_failure", hc("writer")); // cyclic, no max_loop_count
+        criticHandlers.put("on_rework", hc("writer"));  // cyclic, no max_loop_count
         NodeModel critic = NodeModel.builder()
                 .id("critic")
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("review")
-                .onSuccess("end")
-                .onFailure("writer")
-                .onRework(NodeModel.OnRework.builder().nextNode("writer").build())
+                .handlers(criticHandlers)
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -496,28 +527,28 @@ class FlowValidatorTest {
                 .build();
 
         List<String> errors = validator.validate(flow);
-        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("requires max_rework_iterations")));
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("max_loop_count is required")));
     }
 
     @Test
-    void aiNodeWithOnReworkAndMaxReworkIterationsPassesValidation() {
+    void cyclicEdgeWithMaxLoopCountPassesValidation() {
         NodeModel writer = NodeModel.builder()
                 .id("writer")
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("write")
-                .onSuccess("critic")
-                .onFailure("end")
+                .handlers(aiHandlers("critic", "end"))
                 .build();
+        Map<String, HandlerConfig> criticHandlers = new LinkedHashMap<>();
+        criticHandlers.put("on_success", hc("end"));
+        criticHandlers.put("on_failure", hc("writer", 3)); // cyclic, has max_loop_count
+        criticHandlers.put("on_rework", hc("writer", 3));  // cyclic, has max_loop_count
         NodeModel critic = NodeModel.builder()
                 .id("critic")
                 .type("ai")
                 .executionContext(List.of())
                 .instruction("review")
-                .onSuccess("end")
-                .onFailure("writer")
-                .onRework(NodeModel.OnRework.builder().nextNode("writer").build())
-                .maxReworkIterations(3)
+                .handlers(criticHandlers)
                 .build();
         NodeModel end = NodeModel.builder()
                 .id("end")
@@ -582,8 +613,7 @@ class FlowValidatorTest {
                 .executionContext(List.of())
                 .instruction("Generate output")
                 .retryPolicy(retryPolicy)
-                .onSuccess("done")
-                .onFailure("fail")
+                .handlers(aiHandlers("done", "fail"))
                 .build();
         NodeModel done = NodeModel.builder()
                 .id("done")

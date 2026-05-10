@@ -88,23 +88,156 @@ nodes: []
 - `human_approval`
 - `terminal`
 
-Критично по валидации:
+### Обязательные handlers по типу ноды
 
-- `ai` и `command` требуют `on_success`.
-- `ai` дополнительно требует `on_failure`.
-- `ai` может иметь `on_rework.next_node` только вместе с `max_rework_iterations` (и `on_failure` обязателен как escape-переход).
-- `max_rework_iterations` поддерживается только для `ai` и должен быть `>= 1`.
-- Для `ai` можно опционально задать `retry_policy`:
-  - `attempts` — число дополнительных retry (не общий total), `>= 1`
-  - `on_errors` — непустой список кодов ошибок для авто-retry
-- `human_input` требует `instruction`, `execution_context`, `on_submit`.
-- `human_approval` требует `on_approve` и `on_rework.next_node`.
-- `terminal` не должен иметь переходов.
+Все handlers задаются **только в объектной форме** `{transition: node-id}`. Строковая форма `on_success: node-id` **не поддерживается** и упадёт при создании flow.
+
+| Тип ноды        | Обязательные handlers              |
+|-----------------|-------------------------------------|
+| `ai`            | `on_success`, `on_failure`          |
+| `command`       | `on_success`, `on_failure`          |
+| `human_input`   | `on_submit`, `on_rework`            |
+| `human_approval`| `on_approve`, `on_rework`           |
+| `terminal`      | нет                                 |
+
+Минимальный пример AI-ноды:
+
+```yaml
+- id: ai-implement
+  title: Реализация
+  type: ai
+  checkpoint_before_run: true
+  execution_context: []
+  instruction: |
+    Реализуй задачу.
+  skill_refs: []
+  produced_artifacts: []
+  expected_mutations: []
+  on_success:
+    transition: terminal-done
+  on_failure:
+    transition: terminal-fail
+```
+
+Минимальный пример command-ноды:
+
+```yaml
+- id: run-tests
+  title: Запустить тесты
+  type: command
+  checkpoint_before_run: false
+  execution_context: []
+  instruction: ./gradlew test
+  produced_artifacts: []
+  expected_mutations: []
+  on_success:
+    transition: terminal-done
+  on_failure:
+    transition: terminal-fail
+```
+
+Минимальный пример human_input:
+
+```yaml
+- id: human-answer
+  title: Ответить на вопросы
+  type: human_input
+  execution_context:
+    - type: artifact_ref
+      node_id: ai-ask
+      path: questions.md
+      scope: run
+      required: true
+      modifiable: true
+      transfer_mode: by_ref
+  instruction: |
+    Заполни ответы и нажми Submit.
+  produced_artifacts:
+    - scope: run
+      path: questions.md
+      required: true
+  expected_mutations: []
+  on_submit:
+    transition: ai-implement
+  on_rework:
+    transition: ai-ask
+  allowed_roles:
+    - FLOW_CONFIGURATOR
+```
+
+Минимальный пример human_approval:
+
+```yaml
+- id: approve-impl
+  title: Проверка реализации
+  type: human_approval
+  execution_context: []
+  instruction: |
+    Проверь изменения и прими решение.
+  produced_artifacts: []
+  expected_mutations: []
+  on_approve:
+    transition: terminal-done
+  on_rework:
+    transition: ai-implement
+  allowed_roles:
+    - FLOW_CONFIGURATOR
+```
+
+### max_loop_count — только для ai/command нод с циклическими handlers
+
+`max_loop_count` применяется **только к ai и command нодам**. Для `human_input` и `human_approval` это поле не поддерживается и игнорируется.
+
+Если кастомный handler AI-ноды создаёт обратный переход (возврат к предыдущей ноде или петлю), `max_loop_count` **обязателен**:
+
+```yaml
+on_rework:
+  transition: ai-implement   # возврат назад — цикл!
+  max_loop_count: 5          # обязателен для ai/command, иначе ошибка валидации
+```
+
+Для `human_input` / `human_approval` — `max_loop_count` не нужен и не указывается.
+
+### Дополнительные (кастомные) handlers для AI-ноды
+
+AI-нода может иметь произвольные `on_*`-handlers помимо `on_success` и `on_failure`. Например:
+
+```yaml
+- id: ai-critic
+  type: ai
+  ...
+  on_success:
+    transition: terminal-done
+  on_failure:
+    transition: terminal-fail
+  on_rework:
+    transition: ai-write
+    max_loop_count: 3
+    session_policy: resume_previous_session  # опционально
+```
+
+Runtime выбирает handler по полю `route` из `step-summary.json`. Если `route` отсутствует или не задан, используется `on_success`.
+
+### retry_policy для AI-ноды (опционально)
+
+```yaml
+retry_policy:
+  attempts: 3
+  on_errors:
+    - AGENT_EXECUTION_FAILED
+    - AGENT_SESSION_RESUME_FAILED
+    - NODE_VALIDATION_FAILED
+```
+
+Семантика:
+- `attempts` — дополнительные попытки после первого фейла (не общий total).
+- Если ошибка не входит в `on_errors`, runtime сразу идёт по `on_failure`.
+- Если лимит исчерпан, runtime идёт по `on_failure`.
 
 ## Шаг 4. Правильно опиши execution_context
 
 Общее правило:
-- Для AI/approval можно использовать `artifact_ref` (а также поддерживаются другие типы, но в UI обычно используется `artifact_ref`).
+- Для AI/approval можно использовать `artifact_ref`.
 - Для `human_input` только `artifact_ref` со строгими ограничениями:
   - `scope: run`
   - `transfer_mode: by_ref`
@@ -121,7 +254,7 @@ nodes: []
 
 Практика:
 - Для AI, создающих документы (`questions.md`, `requirements.md`, `plan.md`), всегда ставь `required: true`.
-- Для `human_input` в `produced_artifacts` должен быть тот же набор редактируемых артефактов, который пришел из predecessor (иначе будет ошибка валидации).
+- Для `human_input` в `produced_artifacts` должен быть тот же набор редактируемых артефактов, который пришёл из predecessor (иначе будет ошибка валидации).
 
 ## Шаг 6. Добавь контрольные точки
 
@@ -131,11 +264,11 @@ nodes: []
 checkpoint_before_run: true
 ```
 
-Это дает безопасный rework с откатом изменений.
+Это даёт безопасный rework с откатом изменений.
 
 ## Шаг 6.1. (Опционально) Добавь AI critic loop с авто-возвратом на доработку
 
-Если нужен сценарий `writer -> critic -> writer`, используй `on_rework` прямо на AI-критике.
+Если нужен сценарий `writer -> critic -> writer`, используй кастомный handler `on_rework` на AI-критике.
 
 Минимальная конфигурация критика:
 
@@ -147,24 +280,28 @@ checkpoint_before_run: true
   execution_context: []
   instruction: |
     Проведи ревью результата writer-ноды.
-    Если есть критичные замечания, выставь verdict=rework
-    и заполни rework_instruction.
+    Сохрани step-summary.json с полем route:
+    - route: "on_rework" — если есть замечания
+    - route: "on_success" — если всё принято (или не указывай route совсем)
   skill_refs: []
   produced_artifacts: []
   expected_mutations: []
-  on_success: terminal-done
-  on_failure: terminal-fail
-  max_rework_iterations: 3
+  on_success:
+    transition: terminal-done
+  on_failure:
+    transition: terminal-fail
   on_rework:
-    next_node: ai-write
+    transition: ai-write
+    max_loop_count: 3
 ```
 
-Контракт для step summary критика:
+Контракт step-summary критика:
 
-- Runtime читает `verdict` и `rework_instruction` из `step-summary.json`.
-- Если `verdict == "rework"` и есть `rework_instruction`, выполняется переход по `on_rework`.
-- Если достигнут лимит `max_rework_iterations`, выполняется `on_failure`.
-- `rework_instruction` попадает в `pending_rework_instruction` run-а и на следующем заходе writer получает задачу в rework-режиме.
+- Runtime читает поле `route` из `step-summary.json`.
+- Если `route == "on_rework"` — выполняется переход по `on_rework`.
+- Если `route` отсутствует или `"on_success"` — выполняется переход по `on_success`.
+- Если handler `on_rework` вызывается больше `max_loop_count` раз — runtime автоматически идёт по `on_failure`.
+- Поле `rework_instruction` в AI step-summary **не обрабатывается runtime** — если нужно передать инструкцию на следующий заход, добрось её в `produced_artifacts` или через gate.
 
 ## Шаг 6.2. (Опционально) Добавь auto-retry для AI-ноды
 
@@ -178,11 +315,6 @@ retry_policy:
     - AGENT_SESSION_RESUME_FAILED
     - NODE_VALIDATION_FAILED
 ```
-
-Семантика:
-- `attempts` — это дополнительные попытки после первого фейла.
-- Если ошибка не входит в `on_errors`, runtime сразу идет по обычному `on_failure`.
-- Если лимит исчерпан, runtime также идет по `on_failure`.
 
 ## Шаг 7. Добавь metadata.yaml
 
@@ -221,7 +353,7 @@ version: "1.0"
 canonical_name: feature-with-clarification@1.0
 title: Уточнение и реализация фичи
 description: >
-  Агент сначала задает вопросы, затем реализует фичу по ответам.
+  Агент сначала задаёт вопросы, затем реализует фичу по ответам.
 start_node_id: ai-ask
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
@@ -247,8 +379,10 @@ nodes:
         required: true
         modifiable: false
     expected_mutations: []
-    on_success: human-answer
-    on_failure: terminal-complete
+    on_success:
+      transition: human-answer
+    on_failure:
+      transition: terminal-complete
 
   - id: human-answer
     title: Ответить на вопросы
@@ -268,7 +402,12 @@ nodes:
         path: questions.md
         required: true
     expected_mutations: []
-    on_submit: ai-implement
+    on_submit:
+      transition: ai-implement
+    on_rework:
+      transition: ai-ask
+    allowed_roles:
+      - FLOW_CONFIGURATOR
 
   - id: ai-implement
     title: Реализовать по ответам
@@ -289,8 +428,10 @@ nodes:
     skill_refs: []
     produced_artifacts: []
     expected_mutations: []
-    on_success: approve-impl
-    on_failure: terminal-complete
+    on_success:
+      transition: approve-impl
+    on_failure:
+      transition: terminal-complete
 
   - id: approve-impl
     title: Проверка реализации
@@ -300,9 +441,12 @@ nodes:
       Проверь изменения и прими решение.
     produced_artifacts: []
     expected_mutations: []
-    on_approve: terminal-complete
+    on_approve:
+      transition: terminal-complete
     on_rework:
-      next_node: ai-implement
+      transition: ai-implement
+    allowed_roles:
+      - FLOW_CONFIGURATOR
 
   - id: terminal-complete
     title: Завершение
@@ -338,8 +482,10 @@ nodes:
     skill_refs: []
     produced_artifacts: []
     expected_mutations: []
-    on_success: ai-critic
-    on_failure: terminal-fail
+    on_success:
+      transition: ai-critic
+    on_failure:
+      transition: terminal-fail
 
   - id: ai-critic
     title: AI Critic
@@ -348,17 +494,19 @@ nodes:
     execution_context: []
     instruction: |
       Проведи ревью кода writer-ноды.
-      В step-summary.json задай:
-      - verdict: approve | rework
-      - rework_instruction: что исправить (только для rework)
+      Сохрани step-summary.json с полем route:
+      - route: "on_rework" — если есть критичные замечания
+      - route: "on_success" — если всё принято (или не указывай route совсем)
     skill_refs: []
     produced_artifacts: []
     expected_mutations: []
-    on_success: terminal-done
-    on_failure: terminal-fail
-    max_rework_iterations: 3
+    on_success:
+      transition: terminal-done
+    on_failure:
+      transition: terminal-fail
     on_rework:
-      next_node: ai-write
+      transition: ai-write
+      max_loop_count: 3
 
   - id: terminal-done
     title: Завершено
@@ -536,45 +684,61 @@ description: >
 
 ## 8. Частые ошибки и как избежать
 
-1. Нет `on_rework` у `human_approval`.
-- Исправление: добавь `on_rework.next_node`.
+1. Handlers задаются строкой: `on_success: terminal`.
+- Исправление: всегда объектная форма: `on_success: {transition: terminal}`.
 
-2. `human_input` с `transfer_mode: by_value`.
+2. Нет `on_failure` у `ai` или `command` ноды.
+- Исправление: `on_failure` обязателен для `ai` и `command`.
+
+3. Нет `on_rework` у `human_approval` или `human_input`.
+- Исправление: `on_rework` обязателен для `human_approval` и `human_input`.
+
+4. Циклический handler AI/command-ноды без `max_loop_count`.
+- Исправление: для `ai` и `command` нод любой обратный переход требует `max_loop_count` прямо на handler:
+  ```yaml
+  on_rework:
+    transition: ai-implement
+    max_loop_count: 5
+  ```
+  Для `human_input` / `human_approval` `max_loop_count` не указывается.
+
+5. `human_input` с `transfer_mode: by_value`.
 - Исправление: для `human_input` только `by_ref`.
 
-3. `human_input` с `scope: project`.
+6. `human_input` с `scope: project`.
 - Исправление: для `human_input` только `scope: run`.
 
-4. Указан `skill_refs` на не-AI ноде.
+7. Указан `skill_refs` на не-AI ноде.
 - Исправление: оставляй `skill_refs` только на `type: ai`.
 
-5. Отсутствует frontmatter в `SKILL.md`.
+8. Отсутствует frontmatter в `SKILL.md`.
 - Исправление: добавь блок `--- ... ---` с `name` и `description`.
 
-6. Необъявленные артефакты.
+9. Необъявленные артефакты.
 - Исправление: всё, что ожидаешь получить, явно укажи в `produced_artifacts`.
 
-7. Для AI-ноды указан `on_rework`, но нет `max_rework_iterations`.
-- Исправление: добавь `max_rework_iterations` (целое `>= 1`) и убедись, что есть `on_failure`.
+10. AI critic пишет `verdict` вместо `route` в `step-summary.json`.
+- Исправление: runtime читает поле `route`, а не `verdict`. Инструкция критику должна требовать именно `route: "on_rework"` или `route: "on_success"`.
 
-8. Для AI-ноды указан `max_rework_iterations`, но нет `on_rework`.
-- Исправление: добавь `on_rework.next_node` на target-ноду для доработки.
-
-9. AI critic не пишет `verdict`/`rework_instruction` в `step-summary.json`.
-- Исправление: явно пропиши этот контракт в `instruction`/`skill`, иначе переход по `on_rework` не сработает.
-10. Для AI-ноды указан `retry_policy`, но пустой `on_errors` или `attempts < 1`.
+11. Для AI-ноды указан `retry_policy`, но пустой `on_errors` или `attempts < 1`.
 - Исправление: задавай непустой `on_errors` и `attempts >= 1`.
+
+12. Использованы устаревшие поля `max_rework_iterations` или `allow_retry`.
+- Исправление: эти поля удалены. Используй `max_loop_count` на handler.
 
 ## 9. Проверочный чеклист перед публикацией
 
 Для Flow:
 
 - [ ] Все ноды достижимы от `start_node_id`
-- [ ] У всех переходов target существует
-- [ ] `human_input` и `human_approval` имеют обязательные transition-поля
+- [ ] У всех переходов target-нода существует
+- [ ] Все handlers в объектной форме `{transition: node-id}`
+- [ ] `ai` и `command` имеют `on_success` и `on_failure`
+- [ ] `human_input` имеет `on_submit` и `on_rework`
+- [ ] `human_approval` имеет `on_approve` и `on_rework`
+- [ ] Все циклические handlers у `ai`/`command` нод имеют `max_loop_count`
 - [ ] `skill_refs` только на AI-нодах
 - [ ] Артефакты объявлены и согласованы между нодами
-- [ ] Если используется AI loop: у критика согласованы `on_rework`, `max_rework_iterations` и `on_failure`
 
 Для Skill:
 
@@ -583,6 +747,7 @@ description: >
 - [ ] Есть явный output format
 - [ ] Есть ограничения
 - [ ] Текст не противоречит реальному стеку проекта
+- [ ] Если skill используется на AI critic loop: инструкция требует `route: "on_rework"` или `route: "on_success"` в step-summary
 
 ## 10. Рекомендуемая стратегия для нового агента
 
@@ -590,6 +755,7 @@ description: >
 2. Переименуй `id`, `canonical_name`, `title`, `description`.
 3. Адаптируй `instruction` и `skill_refs` под задачу.
 4. Проверь переходы и контракты артефактов.
-5. Только после этого публикуй.
+5. Убедись, что все handlers в объектной форме и у всех циклов на `ai`/`command` нодах есть `max_loop_count`.
+6. Только после этого публикуй.
 
 Это снижает риск невалидного YAML и несовместимости с runtime.

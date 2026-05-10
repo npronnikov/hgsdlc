@@ -479,48 +479,6 @@ public class RuntimeStepTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity stagePendingReworkSessionPolicy(
-            UUID runId,
-            UUID gateId,
-            boolean keepChanges,
-            String sessionPolicyRequested,
-            ReworkSessionPolicy sessionPolicyEffective,
-            boolean shouldPersistForRuntime
-    ) {
-        RunEntity run = getRun(runId);
-        run.setPendingReworkSessionPolicy(shouldPersistForRuntime ? sessionPolicyEffective : null);
-        runRepository.save(run);
-        appendAuditInternal(
-                runId,
-                null,
-                gateId,
-                "rework_session_policy_staged",
-                ActorType.SYSTEM,
-                "runtime",
-                mapOf(
-                        "gate_id", gateId,
-                        "keep_changes", keepChanges,
-                        "session_policy_requested", sessionPolicyRequested,
-                        "session_policy_effective",
-                        sessionPolicyEffective == null ? null : sessionPolicyEffective.apiValue()
-                )
-        );
-        return run;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public ReworkSessionPolicy consumePendingReworkSessionPolicy(UUID runId) {
-        RunEntity run = getRun(runId);
-        ReworkSessionPolicy policy = run.getPendingReworkSessionPolicy();
-        if (policy == null) {
-            return null;
-        }
-        run.setPendingReworkSessionPolicy(null);
-        runRepository.save(run);
-        return policy;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity assignAgentSession(
             UUID runId,
             UUID nodeExecutionId,
@@ -547,27 +505,6 @@ public class RuntimeStepTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity replacePendingReworkInstruction(UUID runId, UUID gateId, String instruction) {
-        RunEntity run = getRun(runId);
-        String nextInstruction = trimToNull(instruction);
-        run.setPendingReworkInstruction(nextInstruction);
-        runRepository.save(run);
-        appendAuditInternal(
-                runId,
-                null,
-                gateId,
-                "rework_instruction_staged",
-                ActorType.SYSTEM,
-                "runtime",
-                mapOf(
-                        "instruction", nextInstruction,
-                        "action", nextInstruction == null ? "cleared" : "set"
-                )
-        );
-        return run;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity appendFeatureRequestClarification(UUID runId, UUID gateId, String clarification) {
         RunEntity run = getRun(runId);
         String trimmedClarification = trimToNull(clarification);
@@ -580,7 +517,6 @@ public class RuntimeStepTxService {
         } else {
             run.setFeatureRequest(currentFeatureRequest + "\n" + trimmedClarification);
         }
-        run.setPendingReworkInstruction(null);
         runRepository.save(run);
         appendAuditInternal(
                 runId,
@@ -590,30 +526,6 @@ public class RuntimeStepTxService {
                 ActorType.SYSTEM,
                 "runtime",
                 mapOf("clarification", trimmedClarification)
-        );
-        return run;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity consumePendingReworkInstruction(UUID runId, UUID nodeExecutionId, String nodeId) {
-        RunEntity run = getRun(runId);
-        String instruction = trimToNull(run.getPendingReworkInstruction());
-        if (instruction == null) {
-            return run;
-        }
-        run.setPendingReworkInstruction(null);
-        runRepository.save(run);
-        appendAuditInternal(
-                runId,
-                nodeExecutionId,
-                null,
-                "rework_instruction_consumed",
-                ActorType.SYSTEM,
-                "runtime",
-                mapOf(
-                        "node_id", nodeId,
-                        "instruction", instruction
-                )
         );
         return run;
     }

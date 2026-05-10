@@ -164,7 +164,10 @@ class FlowYamlParserTest {
                     instruction: echo hello
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success: done
+                    on_success:
+                      transition: done
+                    on_failure:
+                      transition: done
 
                   - id: done
                     title: Terminal
@@ -198,9 +201,10 @@ class FlowYamlParserTest {
                     instruction: Review the changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: done
+                    on_approve:
+                      transition: done
                     on_rework:
-                      next_node: done
+                      transition: done
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -215,7 +219,7 @@ class FlowYamlParserTest {
 
         Assertions.assertEquals(2, model.getNodes().size());
         Assertions.assertEquals("human_approval", model.getNodes().get(0).getType());
-        Assertions.assertEquals("done", model.getNodes().get(0).getOnApprove());
+        Assertions.assertEquals("done", model.getNodes().get(0).getHandlerTransition("on_approve"));
     }
 
     @Test
@@ -246,8 +250,10 @@ class FlowYamlParserTest {
                       <#else>
                       Proceed.
                       </#if>
-                    on_success: done
-                    on_failure: failed
+                    on_success:
+                      transition: done
+                    on_failure:
+                      transition: failed
                   - id: done
                     title: Done
                     type: terminal

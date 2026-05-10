@@ -206,7 +206,10 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: review-change
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
 
                   - id: review-change
                     title: Review
@@ -216,9 +219,10 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                       Review snapshot changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: complete
+                    on_approve:
+                      transition: complete
                     on_rework:
-                      next_node: implement-change
+                      transition: implement-change
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 

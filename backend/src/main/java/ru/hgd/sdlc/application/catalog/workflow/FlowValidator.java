@@ -3,12 +3,15 @@ package ru.hgd.sdlc.application.catalog.workflow;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 
 import java.util.*;
 
 @Component
 public class FlowValidator {
+    private static final Set<String> SESSION_POLICY_VALUES = Set.of("new_session", "resume_previous_session");
+
     public List<String> validate(FlowModel flow) {
         List<String> errors = new ArrayList<>();
         if (flow == null) {
@@ -42,8 +45,11 @@ public class FlowValidator {
             errors.add("start_node_id does not exist: " + flow.getStartNodeId());
         }
 
+        // Compute cyclic edges before per-node validation so we can check max_loop_count
+        Set<String> cyclicEdges = computeCyclicEdges(flow.getStartNodeId(), nodesById);
+
         for (NodeModel node : nodesById.values()) {
-            validateNode(node, nodesById, flow.getStartNodeId(), errors);
+            validateNode(node, nodesById, flow.getStartNodeId(), cyclicEdges, errors);
         }
         validateHumanInputPredecessorContracts(nodesById, errors);
 
@@ -59,7 +65,13 @@ public class FlowValidator {
         return errors;
     }
 
-    private void validateNode(NodeModel node, Map<String, NodeModel> nodesById, String startNodeId, List<String> errors) {
+    private void validateNode(
+            NodeModel node,
+            Map<String, NodeModel> nodesById,
+            String startNodeId,
+            Set<String> cyclicEdges,
+            List<String> errors
+    ) {
         String nodeKind = normalize(node.getNodeKind());
         if (nodeKind == null) {
             nodeKind = normalize(node.getType());
@@ -88,21 +100,14 @@ public class FlowValidator {
             return;
         }
         if ("ai".equals(nodeKind) || "command".equals(nodeKind)) {
-            validateExecutor(node, nodeKind, startNodeId, nodesById, errors);
+            validateExecutor(node, nodeKind, startNodeId, nodesById, cyclicEdges, errors);
             return;
         }
-        validateGate(node, nodeKind, nodesById, errors);
+        validateGate(node, nodeKind, nodesById, cyclicEdges, errors);
     }
 
     private void validateTerminal(NodeModel node, List<String> errors) {
-        boolean hasTransition = (node.getOnSuccess() != null && !node.getOnSuccess().isBlank())
-                || (node.getOnFailure() != null && !node.getOnFailure().isBlank())
-                || (node.getOnSubmit() != null && !node.getOnSubmit().isBlank())
-                || (node.getOnApprove() != null && !node.getOnApprove().isBlank())
-                || (node.getOnRework() != null
-                && node.getOnRework().getNextNode() != null
-                && !node.getOnRework().getNextNode().isBlank());
-        if (hasTransition) {
+        if (!node.getHandlers().isEmpty()) {
             errors.add("Terminal node cannot have transitions: " + node.getId());
         }
         if (node.getSkillRefs() != null && !node.getSkillRefs().isEmpty()) {
@@ -115,19 +120,24 @@ public class FlowValidator {
             String nodeKind,
             String startNodeId,
             Map<String, NodeModel> nodesById,
+            Set<String> cyclicEdges,
             List<String> errors
     ) {
-        boolean hasOnSuccess = node.getOnSuccess() != null && !node.getOnSuccess().isBlank();
-        NodeModel.OnRework onRework = node.getOnRework();
-        String reworkTarget = onRework == null ? null : onRework.getNextNode();
-        boolean hasOnRework = reworkTarget != null && !reworkTarget.isBlank();
+        String onSuccessTarget = node.getHandlerTransition("on_success");
+        String onFailureTarget = node.getHandlerTransition("on_failure");
 
-        if (!hasOnSuccess) {
+        if (onSuccessTarget == null || onSuccessTarget.isBlank()) {
             errors.add("Executor node requires on_success: " + node.getId());
+        } else {
+            assertTarget(node.getId(), "on_success", onSuccessTarget, nodesById, errors);
         }
-        if ("ai".equals(nodeKind) && (node.getOnFailure() == null || node.getOnFailure().isBlank())) {
-            errors.add("AI executor requires on_failure: " + node.getId());
+
+        if (onFailureTarget == null || onFailureTarget.isBlank()) {
+            errors.add("Executor node requires on_failure: " + node.getId());
+        } else {
+            assertTarget(node.getId(), "on_failure", onFailureTarget, nodesById, errors);
         }
+
         if ("ai".equals(nodeKind)
                 && node.getId() != null
                 && node.getId().equals(startNodeId)
@@ -137,40 +147,39 @@ public class FlowValidator {
         if ("ai".equals(nodeKind)) {
             validateAiRetryPolicy(node, errors);
         }
-        if (hasOnSuccess) {
-            assertTarget(node.getId(), "on_success", node.getOnSuccess(), nodesById, errors);
-        }
-        if (node.getOnFailure() != null && !node.getOnFailure().isBlank()) {
-            if (!"ai".equals(nodeKind) && !"command".equals(nodeKind)) {
-                errors.add("on_failure only supported for AI and command nodes: " + node.getId());
-            } else {
-                assertTarget(node.getId(), "on_failure", node.getOnFailure(), nodesById, errors);
+
+        // Validate all handlers: targets exist, max_loop_count required for cyclic edges,
+        // session_policy valid for custom AI handlers.
+        for (Map.Entry<String, HandlerConfig> entry : node.getHandlers().entrySet()) {
+            String handlerName = entry.getKey();
+            HandlerConfig handler = entry.getValue();
+            if (handler == null) {
+                errors.add("Handler config is required for " + handlerName + " on node: " + node.getId());
+                continue;
             }
-        }
-        if (onRework != null && !hasOnRework) {
-            errors.add("Invalid transition target for on_rework on node: " + node.getId());
-        }
-        if (onRework != null && !"ai".equals(nodeKind)) {
-            errors.add("on_rework only supported for AI nodes: " + node.getId());
-        }
-        Integer maxReworkIterations = node.getMaxReworkIterations();
-        if (maxReworkIterations != null && !"ai".equals(nodeKind)) {
-            errors.add("max_rework_iterations only supported for AI nodes: " + node.getId());
-        }
-        if ("ai".equals(nodeKind) && maxReworkIterations != null && maxReworkIterations <= 0) {
-            errors.add("max_rework_iterations must be >= 1 for AI node: " + node.getId());
-        }
-        if ("ai".equals(nodeKind) && hasOnRework) {
-            assertTarget(node.getId(), "on_rework", reworkTarget, nodesById, errors);
-            if (maxReworkIterations == null) {
-                errors.add("AI node with on_rework requires max_rework_iterations: " + node.getId());
+            if (handler.getTransition() == null || handler.getTransition().isBlank()) {
+                errors.add("Handler transition is required for " + handlerName + " on node: " + node.getId());
+                continue;
             }
-            if (node.getOnFailure() == null || node.getOnFailure().isBlank()) {
-                errors.add("AI node with on_rework requires on_failure: " + node.getId());
+            // on_success/on_failure already validated above
+            if (!"on_success".equals(handlerName) && !"on_failure".equals(handlerName)) {
+                assertTarget(node.getId(), handlerName, handler.getTransition(), nodesById, errors);
             }
-        }
-        if ("ai".equals(nodeKind) && maxReworkIterations != null && !hasOnRework) {
-            errors.add("AI node max_rework_iterations requires on_rework: " + node.getId());
+            // max_loop_count required for cyclic edges
+            String edgeKey = node.getId() + "::" + handlerName;
+            if (cyclicEdges.contains(edgeKey) && handler.getMaxLoopCount() == null) {
+                errors.add("max_loop_count is required for cyclic transition " + handlerName + " on node: " + node.getId());
+            }
+            // session_policy validation for custom AI handlers
+            if ("ai".equals(nodeKind)
+                    && !"on_success".equals(handlerName)
+                    && !"on_failure".equals(handlerName)) {
+                String sp = handler.getSessionPolicy();
+                if (sp != null && !SESSION_POLICY_VALUES.contains(sp)) {
+                    errors.add("session_policy must be new_session or resume_previous_session for handler "
+                            + handlerName + " on node: " + node.getId());
+                }
+            }
         }
     }
 
@@ -183,12 +192,10 @@ public class FlowValidator {
             errors.add("retry_policy must be an object for AI node: " + node.getId());
             return;
         }
-
         JsonNode attemptsNode = retryPolicy.get("attempts");
         if (attemptsNode == null || !attemptsNode.canConvertToInt() || attemptsNode.asInt() < 1) {
             errors.add("retry_policy.attempts must be >= 1 for AI node: " + node.getId());
         }
-
         JsonNode onErrorsNode = retryPolicy.get("on_errors");
         if (onErrorsNode == null || !onErrorsNode.isArray() || onErrorsNode.isEmpty()) {
             errors.add("retry_policy.on_errors must be a non-empty array for AI node: " + node.getId());
@@ -203,18 +210,25 @@ public class FlowValidator {
         }
     }
 
-    private void validateGate(NodeModel node, String nodeKind, Map<String, NodeModel> nodesById, List<String> errors) {
+    private void validateGate(
+            NodeModel node,
+            String nodeKind,
+            Map<String, NodeModel> nodesById,
+            Set<String> cyclicEdges,
+            List<String> errors
+    ) {
         if ("human_input".equals(nodeKind)) {
-            if (node.getOnSubmit() == null || node.getOnSubmit().isBlank()) {
+            String onSubmitTarget = node.getHandlerTransition("on_submit");
+            String onReworkTarget = node.getHandlerTransition("on_rework");
+            if (onSubmitTarget == null || onSubmitTarget.isBlank()) {
                 errors.add("human_input gate requires on_submit: " + node.getId());
             } else {
-                assertTarget(node.getId(), "on_submit", node.getOnSubmit(), nodesById, errors);
+                assertTarget(node.getId(), "on_submit", onSubmitTarget, nodesById, errors);
             }
-            var onRework = node.getOnRework();
-            if (onRework != null && onRework.getNextNode() != null && !onRework.getNextNode().isBlank()) {
-                assertTarget(node.getId(), "on_rework", onRework.getNextNode(), nodesById, errors);
-            } else {
+            if (onReworkTarget == null || onReworkTarget.isBlank()) {
                 errors.add("human_input gate requires on_rework: " + node.getId());
+            } else {
+                assertTarget(node.getId(), "on_rework", onReworkTarget, nodesById, errors);
             }
             if (node.getInstruction() == null || node.getInstruction().isBlank()) {
                 errors.add("human_input gate requires instruction: " + node.getId());
@@ -226,22 +240,28 @@ public class FlowValidator {
             return;
         }
         if ("human_approval".equals(nodeKind)) {
-            if (node.getOnApprove() == null || node.getOnApprove().isBlank()) {
+            String onApproveTarget = node.getHandlerTransition("on_approve");
+            String onReworkTarget = node.getHandlerTransition("on_rework");
+            if (onApproveTarget == null || onApproveTarget.isBlank()) {
                 errors.add("human_approval gate requires on_approve: " + node.getId());
             } else {
-                assertTarget(node.getId(), "on_approve", node.getOnApprove(), nodesById, errors);
+                assertTarget(node.getId(), "on_approve", onApproveTarget, nodesById, errors);
             }
-            var onRework = node.getOnRework();
-            if (onRework != null && onRework.getNextNode() != null && !onRework.getNextNode().isBlank()) {
-                assertTarget(node.getId(), "on_rework", onRework.getNextNode(), nodesById, errors);
-            } else {
+            if (onReworkTarget == null || onReworkTarget.isBlank()) {
                 errors.add("human_approval gate requires on_rework: " + node.getId());
+            } else {
+                assertTarget(node.getId(), "on_rework", onReworkTarget, nodesById, errors);
             }
-            return;
         }
     }
 
-    private void assertTarget(String nodeId, String route, String target, Map<String, NodeModel> nodesById, List<String> errors) {
+    private void assertTarget(
+            String nodeId,
+            String route,
+            String target,
+            Map<String, NodeModel> nodesById,
+            List<String> errors
+    ) {
         if (target == null || target.isBlank()) {
             errors.add("Invalid transition target for " + route + " on node: " + nodeId);
             return;
@@ -249,6 +269,47 @@ public class FlowValidator {
         if (!nodesById.containsKey(target)) {
             errors.add("Transition target not found for " + route + " on node: " + nodeId + " -> " + target);
         }
+    }
+
+    // Cyclic edge detection via DFS. Returns set of "nodeId::handlerName" for back edges.
+    private Set<String> computeCyclicEdges(String startNodeId, Map<String, NodeModel> nodesById) {
+        Set<String> cyclicEdges = new HashSet<>();
+        if (startNodeId == null || !nodesById.containsKey(startNodeId)) {
+            return cyclicEdges;
+        }
+        Set<String> visited = new HashSet<>();
+        Set<String> stack = new LinkedHashSet<>();
+        dfsForCycles(startNodeId, nodesById, visited, stack, cyclicEdges);
+        return cyclicEdges;
+    }
+
+    private void dfsForCycles(
+            String nodeId,
+            Map<String, NodeModel> nodesById,
+            Set<String> visited,
+            Set<String> stack,
+            Set<String> cyclicEdges
+    ) {
+        if (!nodesById.containsKey(nodeId)) {
+            return;
+        }
+        visited.add(nodeId);
+        stack.add(nodeId);
+
+        NodeModel node = nodesById.get(nodeId);
+        for (Map.Entry<String, HandlerConfig> entry : node.getHandlers().entrySet()) {
+            HandlerConfig handler = entry.getValue();
+            if (handler == null || handler.getTransition() == null) {
+                continue;
+            }
+            String target = handler.getTransition();
+            if (stack.contains(target)) {
+                cyclicEdges.add(nodeId + "::" + entry.getKey());
+            } else if (!visited.contains(target)) {
+                dfsForCycles(target, nodesById, visited, stack, cyclicEdges);
+            }
+        }
+        stack.remove(nodeId);
     }
 
     private Set<String> computeReachable(String startNodeId, Map<String, NodeModel> nodesById) {
@@ -273,20 +334,10 @@ public class FlowValidator {
 
     private List<String> collectTargets(NodeModel node) {
         List<String> targets = new ArrayList<>();
-        if (node.getOnSuccess() != null) {
-            targets.add(node.getOnSuccess());
-        }
-        if (node.getOnFailure() != null) {
-            targets.add(node.getOnFailure());
-        }
-        if (node.getOnSubmit() != null) {
-            targets.add(node.getOnSubmit());
-        }
-        if (node.getOnApprove() != null) {
-            targets.add(node.getOnApprove());
-        }
-        if (node.getOnRework() != null && node.getOnRework().getNextNode() != null) {
-            targets.add(node.getOnRework().getNextNode());
+        for (HandlerConfig handler : node.getHandlers().values()) {
+            if (handler != null && handler.getTransition() != null) {
+                targets.add(handler.getTransition());
+            }
         }
         return targets;
     }
@@ -468,9 +519,6 @@ public class FlowValidator {
         String normalized = normalize(value);
         if (normalized == null) {
             return null;
-        }
-        if ("by_ref".equals(normalized) || "by_value".equals(normalized)) {
-            return normalized;
         }
         return normalized;
     }

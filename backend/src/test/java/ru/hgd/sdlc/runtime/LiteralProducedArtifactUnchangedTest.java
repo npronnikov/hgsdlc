@@ -96,8 +96,10 @@ class LiteralProducedArtifactUnchangedTest extends RuntimeIntegrationTestBase {
                         path: output.txt
                         required: true
                     expected_mutations: []
-                    on_success: terminal
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal

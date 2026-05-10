@@ -6,7 +6,9 @@
     "id",
     "title",
     "type",
-    "execution_context"
+    "execution_context",
+    "on_approve",
+    "on_rework"
   ],
   "properties": {
     "id": { "type": "string", "minLength": 1 },
@@ -30,16 +32,18 @@
     "review_artifacts": { "type": "array" },
     "allowed_actions": { "type": "array" },
     "allowed_roles": { "type": "array" },
-    "on_approve": { "type": "string" },
-    "on_rework": {
-      "type": "object",
-      "properties": {
-        "next_node": { "type": "string", "minLength": 1 }
-      },
-      "additionalProperties": true
-    }
+    "on_approve": { "$ref": "#/$defs/handler_config" },
+    "on_rework": { "$ref": "#/$defs/handler_config" }
   },
   "$defs": {
+    "handler_config": {
+      "type": "object",
+      "required": ["transition"],
+      "properties": {
+        "transition": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
     "execution_context_entry": {
       "type": "object",
       "required": ["type", "required"],

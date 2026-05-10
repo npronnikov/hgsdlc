@@ -168,33 +168,20 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       }
     }
 
-    const hasMaxReworkIterations = data.maxReworkIterations !== undefined
-      && data.maxReworkIterations !== null
-      && `${data.maxReworkIterations}`.trim() !== '';
-    const parsedMaxReworkIterations = Number(data.maxReworkIterations);
-    if (hasMaxReworkIterations && kind !== 'ai') {
-      errors.push(`max_rework_iterations is allowed only for ai nodes: ${node.id}`);
-    }
-    if (kind === 'ai' && hasMaxReworkIterations) {
-      if (!Number.isInteger(parsedMaxReworkIterations) || parsedMaxReworkIterations < 1) {
-        errors.push(`max_rework_iterations must be >= 1 for ai node: ${node.id}`);
-      }
-    }
-
     const transitions = [];
     if (data.onSuccess) transitions.push(['on_success', data.onSuccess]);
     if (data.onFailure) transitions.push(['on_failure', data.onFailure]);
     if (data.onSubmit) transitions.push(['on_submit', data.onSubmit]);
     if (data.onApprove) transitions.push(['on_approve', data.onApprove]);
-    if (data.onRework && data.onRework.nextNode) {
-      transitions.push(['on_rework', data.onRework.nextNode]);
+    if (data.onRework?.transition) {
+      transitions.push(['on_rework', data.onRework.transition]);
     }
     transitions.forEach(([label, target]) => {
       if (target && !uniqueIds.has(target)) {
         errors.push(`Invalid transition ${label} from ${node.id} -> ${target}`);
       }
     });
-    if (data.onRework?.nextNode && !['ai', 'human_input', 'human_approval'].includes(kind)) {
+    if (data.onRework?.transition && !['ai', 'human_input', 'human_approval'].includes(kind)) {
       errors.push(`on_rework is allowed only for ai, human_input and human_approval nodes: ${node.id}`);
     }
 
@@ -212,17 +199,17 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       if (data.checkpointBeforeRun !== undefined && data.checkpointBeforeRun !== null && typeof data.checkpointBeforeRun !== 'boolean') {
         errors.push(`checkpoint_before_run must be boolean: ${node.id}`);
       }
-      if (kind === 'ai' && (hasMaxReworkIterations || data.onRework?.nextNode) && data.checkpointBeforeRun === true) {
+      if (kind === 'ai' && data.onRework?.transition && data.checkpointBeforeRun === true) {
         errors.push(`AI node with review loop cannot use checkpoint_before_run=true: ${node.id}`);
       }
-      if (kind === 'ai' && data.onRework?.nextNode && !data.onFailure) {
+      if (kind === 'ai' && data.onRework?.transition && !data.onFailure) {
         errors.push(`AI node with on_rework requires on_failure: ${node.id}`);
       }
-      if (kind === 'ai' && data.onRework?.nextNode && !hasMaxReworkIterations) {
-        errors.push(`AI node with on_rework requires max_rework_iterations: ${node.id}`);
+      if (kind === 'ai' && data.onRework?.transition && !((data.onRework?.maxLoopCount ?? 0) > 0)) {
+        errors.push(`AI node with on_rework requires max_loop_count on handler: ${node.id}`);
       }
-      if (kind === 'ai' && hasMaxReworkIterations && !data.onRework?.nextNode) {
-        errors.push(`AI node max_rework_iterations requires on_rework: ${node.id}`);
+      if (kind === 'ai' && (data.onRework?.maxLoopCount ?? 0) > 0 && !data.onRework?.transition) {
+        errors.push(`AI node max_loop_count requires on_rework transition: ${node.id}`);
       }
     } else if (data.checkpointBeforeRun) {
       errors.push(`checkpoint_before_run is allowed only for ai/command: ${node.id}`);
@@ -251,7 +238,7 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       if (!data.onSubmit) {
         errors.push(`human_input requires on_submit: ${node.id}`);
       }
-      if (!data.onRework || !data.onRework.nextNode) {
+      if (!data.onRework?.transition) {
         errors.push(`human_input requires on_rework: ${node.id}`);
       }
     }
@@ -260,7 +247,7 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       if (!data.onApprove) {
         errors.push(`human_approval requires on_approve: ${node.id}`);
       }
-      if (!data.onRework || !data.onRework.nextNode) {
+      if (!data.onRework?.transition) {
         errors.push(`human_approval requires on_rework: ${node.id}`);
       }
     }

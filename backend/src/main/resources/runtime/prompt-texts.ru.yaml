@@ -51,7 +51,7 @@ sections:
   project_changes_header: "Ожидаемые файлы для создания в проекте:"
 
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
-  structured_output: "После выполнения работы сохрани итог шага в файл `{step_summary_path}` в формате JSON:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\",\n  \"verdict\": \"approve\",\n  \"actions\": [\"опиши каждое выполненное действие\"],\n  \"output_files\": [\"relative/path/to/produced/file\"],\n  \"project_changes\": [\"relative/path/to/changed/file\"],\n  \"issues\": [],\n  \"rework_instruction\": \"если verdict=rework — перечисли конкретные исправления; иначе пустая строка\"\n}\n```\n\nЗапиши в файл только JSON-объект без дополнительного текста."
+  structured_output: "После выполнения работы сохрани итог шага в файл `{step_summary_path}` в формате JSON:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\",\n  \"route\": \"on_success\",\n  \"actions\": [\"опиши каждое выполненное действие\"]\n}\n```\n\nУкажи в `route` имя нужного обработчика, задекларированного для этой ноды (например `on_success`, `on_rework` или кастомный). Если `route` опущен, используется `on_success` по умолчанию.\nЗапиши в файл только JSON-объект без дополнительного текста."
 
   # Always last. footer_no_skills is used when no skills are listed.
   footer: "Используй правила репозитория и доступные навыки."

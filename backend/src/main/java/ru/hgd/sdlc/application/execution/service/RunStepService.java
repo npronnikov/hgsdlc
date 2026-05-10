@@ -15,11 +15,13 @@ import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.exception.*;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -41,14 +43,17 @@ public class RunStepService {
     private static final int DEFAULT_MAX_INLINE_ARTIFACT_TOKENS = 16_384;
     private static final int APPROX_BYTES_PER_TOKEN = 4;
     private static final int MAX_GLOB_MATCHES_PER_PATTERN = 1024;
-    private static final Set<String> FAILURE_TRANSITIONS = Set.of("on_failure");
     private static final String REWORK_REASON_TARGET_MISSING = "rework_target_missing";
     private static final String REWORK_REASON_TARGET_KIND_UNSUPPORTED = "rework_target_kind_unsupported";
     private static final String REWORK_REASON_TARGET_CHECKPOINT_DISABLED = "rework_target_checkpoint_disabled";
     private static final String REWORK_REASON_TARGET_CHECKPOINT_NOT_FOUND = "target_checkpoint_not_found";
     private static final String STEP_SUMMARY_FILE_NAME = "step-summary.json";
-    private static final String STEP_SUMMARY_VERDICT_REWORK = "rework";
+    private static final String STEP_SUMMARY_AI_SCHEMA_PATH = "schemas/step-summary-ai.schema.json";
+    private static final String STEP_SUMMARY_COMMAND_SCHEMA_PATH = "schemas/step-summary-command.schema.json";
+    private static final String STEP_SUMMARY_HUMAN_INPUT_SCHEMA_PATH = "schemas/step-summary-human-input.schema.json";
+    private static final String STEP_SUMMARY_HUMAN_APPROVAL_SCHEMA_PATH = "schemas/step-summary-human-approval.schema.json";
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
+    private static final Set<String> FAILURE_TRANSITIONS = Set.of("on_failure");
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -57,6 +62,7 @@ public class RunStepService {
     private final RuntimeStepTxService runtimeStepTxService;
     private final ExecutionTraceBuilder executionTraceBuilder;
     private final ObjectMapper objectMapper;
+    private final JsonSchemaValidator jsonSchemaValidator;
     private final SettingsService settingsService;
     private final NodeExecutionRouter nodeExecutionRouter;
     private final ProcessExecutionPort processExecutionPort;
@@ -78,6 +84,7 @@ public class RunStepService {
             RuntimeStepTxService runtimeStepTxService,
             ExecutionTraceBuilder executionTraceBuilder,
             ObjectMapper objectMapper,
+            JsonSchemaValidator jsonSchemaValidator,
             SettingsService settingsService,
             NodeExecutionRouter nodeExecutionRouter,
             ProcessExecutionPort processExecutionPort,
@@ -96,6 +103,7 @@ public class RunStepService {
         this.runtimeStepTxService = runtimeStepTxService;
         this.executionTraceBuilder = executionTraceBuilder;
         this.objectMapper = objectMapper;
+        this.jsonSchemaValidator = jsonSchemaValidator;
         this.settingsService = settingsService;
         this.nodeExecutionRouter = nodeExecutionRouter;
         this.processExecutionPort = processExecutionPort;
@@ -160,11 +168,13 @@ public class RunStepService {
                 return false;
             }
             if (("ai".equals(nodeKind) || "command".equals(nodeKind))
-                    && node.getOnFailure() != null && !node.getOnFailure().isBlank()) {
+                    && node.getHandlerTransition("on_failure") != null) {
                 if ("ai".equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
                     return true;
                 }
-                if ("ai".equals(nodeKind) && Boolean.TRUE.equals(node.getAllowRetry()) && "NODE_VALIDATION_FAILED".equals(ex.errorCode)) {
+                // Validation failures (missing artifacts/mutations) are not auto-dispatched to on_failure;
+                // the run fails directly so the user can retry or give-up (which then applies on_failure).
+                if ("node_validation_failed".equals(ex.auditEventType)) {
                     failRun(run, ex.errorCode, ex.getMessage());
                     return false;
                 }
@@ -179,7 +189,7 @@ public class RunStepService {
                         return false;
                     }
                 }
-                applyTransition(run, execution, null, node.getOnFailure(), "on_failure");
+                applyTransition(run, execution, null, node.getHandlerTransition("on_failure"), "on_failure");
                 return true;
             }
             failRun(run, ex.errorCode, ex.getMessage());
@@ -289,11 +299,11 @@ public class RunStepService {
     public boolean executeAiNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
-        String pendingReworkInstruction = trimToNull(run.getPendingReworkInstruction());
+        ReworkContext reworkContext = resolveReworkContext(run, node, flowModel);
         List<Map<String, Object>> resolvedContext = resolveExecutionContext(run, node);
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run.getId());
         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
-        AgentSessionSelection agentSessionSelection = selectAgentSession(run, node);
+        AgentSessionSelection agentSessionSelection = selectAgentSession(run, node, reworkContext);
         runtimeStepTxService.assignAgentSession(
                 run.getId(),
                 execution.getId(),
@@ -312,7 +322,8 @@ public class RunStepService {
                     resolveNodeExecutionRoot(run, execution),
                     workflowProgress,
                     agentSessionSelection.commandMode(),
-                    agentSessionSelection.sessionId()));
+                    agentSessionSelection.sessionId(),
+                    reworkContext != null ? reworkContext.reworkInstruction() : null));
         } catch (CodingAgentException ex) {
             throw new NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }
@@ -449,70 +460,66 @@ public class RunStepService {
                     Map.of(
                             "node_id", node.getId(),
                             "step_summary_path", resolveStepSummaryPath(run, execution).toString()));
+        } else {
+            validateStepSummaryOrThrow(stepSummaryJson, "ai", node.getId(), execution.getAttemptNo());
         }
-        AiReworkDecision aiReworkDecision = resolveAiReworkDecision(stepSummaryJson);
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
-        if (pendingReworkInstruction != null) {
-            runtimeStepTxService.consumePendingReworkInstruction(run.getId(), execution.getId(), node.getId());
-        }
-        if (isAiReworkRequested(node, aiReworkDecision)) {
-            int completedIterations = nodeExecutionRepository
-                    .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
-            int maxReworkIterations = node.getMaxReworkIterations();
-            if (completedIterations >= maxReworkIterations) {
-                runtimeStepTxService.appendAudit(
-                        run.getId(),
-                        execution.getId(),
-                        null,
-                        "ai_rework_loop_exhausted",
-                        ActorType.SYSTEM,
-                        "runtime",
-                        mapOf(
-                                "node_id", node.getId(),
-                                "completed_iterations", completedIterations,
-                                "max_rework_iterations", maxReworkIterations,
-                                "transition", "on_failure"
-                        )
-                );
-                applyTransition(run, execution, null, node.getOnFailure(), "on_failure");
-                return true;
-            }
 
-            String reworkTargetNodeId = node.getOnRework().getNextNode();
-            runtimeStepTxService.replacePendingReworkInstruction(
-                    run.getId(),
-                    null,
-                    aiReworkDecision.reworkInstruction()
-            );
-            if (canResumePreviousSession(run.getId(), reworkTargetNodeId)) {
-                runtimeStepTxService.stagePendingReworkSessionPolicy(
-                        run.getId(),
-                        null,
-                        true,
-                        ReworkSessionPolicy.RESUME_PREVIOUS_SESSION.apiValue(),
-                        ReworkSessionPolicy.RESUME_PREVIOUS_SESSION,
-                        true
-                );
-            }
+        // Determine route: from summary or default to on_success
+        String route = extractStepSummaryRoute(stepSummaryJson);
+        String handlerName = route != null ? route : "on_success";
+        HandlerConfig handler = node.getHandler(handlerName);
+        if (handler == null) {
+            List<String> availableRoutes = new ArrayList<>(node.getHandlers().keySet());
             runtimeStepTxService.appendAudit(
-                    run.getId(),
-                    execution.getId(),
-                    null,
-                    "ai_rework_requested",
-                    ActorType.SYSTEM,
-                    "runtime",
+                    run.getId(), execution.getId(), null,
+                    "transition_not_found", ActorType.SYSTEM, "runtime",
                     mapOf(
                             "node_id", node.getId(),
-                            "target_node_id", reworkTargetNodeId,
-                            "completed_iterations", completedIterations,
-                            "max_rework_iterations", maxReworkIterations,
-                            "instruction", aiReworkDecision.reworkInstruction()
+                            "requested_route", handlerName,
+                            "available_routes", availableRoutes
                     )
             );
-            applyTransition(run, execution, null, reworkTargetNodeId, "on_rework");
-            return true;
+            throw new NodeFailureException(
+                    "TRANSITION_NOT_FOUND",
+                    "Requested route not declared in flow: " + handlerName + " on node " + node.getId(),
+                    false,
+                    mapOf("requested_route", handlerName, "available_routes", availableRoutes)
+            );
         }
-        applyTransition(run, execution, null, node.getOnSuccess(), "on_success");
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
+        // Check max_loop_count for cyclic handlers
+        Integer maxLoopCount = handler.getMaxLoopCount();
+        if (maxLoopCount != null) {
+            int completedCount = nodeExecutionRepository
+                    .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
+            if (completedCount > maxLoopCount) {
+                runtimeStepTxService.appendAudit(
+                        run.getId(), execution.getId(), null,
+                        "ai_rework_loop_exhausted", ActorType.SYSTEM, "runtime",
+                        mapOf(
+                                "node_id", node.getId(),
+                                "handler", handlerName,
+                                "completed_count", completedCount,
+                                "max_loop_count", maxLoopCount,
+                                "fallback", "on_failure"
+                        )
+                );
+                applyTransition(run, execution, null, node.getHandlerTransition("on_failure"), "on_failure");
+                return true;
+            }
+        }
+        if (!"on_success".equals(handlerName) && !"on_failure".equals(handlerName)) {
+            runtimeStepTxService.appendAudit(
+                    run.getId(), execution.getId(), null,
+                    "ai_rework_requested", ActorType.SYSTEM, "runtime",
+                    mapOf(
+                            "node_id", node.getId(),
+                            "handler", handlerName,
+                            "transition", handler.getTransition()
+                    )
+            );
+        }
+        applyTransition(run, execution, null, handler.getTransition(), handlerName);
         return true;
     }
 
@@ -578,8 +585,65 @@ public class RunStepService {
                         "stdout", truncate(commandResult.stdout(), 12000),
                         "stderr", truncate(commandResult.stderr(), 12000)));
 
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), null);
-        applyTransition(run, execution, null, node.getOnSuccess(), "on_success");
+        String stepSummaryJson = extractStepSummary(run, execution, commandResult.stdout());
+        if (stepSummaryJson != null) {
+            validateStepSummaryOrThrow(stepSummaryJson, "command", node.getId(), execution.getAttemptNo());
+        }
+        String route = extractStepSummaryRoute(stepSummaryJson);
+        if (stepSummaryJson != null) {
+            if (route == null) {
+                throw new NodeFailureException(
+                        "NODE_SUMMARY_VALIDATION_FAILED",
+                        "step-summary route is required for command node: " + node.getId(),
+                        false,
+                        mapOf(
+                                "node_id", node.getId(),
+                                "attempt", execution.getAttemptNo(),
+                                "required_field", "route"
+                        )
+                );
+            }
+            HandlerConfig handler = node.getHandler(route);
+            if (handler == null) {
+                List<String> availableRoutes = new ArrayList<>(node.getHandlers().keySet());
+                runtimeStepTxService.appendAudit(
+                        run.getId(), execution.getId(), null,
+                        "transition_not_found", ActorType.SYSTEM, "runtime",
+                        mapOf("node_id", node.getId(), "requested_route", route, "available_routes", availableRoutes)
+                );
+                throw new NodeFailureException(
+                        "TRANSITION_NOT_FOUND",
+                        "Requested route not declared in flow: " + route + " on node " + node.getId(),
+                        false,
+                        mapOf("requested_route", route, "available_routes", availableRoutes)
+                );
+            }
+            runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
+            Integer maxLoopCount = handler.getMaxLoopCount();
+            if (maxLoopCount != null) {
+                int completedCount = nodeExecutionRepository
+                        .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
+                if (completedCount > maxLoopCount) {
+                    runtimeStepTxService.appendAudit(
+                            run.getId(), execution.getId(), null,
+                            "rework_loop_exhausted", ActorType.SYSTEM, "runtime",
+                            mapOf(
+                                    "node_id", node.getId(),
+                                    "handler", route,
+                                    "completed_count", completedCount,
+                                    "max_loop_count", maxLoopCount,
+                                    "fallback", "on_failure"
+                            )
+                    );
+                    applyTransition(run, execution, null, node.getHandlerTransition("on_failure"), "on_failure");
+                    return true;
+                }
+            }
+            applyTransition(run, execution, null, handler.getTransition(), route);
+            return true;
+        }
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
+        applyTransition(run, execution, null, node.getHandlerTransition("on_success"), "on_success");
         return true;
     }
 
@@ -626,10 +690,10 @@ public class RunStepService {
             if (gateKind == GateKind.HUMAN_INPUT) {
                 createHumanInputOutputFiles(run, node, execution);
                 runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), null);
-                applyTransition(run, execution, null, node.getOnSubmit(), "auto_on_submit");
+                applyTransition(run, execution, null, node.getHandlerTransition("on_submit"), "auto_on_submit");
             } else {
                 runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), null);
-                applyTransition(run, execution, null, node.getOnApprove(), "auto_on_approve");
+                applyTransition(run, execution, null, node.getHandlerTransition("on_approve"), "auto_on_approve");
             }
             return true;
         }
@@ -752,10 +816,7 @@ public class RunStepService {
     }
 
     private ReworkDiscardAvailability resolveReworkDiscardAvailability(RunEntity run, NodeModel approvalNode) {
-        if (approvalNode == null || approvalNode.getOnRework() == null) {
-            return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
-        }
-        String targetNodeId = trimToNull(approvalNode.getOnRework().getNextNode());
+        String targetNodeId = approvalNode == null ? null : trimToNull(approvalNode.getHandlerTransition("on_rework"));
         if (targetNodeId == null) {
             return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
         }
@@ -1293,7 +1354,80 @@ public class RunStepService {
         return runtimeStepTxService.createNodeExecution(run.getId(), node.getId(), nodeKind, attempt);
     }
 
-    private AgentSessionSelection selectAgentSession(RunEntity run, NodeModel node) {
+    private ReworkContext resolveReworkContext(RunEntity run, NodeModel node, FlowModel flowModel) {
+        String currentNodeId = node.getId();
+
+        // Check if any gate whose on_rework targets this node recently decided "on_rework"
+        for (NodeModel flowNode : flowModel.getNodes()) {
+            if (flowNode == null) continue;
+            String kind = normalizeNodeKind(flowNode);
+            if (!"human_approval".equals(kind) && !"human_input".equals(kind)) continue;
+            if (!currentNodeId.equals(flowNode.getHandlerTransition("on_rework"))) continue;
+
+            NodeExecutionEntity latestGateExec = nodeExecutionRepository
+                    .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                            run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
+                    .orElse(null);
+            if (latestGateExec == null || latestGateExec.getStepSummaryJson() == null) continue;
+
+            if (!"on_rework".equals(extractStepSummaryRoute(latestGateExec.getStepSummaryJson()))) continue;
+
+            String reworkInstruction = extractStringFromJson(latestGateExec.getStepSummaryJson(), "rework_instruction");
+            String sessionPolicy = extractStringFromJson(latestGateExec.getStepSummaryJson(), "session_policy");
+            return new ReworkContext(reworkInstruction, sessionPolicy);
+        }
+
+        // Check if any AI node (including self) used a custom handler to route to this node
+        for (NodeModel flowNode : flowModel.getNodes()) {
+            if (flowNode == null) continue;
+            if (!"ai".equals(normalizeNodeKind(flowNode))) continue;
+
+            for (Map.Entry<String, HandlerConfig> entry : flowNode.getHandlers().entrySet()) {
+                String handlerName = entry.getKey();
+                if ("on_success".equals(handlerName) || "on_failure".equals(handlerName)) continue;
+                if (!currentNodeId.equals(entry.getValue().getTransition())) continue;
+
+                NodeExecutionEntity latestExec = nodeExecutionRepository
+                        .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                                run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
+                        .orElse(null);
+                if (latestExec == null) continue;
+                if (!handlerName.equals(extractStepSummaryRoute(latestExec.getStepSummaryJson()))) continue;
+
+                String sessionPolicy = trimToNull(entry.getValue().getSessionPolicy());
+                if (sessionPolicy == null) sessionPolicy = "resume_previous_session";
+                return new ReworkContext(null, sessionPolicy);
+            }
+        }
+
+        return null;
+    }
+
+    private String extractStepSummaryRoute(String stepSummaryJson) {
+        if (stepSummaryJson == null) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(stepSummaryJson);
+            return trimToNull(root.path("route").asText(null));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String extractStringFromJson(String json, String field) {
+        if (json == null || field == null) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(json);
+            return trimToNull(root.path(field).asText(null));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private AgentSessionSelection selectAgentSession(RunEntity run, NodeModel node, ReworkContext reworkContext) {
         AiSessionMode runSessionMode = run.getAiSessionMode() == null
                 ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS
                 : run.getAiSessionMode();
@@ -1313,8 +1447,8 @@ public class RunStepService {
             return new AgentSessionSelection(runSessionMode, commandMode, runSessionId);
         }
 
-        ReworkSessionPolicy pendingPolicy = runtimeStepTxService.consumePendingReworkSessionPolicy(run.getId());
-        if (pendingPolicy == ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
+        // Determine session mode from rework context (resolved from source step-summary / handler config)
+        if (reworkContext != null && "resume_previous_session".equals(reworkContext.sessionPolicy())) {
             String previousSessionId = nodeExecutionRepository
                     .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(run.getId(), node.getId())
                     .map(NodeExecutionEntity::getAgentSessionId)
@@ -1323,7 +1457,7 @@ public class RunStepService {
             if (previousSessionId == null) {
                 throw new NodeFailureException(
                         "AGENT_SESSION_RESUME_FAILED",
-                        "Requested resume_previous_session, but previous agent session was not found",
+                        "Requested resume_previous_session, but previous agent session was not found for node: " + node.getId(),
                         false
                 );
             }
@@ -1706,7 +1840,7 @@ public class RunStepService {
         if (matches.size() > MAX_GLOB_MATCHES_PER_PATTERN) {
             throw new NodeFailureException("GLOB_RESULT_TOO_LARGE",
                     "Glob pattern matched more than " + MAX_GLOB_MATCHES_PER_PATTERN
-                            + " files: " + requirement.getPath(), false);
+                            + " files: " + requirement.getPath(), true);
         }
         List<GlobMatch> newOrChanged = new ArrayList<>();
         for (Path match : matches) {
@@ -2324,7 +2458,7 @@ public class RunStepService {
         }
         try {
             String raw = workspacePort.readString(summaryPath, StandardCharsets.UTF_8);
-            return parseAndValidateStepSummary(raw);
+            return parseStepSummary(raw);
         } catch (IOException ex) {
             log.warn("Failed to read step summary file at {}: {}", summaryPath, ex.getMessage());
             return null;
@@ -2354,24 +2488,21 @@ public class RunStepService {
             return null;
         }
         String json = after.substring(contentStart, jsonEnd).trim();
-        return parseAndValidateStepSummary(json);
+        return parseStepSummary(json);
     }
 
     private Path resolveStepSummaryPath(RunEntity run, NodeExecutionEntity execution) {
         return resolveNodeExecutionRoot(run, execution).resolve(STEP_SUMMARY_FILE_NAME);
     }
 
-    private String parseAndValidateStepSummary(String rawJson) {
+    private String parseStepSummary(String rawJson) {
         String json = trimToNull(rawJson);
         if (json == null) {
             return null;
         }
         try {
             JsonNode root = objectMapper.readTree(json);
-            if (root.path("step_id").isMissingNode()
-                    || root.path("attempt").isMissingNode()
-                    || root.path("status").isMissingNode()
-                    || root.path("actions").isMissingNode()) {
+            if (!root.isObject()) {
                 return null;
             }
             return json;
@@ -2380,45 +2511,53 @@ public class RunStepService {
         }
     }
 
-    private AiReworkDecision resolveAiReworkDecision(String stepSummaryJson) {
-        if (stepSummaryJson == null) {
-            return AiReworkDecision.notRequested();
+    private void validateStepSummaryOrThrow(String stepSummaryJson, String nodeKind, String nodeId, int attemptNo) {
+        String schemaPath = resolveStepSummarySchemaPath(nodeKind);
+        if (schemaPath == null) {
+            return;
         }
         try {
             JsonNode root = objectMapper.readTree(stepSummaryJson);
-            String verdict = normalize(trimToNull(root.path("verdict").asText(null)));
-            if (!STEP_SUMMARY_VERDICT_REWORK.equals(verdict)) {
-                return AiReworkDecision.notRequested();
-            }
-            String instruction = trimToNull(root.path("rework_instruction").asText(null));
-            if (instruction == null) {
-                return AiReworkDecision.notRequested();
-            }
-            return new AiReworkDecision(true, instruction);
-        } catch (Exception ignored) {
-            return AiReworkDecision.notRequested();
+            jsonSchemaValidator.validate(root, schemaPath);
+        } catch (ValidationException ex) {
+            throw new NodeFailureException(
+                    "NODE_SUMMARY_VALIDATION_FAILED",
+                    "Step summary validation failed for node " + nodeId + ": " + ex.getMessage(),
+                    false,
+                    mapOf(
+                            "node_id", nodeId,
+                            "attempt", attemptNo,
+                            "node_kind", nodeKind,
+                            "schema_path", schemaPath,
+                            "error", ex.getMessage()
+                    )
+            );
+        } catch (Exception ex) {
+            throw new NodeFailureException(
+                    "NODE_SUMMARY_VALIDATION_FAILED",
+                    "Step summary is not a valid JSON object for node " + nodeId,
+                    false,
+                    mapOf(
+                            "node_id", nodeId,
+                            "attempt", attemptNo,
+                            "node_kind", nodeKind
+                    )
+            );
         }
     }
 
-    private boolean isAiReworkRequested(NodeModel node, AiReworkDecision aiReworkDecision) {
-        if (node == null || aiReworkDecision == null || !aiReworkDecision.requested()) {
-            return false;
+    private String resolveStepSummarySchemaPath(String nodeKind) {
+        String normalizedNodeKind = normalize(nodeKind);
+        if (normalizedNodeKind == null) {
+            return null;
         }
-        if (node.getOnRework() == null || trimToNull(node.getOnRework().getNextNode()) == null) {
-            return false;
-        }
-        Integer maxReworkIterations = node.getMaxReworkIterations();
-        return maxReworkIterations != null && maxReworkIterations > 0;
-    }
-
-    private boolean canResumePreviousSession(UUID runId, String targetNodeId) {
-        String normalizedTarget = trimToNull(targetNodeId);
-        if (normalizedTarget == null) {
-            return false;
-        }
-        return nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(runId, normalizedTarget)
-                .isPresent();
+        return switch (normalizedNodeKind) {
+            case "ai" -> STEP_SUMMARY_AI_SCHEMA_PATH;
+            case "command" -> STEP_SUMMARY_COMMAND_SCHEMA_PATH;
+            case "human_input" -> STEP_SUMMARY_HUMAN_INPUT_SCHEMA_PATH;
+            case "human_approval" -> STEP_SUMMARY_HUMAN_APPROVAL_SCHEMA_PATH;
+            default -> null;
+        };
     }
 
     private record AgentSessionSelection(
@@ -2427,14 +2566,10 @@ public class RunStepService {
             String sessionId
     ) {}
 
-    private record AiReworkDecision(
-            boolean requested,
-            String reworkInstruction
-    ) {
-        private static AiReworkDecision notRequested() {
-            return new AiReworkDecision(false, null);
-        }
-    }
+    private record ReworkContext(
+            String reworkInstruction,
+            String sessionPolicy
+    ) {}
 
     private static class RunCancelledException extends RuntimeException {
         private RunCancelledException(String message) {

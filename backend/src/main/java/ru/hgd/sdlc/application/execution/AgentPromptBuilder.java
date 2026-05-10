@@ -64,11 +64,12 @@ public class AgentPromptBuilder {
             NodeModel node,
             NodeExecutionEntity execution,
             List<Map<String, Object>> resolvedContext,
-            List<WorkflowProgressEntry> workflowProgress
+            List<WorkflowProgressEntry> workflowProgress,
+            String reworkInstruction
     ) {
         boolean startNode = isStartNode(flowModel, node);
         String context = trimToNull(run.getFeatureRequest());
-        String rework = trimToNull(run.getPendingReworkInstruction());
+        String rework = trimToNull(reworkInstruction);
         String instruction = trimToNull(node.getInstruction());
         boolean taskIsRework = rework != null;
         String task = taskIsRework ? rework : instruction;

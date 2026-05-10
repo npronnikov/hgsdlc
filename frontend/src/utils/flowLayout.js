@@ -29,7 +29,7 @@ function buildEdgesFromSnapshot(nodes) {
     if (d.onFailure) addEdge(node.id, d.onFailure, 'on_failure', 'outcome');
     if (d.onSubmit) addEdge(node.id, d.onSubmit, 'on_submit', 'main');
     if (d.onApprove) addEdge(node.id, d.onApprove, 'on_approve', 'main');
-    if (d.onRework?.nextNode) addEdge(node.id, d.onRework.nextNode, 'on_rework', 'rework');
+    if (d.onRework?.transition) addEdge(node.id, d.onRework.transition, 'on_rework', 'rework');
   });
 
   return edges;

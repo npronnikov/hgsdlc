@@ -35,17 +35,8 @@
       "type": "array",
       "items": { "$ref": "#/$defs/path_requirement" }
     },
-    "on_success": { "type": "string" },
-    "on_failure": { "type": "string" },
-    "on_rework": {
-      "type": "object",
-      "properties": {
-        "next_node": { "type": "string", "minLength": 1 }
-      },
-      "additionalProperties": true
-    },
-    "max_rework_iterations": { "type": "integer", "minimum": 1 },
-    "allow_retry": { "type": "boolean" },
+    "on_success": { "$ref": "#/$defs/handler_config" },
+    "on_failure": { "$ref": "#/$defs/handler_config" },
     "retry_policy": {
       "type": "object",
       "properties": {
@@ -60,35 +51,23 @@
       "additionalProperties": false
     }
   },
-  "allOf": [
-    {
-      "if": {
-        "anyOf": [
-          {
-            "required": ["max_rework_iterations"]
-          },
-          {
-            "required": ["on_rework"],
-            "properties": {
-              "on_rework": {
-                "type": "object",
-                "required": ["next_node"],
-                "properties": {
-                  "next_node": { "type": "string", "minLength": 1 }
-                }
-              }
-            }
-          }
-        ]
-      },
-      "then": {
-        "properties": {
-          "checkpoint_before_run": { "const": false }
-        }
-      }
-    }
-  ],
+  "patternProperties": {
+    "^on_(?!success$|failure$)": { "$ref": "#/$defs/handler_config" }
+  },
   "$defs": {
+    "handler_config": {
+      "type": "object",
+      "required": ["transition"],
+      "properties": {
+        "transition": { "type": "string", "minLength": 1 },
+        "max_loop_count": { "type": "integer", "minimum": 1 },
+        "session_policy": {
+          "type": "string",
+          "enum": ["new_session", "resume_previous_session"]
+        }
+      },
+      "additionalProperties": false
+    },
     "execution_context_entry": {
       "type": "object",
       "required": ["type", "required"],

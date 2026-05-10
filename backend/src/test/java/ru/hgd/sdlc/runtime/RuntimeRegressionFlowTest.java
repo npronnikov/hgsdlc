@@ -166,6 +166,43 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void commandSummaryWithoutRouteTriggersValidationFailureAndOnFailureTransition() throws Exception {
+        var flow = createPublishedFlow(
+                "command-summary-missing-route",
+                commandSummaryMissingRouteFlowYaml("command-summary-missing-route"),
+                "run-command"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Run command with summary");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        ru.hgd.sdlc.domain.execution.NodeExecutionEntity commandExecution = executions.stream()
+                .filter((exec) -> "run-command".equals(exec.getNodeId()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Command execution not found"));
+        Assertions.assertEquals("failed", commandExecution.getStatus().name().toLowerCase());
+        Assertions.assertEquals("NODE_SUMMARY_VALIDATION_FAILED", commandExecution.getErrorCode());
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
+        boolean hasFailureTransition = false;
+        for (JsonNode event : events) {
+            if ("transition_applied".equals(event.path("event_type").asText())
+                    && "on_failure".equals(event.path("payload").path("transition").asText())) {
+                hasFailureTransition = true;
+                break;
+            }
+        }
+        Assertions.assertTrue(hasFailureTransition, "Expected on_failure transition for invalid command summary");
+    }
+
+    @Test
     void humanInputSubmitCompletesFlow() throws Exception {
         var flow = createPublishedFlow("human-input-flow", humanInputFlowYaml("human-input-flow"), "draft-questions");
 
@@ -633,8 +670,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     skill_refs: []
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success: %s
-                    on_failure: %s
+                    on_success:
+                      transition: %s
+                    on_failure:
+                      transition: %s
 
                   - id: %s
                     title: Terminal
@@ -682,7 +721,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_success: answer-questions
+                    on_success:
+                      transition: answer-questions
+                    on_failure:
+                      transition: complete
 
                   - id: answer-questions
                     title: Human answers
@@ -702,14 +744,69 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_submit: complete
+                    on_submit:
+                      transition: complete
                     on_rework:
-                      next_node: draft-questions
+                      transition: draft-questions
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
                   - id: complete
                     title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String commandSummaryMissingRouteFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Command Summary Missing Route
+                description: Command emits step-summary without route
+                status: published
+                start_node_id: run-command
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: run-command
+                    title: Run Command
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      cat <<'EOF'
+                      STEP_SUMMARY:
+                      ```json
+                      {
+                        "step_id": "run-command",
+                        "attempt": 1,
+                        "status": "done",
+                        "actions": ["command_executed"]
+                      }
+                      ```
+                      EOF
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: terminal-success
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal-success
+                    title: Terminal Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Fail
                     type: terminal
                     execution_context: []
                     produced_artifacts: []
@@ -746,7 +843,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: review-change
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
 
                   - id: review-change
                     title: Review
@@ -756,9 +856,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                       Review the changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: complete
+                    on_approve:
+                      transition: complete
                     on_rework:
-                      next_node: implement-change
+                      transition: implement-change
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -801,7 +902,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: answer-questions
+                    on_success:
+                      transition: answer-questions
+                    on_failure:
+                      transition: complete
 
                   - id: answer-questions
                     title: Human answers
@@ -821,9 +925,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_submit: complete
+                    on_submit:
+                      transition: complete
                     on_rework:
-                      next_node: draft-questions
+                      transition: draft-questions
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -886,9 +991,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: terminal
-                    on_failure: terminal-fail
-                    allow_retry: true
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -908,7 +1014,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
 
     private String aiCriticReworkFlowYaml(String flowId, boolean alwaysRework) {
         String criticInstructionMarker = alwaysRework ? "[[CRITIC_ALWAYS_REWORK]]" : "[[CRITIC_REWORK_ONCE]]";
-        int maxReworkIterations = alwaysRework ? 2 : 3;
+        int maxLoopCount = alwaysRework ? 2 : 3;
         return """
                 id: %s
                 version: "1.0"
@@ -932,8 +1038,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     skill_refs: []
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success: ai-critic
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: ai-critic
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: ai-critic
                     title: AI Critic
@@ -945,11 +1053,13 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     skill_refs: []
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success: terminal-done
-                    on_failure: terminal-fail
-                    max_rework_iterations: %d
+                    on_success:
+                      transition: terminal-done
+                    on_failure:
+                      transition: terminal-fail
                     on_rework:
-                      next_node: ai-write
+                      transition: ai-write
+                      max_loop_count: %d
 
                   - id: terminal-done
                     title: Terminal Done
@@ -964,7 +1074,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """.formatted(flowId, flowId, criticInstructionMarker, maxReworkIterations);
+                """.formatted(flowId, flowId, criticInstructionMarker, maxLoopCount);
     }
 
     private String aiValidationAutoRetryFlowYaml(String flowId, int attempts) {
@@ -998,9 +1108,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                       on_errors:
                         - NODE_VALIDATION_FAILED
                       attempts: %d
-                    on_success: terminal
-                    on_failure: terminal-fail
-                    allow_retry: true
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -1047,8 +1158,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         - AGENT_EXECUTION_FAILED
                         - AGENT_SESSION_RESUME_FAILED
                       attempts: %d
-                    on_success: terminal-success
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: terminal-success
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal-success
                     title: Terminal Success
@@ -1098,8 +1211,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         - AGENT_EXECUTION_FAILED
                         - AGENT_SESSION_RESUME_FAILED
                       attempts: 2
-                    on_success: terminal-success
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: terminal-success
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal-success
                     title: Terminal Success

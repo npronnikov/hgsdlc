@@ -158,8 +158,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                         path: "features/*/requirements.md"
                         required: true
                     expected_mutations: []
-                    on_success: terminal
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -198,8 +200,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                       mkdir -p features/old && echo "# Old" > features/old/requirements.md
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success: main-step
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: main-step
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: main-step
                     title: Main Step (does nothing)
@@ -213,7 +217,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                         path: "features/*/requirements.md"
                         required: true
                     expected_mutations: []
-                    on_success: terminal
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -252,8 +259,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                       mkdir -p features/calculator && echo "# Old" > features/calculator/requirements.md
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success: modify-feature
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: modify-feature
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: modify-feature
                     title: Modify Feature
@@ -267,8 +276,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                         path: "features/*/requirements.md"
                         required: true
                     expected_mutations: []
-                    on_success: terminal
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -312,8 +323,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                         path: "features/*/requirements.md"
                         required: true
                     expected_mutations: []
-                    on_success: terminal
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -352,8 +365,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                       mkdir -p features/old && echo "# Old" > features/old/requirements.md
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success: do-nothing
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: do-nothing
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: do-nothing
                     title: Do Nothing
@@ -367,8 +382,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                         path: "features/*/requirements.md"
                         required: false
                     expected_mutations: []
-                    on_success: terminal
-                    on_failure: terminal-fail
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -411,7 +428,10 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                         path: "features/*.req"
                         required: true
                     expected_mutations: []
-                    on_success: terminal
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal

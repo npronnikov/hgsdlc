@@ -2,7 +2,14 @@ import { MarkerType } from 'reactflow';
 import { parse as parseYaml } from 'yaml';
 import dagre from 'dagre';
 
-export const DEFAULT_REWORK = { nextNode: '' };
+export const DEFAULT_REWORK = { transition: '', maxLoopCount: null };
+
+function extractHandlerTransition(raw) {
+  if (!raw) return '';
+  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw.transition || '';
+  return '';
+}
 
 export function buildEdges(nodes) {
   const edges = [];
@@ -37,8 +44,8 @@ export function buildEdges(nodes) {
     if (data.onApprove) {
       addEdge(node.id, data.onApprove, 'on_approve', 'main');
     }
-    if (data.onRework && data.onRework.nextNode) {
-      addEdge(node.id, data.onRework.nextNode, 'on_rework', 'rework');
+    if (data.onRework && data.onRework.transition) {
+      addEdge(node.id, data.onRework.transition, 'on_rework', 'rework');
     }
   });
 
@@ -47,11 +54,6 @@ export function buildEdges(nodes) {
 
 export function toNodeData(node, isStart) {
   const kind = node.node_kind || node.nodeKind || node.type || '';
-  const rawMaxReworkIterations = node.max_rework_iterations ?? node.maxReworkIterations;
-  const parsedMaxReworkIterations = Number(rawMaxReworkIterations);
-  const maxReworkIterations = Number.isInteger(parsedMaxReworkIterations) && parsedMaxReworkIterations > 0
-    ? parsedMaxReworkIterations
-    : null;
   const rawProducedArtifacts = node.produced_artifacts || node.producedArtifacts || [];
   const producedArtifacts = rawProducedArtifacts.map((artifact) => ({
     ...artifact,
@@ -59,9 +61,13 @@ export function toNodeData(node, isStart) {
   }));
   const rawRework = node.on_rework || node.onRework || null;
   let onRework = null;
-  if (rawRework) {
+  if (rawRework && typeof rawRework === 'object' && !Array.isArray(rawRework)) {
+    const transition = rawRework.transition || rawRework.next_node || rawRework.nextNode || '';
+    const rawMlc = rawRework.max_loop_count ?? rawRework.maxLoopCount;
+    const maxLoopCount = rawMlc != null ? Number(rawMlc) : null;
     onRework = {
-      nextNode: rawRework.next_node || rawRework.nextNode || '',
+      transition,
+      maxLoopCount: Number.isInteger(maxLoopCount) && maxLoopCount > 0 ? maxLoopCount : null,
     };
   }
   const defaultCheckpointBeforeRun = kind === 'ai' || kind === 'command';
@@ -102,12 +108,11 @@ export function toNodeData(node, isStart) {
     responseSchema: node.response_schema ? JSON.stringify(node.response_schema, null, 2) : '',
     producedArtifacts,
     expectedMutations: node.expected_mutations || node.expectedMutations || [],
-    onSuccess: node.on_success || node.onSuccess || '',
-    onFailure: node.on_failure || node.onFailure || '',
-    onSubmit: node.on_submit || node.onSubmit || '',
-    onApprove: node.on_approve || node.onApprove || '',
+    onSuccess: extractHandlerTransition(node.on_success || node.onSuccess),
+    onFailure: extractHandlerTransition(node.on_failure || node.onFailure),
+    onSubmit: extractHandlerTransition(node.on_submit || node.onSubmit),
+    onApprove: extractHandlerTransition(node.on_approve || node.onApprove),
     onRework: onRework || { ...DEFAULT_REWORK },
-    maxReworkIterations,
     isStart: !!isStart,
     isTerminal: kind === 'terminal',
   };

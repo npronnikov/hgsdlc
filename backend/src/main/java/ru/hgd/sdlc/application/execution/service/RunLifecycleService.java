@@ -264,12 +264,9 @@ public class RunLifecycleService {
                         .filter(n -> run.getCurrentNodeId().equals(n.getId()))
                         .findFirst()
                         .orElse(null);
-        if (node == null || !Boolean.TRUE.equals(node.getAllowRetry())) {
-            throw new ConflictException("Current node does not support retry/give-up");
-        }
-        String onFailureTarget = node.getOnFailure();
+        String onFailureTarget = node == null ? null : node.getHandlerTransition("on_failure");
         if (onFailureTarget == null || onFailureTarget.isBlank()) {
-            throw new ConflictException("Current AI node has no on_failure transition defined");
+            throw new ConflictException("Current node does not support retry/give-up: no on_failure handler defined");
         }
         boolean targetExists = flowModel.getNodes().stream()
                 .anyMatch(n -> onFailureTarget.equals(n.getId()));

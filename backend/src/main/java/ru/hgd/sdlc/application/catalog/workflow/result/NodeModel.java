@@ -1,11 +1,17 @@
 package ru.hgd.sdlc.application.catalog.workflow.result;
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.*;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Getter
 @Setter
@@ -75,9 +81,6 @@ public class NodeModel {
     @JsonProperty("max_failure_transitions")
     private Integer maxFailureTransitions;
 
-    @JsonProperty("max_rework_iterations")
-    private Integer maxReworkIterations;
-
     @JsonProperty("retry_policy")
     private JsonNode retryPolicy;
 
@@ -86,31 +89,53 @@ public class NodeModel {
     @JsonProperty("checkpoint_before_run")
     private Boolean checkpointBeforeRun;
 
-    @JsonProperty("allow_retry")
-    private Boolean allowRetry;
+    // Handlers: on_success, on_failure, on_submit, on_approve, on_rework, and custom on_* entries.
+    // Stored as a map keyed by handler name; serialized/deserialized via @JsonAnySetter/@JsonAnyGetter.
+    @JsonIgnore
+    @Getter(AccessLevel.NONE)
+    @Builder.Default
+    private Map<String, HandlerConfig> handlers = new LinkedHashMap<>();
 
-    @JsonProperty("on_success")
-    private String onSuccess;
+    @JsonAnySetter
+    public void setHandlerProperty(String key, Object value) {
+        if (key == null || !key.startsWith("on_")) {
+            return;
+        }
+        if (this.handlers == null) {
+            this.handlers = new LinkedHashMap<>();
+        }
+        HandlerConfig config = toHandlerConfig(value);
+        if (config != null) {
+            this.handlers.put(key, config);
+        }
+    }
 
-    @JsonProperty("on_failure")
-    private String onFailure;
+    @JsonAnyGetter
+    public Map<String, HandlerConfig> getHandlers() {
+        return this.handlers == null ? Collections.emptyMap() : Collections.unmodifiableMap(this.handlers);
+    }
 
-    @JsonProperty("on_submit")
-    private String onSubmit;
+    public HandlerConfig getHandler(String name) {
+        if (this.handlers == null || name == null) {
+            return null;
+        }
+        return this.handlers.get(name);
+    }
 
-    @JsonProperty("on_approve")
-    private String onApprove;
+    public String getHandlerTransition(String name) {
+        HandlerConfig h = getHandler(name);
+        return h == null ? null : h.getTransition();
+    }
 
-    @JsonProperty("on_rework")
-    private OnRework onRework;
-
-    @Getter
-    @Setter
-    @Builder
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class OnRework {
-        @JsonProperty("next_node")
-        private String nextNode;
+    @SuppressWarnings("unchecked")
+    private HandlerConfig toHandlerConfig(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            String transition = map.get("transition") instanceof String s ? s : null;
+            Object mlc = map.get("max_loop_count");
+            Integer maxLoopCount = mlc instanceof Number n ? n.intValue() : null;
+            String sessionPolicy = map.get("session_policy") instanceof String s ? s : null;
+            return new HandlerConfig(transition, maxLoopCount, sessionPolicy);
+        }
+        return null;
     }
 }

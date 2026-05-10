@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.StepSummaryContextResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -47,6 +48,7 @@ class RunStepServiceTest {
     private RunPublishService runPublishService;
     private InstructionTemplateRenderer instructionTemplateRenderer;
     private StepSummaryContextResolver stepSummaryContextResolver;
+    private JsonSchemaValidator jsonSchemaValidator;
     private RunStepService service;
 
     @BeforeEach
@@ -65,6 +67,7 @@ class RunStepServiceTest {
         runPublishService = Mockito.mock(RunPublishService.class);
         instructionTemplateRenderer = Mockito.mock(InstructionTemplateRenderer.class);
         stepSummaryContextResolver = Mockito.mock(StepSummaryContextResolver.class);
+        jsonSchemaValidator = new JsonSchemaValidator(new ObjectMapper());
 
         service = new RunStepService(
                 runRepository,
@@ -74,6 +77,7 @@ class RunStepServiceTest {
                 runtimeStepTxService,
                 executionTraceBuilder,
                 new ObjectMapper(),
+                jsonSchemaValidator,
                 settingsService,
                 nodeExecutionRouter,
                 processExecutionPort,
@@ -176,7 +180,7 @@ class RunStepServiceTest {
         RunStepService smallService = new RunStepService(
                 runRepository, nodeExecutionRepository, artifactVersionRepository,
                 auditEventRepository, runtimeStepTxService, executionTraceBuilder,
-                new ObjectMapper(), settingsService, nodeExecutionRouter,
+                new ObjectMapper(), jsonSchemaValidator, settingsService, nodeExecutionRouter,
                 processExecutionPort, workspacePort, clockPort, runPublishService,
                 instructionTemplateRenderer, stepSummaryContextResolver,
                 List.of(), 3, 16384

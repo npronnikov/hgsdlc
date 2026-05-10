@@ -29,7 +29,7 @@ function executionContextIdentityKey(nodeId, scope, path) {
 }
 
 function collectNodeTargets(data = {}) {
-  return [data.onSuccess, data.onFailure, data.onSubmit, data.onApprove, data.onRework?.nextNode]
+  return [data.onSuccess, data.onFailure, data.onSubmit, data.onApprove, data.onRework?.transition]
     .filter(Boolean);
 }
 

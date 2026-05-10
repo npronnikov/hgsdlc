@@ -45,7 +45,8 @@ public abstract class CodingAgentPort {
         Path nodeExecutionRoot,
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
         AgentSessionCommandMode sessionCommandMode,
-        String sessionId
+        String sessionId,
+        String reworkInstruction
     ) {}
 
     public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
@@ -128,7 +129,8 @@ public abstract class CodingAgentPort {
             node,
             request.execution(),
             request.resolvedContext(),
-            request.workflowProgress()
+            request.workflowProgress(),
+            request.reworkInstruction()
         );
         writeFile(promptPath, promptPackage.prompt().getBytes(StandardCharsets.UTF_8));
 

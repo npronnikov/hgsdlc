@@ -459,9 +459,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: terminal
-                    on_failure: terminal-fail
-                    allow_retry: true
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
 
                   - id: terminal
                     title: Terminal
@@ -532,7 +533,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: review-change
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
 
                   - id: review-change
                     title: Review
@@ -542,9 +546,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       Review changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: complete
+                    on_approve:
+                      transition: complete
                     on_rework:
-                      next_node: implement-change
+                      transition: implement-change
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -579,9 +584,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       Review changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: complete
+                    on_approve:
+                      transition: complete
                     on_rework:
-                      next_node: implement-change
+                      transition: implement-change
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -597,7 +603,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: complete
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
 
                   - id: complete
                     title: Terminal
@@ -630,9 +639,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       Review changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: complete
+                    on_approve:
+                      transition: complete
                     on_rework:
-                      next_node: implement-change
+                      transition: implement-change
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -648,7 +658,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: complete
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
 
                   - id: complete
                     title: Terminal
@@ -689,7 +702,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: answer-questions
+                    on_success:
+                      transition: answer-questions
+                    on_failure:
+                      transition: complete
 
                   - id: answer-questions
                     title: Human answers
@@ -709,9 +725,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_submit: complete
+                    on_submit:
+                      transition: complete
                     on_rework:
-                      next_node: draft-questions
+                      transition: draft-questions
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 

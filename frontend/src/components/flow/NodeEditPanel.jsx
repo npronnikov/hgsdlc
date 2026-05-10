@@ -59,12 +59,10 @@ export function NodeEditPanel({ editor }) {
   const outputsAutoManaged = selectedNodeKind === 'human_input';
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
-  const parsedMaxReworkIterations = Number(selectedNode?.data?.maxReworkIterations);
-  const hasAiReworkTarget = typeof selectedNode?.data?.onRework?.nextNode === 'string'
-    && selectedNode.data.onRework.nextNode.trim().length > 0;
+  const hasAiReworkTarget = typeof selectedNode?.data?.onRework?.transition === 'string'
+    && selectedNode.data.onRework.transition.trim().length > 0;
   const aiReworkEnabled = selectedNodeKind === 'ai'
-    && Number.isInteger(parsedMaxReworkIterations)
-    && parsedMaxReworkIterations > 0;
+    && (selectedNode?.data?.onRework?.maxLoopCount ?? 0) > 0;
   const aiCriticModeEnabled = selectedNodeKind === 'ai' && (aiReworkEnabled || hasAiReworkTarget);
 
   useEffect(() => {
@@ -194,9 +192,6 @@ export function NodeEditPanel({ editor }) {
                     || value === 'ai'
                     ? selectedNode.data.onRework || { ...DEFAULT_REWORK }
                     : { ...DEFAULT_REWORK },
-                  maxReworkIterations: value === 'ai'
-                    ? (selectedNode.data.maxReworkIterations ?? null)
-                    : null,
                   executionContext: value === 'command' ? [] : (selectedNode.data.executionContext || []),
                   responseSchema: value === 'command' ? '' : (selectedNode.data.responseSchema || ''),
                   onSuccess: value === 'terminal' ? '' : selectedNode.data.onSuccess || '',
@@ -373,7 +368,7 @@ export function NodeEditPanel({ editor }) {
                 <div style={{ display: 'grid', gap: 2 }}>
                   <Text>Enable review loop for this AI node</Text>
                   <Text type="secondary">
-                    Uses verdict=rework from step-summary and routes via on_rework.
+                    Uses route=on_rework from step-summary and routes via on_rework handler.
                   </Text>
                 </div>
                 <Switch
@@ -385,17 +380,19 @@ export function NodeEditPanel({ editor }) {
                     const currentRework = selectedNode.data.onRework || { ...DEFAULT_REWORK };
                     if (checked) {
                       updateSelectedNode({
-                        maxReworkIterations: aiReworkEnabled ? parsedMaxReworkIterations : 3,
-                        onRework: currentRework,
+                        onRework: {
+                          ...currentRework,
+                          maxLoopCount: aiReworkEnabled ? currentRework.maxLoopCount : 3,
+                        },
                         checkpointBeforeRun: false,
                       });
                       return;
                     }
                     updateSelectedNode({
-                      maxReworkIterations: null,
                       onRework: {
                         ...currentRework,
-                        nextNode: '',
+                        maxLoopCount: null,
+                        transition: '',
                       },
                     });
                   }}
@@ -404,20 +401,21 @@ export function NodeEditPanel({ editor }) {
             </div>
             {aiCriticModeEnabled && (
               <div>
-                <Text className="muted">Max rework iterations</Text>
+                <Text className="muted">Max loop count (on_rework)</Text>
                 <div className="field-control">
                   <InputNumber
                     min={1}
                     step={1}
                     precision={0}
-                    value={selectedNode.data.maxReworkIterations ?? null}
+                    value={selectedNode.data.onRework?.maxLoopCount ?? null}
                     disabled={isReadOnly}
                     style={{ width: '100%' }}
                     placeholder="e.g. 3"
-                    title="How many successful critic checks may request rework before on_failure."
+                    title="How many times the on_rework handler may loop before falling back to on_failure."
                     onChange={(value) => {
                       const normalized = Number.isInteger(value) && value > 0 ? value : null;
-                      updateSelectedNode({ maxReworkIterations: normalized });
+                      const current = selectedNode.data.onRework || { ...DEFAULT_REWORK };
+                      updateSelectedNode({ onRework: { ...current, maxLoopCount: normalized } });
                     }}
                   />
                 </div>
@@ -780,18 +778,18 @@ export function NodeEditPanel({ editor }) {
                       <Text className="muted mono">on_rework</Text>
                       <div className="field-control">
                         <Select
-                          value={(selectedNode.data.onRework || DEFAULT_REWORK).nextNode || undefined}
+                          value={(selectedNode.data.onRework || DEFAULT_REWORK).transition || undefined}
                           disabled={isReadOnly}
                           allowClear
                           options={nodeIdOptions}
                           placeholder="Select node"
-                          title="Transition node on AI rework verdict."
+                          title="Transition node on AI rework route."
                           onChange={(value) => {
                             const current = selectedNode.data.onRework || DEFAULT_REWORK;
                             updateSelectedNode({
                               onRework: {
                                 ...current,
-                                nextNode: value || '',
+                                transition: value || '',
                               },
                             });
                           }}
@@ -821,7 +819,7 @@ export function NodeEditPanel({ editor }) {
                     <Text className="muted mono">on_rework</Text>
                     <div className="field-control">
                       <Select
-                        value={(selectedNode.data.onRework || DEFAULT_REWORK).nextNode || undefined}
+                        value={(selectedNode.data.onRework || DEFAULT_REWORK).transition || undefined}
                         disabled={isReadOnly}
                         allowClear
                         options={nodeIdOptions}
@@ -832,7 +830,7 @@ export function NodeEditPanel({ editor }) {
                           updateSelectedNode({
                             onRework: {
                               ...current,
-                              nextNode: value || '',
+                              transition: value || '',
                             },
                           });
                         }}
@@ -861,7 +859,7 @@ export function NodeEditPanel({ editor }) {
                     <Text className="muted mono">on_rework</Text>
                     <div className="field-control">
                       <Select
-                        value={(selectedNode.data.onRework || DEFAULT_REWORK).nextNode || undefined}
+                        value={(selectedNode.data.onRework || DEFAULT_REWORK).transition || undefined}
                         disabled={isReadOnly}
                         allowClear
                         options={nodeIdOptions}
@@ -872,7 +870,7 @@ export function NodeEditPanel({ editor }) {
                           updateSelectedNode({
                             onRework: {
                               ...current,
-                              nextNode: value || '',
+                              transition: value || '',
                             },
                           });
                         }}

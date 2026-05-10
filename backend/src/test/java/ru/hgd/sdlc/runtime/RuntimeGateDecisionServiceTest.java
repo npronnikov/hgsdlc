@@ -367,7 +367,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void requestReworkSharedModeIgnoresInvalidSessionPolicy() throws Exception {
+    void requestReworkSharedModeRejectsInvalidSessionPolicy() throws Exception {
         var flow = createPublishedFlow(
                 "gate-rework-shared-ignore-policy",
                 humanApprovalFlowYaml("gate-rework-shared-ignore-policy", "MARKER"),
@@ -390,6 +390,39 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "Rework required",
                 true,
                 "invalid_policy_value",
+                List.of()
+        );
+
+        Assertions.assertThrows(
+                ValidationException.class,
+                () -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator)
+        );
+    }
+
+    @Test
+    void requestReworkSharedModeAllowsMissingSessionPolicy() throws Exception {
+        var flow = createPublishedFlow(
+                "gate-rework-shared-missing-policy",
+                humanApprovalFlowYaml("gate-rework-shared-missing-policy", "MARKER"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Shared mode allows missing policy",
+                "shared_run_session"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        ReworkGateCommand command = new ReworkGateCommand(
+                gate.getResourceVersion(),
+                "Keep changes",
+                "Rework required",
+                true,
+                null,
                 List.of()
         );
 
@@ -424,7 +457,11 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         RunEntity updatedRun = runRepository.findById(runId)
                 .orElseThrow(() -> new IllegalStateException("Run not found after rework"));
         Assertions.assertEquals(initialFeatureRequest, updatedRun.getFeatureRequest());
-        Assertions.assertEquals(reworkInstruction, updatedRun.getPendingReworkInstruction());
+
+        GateInstanceEntity updatedGate = gateInstanceRepository.findById(gate.getId())
+                .orElseThrow(() -> new IllegalStateException("Gate not found after rework"));
+        JsonNode payload = objectMapper.readTree(updatedGate.getPayloadJson());
+        Assertions.assertEquals(reworkInstruction, payload.path("instruction").asText());
     }
 
     @Test
@@ -445,6 +482,33 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "Rework required",
                 true,
                 null,
+                List.of()
+        );
+
+        Assertions.assertThrows(
+                ValidationException.class,
+                () -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator)
+        );
+    }
+
+    @Test
+    void requestReworkRequiresKeepChangesFlag() throws Exception {
+        var flow = createPublishedFlow(
+                "gate-rework-keep-required",
+                humanApprovalFlowYaml("gate-rework-keep-required", "MARKER"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "keep_changes is required");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        ReworkGateCommand command = new ReworkGateCommand(
+                gate.getResourceVersion(),
+                "Needs update",
+                "Rework required",
+                null,
+                "new_session",
                 List.of()
         );
 
@@ -540,7 +604,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_success: answer-questions
+                    on_success:
+                      transition: answer-questions
+                    on_failure:
+                      transition: complete
 
                   - id: answer-questions
                     title: Human answers
@@ -560,9 +627,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_submit: complete
+                    on_submit:
+                      transition: complete
                     on_rework:
-                      next_node: draft-questions
+                      transition: draft-questions
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -601,7 +669,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: review-change
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
 
                   - id: review-change
                     title: Review
@@ -611,9 +682,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       Review the changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: complete
+                    on_approve:
+                      transition: complete
                     on_rework:
-                      next_node: implement-change
+                      transition: implement-change
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -652,7 +724,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_success: answer-questions
+                    on_success:
+                      transition: answer-questions
+                    on_failure:
+                      transition: complete
 
                   - id: answer-questions
                     title: Human answers
@@ -672,9 +747,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_submit: complete
+                    on_submit:
+                      transition: complete
                     on_rework:
-                      next_node: draft-questions
+                      transition: draft-questions
 
                   - id: complete
                     title: Terminal
@@ -715,7 +791,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: answer-questions
+                    on_success:
+                      transition: answer-questions
+                    on_failure:
+                      transition: complete
 
                   - id: answer-questions
                     title: Human answers
@@ -735,9 +814,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                         path: questions.md
                         required: true
                     expected_mutations: []
-                    on_submit: complete
+                    on_submit:
+                      transition: complete
                     on_rework:
-                      next_node: draft-questions
+                      transition: draft-questions
                     allowed_roles:
                       - FLOW_CONFIGURATOR
 
@@ -776,7 +856,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
-                    on_success: review-change
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
 
                   - id: review-change
                     title: Review
@@ -786,9 +869,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                       Review the changes.
                     produced_artifacts: []
                     expected_mutations: []
-                    on_approve: complete
+                    on_approve:
+                      transition: complete
                     on_rework:
-                      next_node: implement-change
+                      transition: implement-change
 
                   - id: complete
                     title: Terminal

@@ -171,8 +171,10 @@ public class GateDecisionService {
                 gate.getNodeExecutionId(),
                 trimToNull(command.comment())
         );
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), null);
-        applyTransition(run, null, updatedGate, node.getOnSubmit(), "on_submit");
+        Map<String, Object> submitSummary = buildGateSubmitStepSummary(node, gateExecution, trimToNull(command.comment()));
+        String submitSummaryJson = toJson(submitSummary);
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), submitSummaryJson);
+        applyTransition(run, null, updatedGate, node.getHandlerTransition("on_submit"), "on_submit");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
 
@@ -197,6 +199,8 @@ public class GateDecisionService {
         NodeModel node = requireNode(flowModel, gate.getNodeId());
         enforceGateRole(node, user);
 
+        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
+                .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
         GateInstanceEntity updatedGate = runtimeStepTxService.approveGate(
                 run.getId(),
                 gate.getId(),
@@ -205,8 +209,10 @@ public class GateDecisionService {
                 trimToNull(command.comment()),
                 command.reviewedArtifactVersionIds()
         );
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), null);
-        applyTransition(run, null, updatedGate, node.getOnApprove(), "on_approve");
+        Map<String, Object> approveSummary = buildGateApproveStepSummary(node, gateExecution, trimToNull(command.comment()));
+        String approveSummaryJson = toJson(approveSummary);
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), approveSummaryJson);
+        applyTransition(run, null, updatedGate, node.getHandlerTransition("on_approve"), "on_approve");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
 
@@ -236,49 +242,49 @@ public class GateDecisionService {
         NodeModel node = requireNode(flowModel, gate.getNodeId());
         enforceGateRole(node, user);
 
-        String transitionTarget = resolveReworkTarget(node);
+        String transitionTarget = node.getHandlerTransition("on_rework");
+        if (transitionTarget == null) {
+            throw new ValidationException("on_rework transition is not configured for this gate node: " + node.getId());
+        }
+        if (command.keepChanges() == null) {
+            throw new ValidationException("keep_changes is required for rework");
+        }
         boolean checkpointConfigured = isCheckpointEnabledForReworkTarget(run, transitionTarget);
-        boolean requestedKeepChanges = command.keepChanges() == null || Boolean.TRUE.equals(command.keepChanges());
-        // If rollback to checkpoint is unavailable, rework must proceed in keep mode.
+        boolean requestedKeepChanges = Boolean.TRUE.equals(command.keepChanges());
         boolean keepChanges = checkpointConfigured ? requestedKeepChanges : true;
         String effectiveMode = keepChanges ? "keep" : "discard";
-        AiSessionMode aiSessionMode = run.getAiSessionMode() == null
-                ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS
-                : run.getAiSessionMode();
 
         String sessionPolicyRaw = trimToNull(command.sessionPolicy());
-        ReworkSessionPolicy sessionPolicyRequested = null;
         ReworkSessionPolicy sessionPolicyEffective;
-        boolean stageForRuntime = false;
-
+        boolean sharedSessionMode = run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION;
         if (!keepChanges) {
             sessionPolicyEffective = ReworkSessionPolicy.NEW_SESSION;
-        } else if (aiSessionMode == AiSessionMode.ISOLATED_ATTEMPT_SESSIONS) {
-            if (sessionPolicyRaw == null) {
-                throw new ValidationException(
-                        "session_policy is required when keep_changes=true and ai_session_mode=isolated_attempt_sessions"
-                );
+        } else if (sharedSessionMode) {
+            if (sessionPolicyRaw != null) {
+                ReworkSessionPolicy requested = parseSessionPolicy(sessionPolicyRaw);
+                if (requested != ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
+                    throw new ValidationException(
+                            "session_policy must be resume_previous_session when ai_session_mode=shared_run_session"
+                    );
+                }
             }
-            sessionPolicyRequested = parseSessionPolicy(sessionPolicyRaw);
-            sessionPolicyEffective = sessionPolicyRequested;
-            stageForRuntime = true;
+            sessionPolicyEffective = ReworkSessionPolicy.RESUME_PREVIOUS_SESSION;
         } else {
-            String runSessionId = trimToNull(run.getRunSessionId());
-            boolean hasSessionHistory = runSessionId != null
-                    && nodeExecutionRepository.existsByRunIdAndAgentSessionId(run.getId(), runSessionId);
-            sessionPolicyEffective = hasSessionHistory
-                    ? ReworkSessionPolicy.RESUME_PREVIOUS_SESSION
-                    : ReworkSessionPolicy.NEW_SESSION;
-        }
-
-        if (stageForRuntime && sessionPolicyEffective == ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
-            ensureResumeSessionExists(run, flowModel, transitionTarget);
+            if (sessionPolicyRaw == null) {
+                throw new ValidationException("session_policy is required when keep_changes=true");
+            }
+            sessionPolicyEffective = parseSessionPolicy(sessionPolicyRaw);
+            if (sessionPolicyEffective == ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
+                ensureResumeSessionExists(run, flowModel, transitionTarget);
+            }
         }
 
         if (!keepChanges) {
             rollbackWorkspaceToCheckpoint(run, transitionTarget, gate.getId());
         }
         String reworkInstruction = trimToNull(command.instruction());
+        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
+                .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
         GateInstanceEntity updatedGate = runtimeStepTxService.requestRework(
                 run.getId(),
                 gate.getId(),
@@ -291,16 +297,11 @@ public class GateDecisionService {
                 sessionPolicyEffective.apiValue(),
                 command.reviewedArtifactVersionIds()
         );
-        runtimeStepTxService.stagePendingReworkSessionPolicy(
-                run.getId(),
-                gate.getId(),
-                keepChanges,
-                sessionPolicyRaw,
-                sessionPolicyEffective,
-                stageForRuntime
-        );
-        runtimeStepTxService.replacePendingReworkInstruction(run.getId(), gate.getId(), reworkInstruction);
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), null);
+        Map<String, Object> reworkSummary = buildGateReworkStepSummary(
+                node, gateExecution, keepChanges, sessionPolicyEffective.apiValue(),
+                reworkInstruction, trimToNull(command.comment()));
+        String reworkSummaryJson = toJson(reworkSummary);
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), reworkSummaryJson);
         applyTransition(run, null, updatedGate, transitionTarget, "on_rework");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
@@ -586,11 +587,54 @@ public class GateDecisionService {
         );
     }
 
-    private String resolveReworkTarget(NodeModel node) {
-        if (node.getOnRework() != null && node.getOnRework().getNextNode() != null && !node.getOnRework().getNextNode().isBlank()) {
-            return node.getOnRework().getNextNode();
+    private Map<String, Object> buildGateSubmitStepSummary(NodeModel node, NodeExecutionEntity execution, String comment) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("step_id", node.getId());
+        data.put("attempt", execution.getAttemptNo());
+        data.put("status", "done");
+        data.put("route", "on_submit");
+        data.put("decision", "submit");
+        if (comment != null) data.put("comment", comment);
+        data.put("actions", List.of("user_submitted_input"));
+        return data;
+    }
+
+    private Map<String, Object> buildGateApproveStepSummary(NodeModel node, NodeExecutionEntity execution, String comment) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("step_id", node.getId());
+        data.put("attempt", execution.getAttemptNo());
+        data.put("status", "done");
+        data.put("route", "on_approve");
+        data.put("decision", "approve");
+        if (comment != null) data.put("comment", comment);
+        data.put("actions", List.of("user_approved"));
+        return data;
+    }
+
+    private Map<String, Object> buildGateReworkStepSummary(
+            NodeModel node, NodeExecutionEntity execution,
+            boolean keepChanges, String sessionPolicy,
+            String reworkInstruction, String comment) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("step_id", node.getId());
+        data.put("attempt", execution.getAttemptNo());
+        data.put("status", "done");
+        data.put("route", "on_rework");
+        data.put("decision", "rework");
+        data.put("keep_changes", keepChanges);
+        data.put("session_policy", sessionPolicy);
+        if (reworkInstruction != null) data.put("rework_instruction", reworkInstruction);
+        if (comment != null) data.put("comment", comment);
+        data.put("actions", List.of("user_requested_rework"));
+        return data;
+    }
+
+    private String toJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Failed to serialize step-summary JSON");
         }
-        throw new ValidationException("on_rework target is missing");
     }
 
     private boolean isCheckpointEnabledForReworkTarget(RunEntity run, String targetNodeId) {
