@@ -28,7 +28,6 @@ import java.util.Objects;
 public class AgentPromptBuilder {
     private static final String SYSTEM_INTRO_SECTION_TOKEN      = "{{SYSTEM_INTRO_SECTION}}";
     private static final String WORKFLOW_PROGRESS_SECTION_TOKEN = "{{WORKFLOW_PROGRESS_SECTION}}";
-    private static final String CONTEXT_SECTION_TOKEN           = "{{CONTEXT_SECTION}}";
     private static final String TASK_SECTION_TOKEN              = "{{TASK_SECTION}}";
     private static final String INPUTS_SECTION_TOKEN            = "{{INPUTS_SECTION}}";
     private static final String EXPECTED_OUTPUTS_SECTION_TOKEN  = "{{EXPECTED_OUTPUTS_SECTION}}";
@@ -68,7 +67,6 @@ public class AgentPromptBuilder {
             String reworkInstruction
     ) {
         boolean startNode = isStartNode(flowModel, node);
-        String context = trimToNull(run.getFeatureRequest());
         String rework = trimToNull(reworkInstruction);
         String instruction = trimToNull(node.getInstruction());
         boolean taskIsRework = rework != null;
@@ -84,7 +82,6 @@ public class AgentPromptBuilder {
 
         AgentInput agentInput = new AgentInput(
                 startNode,
-                context,
                 task,
                 taskIsRework,
                 nodeInstructionContext,
@@ -105,7 +102,6 @@ public class AgentPromptBuilder {
         String rendered = promptTemplate
                 .replace(SYSTEM_INTRO_SECTION_TOKEN,      buildSystemIntroSection(texts))
                 .replace(WORKFLOW_PROGRESS_SECTION_TOKEN, buildWorkflowProgressSection(a.workflowProgress(), a.stepId(), a.attemptNo(), texts))
-                .replace(CONTEXT_SECTION_TOKEN,           buildContextSection(a.context(), texts))
                 .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), a.taskIsRework(), a.nodeInstructionContext(), texts))
                 .replace(INPUTS_SECTION_TOKEN,            buildInputsSection(a.inputs(), texts))
                 .replace(EXPECTED_OUTPUTS_SECTION_TOKEN,  buildExpectedOutputsSection(a.outputFiles(), a.projectChangePaths(), a.hasProjectChanges(), texts))
@@ -140,13 +136,6 @@ public class AgentPromptBuilder {
         }
         sb.append("\n");
         return sb.toString();
-    }
-
-    private String buildContextSection(String context, PromptTexts texts) {
-        if (context == null) {
-            return "";
-        }
-        return texts.contextHeader() + "\n" + context + "\n\n";
     }
 
     private String buildTaskSection(String task, boolean taskIsRework, String nodeInstructionContext, PromptTexts texts) {
@@ -265,7 +254,6 @@ public class AgentPromptBuilder {
                     text(root, "/sections/system_intro"),
                     text(root, "/sections/workflow_progress_header"),
                     text(root, "/sections/workflow_progress_step"),
-                    text(root, "/sections/context_header"),
                     text(root, "/sections/task_header"),
                     text(root, "/sections/rework_task_header"),
                     text(root, "/sections/node_instruction_context_header"),
@@ -488,7 +476,6 @@ public class AgentPromptBuilder {
 
     public record AgentInput(
             boolean startNode,
-            String context,
             String task,
             boolean taskIsRework,
             String nodeInstructionContext,
@@ -508,7 +495,6 @@ public class AgentPromptBuilder {
             String systemIntro,
             String workflowProgressHeader,
             String workflowProgressStep,
-            String contextHeader,
             String taskHeader,
             String reworkTaskHeader,
             String nodeInstructionContextHeader,

@@ -69,6 +69,8 @@ class AgentPromptBuilderTest {
         String prompt = promptPackage.prompt();
         Assertions.assertTrue(prompt.contains("questions: .hgsdlc/nodes/human-answer-questions/attempt-1/questions.md"));
         Assertions.assertFalse(prompt.contains(workspaceRoot));
+        Assertions.assertFalse(prompt.contains("Собрать план реализации"));
+        Assertions.assertFalse(prompt.contains("Запрос пользователя:"));
     }
 
     @Test
@@ -116,5 +118,7 @@ class AgentPromptBuilderTest {
 
         Assertions.assertTrue(promptPackage.prompt().contains(
                 "questions: .hgsdlc/nodes/human-answer-questions/attempt-1/questions.md"));
+        Assertions.assertFalse(promptPackage.prompt().contains("Build plan"));
+        Assertions.assertFalse(promptPackage.prompt().contains("User Request:"));
     }
 }

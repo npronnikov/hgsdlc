@@ -110,7 +110,6 @@ public class RuntimeIntegrationTestConfig {
                 String task = taskIsRework ? rework : request.node().getInstruction();
                 AgentPromptBuilder.AgentInput agentInput = new AgentPromptBuilder.AgentInput(
                         startNode,
-                        request.run().getFeatureRequest(),
                         task,
                         taskIsRework,
                         taskIsRework ? request.node().getInstruction() : null,
@@ -158,11 +157,7 @@ public class RuntimeIntegrationTestConfig {
 
         private String buildPrompt(MaterializationRequest request) {
             StringBuilder sb = new StringBuilder();
-            sb.append("Task:\n");
-            if (request.run().getFeatureRequest() != null) {
-                sb.append(request.run().getFeatureRequest());
-            }
-            sb.append("\n\nInstruction:\n");
+            sb.append("Instruction:\n");
             if (request.node().getInstruction() != null) {
                 sb.append(request.node().getInstruction());
             }

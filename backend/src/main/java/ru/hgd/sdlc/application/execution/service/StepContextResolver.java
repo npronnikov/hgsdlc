@@ -10,19 +10,20 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
 @Service
-public class StepSummaryContextResolver {
-    private static final Logger log = LoggerFactory.getLogger(StepSummaryContextResolver.class);
+public class StepContextResolver {
+    private static final Logger log = LoggerFactory.getLogger(StepContextResolver.class);
 
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ObjectMapper objectMapper;
 
-    public StepSummaryContextResolver(
+    public StepContextResolver(
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ObjectMapper objectMapper
     ) {
@@ -30,10 +31,14 @@ public class StepSummaryContextResolver {
         this.objectMapper = objectMapper;
     }
 
-    public Map<String, Object> resolve(UUID runId, FlowModel flowModel) {
+    public Map<String, Object> resolve(RunEntity run, FlowModel flowModel) {
+        UUID runId = run == null ? null : run.getId();
         Map<String, Object> step = new LinkedHashMap<>();
-        if (flowModel == null || flowModel.getNodes() == null) {
-            return Map.of("step", step);
+        if (runId == null || flowModel == null || flowModel.getNodes() == null) {
+            return Map.of(
+                    "step", step,
+                    "run", buildRunModel(run)
+            );
         }
         for (NodeModel node : flowModel.getNodes()) {
             if (node == null || node.getId() == null || node.getId().isBlank()) {
@@ -52,7 +57,23 @@ public class StepSummaryContextResolver {
                 step.put(node.getId(), parsed);
             }
         }
-        return Map.of("step", step);
+        return Map.of(
+                "step", step,
+                "run", buildRunModel(run)
+        );
+    }
+
+    private Map<String, Object> buildRunModel(RunEntity run) {
+        if (run == null) {
+            return Map.of();
+        }
+        Map<String, Object> runModel = new LinkedHashMap<>();
+        runModel.put("id", run.getId() == null ? null : run.getId().toString());
+        runModel.put("flow", run.getFlowCanonicalName());
+        runModel.put("target_branch", run.getTargetBranch());
+        runModel.put("feature_request", run.getFeatureRequest());
+        runModel.put("created_by", run.getCreatedBy());
+        return runModel;
     }
 
     private Map<String, Object> parseSummary(NodeExecutionEntity execution) {

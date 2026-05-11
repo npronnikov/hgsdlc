@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.time.Instant;
 import java.util.List;
@@ -16,13 +17,20 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-class StepSummaryContextResolverTest {
+class StepContextResolverTest {
 
     @Test
     void picksLatestSucceededAttemptPerNode() {
         UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .targetBranch("main")
+                .featureRequest("Implement feature")
+                .createdBy("nick")
+                .build();
         ExecutionNodeExecutionRepository repository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        StepSummaryContextResolver resolver = new StepSummaryContextResolver(repository, new ObjectMapper());
+        StepContextResolver resolver = new StepContextResolver(repository, new ObjectMapper());
 
         FlowModel flow = FlowModel.builder()
                 .nodes(List.of(
@@ -63,10 +71,12 @@ class StepSummaryContextResolverTest {
                         runId, "ai_plan", NodeExecutionStatus.SUCCEEDED))
                 .thenReturn(Optional.of(planExecution));
 
-        Map<String, Object> model = resolver.resolve(runId, flow);
+        Map<String, Object> model = resolver.resolve(run, flow);
 
         @SuppressWarnings("unchecked")
         Map<String, Object> step = (Map<String, Object>) model.get("step");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> runModel = (Map<String, Object>) model.get("run");
         @SuppressWarnings("unchecked")
         Map<String, Object> review = (Map<String, Object>) step.get("ai_review");
         @SuppressWarnings("unchecked")
@@ -75,13 +85,25 @@ class StepSummaryContextResolverTest {
         Assertions.assertEquals("rework", review.get("verdict"));
         Assertions.assertEquals("Fix tests", review.get("rework_instruction"));
         Assertions.assertEquals(List.of("plan drafted"), plan.get("actions"));
+        Assertions.assertEquals(runId.toString(), runModel.get("id"));
+        Assertions.assertEquals("flow/test@1.0", runModel.get("flow"));
+        Assertions.assertEquals("main", runModel.get("target_branch"));
+        Assertions.assertEquals("Implement feature", runModel.get("feature_request"));
+        Assertions.assertEquals("nick", runModel.get("created_by"));
     }
 
     @Test
     void skipsMissingOrInvalidStepSummary() {
         UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .targetBranch("main")
+                .featureRequest("Implement feature")
+                .createdBy("nick")
+                .build();
         ExecutionNodeExecutionRepository repository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        StepSummaryContextResolver resolver = new StepSummaryContextResolver(repository, new ObjectMapper());
+        StepContextResolver resolver = new StepContextResolver(repository, new ObjectMapper());
 
         FlowModel flow = FlowModel.builder()
                 .nodes(List.of(
@@ -108,10 +130,13 @@ class StepSummaryContextResolverTest {
                         runId, "ai_plan", NodeExecutionStatus.SUCCEEDED))
                 .thenReturn(Optional.empty());
 
-        Map<String, Object> model = resolver.resolve(runId, flow);
+        Map<String, Object> model = resolver.resolve(run, flow);
         @SuppressWarnings("unchecked")
         Map<String, Object> step = (Map<String, Object>) model.get("step");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> runModel = (Map<String, Object>) model.get("run");
 
         Assertions.assertTrue(step.isEmpty());
+        Assertions.assertEquals(runId.toString(), runModel.get("id"));
     }
 }

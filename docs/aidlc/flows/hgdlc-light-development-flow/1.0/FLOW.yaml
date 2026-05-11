@@ -21,6 +21,11 @@ nodes:
     checkpoint_before_run: false
     execution_context: []
     instruction: |
+      <#if (run.feature_request)?? && run.feature_request?has_content>
+      Запрос пользователя:
+      ${run.feature_request}
+      </#if>
+
       Изучи кодовую базу проекта и запрос пользователя.
       Сформулируй 10–15 уточняющих вопросов,
       которые напрямую влияют на выбор решения. Строго следуй скилу.

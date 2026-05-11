@@ -70,7 +70,7 @@ public class RunStepService {
     private final ClockPort clockPort;
     private final RunPublishService runPublishService;
     private final InstructionTemplateRenderer instructionTemplateRenderer;
-    private final StepSummaryContextResolver stepSummaryContextResolver;
+    private final StepContextResolver stepContextResolver;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
     private final int maxTickIterations;
     private final int maxInlineArtifactTokens;
@@ -92,7 +92,7 @@ public class RunStepService {
             ClockPort clockPort,
             RunPublishService runPublishService,
             InstructionTemplateRenderer instructionTemplateRenderer,
-            StepSummaryContextResolver stepSummaryContextResolver,
+            StepContextResolver stepContextResolver,
             List<CodingAgentPort> codingAgentStrategies,
             @Value("${runtime.max-tick-iterations:128}") Integer maxTickIterations,
             @Value("${runtime.max-inline-artifact-tokens:16384}") Integer maxInlineArtifactTokens) {
@@ -111,7 +111,7 @@ public class RunStepService {
         this.clockPort = clockPort;
         this.runPublishService = runPublishService;
         this.instructionTemplateRenderer = instructionTemplateRenderer;
-        this.stepSummaryContextResolver = stepSummaryContextResolver;
+        this.stepContextResolver = stepContextResolver;
         this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
                 : codingAgentStrategies)
                 .stream()
@@ -529,7 +529,7 @@ public class RunStepService {
             return;
         }
         try {
-            Map<String, Object> model = stepSummaryContextResolver.resolve(run.getId(), flowModel);
+            Map<String, Object> model = stepContextResolver.resolve(run, flowModel);
             String renderedInstruction = instructionTemplateRenderer.renderInstruction(instruction, model);
             node.setInstruction(renderedInstruction);
         } catch (InstructionTemplateRenderer.TemplateRenderException ex) {

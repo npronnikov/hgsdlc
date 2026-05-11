@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
-import ru.hgd.sdlc.application.execution.service.StepSummaryContextResolver;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -47,7 +47,7 @@ class RunStepServiceTest {
     private ClockPort clockPort;
     private RunPublishService runPublishService;
     private InstructionTemplateRenderer instructionTemplateRenderer;
-    private StepSummaryContextResolver stepSummaryContextResolver;
+    private StepContextResolver stepContextResolver;
     private JsonSchemaValidator jsonSchemaValidator;
     private RunStepService service;
 
@@ -66,7 +66,7 @@ class RunStepServiceTest {
         clockPort = Mockito.mock(ClockPort.class);
         runPublishService = Mockito.mock(RunPublishService.class);
         instructionTemplateRenderer = Mockito.mock(InstructionTemplateRenderer.class);
-        stepSummaryContextResolver = Mockito.mock(StepSummaryContextResolver.class);
+        stepContextResolver = Mockito.mock(StepContextResolver.class);
         jsonSchemaValidator = new JsonSchemaValidator(new ObjectMapper());
 
         service = new RunStepService(
@@ -85,7 +85,7 @@ class RunStepServiceTest {
                 clockPort,
                 runPublishService,
                 instructionTemplateRenderer,
-                stepSummaryContextResolver,
+                stepContextResolver,
                 List.of(),
                 128,
                 16384
@@ -182,7 +182,7 @@ class RunStepServiceTest {
                 auditEventRepository, runtimeStepTxService, executionTraceBuilder,
                 new ObjectMapper(), jsonSchemaValidator, settingsService, nodeExecutionRouter,
                 processExecutionPort, workspacePort, clockPort, runPublishService,
-                instructionTemplateRenderer, stepSummaryContextResolver,
+                instructionTemplateRenderer, stepContextResolver,
                 List.of(), 3, 16384
         );
 
@@ -228,7 +228,8 @@ class RunStepServiceTest {
                         .build();
 
         Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(node.getInstruction())).thenReturn(true);
-        Mockito.when(stepSummaryContextResolver.resolve(Mockito.eq(runId), Mockito.any())).thenReturn(Map.of("step", Map.of()));
+        Mockito.when(stepContextResolver.resolve(Mockito.eq(run), Mockito.any()))
+                .thenReturn(Map.of("step", Map.of(), "run", Map.of()));
         Mockito.when(instructionTemplateRenderer.renderInstruction(Mockito.eq(node.getInstruction()), Mockito.anyMap()))
                 .thenThrow(new InstructionTemplateRenderer.TemplateRenderException(
                         "TEMPLATE_VAR_UNRESOLVED",
