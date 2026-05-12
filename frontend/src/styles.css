@@ -875,38 +875,29 @@ body {
 }
 
 .profile-menu-trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: flex-start;
-  padding: 0 4px;
+  gap: 10px;
+  padding: 0 16px;
   border-radius: 6px;
   cursor: pointer;
   width: 100%;
-  min-height: 36px;
+  height: 40px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .profile-menu-trigger:hover {
   background: var(--surface-2);
+  color: var(--text);
 }
 
 .profile-menu-trigger.is-collapsed {
-  width: 36px;
   justify-content: center;
   padding: 0;
-}
-
-.profile-name-trigger {
-  color: var(--text);
-  padding: 0 2px !important;
-  height: 22px;
-  line-height: 22px;
-}
-
-.profile-name-trigger:hover,
-.profile-name-trigger:focus,
-.profile-name-trigger:active {
-  background: transparent !important;
-  color: var(--text) !important;
+  width: 52px;
+  margin: 0 auto;
 }
 
 .theme-toggle-wrap {
@@ -964,18 +955,16 @@ body {
   height: 18px !important;
 }
 
-.sider-controls {
-  margin-top: auto;
-  padding: 8px 4px 2px;
+.hg-sider-bottom-menu.ant-menu {
+  flex: 0 0 auto !important;
   border-top: 1px solid var(--border);
-  display: grid;
-  gap: 6px;
-  align-items: center;
-  justify-items: start;
+  padding-top: 4px;
+  overflow: visible;
 }
 
-.sider-controls.is-collapsed {
-  justify-items: center;
+.sider-controls {
+  margin-top: 0;
+  padding: 2px 0;
 }
 
 .page-header {

@@ -36,7 +36,6 @@ function buildNavItems(userRoles) {
     { key: '/requests', icon: <GithubOutlined />, label: 'Requests' },
     { key: isProductOwnerOnly ? '/product-pipeline' : '/run-launch', icon: <PlayCircleOutlined />, label: 'Run Launch' },
     { key: '/run-console', icon: <DeploymentUnitOutlined />, label: 'Runs' },
-    { key: '/settings', icon: <SettingOutlined />, label: 'Settings' },
   ];
 }
 
@@ -44,7 +43,6 @@ const NAV_ITEM_ALLOWED_ROLES = {
   '/rules': ['ADMIN', 'FLOW_CONFIGURATOR', 'TECH_APPROVER'],
   '/skills': ['ADMIN', 'FLOW_CONFIGURATOR', 'TECH_APPROVER'],
   '/requests': ['ADMIN', 'FLOW_CONFIGURATOR', 'TECH_APPROVER'],
-  '/settings': ['ADMIN', 'FLOW_CONFIGURATOR', 'TECH_APPROVER'],
 };
 
 const routeMeta = {
@@ -106,18 +104,11 @@ export default function AppShell() {
   const [collapsed, setCollapsed] = useState(true);
   const [benchmarkLabCaseName, setBenchmarkLabCaseName] = useState(null);
   const userRoles = user?.roles || [];
-  const navItems = [
-    ...buildNavItems(userRoles).filter((item) => {
-      const allowedRoles = NAV_ITEM_ALLOWED_ROLES[item.key];
-      if (!allowedRoles) {
-        return true;
-      }
-      return allowedRoles.some((role) => userRoles.includes(role));
-    }),
-    ...(userRoles.includes('ADMIN')
-      ? [{ key: '/users', icon: <TeamOutlined />, label: 'Users' }]
-      : []),
-  ];
+  const navItems = buildNavItems(userRoles).filter((item) => {
+    const allowedRoles = NAV_ITEM_ALLOWED_ROLES[item.key];
+    if (!allowedRoles) return true;
+    return allowedRoles.some((role) => userRoles.includes(role));
+  });
   const ruleIdFromPath = location.pathname.startsWith('/rules/') ? location.pathname.split('/')[2] : null;
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
@@ -155,8 +146,11 @@ export default function AppShell() {
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
   const displayName = user?.username || 'User';
+  const bottomNavItems = [
+    { key: '/settings', icon: <SettingOutlined />, label: 'Settings' },
+    ...(userRoles.includes('ADMIN') ? [{ key: '/users', icon: <TeamOutlined />, label: 'Users' }] : []),
+  ];
   const userMenuItems = [
-    { key: 'settings', icon: <SettingOutlined />, label: 'Settings' },
     { key: 'logout', icon: <LogoutOutlined />, label: 'Logout' },
   ];
 
@@ -222,6 +216,14 @@ export default function AppShell() {
           onClick={({ key }) => navigate(key)}
           inlineCollapsed={collapsed}
         />
+        <Menu
+          mode="inline"
+          selectedKeys={[selectedKey]}
+          items={bottomNavItems}
+          onClick={({ key }) => navigate(key)}
+          inlineCollapsed={collapsed}
+          className="hg-sider-bottom-menu"
+        />
         <div className={`sider-controls ${collapsed ? 'is-collapsed' : ''}`}>
           <Dropdown
             trigger={['hover']}
@@ -230,18 +232,16 @@ export default function AppShell() {
               onClick: ({ key }) => {
                 if (key === 'logout') {
                   logout();
+                } else {
+                  navigate(key);
                 }
               },
             }}
           >
-            <Space className={`profile-menu-trigger ${collapsed ? 'is-collapsed' : ''}`} size={8}>
-              <Avatar style={{ backgroundColor: '#4f46e5' }}>{initials}</Avatar>
-              {!collapsed && (
-                <Button type="text" className="profile-name-trigger">
-                  {displayName}
-                </Button>
-              )}
-            </Space>
+            <div className={`profile-menu-trigger ${collapsed ? 'is-collapsed' : ''}`}>
+              <Avatar size={24} style={{ backgroundColor: '#4f46e5', flexShrink: 0 }}>{initials}</Avatar>
+              {!collapsed && <span>{displayName}</span>}
+            </div>
           </Dropdown>
         </div>
       </Sider>
