@@ -3,18 +3,16 @@ import { Button, Card, Col, List, Row, Space, Typography, message } from 'antd';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
-  DashboardOutlined,
   DeploymentUnitOutlined,
   ExclamationCircleOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
-import { useAuth } from '../auth/AuthContext.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const numberFormat = new Intl.NumberFormat('ru-RU');
 const REFRESH_INTERVAL_MS = 30_000;
 
@@ -81,20 +79,8 @@ function resolveHealthIcon(status) {
   return <WarningOutlined />;
 }
 
-function resolveRoleFocus(user) {
-  const roles = user?.roles || [];
-  if (roles.includes('PRODUCT_OWNER') && !roles.includes('ADMIN')) {
-    return 'Focus: flow delivery throughput and publication readiness.';
-  }
-  if (roles.includes('TECH_APPROVER') && !roles.includes('ADMIN')) {
-    return 'Focus: human gate queue and aging approval checkpoints.';
-  }
-  return 'Focus: runtime stability, blockers, and execution quality.';
-}
-
 export default function Overview() {
   const navigate = useNavigate();
-  const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const [overview, setOverview] = useState({
@@ -216,15 +202,6 @@ export default function Overview() {
 
   return (
     <div className="overview-page">
-      <div className="page-header overview-header">
-        <div>
-          <Title level={3} style={{ margin: 0 }}>
-            <DashboardOutlined style={{ marginRight: 8 }} />
-            Overview
-          </Title>
-          <Text type="secondary">{resolveRoleFocus(user)}</Text>
-        </div>
-      </div>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space align="center" size={12}>
