@@ -3,12 +3,13 @@ import {
   Alert, Button, Card, Col, Empty, Form, Grid, Input, Modal, Popconfirm,
   Popover, Row, Select, Space, Table, Tag, Typography, message,
 } from 'antd';
-import { DeleteOutlined, ExperimentOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
-const { Title, Text, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 const CODING_AGENT_OPTIONS = [
   { value: 'qwen', label: 'qwen' },
   { value: 'gigacode', label: 'gigacode' },
@@ -482,43 +483,38 @@ export default function Benchmark() {
 
   return (
     <div className="cards-page gates-inbox-page">
-      <div className="page-header gates-inbox-header benchmark-header">
-        <div className="gates-inbox-title">
-          <Title level={3} style={{ margin: 0 }}>
-            <ExperimentOutlined style={{ marginRight: 8 }} />
-            Benchmark
-          </Title>
-          <Text type="secondary">A/B comparison of skill and rule effectiveness.</Text>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls gates-inbox-header benchmark-header">
+          <Space className="gates-inbox-controls" wrap>
+            <Input
+              allowClear
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Search case, artifact, project"
+              prefix={<SearchOutlined />}
+              style={{ width: 260 }}
+            />
+            <Select
+              allowClear
+              placeholder="Run status"
+              value={statusFilter}
+              onChange={(v) => setStatusFilter(v || null)}
+              options={statusOptions}
+              style={{ width: 160 }}
+            />
+            <Select
+              value={sortMode}
+              onChange={setSortMode}
+              options={SORT_OPTIONS}
+              style={{ width: 170 }}
+            />
+            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>Refresh</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
+              New Case
+            </Button>
+          </Space>
         </div>
-        <Space className="gates-inbox-controls" wrap>
-          <Input
-            allowClear
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            placeholder="Search case, artifact, project"
-            prefix={<SearchOutlined />}
-            style={{ width: 260 }}
-          />
-          <Select
-            allowClear
-            placeholder="Run status"
-            value={statusFilter}
-            onChange={(v) => setStatusFilter(v || null)}
-            options={statusOptions}
-            style={{ width: 160 }}
-          />
-          <Select
-            value={sortMode}
-            onChange={setSortMode}
-            options={SORT_OPTIONS}
-            style={{ width: 170 }}
-          />
-          <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>Refresh</Button>
-          <Button type="default" icon={<PlusOutlined />} onClick={() => setCaseModalOpen(true)}>
-            New Case
-          </Button>
-        </Space>
-      </div>
+      </HeaderActionsPortal>
 
       <Row gutter={[10, 10]} className="gates-inbox-summary-grid">
         <Col xs={24} sm={12} lg={6}>

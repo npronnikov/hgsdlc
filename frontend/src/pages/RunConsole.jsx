@@ -30,7 +30,6 @@ import {
   CloudUploadOutlined,
   CloseCircleOutlined,
   DownOutlined,
-  DeploymentUnitOutlined,
   ExpandOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
@@ -42,13 +41,15 @@ import {
   SyncOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
+import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag, { formatStatusLabel } from '../components/StatusTag.jsx';
 import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import { apiRequest } from '../api/request.js';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
 const FAILED_GROUP_STATUSES = ['failed', 'publish_failed', 'cancelled'];
 const RUN_CONSOLE_VIEW_PANELS = [
@@ -769,44 +770,39 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
 
   return (
     <div className="cards-page run-console-page">
-      <div className="page-header run-console-header">
-        <div className="run-console-title-block">
-          <Title level={3} style={{ margin: 0 }}>
-            <DeploymentUnitOutlined style={{ marginRight: 8 }} />
-            Run Console
-          </Title>
-          <Text type="secondary">Monitor execution progress, gates, and publication state across runs.</Text>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls run-console-header">
+          <Space wrap className="run-console-list-controls">
+            <Input
+              allowClear
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder="Search run id, flow, branch, node"
+              prefix={<SearchOutlined />}
+              style={{ width: 320 }}
+            />
+            <Select
+              allowClear
+              value={statusFilter}
+              onChange={(value) => setStatusFilter(value || null)}
+              options={statusOptions}
+              placeholder="Status"
+              optionFilterProp="label"
+              style={{ width: 180 }}
+            />
+            <Select
+              allowClear
+              value={projectFilter}
+              onChange={(value) => setProjectFilter(value || null)}
+              options={projectOptions}
+              placeholder="Project"
+              optionFilterProp="label"
+              style={{ width: 220 }}
+            />
+            <Button onClick={load} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
+          </Space>
         </div>
-        <Space wrap className="run-console-list-controls">
-          <Input
-            allowClear
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            placeholder="Search run id, flow, branch, node"
-            prefix={<SearchOutlined />}
-            style={{ width: 320 }}
-          />
-          <Select
-            allowClear
-            value={statusFilter}
-            onChange={(value) => setStatusFilter(value || null)}
-            options={statusOptions}
-            placeholder="Status"
-            optionFilterProp="label"
-            style={{ width: 180 }}
-          />
-          <Select
-            allowClear
-            value={projectFilter}
-            onChange={(value) => setProjectFilter(value || null)}
-            options={projectOptions}
-            placeholder="Project"
-            optionFilterProp="label"
-            style={{ width: 220 }}
-          />
-          <Button onClick={load} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
-        </Space>
-      </div>
+      </HeaderActionsPortal>
 
       <div className="run-console-summary-grid">
         <Card className="run-console-summary-card">
@@ -1387,46 +1383,42 @@ function RunDetailView({ runId }) {
 
   return (
     <div className="flow-debugger-page run-console-debug-page">
-      <div className="page-header">
-        <Space>
-          <Title level={4} style={{ margin: 0 }}>
-            <DeploymentUnitOutlined style={{ marginRight: 8 }} />
-            Run Console - {run.flow_canonical_name || '—'} on project {runProjectName || '—'}
-          </Title>
-          <StatusTag value={run.status} />
-        </Space>
-        <Space wrap>
-          <Button onClick={() => load()} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
-          {run.status === 'publish_failed' && (
-            <Button type="primary" onClick={retryPublish}>
-              Retry publish
+      <HeaderBreadcrumbChipsPortal>
+        <StatusTag value={run.status} />
+      </HeaderBreadcrumbChipsPortal>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space wrap>
+            {run.status === 'publish_failed' && (
+              <Button type="primary" onClick={retryPublish}>
+                Retry publish
+              </Button>
+            )}
+            {canRetryAiValidation && (
+              <Button type="primary" onClick={retryAiValidation} icon={<ReloadOutlined />}>
+                Retry AI node
+              </Button>
+            )}
+            {canRetryAiValidation && (
+              <Button danger onClick={giveUpAiValidation}>
+                Give up
+              </Button>
+            )}
+            <Button
+              type="default"
+              danger
+              onClick={cancelRun}
+              icon={<MinusCircleOutlined />}
+              disabled={['completed', 'failed', 'cancelled'].includes(run.status)}
+            >
+              Stop
             </Button>
-          )}
-          {canRetryAiValidation && (
-            <Button type="primary" onClick={retryAiValidation} icon={<ReloadOutlined />}>
-              Retry AI node
-            </Button>
-          )}
-          {canRetryAiValidation && (
-            <Button danger onClick={giveUpAiValidation}>
-              Give up
-            </Button>
-          )}
-          <Button
-            type="default"
-            danger
-            className="btn-danger-common"
-            onClick={cancelRun}
-            icon={<MinusCircleOutlined />}
-            disabled={['completed', 'failed', 'cancelled'].includes(run.status)}
-          >
-            Stop
-          </Button>
-          <Dropdown trigger={['click']} menu={viewsMenu}>
-            <Button>Views <DownOutlined /></Button>
-          </Dropdown>
-        </Space>
-      </div>
+            <Dropdown trigger={['click']} menu={viewsMenu}>
+              <Button>Views <DownOutlined /></Button>
+            </Dropdown>
+          </Space>
+        </div>
+      </HeaderActionsPortal>
 
       <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
         {isRunPanelVisible && (
@@ -1616,15 +1608,6 @@ function RunDetailView({ runId }) {
                 <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
                   <Text strong style={{ fontSize: 12 }}>Execution Timeline</Text>
                   <Space size={4}>
-                    <Button
-                      className="flow-debugger-hide-btn"
-                      type="text"
-                      size="small"
-                      icon={<ReloadOutlined />}
-                      onClick={() => load({ silent: true })}
-                      title="Refresh"
-                      aria-label="Refresh timeline panel"
-                    />
                     <Button
                       className="flow-debugger-hide-btn"
                       type="text"

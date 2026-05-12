@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Col, Input, Row, Select, Space, Typography, message, Divider } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../components/HumanFormViewer.jsx';
@@ -155,9 +156,11 @@ export default function GateInput() {
 
   return (
     <div>
+      <HeaderBreadcrumbChipsPortal>
+        <StatusTag value={gate?.status || 'awaiting_input'} />
+      </HeaderBreadcrumbChipsPortal>
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Human Input Gate</Title>
-        <StatusTag value={gate?.status || 'awaiting_input'} />
       </div>
 
       {ctx.userInstructions && (

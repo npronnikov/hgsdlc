@@ -1,46 +1,46 @@
 import React from 'react';
 import { Tag } from 'antd';
 
-const colorMap = {
-  published: '#16a34a',
-  draft: '#94a3b8',
-  active: '#16a34a',
-  archived: '#64748b',
-  waiting_gate: '#d97706',
-  waiting_publish: '#0ea5e9',
-  pending_approval: '#d97706',
-  publishing: '#2563eb',
-  publish_failed: '#dc2626',
-  created: '#2563eb',
-  running: '#2563eb',
-  failed: '#dc2626',
-  completed: '#16a34a',
-  cancelled: '#64748b',
-  branch: '#0891b2',
-  local: '#0891b2',
-  pr: '#4f46e5',
-  pending: '#d97706',
-  succeeded: '#16a34a',
-  skipped: '#64748b',
-  awaiting_input: '#d97706',
-  submitted: '#16a34a',
-  awaiting_decision: '#d97706',
-  approved: '#16a34a',
-  rejected: '#dc2626',
-  rework_requested: '#d97706',
-  failed_validation: '#dc2626',
-  AI: '#4f46e5',
-  human_input: '#d97706',
-  human_approval: '#0891b2',
-  runtime: '#0891b2',
-  system: '#64748b',
-  human: '#0891b2',
-  agent: '#4f46e5',
-  produced: '#16a34a',
-  mutation: '#d97706',
-  healthy: '#16a34a',
-  degraded: '#d97706',
-  blocked: '#dc2626',
+const toneMap = {
+  published: 'ok',
+  active: 'ok',
+  completed: 'ok',
+  succeeded: 'ok',
+  submitted: 'ok',
+  approved: 'ok',
+  produced: 'ok',
+  healthy: 'ok',
+  pending_approval: 'warn',
+  waiting_gate: 'warn',
+  awaiting_input: 'warn',
+  awaiting_decision: 'warn',
+  rework_requested: 'warn',
+  pending: 'warn',
+  degraded: 'warn',
+  mutation: 'warn',
+  human_input: 'warn',
+  publish_failed: 'err',
+  failed: 'err',
+  rejected: 'err',
+  failed_validation: 'err',
+  blocked: 'err',
+  publishing: 'info',
+  waiting_publish: 'info',
+  created: 'info',
+  running: 'info',
+  branch: 'info',
+  local: 'info',
+  pr: 'info',
+  AI: 'info',
+  agent: 'info',
+  human_approval: 'info',
+  runtime: 'info',
+  human: 'info',
+  draft: 'neutral',
+  archived: 'neutral',
+  cancelled: 'neutral',
+  skipped: 'neutral',
+  system: 'neutral',
 };
 
 export function formatStatusLabel(value) {
@@ -55,9 +55,9 @@ export function formatStatusLabel(value) {
 }
 
 export default function StatusTag({ value }) {
-  const color = colorMap[value] || '#64748b';
+  const tone = toneMap[value] || 'neutral';
   return (
-    <Tag color={color}>
+    <Tag className={`status-chip status-chip-${tone}`}>
       {formatStatusLabel(value)}
     </Tag>
   );

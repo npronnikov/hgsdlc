@@ -10,7 +10,6 @@ import {
   Table,
   Tag,
   Tooltip,
-  Typography,
   message,
 } from 'antd';
 import {
@@ -19,13 +18,11 @@ import {
   KeyOutlined,
   MoreOutlined,
   PlusOutlined,
-  TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { listUsers, createUser, updateUser, changePassword, deleteUser } from '../api/users.js';
-
-const { Title } = Typography;
 
 const ALL_ROLES = ['ADMIN', 'FLOW_CONFIGURATOR', 'PRODUCT_OWNER', 'TECH_APPROVER'];
 
@@ -241,15 +238,13 @@ export default function Users() {
 
   return (
     <div className="cards-page">
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>
-          <TeamOutlined style={{ marginRight: 8 }} />
-          Users
-        </Title>
-        <Button type="default" icon={<PlusOutlined />} onClick={openCreate}>
-          New user
-        </Button>
-      </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            New user
+          </Button>
+        </div>
+      </HeaderActionsPortal>
 
       <div className="cards-fullscreen">
         <Table

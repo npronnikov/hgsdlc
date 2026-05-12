@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Col, Input, Row, Switch, Tabs, Tag, Typography, message } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -129,9 +130,11 @@ export default function GateApproval() {
 
   return (
     <div>
+      <HeaderBreadcrumbChipsPortal>
+        <StatusTag value={gate?.status || 'awaiting_decision'} />
+      </HeaderBreadcrumbChipsPortal>
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Human Approval Gate</Title>
-        <StatusTag value={gate?.status || 'awaiting_decision'} />
       </div>
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={6}>

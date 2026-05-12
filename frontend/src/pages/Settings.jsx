@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Collapse, Form, Input, InputNumber, Modal, Select, Space, Switch, Typography, message } from 'antd';
-import { SettingOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
@@ -296,17 +296,15 @@ export default function Settings() {
   };
 
   return (
-    <div>
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>
-          <SettingOutlined style={{ marginRight: 8 }} />
-          Settings
-        </Title>
-        <Space>
-          <Button onClick={load} loading={loading}>Refresh</Button>
-          <Button type="default" onClick={handleSave} loading={saving}>Save</Button>
-        </Space>
-      </div>
+    <div className="settings-page">
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            <Button onClick={load} loading={loading}>Refresh</Button>
+            <Button type="primary" onClick={handleSave} loading={saving}>Save</Button>
+          </Space>
+        </div>
+      </HeaderActionsPortal>
       <div className="settings-layout">
       <Card className="runtime-settings-card" title="Runtime Settings" loading={loading && !initialValues}>
         {initialValues && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card, Select, Space, Table, Typography, message } from 'antd';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
 
 const { Title, Text } = Typography;
@@ -72,23 +73,27 @@ export default function PublicationQueue() {
     <div className="cards-page">
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Publication Queue</Title>
-        <Space>
-          <Select
-            allowClear
-            style={{ width: 180 }}
-            value={status}
-            onChange={(value) => setStatus(value || null)}
-            placeholder="Status"
-            options={[
-              { value: 'pending', label: 'pending' },
-              { value: 'running', label: 'running' },
-              { value: 'completed', label: 'completed' },
-              { value: 'failed', label: 'failed' },
-            ]}
-          />
-          <Button onClick={load} loading={loading}>Refresh</Button>
-        </Space>
       </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            <Select
+              allowClear
+              style={{ width: 180 }}
+              value={status}
+              onChange={(value) => setStatus(value || null)}
+              placeholder="Status"
+              options={[
+                { value: 'pending', label: 'pending' },
+                { value: 'running', label: 'running' },
+                { value: 'completed', label: 'completed' },
+                { value: 'failed', label: 'failed' },
+              ]}
+            />
+            <Button onClick={load} loading={loading}>Refresh</Button>
+          </Space>
+        </div>
+      </HeaderActionsPortal>
       <Card>
         <Table
           rowKey="id"

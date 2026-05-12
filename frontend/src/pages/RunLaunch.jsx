@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, Form, Input, Row, Select, Tag, Typography, message } from 'antd';
+import { Button, Card, Col, Form, Input, Row, Select, Tag, message } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import 'reactflow/dist/style.css';
 import { parse as parseYaml } from 'yaml';
 import { v4 as uuidv4 } from 'uuid';
-
-const { Title } = Typography;
 
 function parseFlowSnapshot(flowYaml) {
   if (!flowYaml) {
@@ -210,21 +209,19 @@ export default function RunLaunch() {
 
   return (
     <div className="run-launch-page">
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>
-          <PlayCircleOutlined style={{ marginRight: 8 }} />
-          Launch Run
-        </Title>
-        <Button
-          type="default"
-          icon={<PlayCircleOutlined />}
-          onClick={handleLaunch}
-          loading={launching}
-          disabled={!canLaunch}
-        >
-          Launch
-        </Button>
-      </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Button
+            type="primary"
+            icon={<PlayCircleOutlined />}
+            onClick={handleLaunch}
+            loading={launching}
+            disabled={!canLaunch}
+          >
+            Launch
+          </Button>
+        </div>
+      </HeaderActionsPortal>
       <Row gutter={[16, 16]} className="run-launch-grid">
         <Col xs={24} lg={12} className="run-launch-left">
           <div className="run-launch-left-column">

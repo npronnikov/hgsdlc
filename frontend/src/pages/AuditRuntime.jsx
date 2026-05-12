@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Card, Empty, Input, List, Space, Typography, message } from 'antd';
 import { useSearchParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -46,10 +47,14 @@ export default function AuditRuntime() {
     <div>
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Runtime Audit</Title>
-        <Space>
-          <Input placeholder="Filter by event" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        </Space>
       </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            <Input placeholder="Filter by event" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          </Space>
+        </div>
+      </HeaderActionsPortal>
       <Card>
         <List
           dataSource={filteredEvents}

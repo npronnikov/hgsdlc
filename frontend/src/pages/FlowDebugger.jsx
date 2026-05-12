@@ -16,6 +16,8 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import { v4 as uuidv4 } from 'uuid';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
+import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
@@ -877,79 +879,86 @@ export default function FlowDebugger() {
           <Title level={4} style={{ margin: 0 }}>
             Flow Debugger — {flowParam}{headerProjectName ? `: on project "${headerProjectName}"` : ''}
           </Title>
-          {run && (
-            <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
-          )}
-        </Space>
-        <Space>
-          <Select
-            style={{ width: 180 }}
-            placeholder="Select project"
-            value={selectedProjectId || undefined}
-            options={projects.map((project) => ({
-              value: project.id,
-              label: `${project.name} (${project.default_branch || 'main'})`,
-            }))}
-            onChange={setSelectedProjectId}
-          />
-          {runIsActive ? (
-            <Button
-              danger
-              icon={<StopOutlined />}
-              onClick={stopRun}
-              loading={stopping}
-              disabled={stopping || !selectedRunId}
-            >
-              Stop
-            </Button>
-          ) : (
-            hasDraft && (
-              <Button
-                type="default"
-                icon={<PlayCircleOutlined />}
-                onClick={openRunDraftDialog}
-                loading={starting}
-                disabled={starting || !selectedProjectId || !debugCanonicalName}
-              >
-                Run Draft
-              </Button>
-            )
-          )}
-          {runCompleted && hasDraft && (
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: [
-                  { key: 'minor', label: publishLabel },
-                  { key: 'major', label: releaseLabel },
-                ],
-                onClick: ({ key }) => {
-                  publishDraft({ release: key === 'major' });
-                },
-              }}
-              disabled={publishing || hasPublicationRequest}
-            >
-              <Button
-                loading={publishing}
-                disabled={publishing || hasPublicationRequest}
-              >
-                {hasPublicationRequest ? 'Publication requested' : 'Publish Draft'} <DownOutlined />
-              </Button>
-            </Dropdown>
-          )}
-          {runFailed && (
-            <Button danger onClick={retryRun}>
-              Retry AI node
-            </Button>
-          )}
-          <Dropdown
-            trigger={['click']}
-            menu={viewsMenu}
-          >
-            <Button>Views <DownOutlined /></Button>
-          </Dropdown>
         </Space>
       </div>
+      <HeaderBreadcrumbChipsPortal>
+        {run && (
+          <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
+        )}
+      </HeaderBreadcrumbChipsPortal>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            <Select
+              style={{ width: 180 }}
+              placeholder="Select project"
+              value={selectedProjectId || undefined}
+              options={projects.map((project) => ({
+                value: project.id,
+                label: `${project.name} (${project.default_branch || 'main'})`,
+              }))}
+              onChange={setSelectedProjectId}
+            />
+            {runIsActive ? (
+              <Button
+                danger
+                icon={<StopOutlined />}
+                onClick={stopRun}
+                loading={stopping}
+                disabled={stopping || !selectedRunId}
+              >
+                Stop
+              </Button>
+            ) : (
+              hasDraft && (
+                <Button
+                  type="primary"
+                  icon={<PlayCircleOutlined />}
+                  onClick={openRunDraftDialog}
+                  loading={starting}
+                  disabled={starting || !selectedProjectId || !debugCanonicalName}
+                >
+                  Run Draft
+                </Button>
+              )
+            )}
+            {runCompleted && hasDraft && (
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [
+                    { key: 'minor', label: publishLabel },
+                    { key: 'major', label: releaseLabel },
+                  ],
+                  onClick: ({ key }) => {
+                    publishDraft({ release: key === 'major' });
+                  },
+                }}
+                disabled={publishing || hasPublicationRequest}
+              >
+                <Button
+                  type="primary"
+                  loading={publishing}
+                  disabled={publishing || hasPublicationRequest}
+                >
+                  {hasPublicationRequest ? 'Publication requested' : 'Publish Draft'} <DownOutlined />
+                </Button>
+              </Dropdown>
+            )}
+            {runFailed && (
+              <Button danger onClick={retryRun}>
+                Retry AI node
+              </Button>
+            )}
+            <Dropdown
+              trigger={['click']}
+              menu={viewsMenu}
+            >
+              <Button>Views <DownOutlined /></Button>
+            </Dropdown>
+          </Space>
+        </div>
+      </HeaderActionsPortal>
 
       {/* Body */}
       <div className="flow-debugger-body">
@@ -1233,7 +1242,6 @@ export default function FlowDebugger() {
         open={runDraftModalOpen}
         okText="Run Draft"
         cancelText="Cancel"
-        okButtonProps={{ type: 'default' }}
         confirmLoading={starting}
         onOk={confirmRunDraft}
         onCancel={() => setRunDraftModalOpen(false)}

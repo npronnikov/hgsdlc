@@ -4,6 +4,7 @@ import 'reactflow/dist/style.css';
 import { Button, Card, List, Modal, Select, Space, Typography } from 'antd';
 import { BugOutlined, CompressOutlined, ExpandOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { nodeTypes } from '../components/flow/FlowNode.jsx';
 import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
 import { NodeEditPanel } from '../components/flow/NodeEditPanel.jsx';
@@ -84,59 +85,63 @@ export default function FlowEditor() {
     <div className="flow-editor-page">
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Flow editor</Title>
-        <Space>
-          {canManageCatalog && !isEditing && (
-            currentStatus === 'draft' ? (
-              <>
-                <Button type="default" onClick={() => setIsEditing(true)} disabled={!canEditCurrentDraft}>
-                  Edit
+      </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            {canManageCatalog && !isEditing && (
+              currentStatus === 'draft' ? (
+                <>
+                  <Button type="default" onClick={() => setIsEditing(true)} disabled={!canEditCurrentDraft}>
+                    Edit
+                  </Button>
+                  <Button type="primary" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
+                    Request publication
+                  </Button>
+                  {canDeleteDraft && (
+                    <Button danger type="default" onClick={deleteCurrentDraft}>
+                      Delete draft
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <Button type="default" onClick={startDraftFromPublished}>
+                  {`Create new version ${nextDraftVersion}`}
                 </Button>
-                <Button type="default" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
+              )
+            )}
+            {canManageCatalog && isEditing && (
+              <>
+                <Button
+                  type="default"
+                  disabled={currentStatus === 'draft' && !canEditCurrentDraft}
+                  onClick={async () => {
+                    const ok = await saveFlow({ publish: false });
+                    if (ok) {
+                      setIsEditing(false);
+                    }
+                  }}
+                >
+                  Save
+                </Button>
+                <Button type="primary" onClick={openPublishDialog} disabled={currentStatus === 'draft' && !canEditCurrentDraft}>
                   Request publication
                 </Button>
-                {canDeleteDraft && (
-                  <Button danger type="default" onClick={deleteCurrentDraft}>
-                    Delete draft
-                  </Button>
-                )}
               </>
-            ) : (
-              <Button type="default" onClick={startDraftFromPublished}>
-                {`Create new version ${nextDraftVersion}`}
-              </Button>
-            )
-          )}
-          {canManageCatalog && isEditing && (
-            <>
+            )}
+            {debugFlowTarget && !isCreateMode && currentStatus !== 'published' && (
               <Button
                 type="default"
-                disabled={currentStatus === 'draft' && !canEditCurrentDraft}
-                onClick={async () => {
-                  const ok = await saveFlow({ publish: false });
-                  if (ok) {
-                    setIsEditing(false);
-                  }
-                }}
+                icon={<BugOutlined />}
+                onClick={() => navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`)}
+                disabled={isEditing}
               >
-                Save
+                Debug run
               </Button>
-              <Button type="default" onClick={openPublishDialog} disabled={currentStatus === 'draft' && !canEditCurrentDraft}>
-                Request publication
-              </Button>
-            </>
-          )}
-          {debugFlowTarget && !isCreateMode && currentStatus !== 'published' && (
-            <Button
-              type="default"
-              icon={<BugOutlined />}
-              onClick={() => navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`)}
-              disabled={isEditing}
-            >
-              Debug run
-            </Button>
-          )}
-        </Space>
-      </div>
+            )}
+          </Space>
+        </div>
+      </HeaderActionsPortal>
 
       <div className="split-layout flow-editor-layout">
         <div

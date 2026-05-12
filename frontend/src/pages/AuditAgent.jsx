@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Card, Empty, Input, List, Space, Typography, message } from 'antd';
 import { useSearchParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
 
 const { Title } = Typography;
@@ -42,10 +43,14 @@ export default function AuditAgent() {
     <div>
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Agent Audit</Title>
-        <Space>
-          <Input placeholder="Node id" value={nodeFilter} onChange={(e) => setNodeFilter(e.target.value)} />
-        </Space>
       </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            <Input placeholder="Node id" value={nodeFilter} onChange={(e) => setNodeFilter(e.target.value)} />
+          </Space>
+        </div>
+      </HeaderActionsPortal>
       <Card>
         <List
           dataSource={filtered}

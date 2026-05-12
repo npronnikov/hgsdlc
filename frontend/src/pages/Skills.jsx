@@ -3,17 +3,16 @@ import { Button, Card, Dropdown, Input, Modal, Select, Space, Typography, messag
 import {
   MoreOutlined,
   PlusOutlined,
-  RobotOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const PAGE_LIMIT_DEFAULT = 12;
-const PAGE_LIMIT_OPTIONS = [12, 24, 48, 96];
 const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode'];
 const STATUS_OPTIONS = ['published', 'draft'];
 
@@ -32,24 +31,11 @@ const normalizeAgent = (value) => {
   return normalized ? normalized.toLowerCase() : null;
 };
 
-const clampPageLimit = (value) => {
-  if (value == null || String(value).trim() === '') {
-    return PAGE_LIMIT_DEFAULT;
-  }
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) {
-    return PAGE_LIMIT_DEFAULT;
-  }
-  return Math.min(100, Math.max(1, Math.trunc(parsed)));
-};
-
 const parseFiltersFromSearchParams = (params) => ({
   search: params.get('search') || '',
   codingAgent: normalizeAgent(params.get('codingAgent')),
   status: normalizeOptional(params.get('status')),
 });
-
-const parsePageLimitFromSearchParams = (params) => clampPageLimit(params.get('limit'));
 
 const areFiltersEqual = (left, right) => (
   left.search === right.search
@@ -57,12 +43,11 @@ const areFiltersEqual = (left, right) => (
   && left.status === right.status
 );
 
-const buildSearchParams = (filters, pageLimit) => {
+const buildSearchParams = (filters) => {
   const params = new URLSearchParams();
   if (filters.search.trim()) params.set('search', filters.search.trim());
   if (filters.codingAgent) params.set('codingAgent', filters.codingAgent);
   if (filters.status) params.set('status', filters.status);
-  if (pageLimit !== PAGE_LIMIT_DEFAULT) params.set('limit', String(pageLimit));
   return params;
 };
 
@@ -79,7 +64,6 @@ export default function Skills() {
   const [nextCursor, setNextCursor] = useState(null);
   const [hasMore, setHasMore] = useState(false);
   const [filters, setFilters] = useState(() => parseFiltersFromSearchParams(searchParams));
-  const [pageLimit, setPageLimit] = useState(() => parsePageLimitFromSearchParams(searchParams));
   const [deprecateTarget, setDeprecateTarget] = useState(null);
   const [deprecating, setDeprecating] = useState(false);
   const navigate = useNavigate();
@@ -88,17 +72,15 @@ export default function Skills() {
 
   useEffect(() => {
     const parsedFilters = parseFiltersFromSearchParams(searchParams);
-    const parsedLimit = parsePageLimitFromSearchParams(searchParams);
     setFilters((prev) => (areFiltersEqual(prev, parsedFilters) ? prev : parsedFilters));
-    setPageLimit((prev) => (prev === parsedLimit ? prev : parsedLimit));
   }, [searchParams]);
 
   useEffect(() => {
-    const nextParams = buildSearchParams(filters, pageLimit);
+    const nextParams = buildSearchParams(filters);
     if (nextParams.toString() !== searchParams.toString()) {
       setSearchParams(nextParams, { replace: true });
     }
-  }, [filters, pageLimit, searchParams, setSearchParams]);
+  }, [filters, searchParams, setSearchParams]);
 
   useEffect(() => {
     let active = true;
@@ -141,7 +123,7 @@ export default function Skills() {
     }
     try {
       const params = new URLSearchParams();
-      params.set('limit', String(pageLimit));
+      params.set('limit', String(PAGE_LIMIT_DEFAULT));
       if (cursor) params.set('cursor', cursor);
       if (filters.search.trim()) params.set('search', filters.search.trim());
       if (filters.codingAgent) params.set('codingAgent', filters.codingAgent);
@@ -189,7 +171,6 @@ export default function Skills() {
     }, 250);
     return () => clearTimeout(handle);
   }, [
-    pageLimit,
     filters.search,
     filters.codingAgent,
     filters.status,
@@ -229,45 +210,43 @@ export default function Skills() {
 
   return (
     <div className="cards-page">
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>
-          <RobotOutlined style={{ marginRight: 8 }} />
-          Skills
-        </Title>
-        <div className="skills-header-controls">
-          <div className="catalog-toolbar catalog-toolbar-inline">
-            <Input
-              allowClear
-              value={filters.search}
-              onChange={(event) => setFilters((prev) => ({ ...prev, search: event.target.value }))}
-              placeholder="Search skills"
-              prefix={<SearchOutlined />}
-              className="catalog-toolbar-search"
-            />
-            <Select
-              allowClear
-              value={filters.status}
-              onChange={(value) => setFilters((prev) => ({ ...prev, status: value || null }))}
-              options={statuses.map((value) => ({ value, label: formatStatusLabel(value) }))}
-              placeholder="Status"
-              className="catalog-toolbar-select"
-            />
-            <Select
-              allowClear
-              value={filters.codingAgent}
-              onChange={(value) => setFilters((prev) => ({ ...prev, codingAgent: value || null }))}
-              options={codingAgents.map((value) => ({ value, label: value }))}
-              placeholder="Agent"
-              className="catalog-toolbar-select"
-            />
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <div className="skills-header-controls">
+            <div className="catalog-toolbar catalog-toolbar-inline">
+              <Input
+                allowClear
+                value={filters.search}
+                onChange={(event) => setFilters((prev) => ({ ...prev, search: event.target.value }))}
+                placeholder="Search skills"
+                prefix={<SearchOutlined />}
+                className="catalog-toolbar-search"
+              />
+              <Select
+                allowClear
+                value={filters.status}
+                onChange={(value) => setFilters((prev) => ({ ...prev, status: value || null }))}
+                options={statuses.map((value) => ({ value, label: formatStatusLabel(value) }))}
+                placeholder="Status"
+                className="catalog-toolbar-select"
+              />
+              <Select
+                allowClear
+                value={filters.codingAgent}
+                onChange={(value) => setFilters((prev) => ({ ...prev, codingAgent: value || null }))}
+                options={codingAgents.map((value) => ({ value, label: value }))}
+                placeholder="Agent"
+                className="catalog-toolbar-select"
+              />
+            </div>
+            <Space>
+              {canManageCatalog ? (
+                <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate('/skills/create')}>New Skill</Button>
+              ) : null}
+            </Space>
           </div>
-          <Space>
-            {canManageCatalog ? (
-              <Button type="default" icon={<PlusOutlined />} onClick={() => navigate('/skills/create')}>New Skill</Button>
-            ) : null}
-          </Space>
         </div>
-      </div>
+      </HeaderActionsPortal>
 
       <div className="cards-fullscreen">
         {loading ? (
@@ -352,14 +331,6 @@ export default function Skills() {
                   Load more
                 </Button>
               )}
-            </div>
-            <div className="skills-list-footer-right">
-              <Select
-                value={pageLimit}
-                onChange={(value) => setPageLimit(clampPageLimit(value))}
-                options={PAGE_LIMIT_OPTIONS.map((value) => ({ value, label: `${value} / page` }))}
-                className="catalog-toolbar-size"
-              />
             </div>
           </div>
         )}

@@ -5,13 +5,15 @@ import {
 import {
   CompressOutlined,
   CheckCircleOutlined, CloseCircleOutlined,
-  DownOutlined, EyeInvisibleOutlined, EyeOutlined, ExperimentOutlined,
+  DownOutlined, EyeInvisibleOutlined, EyeOutlined,
   ExpandOutlined,
-  MinusCircleOutlined, PlayCircleOutlined, RedoOutlined, ReloadOutlined,
+  MinusCircleOutlined, PlayCircleOutlined, RedoOutlined,
 } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import { v4 as uuidv4 } from 'uuid';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
+import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
@@ -19,7 +21,7 @@ import { toRussianError } from '../utils/errorMessages.js';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 const BENCHMARK_LAB_PANELS = [
   { key: 'versions', label: 'Versions' },
   { key: 'runs', label: 'Runs' },
@@ -34,8 +36,6 @@ const FILE_FILTER_OPTIONS = [
 ];
 const ACTIVE_BENCHMARK_RUN_STATUSES = ['CREATED', 'RUNNING', 'WAITING_COMPARISON', 'WAITING_GATE', 'WAITING_PUBLISH', 'PUBLISH_FAILED'];
 const BENCH_LAB_RUN_CHIP_COLORS = {
-  completed: '#16a34a',
-  pending: '#94a3b8',
   rerun: '#4f46e5',
 };
 
@@ -884,7 +884,6 @@ export default function BenchmarkLab() {
   const projectName = (id) => projects.find((p) => p.id === id)?.name || id;
   const headerProjectId = graphRuntimeRun?.project_id || benchCase?.project_id || projectId;
   const headerProjectName = headerProjectId ? projectName(headerProjectId) : null;
-  const headerCaseTitle = benchCase?.name || `${benchCase?.artifact_id || 'Artifact A'} vs ${benchCase?.artifact_id_b || 'Control'}`;
   const hasAnyPanelVisible = visiblePanels.length > 0;
   const showLeftColumn = visiblePanels.includes('versions') || visiblePanels.includes('runs');
   const showCenterColumn = visiblePanels.includes('workbench');
@@ -1549,33 +1548,31 @@ export default function BenchmarkLab() {
 
   return (
     <div className="bench-lab-page">
-      <div className="page-header">
-        <Space>
-          <Title level={4} style={{ margin: 0 }}>
-            <ExperimentOutlined style={{ marginRight: 8 }} />
-            Benchmark Lab — {headerCaseTitle}{headerProjectName ? `: on project "${headerProjectName}"` : ''}
-          </Title>
-          {selectedRun && (
-            <Tag color={benchmarkRunStatusColor(selectedRun.status)}>
-              {String(selectedRun.status || '').toLowerCase()}
-            </Tag>
-          )}
-        </Space>
-        <Space>
-          <Button
-            type="default"
-            icon={<PlayCircleOutlined />}
-            onClick={() => setConfigDialogOpen(true)}
-          >
-            Run Benchmark
-          </Button>
-          <Dropdown trigger={['click']} menu={viewsMenu}>
-            <Button>
-              Views <DownOutlined />
+      <HeaderBreadcrumbChipsPortal>
+        {selectedRun && (
+          <Tag color={benchmarkRunStatusColor(selectedRun.status)}>
+            {String(selectedRun.status || '').toLowerCase()}
+          </Tag>
+        )}
+      </HeaderBreadcrumbChipsPortal>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            <Button
+              type="primary"
+              icon={<PlayCircleOutlined />}
+              onClick={() => setConfigDialogOpen(true)}
+            >
+              Run Benchmark
             </Button>
-          </Dropdown>
-        </Space>
-      </div>
+            <Dropdown trigger={['click']} menu={viewsMenu}>
+              <Button>
+                Views <DownOutlined />
+              </Button>
+            </Dropdown>
+          </Space>
+        </div>
+      </HeaderActionsPortal>
       <div className="bench-lab-body">
         {showLeftColumn && (
           <div className="bench-lab-left">
@@ -1670,7 +1667,6 @@ export default function BenchmarkLab() {
                   <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
                     <Text strong style={{ fontSize: 12 }}>Runs</Text>
                     <Space size={4}>
-                      <Button size="small" icon={<ReloadOutlined />} onClick={load} loading={loading} type="text" />
                       <Button
                         className="flow-debugger-hide-btn"
                         type="text"
@@ -1712,7 +1708,10 @@ export default function BenchmarkLab() {
                               <Text style={{ fontSize: 12 }} ellipsis>
                                 #{runs.length - idx}
                               </Text>
-                              <Tag color={isCompleted ? BENCH_LAB_RUN_CHIP_COLORS.completed : BENCH_LAB_RUN_CHIP_COLORS.pending} style={{ margin: 0, fontSize: 10 }}>
+                              <Tag
+                                className={`status-chip ${isCompleted ? 'status-chip-ok' : 'status-chip-neutral'}`}
+                                style={{ margin: 0 }}
+                              >
                                 {isCompleted ? 'Completed' : 'Not completed'}
                               </Tag>
                               {run.source_run_id && (
@@ -1791,7 +1790,7 @@ export default function BenchmarkLab() {
                 tabBarExtraContent={(
                   <Button
                     size="small"
-                    type="default"
+                    type="primary"
                     onClick={() => setReviewPanelOpen(true)}
                     disabled={!canOpenReviewPanel}
                     className="bench-lab-workbench-action-btn"
@@ -2146,7 +2145,7 @@ export default function BenchmarkLab() {
           <Space>
             <Button onClick={() => setConfigDialogOpen(false)}>Cancel</Button>
             <Button
-              type="default"
+              type="primary"
               icon={<PlayCircleOutlined />}
               loading={starting}
               disabled={starting || !projectId}

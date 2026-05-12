@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { toRussianError } from '../utils/errorMessages.js';
 import { useLocation, useParams } from 'react-router-dom';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 import { v4 as uuidv4 } from 'uuid';
@@ -558,30 +559,34 @@ export default function RuleEditor() {
     <div className="rule-editor-page">
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Rule editor</Title>
-        <Space>
-          {canManageCatalog && !isEditing && (
-            currentStatus === 'draft' ? (
-              <>
-                <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>Edit</Button>
-                <Button type="default" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
-                {canDeleteDraft && (
-                  <Button danger type="default" onClick={deleteCurrentDraft}>Delete draft</Button>
-                )}
-              </>
-            ) : (
-              <Button type="default" onClick={startDraftFromPublished}>
-                {`Create new version ${nextDraftVersion}`}
-              </Button>
-            )
-          )}
-          {canManageCatalog && isEditing && (
-            <>
-              <Button type="default" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={() => saveRule({ publish: false })}>Save</Button>
-              <Button type="default" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={openPublishDialog}>Request publication</Button>
-            </>
-          )}
-        </Space>
       </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space>
+            {canManageCatalog && !isEditing && (
+              currentStatus === 'draft' ? (
+                <>
+                  <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>Edit</Button>
+                  <Button type="primary" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
+                  {canDeleteDraft && (
+                    <Button danger type="default" onClick={deleteCurrentDraft}>Delete draft</Button>
+                  )}
+                </>
+              ) : (
+                <Button type="default" onClick={startDraftFromPublished}>
+                  {`Create new version ${nextDraftVersion}`}
+                </Button>
+              )
+            )}
+            {canManageCatalog && isEditing && (
+              <>
+                <Button type="default" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={() => saveRule({ publish: false })}>Save</Button>
+                <Button type="primary" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={openPublishDialog}>Request publication</Button>
+              </>
+            )}
+          </Space>
+        </div>
+      </HeaderActionsPortal>
       <div className="split-layout rule-editor-layout">
         <Card className="editor-panel">
           {isEditing ? (

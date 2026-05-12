@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography, message } from 'antd';
-import { CheckOutlined, CloseOutlined, GithubOutlined, RedoOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { CheckOutlined, CloseOutlined, RedoOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const canModerateRequests = (role) => role === 'TECH_APPROVER' || role === 'ADMIN';
 
 const formatTs = (value) => {
@@ -180,12 +181,6 @@ export default function Requests() {
   if (!canModerateRequests(user?.role)) {
     return (
       <div className="cards-page requests-page">
-        <div className="page-header">
-          <Title level={3} style={{ margin: 0 }}>
-            <GithubOutlined style={{ marginRight: 8 }} />
-            Requests
-          </Title>
-        </div>
         <Alert
           type="warning"
           showIcon
@@ -259,36 +254,31 @@ export default function Requests() {
 
   return (
     <div className="cards-page requests-page">
-      <div className="page-header requests-header">
-        <div>
-          <Title level={3} style={{ margin: 0 }}>
-            <GithubOutlined style={{ marginRight: 8 }} />
-            Publication Requests
-          </Title>
-          <Text type="secondary">Review, approve, reject, and monitor publication pipeline state.</Text>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls requests-header">
+          <Space wrap>
+            <Input
+              allowClear
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder="Search id, canonical, author, branch"
+              prefix={<SearchOutlined />}
+              style={{ width: 280 }}
+            />
+            <Select
+              allowClear
+              style={{ width: 220 }}
+              value={statusFilter}
+              onChange={(value) => setStatusFilter(value || null)}
+              options={statusOptions}
+              placeholder="Filter by status"
+              optionLabelProp="label"
+              optionFilterProp="label"
+            />
+            <Button onClick={load} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
+          </Space>
         </div>
-        <Space wrap>
-          <Input
-            allowClear
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            placeholder="Search id, canonical, author, branch"
-            prefix={<SearchOutlined />}
-            style={{ width: 280 }}
-          />
-          <Select
-            allowClear
-            style={{ width: 220 }}
-            value={statusFilter}
-            onChange={(value) => setStatusFilter(value || null)}
-            options={statusOptions}
-            placeholder="Filter by status"
-            optionLabelProp="label"
-            optionFilterProp="label"
-          />
-          <Button onClick={load} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
-        </Space>
-      </div>
+      </HeaderActionsPortal>
 
       <div className="requests-summary-grid">
         <Card className="requests-summary-card">

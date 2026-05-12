@@ -25,13 +25,14 @@ import {
   CommentOutlined,
   DeleteOutlined,
   EditOutlined,
+  ExpandOutlined,
   FullscreenExitOutlined,
-  FullscreenOutlined,
   LeftOutlined,
   RightOutlined,
   SendOutlined,
 } from '@ant-design/icons';
 import Editor, { DiffEditor } from '@monaco-editor/react';
+import HeaderBreadcrumbChipsPortal from '../HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../StatusTag.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../HumanFormViewer.jsx';
@@ -901,14 +902,16 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     <ConfigProvider getPopupContainer={() => portalContainer || document.body}>
       <div className={compact ? 'human-approval-gate-compact' : 'human-approval-gate-page'}>
       {!compact && (
+        <HeaderBreadcrumbChipsPortal>
+          <StatusTag value={gate?.status || 'awaiting'} />
+          {selectedIsEditable && <Tag color="green">Editable</Tag>}
+        </HeaderBreadcrumbChipsPortal>
+      )}
+      {!compact && (
         <div className="page-header">
           <div>
             <Title level={3} style={{ margin: 0 }}>Human Gate</Title>
           </div>
-          <Space>
-            <StatusTag value={gate?.status || 'awaiting'} />
-            {selectedIsEditable && <Tag color="green">Editable</Tag>}
-          </Space>
         </div>
       )}
 
@@ -930,15 +933,15 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
               </span>
             )}
           </Space>
-          <Space>
-            <Button icon={<CommentOutlined />} onClick={openChat}>Ask agent</Button>
+          <Space className="human-approval-summary-actions">
+            <Button size="small" type="primary" icon={<CommentOutlined />} onClick={openChat}>Ask agent</Button>
             {isApproval && (
               <>
-                <Button onClick={() => setActiveActionPanel('approve')}>Approve</Button>
+                <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
               </>
             )}
             {canUseRework && (
-              <Button type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
+              <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
             )}
             {isInput && (
               <Button
@@ -1190,7 +1193,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                           }
                         }}
                       >
-                        {isPreviewFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+                        {isPreviewFullscreen ? <FullscreenExitOutlined /> : <ExpandOutlined />}
                       </span>
                       <div className="human-gate-markdown-preview-content">
                         <MarkdownPreview markdown={modifiedContent || '*No content*'} />

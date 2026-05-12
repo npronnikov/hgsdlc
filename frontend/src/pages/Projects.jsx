@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Dropdown, Form, Input, Modal, Select, Space, Typography, message } from 'antd';
-import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined, ProjectOutlined } from '@ant-design/icons';
+import { Button, Card, Dropdown, Form, Input, Modal, Select, Space, message } from 'antd';
+import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
-const { Title } = Typography;
 const canCreateProject = (role) => role === 'ADMIN' || role === 'FLOW_CONFIGURATOR' || role === 'PRODUCT_OWNER';
 
 export default function Projects() {
@@ -159,26 +159,24 @@ export default function Projects() {
 
   return (
     <div className="cards-page">
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>
-          <ProjectOutlined style={{ marginRight: 8 }} />
-          Projects
-        </Title>
-        <Space size={12}>
-          <Select
-            value={statusFilter}
-            onChange={setStatusFilter}
-            options={[
-              { value: 'active', label: 'Active' },
-              { value: 'inactive', label: 'Inactive' },
-            ]}
-            style={{ width: 130 }}
-          />
-          {canCreateProject(user?.role) ? (
-            <Button type="default" icon={<PlusOutlined />} onClick={openCreate}>New project</Button>
-          ) : null}
-        </Space>
-      </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space size={12}>
+            <Select
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'active', label: 'Active' },
+                { value: 'inactive', label: 'Inactive' },
+              ]}
+              style={{ width: 130 }}
+            />
+            {canCreateProject(user?.role) ? (
+              <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>New project</Button>
+            ) : null}
+          </Space>
+        </div>
+      </HeaderActionsPortal>
       <div className="cards-fullscreen">
         {loading ? (
           <div className="card-muted">Loading...</div>

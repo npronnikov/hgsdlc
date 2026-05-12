@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Col, Empty, Input, Row, Select, Space, Table, Typography, message } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -254,45 +255,49 @@ export default function GatesInbox() {
           <Title level={3} style={{ margin: 0 }}>Gates Inbox</Title>
           <Text type="secondary">Operational queue for human input and approval checkpoints.</Text>
         </div>
-        <Space className="gates-inbox-controls" wrap>
-          <Input
-            allowClear
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            placeholder="Search project, flow, run, instruction"
-            prefix={<SearchOutlined />}
-            style={{ width: 300 }}
-          />
-          <Select
-            allowClear
-            placeholder="Status"
-            value={statusFilter}
-            onChange={(value) => setStatusFilter(value || null)}
-            options={statusOptions}
-            optionFilterProp="label"
-            style={{ width: 170 }}
-          />
-          <Select
-            allowClear
-            placeholder="Gate type"
-            value={kindFilter}
-            onChange={(value) => setKindFilter(value || null)}
-            options={gateKindOptions}
-            optionFilterProp="label"
-            style={{ width: 170 }}
-          />
-          <Select
-            allowClear
-            placeholder="Role"
-            value={roleFilter}
-            onChange={(value) => setRoleFilter(value || null)}
-            options={roleOptions}
-            optionFilterProp="label"
-            style={{ width: 170 }}
-          />
-          <Button type="default" onClick={load} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
-        </Space>
       </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls gates-inbox-header">
+          <Space className="gates-inbox-controls" wrap>
+            <Input
+              allowClear
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder="Search project, flow, run, instruction"
+              prefix={<SearchOutlined />}
+              style={{ width: 300 }}
+            />
+            <Select
+              allowClear
+              placeholder="Status"
+              value={statusFilter}
+              onChange={(value) => setStatusFilter(value || null)}
+              options={statusOptions}
+              optionFilterProp="label"
+              style={{ width: 170 }}
+            />
+            <Select
+              allowClear
+              placeholder="Gate type"
+              value={kindFilter}
+              onChange={(value) => setKindFilter(value || null)}
+              options={gateKindOptions}
+              optionFilterProp="label"
+              style={{ width: 170 }}
+            />
+            <Select
+              allowClear
+              placeholder="Role"
+              value={roleFilter}
+              onChange={(value) => setRoleFilter(value || null)}
+              options={roleOptions}
+              optionFilterProp="label"
+              style={{ width: 170 }}
+            />
+            <Button type="default" onClick={load} loading={loading} icon={<ReloadOutlined />}>Refresh</Button>
+          </Space>
+        </div>
+      </HeaderActionsPortal>
 
       <Row gutter={[10, 10]} className="gates-inbox-summary-grid">
         <Col xs={24} sm={12} lg={5}>

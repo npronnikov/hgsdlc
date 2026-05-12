@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Layout, Menu, Space, Tag, Avatar, Typography, Button, Dropdown } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Layout, Menu, Space, Avatar, Typography, Button, Dropdown } from 'antd';
 import {
   ApartmentOutlined,
   AuditOutlined,
@@ -77,50 +77,25 @@ const routeMeta = {
   '/flow-debug': { title: 'Debug', menuKey: '/flows' },
 };
 
-const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish'];
-
-function formatRunStatusLabel(status) {
-  return String(status || 'unknown')
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (m) => m.toUpperCase());
+function resolveBenchmarkCaseLabel(benchmarkCase) {
+  const name = String(benchmarkCase?.name || '').trim();
+  if (name) {
+    return name;
+  }
+  const artifactA = String(benchmarkCase?.artifact_id || '').trim();
+  const artifactB = String(benchmarkCase?.artifact_id_b || '').trim();
+  return `${artifactA || 'Artifact A'} vs ${artifactB || 'Control'}`;
 }
 
-function resolveRunStatusTone(status) {
-  const normalized = String(status || '').toLowerCase();
-  if (ACTIVE_RUN_STATUSES.includes(normalized)) {
-    return 'running';
-  }
-  if (normalized === 'completed') {
-    return 'done';
-  }
-  if (['failed', 'cancelled', 'publish_failed'].includes(normalized)) {
-    return 'blocked';
-  }
-  return 'review';
-}
-
-function formatRunStartedTime(value) {
+function shortRunId(runId) {
+  const value = String(runId || '').trim();
   if (!value) {
     return '—';
   }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return '—';
+  if (value.length <= 8) {
+    return value;
   }
-  return new Intl.DateTimeFormat('ru-RU', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
-}
-
-function resolveRunIndicatorTone(statusTone) {
-  if (statusTone === 'done') {
-    return 'green';
-  }
-  if (statusTone === 'blocked') {
-    return 'red';
-  }
-  return 'amber';
+  return `${value.slice(0, 8)}...`;
 }
 
 export default function AppShell() {
@@ -129,11 +104,8 @@ export default function AppShell() {
   const { user, logout } = useAuth();
   const { isDark, toggleMode } = useThemeMode();
   const [collapsed, setCollapsed] = useState(true);
-  const [pipelineRuns, setPipelineRuns] = useState([]);
-  const [pipelineProjects, setPipelineProjects] = useState([]);
-  const [pipelineRunsLoading, setPipelineRunsLoading] = useState(false);
+  const [benchmarkLabCaseName, setBenchmarkLabCaseName] = useState(null);
   const userRoles = user?.roles || [];
-  const isProductOwnerOnly = userRoles.includes('PRODUCT_OWNER') && !userRoles.includes('ADMIN');
   const navItems = [
     ...buildNavItems(userRoles).filter((item) => {
       const allowedRoles = NAV_ITEM_ALLOWED_ROLES[item.key];
@@ -151,6 +123,7 @@ export default function AppShell() {
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
   const benchmarkPathParts = location.pathname.startsWith('/benchmark/') ? location.pathname.split('/') : [];
   const isBenchmarkLabRoute = benchmarkPathParts[2] === 'lab';
+  const benchmarkCaseIdFromPath = isBenchmarkLabRoute ? benchmarkPathParts[3] : null;
   const isRuleEditorRoute = location.pathname.startsWith('/rules/');
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
@@ -159,6 +132,7 @@ export default function AppShell() {
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
   const runIdFromQuery = searchParams.get('runId');
+  const isRunConsoleRoute = location.pathname === '/run-console';
   const gateKindFromQuery = (searchParams.get('gateKind') || '').toLowerCase();
   const humanGateTitle = gateKindFromQuery === 'human_approval'
     ? 'Human Approval Gate'
@@ -181,52 +155,39 @@ export default function AppShell() {
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
   const displayName = user?.username || 'User';
-  const selectedPipelineRunId = searchParams.get('runId') || searchParams.get('ppRunId') || pipelineRuns[0]?.run_id || null;
-  const projectNameById = useMemo(() => {
-    const map = new Map();
-    for (const project of pipelineProjects) {
-      if (project?.id) {
-        map.set(project.id, project.name || project.id);
-      }
-    }
-    return map;
-  }, [pipelineProjects]);
   const userMenuItems = [
     { key: 'settings', icon: <SettingOutlined />, label: 'Runtime Settings' },
     { key: 'logout', icon: <LogoutOutlined />, label: 'Logout' },
   ];
 
   useEffect(() => {
+    if (!isBenchmarkLabRoute || !benchmarkCaseIdFromPath) {
+      setBenchmarkLabCaseName(null);
+      return;
+    }
     let active = true;
-    const loadPipelineRuns = async () => {
-      setPipelineRunsLoading(true);
+    const loadBenchmarkCaseName = async () => {
       try {
-        const [runsData, projectsData] = await Promise.all([
-          apiRequest('/runs?limit=20'),
-          apiRequest('/projects'),
-        ]);
+        const cases = await apiRequest('/benchmark/cases');
         if (!active) {
           return;
         }
-        setPipelineRuns(Array.isArray(runsData) ? runsData : []);
-        setPipelineProjects(Array.isArray(projectsData) ? projectsData : []);
+        const benchmarkCase = Array.isArray(cases)
+          ? cases.find((item) => item?.id === benchmarkCaseIdFromPath)
+          : null;
+        setBenchmarkLabCaseName(benchmarkCase ? resolveBenchmarkCaseLabel(benchmarkCase) : null);
       } catch (_) {
         if (!active) {
           return;
         }
-        setPipelineRuns([]);
-        setPipelineProjects([]);
-      } finally {
-        if (active) {
-          setPipelineRunsLoading(false);
-        }
+        setBenchmarkLabCaseName(null);
       }
     };
-    loadPipelineRuns();
+    loadBenchmarkCaseName();
     return () => {
       active = false;
     };
-  }, []);
+  }, [isBenchmarkLabRoute, benchmarkCaseIdFromPath]);
 
   return (
     <Layout className="hg-layout">
@@ -259,71 +220,34 @@ export default function AppShell() {
           selectedKeys={[selectedKey]}
           items={navItems}
           onClick={({ key }) => navigate(key)}
-          className={!collapsed ? 'hg-menu-with-runs' : undefined}
           inlineCollapsed={collapsed}
         />
-        {!collapsed && (
-          <div className="pipeline-runs-nav">
-            <div className="pipeline-runs-nav-head">
-              <Text className="pipeline-runs-nav-title">Recent Runs</Text>
-            </div>
-            <div className="pipeline-runs-nav-list">
-              {pipelineRunsLoading && <div className="pipeline-runs-empty">Loading…</div>}
-              {!pipelineRunsLoading && pipelineRuns.length === 0 && (
-                <div className="pipeline-runs-empty">No runs yet</div>
-              )}
-              {!pipelineRunsLoading && pipelineRuns.map((run) => {
-                const runId = run?.run_id;
-                if (!runId) {
-                  return null;
+        <div className={`sider-controls ${collapsed ? 'is-collapsed' : ''}`}>
+          <Dropdown
+            trigger={['hover']}
+            menu={{
+              items: userMenuItems,
+              onClick: ({ key }) => {
+                if (key === 'logout') {
+                  logout();
                 }
-                const status = run?.status || 'unknown';
-                const tone = resolveRunStatusTone(status);
-                const statusLabel = formatRunStatusLabel(status);
-                const projectTitle = projectNameById.get(run?.project_id) || run?.project_id || '—';
-                const flowTitle = run?.flow_canonical_name || 'Flow unavailable';
-                const startedTime = formatRunStartedTime(run?.created_at);
-                const indicatorTone = resolveRunIndicatorTone(tone);
-                return (
-                  <button
-                    key={runId}
-                    type="button"
-                    className={`pipeline-run-item ${selectedPipelineRunId === runId ? 'is-active' : ''}`}
-                    onClick={() => navigate(
-                      isProductOwnerOnly
-                        ? `/product-pipeline?runId=${encodeURIComponent(runId)}`
-                        : `/run-console?runId=${encodeURIComponent(runId)}`
-                    )}
-                  >
-                    <span className="pipeline-run-main">
-                      <span className="pipeline-run-title" title={projectTitle}>{projectTitle}</span>
-                      <span className="pipeline-run-flow mono" title={flowTitle}>{flowTitle}</span>
-                      <span className="pipeline-run-meta">{statusLabel} · {startedTime}</span>
-                    </span>
-                    <span className={`pipeline-run-indicator is-${indicatorTone}`} />
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="pipeline-run-item pipeline-run-item-show-all"
-              onClick={() => navigate(isProductOwnerOnly ? '/product-pipeline' : '/run-console')}
-            >
-              <span className="pipeline-run-main">
-                <span className="pipeline-run-title">Show All</span>
-              </span>
-            </button>
-          </div>
-        )}
-        <div className={`card-muted sider-footer ${collapsed ? 'sider-footer-collapsed' : ''}`}>
-          <Tag color="#94a3b8">v0.1</Tag>
-          {!collapsed && <Text className="muted">staging</Text>}
+              },
+            }}
+          >
+            <Space className={`profile-menu-trigger ${collapsed ? 'is-collapsed' : ''}`} size={8}>
+              <Avatar style={{ backgroundColor: '#4f46e5' }}>{initials}</Avatar>
+              {!collapsed && (
+                <Button type="text" className="profile-name-trigger">
+                  {displayName}
+                </Button>
+              )}
+            </Space>
+          </Dropdown>
         </div>
       </Sider>
       <Layout>
         <Header className="hg-header">
-          <Space size="middle">
+          <Space size="middle" className="hg-header-main">
             <button
               className="header-drawer-toggle"
               type="button"
@@ -335,13 +259,21 @@ export default function AppShell() {
             <div className="hg-breadcrumbs">
               <button type="button" onClick={() => navigate('/overview')}>SDLC</button>
               <span>/</span>
-              {isBenchmarkLabRoute ? (
-                <>
-                  <button type="button" onClick={() => navigate('/benchmark')}>Benchmark</button>
-                  <span>/</span>
-                  <button type="button" onClick={() => navigate(location.pathname)}>Lab</button>
-                </>
-              ) : isFlowDebugRoute ? (
+                {isBenchmarkLabRoute ? (
+                  <>
+                    <button type="button" onClick={() => navigate('/benchmark')}>Benchmark</button>
+                    <span>/</span>
+                    <button type="button" onClick={() => navigate(location.pathname)}>Lab</button>
+                    {benchmarkLabCaseName ? (
+                      <>
+                        <span>/</span>
+                        <button type="button" onClick={() => navigate(location.pathname)}>
+                          {benchmarkLabCaseName}
+                        </button>
+                      </>
+                    ) : null}
+                  </>
+                ) : isFlowDebugRoute ? (
                 <>
                   <button type="button" onClick={() => navigate('/flows')}>Flows</button>
                   <span>/</span>
@@ -383,18 +315,29 @@ export default function AppShell() {
                       <button type="button" onClick={() => navigate(location.pathname)}>{skillIdFromPath}</button>
                     </>
                   )}
-                  {showFlowIdCrumb && (
-                    <>
-                      <span>/</span>
-                      <button type="button" onClick={() => navigate(location.pathname)}>{flowIdFromPath}</button>
-                    </>
-                  )}
-                </>
-              )}
+                    {showFlowIdCrumb && (
+                      <>
+                        <span>/</span>
+                        <button type="button" onClick={() => navigate(location.pathname)}>{flowIdFromPath}</button>
+                      </>
+                    )}
+                    {isRunConsoleRoute && runIdFromQuery && (
+                      <>
+                        <span>/</span>
+                        <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+                          {shortRunId(runIdFromQuery)}
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              <span id="hg-header-breadcrumb-chips-root" className="hg-breadcrumb-chips" />
             </div>
           </Space>
-          <Space size="middle" className="hg-header-actions">
-            <span className="theme-toggle-wrap">
+          <div className="hg-header-right">
+            <div id="hg-header-actions-root" className="hg-header-actions" />
+            <span className="hg-header-vdivider" aria-hidden="true" />
+            <span className="theme-toggle-wrap theme-toggle-wrap-header">
               <Button
                 type="text"
                 shape="circle"
@@ -405,25 +348,7 @@ export default function AppShell() {
                 title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
               />
             </span>
-            <Dropdown
-              trigger={['hover']}
-              menu={{
-                items: userMenuItems,
-                onClick: ({ key }) => {
-                  if (key === 'logout') {
-                    logout();
-                  }
-                },
-              }}
-            >
-              <Space className="profile-menu-trigger" size={8}>
-                <Avatar style={{ backgroundColor: '#4f46e5' }}>{initials}</Avatar>
-                <Button type="text" className="profile-name-trigger">
-                  {displayName}
-                </Button>
-              </Space>
-            </Dropdown>
-          </Space>
+          </div>
         </Header>
         <Content className="hg-content">
           <Outlet />

@@ -6,10 +6,10 @@ import {
   DashboardOutlined,
   DeploymentUnitOutlined,
   ExclamationCircleOutlined,
-  ReloadOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
@@ -224,11 +224,14 @@ export default function Overview() {
           </Title>
           <Text type="secondary">{resolveRoleFocus(user)}</Text>
         </div>
-        <Space align="center" size={12}>
-          <Text type="secondary">Updated: {formatDateTime(healthUpdatedAt)}</Text>
-          <Button size="small" type="default" icon={<ReloadOutlined />} loading={loading} onClick={() => load()}>Refresh</Button>
-        </Space>
       </div>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Space align="center" size={12}>
+            <Text type="secondary">Updated: {formatDateTime(healthUpdatedAt)}</Text>
+          </Space>
+        </div>
+      </HeaderActionsPortal>
 
       <Card className="overview-health-card" loading={loading} size="small">
         <div className={`overview-health-status is-${overview.health?.status || 'degraded'}`}>
