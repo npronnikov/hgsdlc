@@ -896,9 +896,6 @@ export default function SkillEditor() {
 
   return (
     <div className="rule-editor-page">
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Skill editor</Title>
-      </div>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
@@ -906,21 +903,21 @@ export default function SkillEditor() {
               currentStatus === 'draft' ? (
                 <>
                   <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>Edit</Button>
-                  <Button type="primary" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
+                  <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
                   {canDeleteDraft && (
                     <Button danger type="default" onClick={deleteCurrentDraft}>Delete draft</Button>
                   )}
                 </>
               ) : (
-                <Button type="default" onClick={startDraftFromPublished}>
+                <Button type="primary" onClick={startDraftFromPublished}>
                   {`Create new version ${nextDraftVersion}`}
                 </Button>
               )
             )}
             {canManageCatalog && isEditing && (
               <>
-                <Button type="default" onClick={() => saveSkill({ publish: false })}>Save</Button>
-                <Button type="primary" onClick={openPublishDialog}>Request publication</Button>
+                <Button type="primary" onClick={() => saveSkill({ publish: false })}>Save</Button>
+                <Button color="primary" variant="outlined" onClick={openPublishDialog}>Request publication</Button>
               </>
             )}
           </Space>

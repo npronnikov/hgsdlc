@@ -557,9 +557,6 @@ export default function RuleEditor() {
 
   return (
     <div className="rule-editor-page">
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Rule editor</Title>
-      </div>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
@@ -567,21 +564,21 @@ export default function RuleEditor() {
               currentStatus === 'draft' ? (
                 <>
                   <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>Edit</Button>
-                  <Button type="primary" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
+                  <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
                   {canDeleteDraft && (
                     <Button danger type="default" onClick={deleteCurrentDraft}>Delete draft</Button>
                   )}
                 </>
               ) : (
-                <Button type="default" onClick={startDraftFromPublished}>
+                <Button type="primary" onClick={startDraftFromPublished}>
                   {`Create new version ${nextDraftVersion}`}
                 </Button>
               )
             )}
             {canManageCatalog && isEditing && (
               <>
-                <Button type="default" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={() => saveRule({ publish: false })}>Save</Button>
-                <Button type="primary" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={openPublishDialog}>Request publication</Button>
+                <Button type="primary" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={() => saveRule({ publish: false })}>Save</Button>
+                <Button color="primary" variant="outlined" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={openPublishDialog}>Request publication</Button>
               </>
             )}
           </Space>

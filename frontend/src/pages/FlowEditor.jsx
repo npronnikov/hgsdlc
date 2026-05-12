@@ -83,9 +83,6 @@ export default function FlowEditor() {
 
   return (
     <div className="flow-editor-page">
-      <div className="page-header">
-        <Title level={3} style={{ margin: 0 }}>Flow editor</Title>
-      </div>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
@@ -95,7 +92,7 @@ export default function FlowEditor() {
                   <Button type="default" onClick={() => setIsEditing(true)} disabled={!canEditCurrentDraft}>
                     Edit
                   </Button>
-                  <Button type="primary" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
+                  <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
                     Request publication
                   </Button>
                   {canDeleteDraft && (
@@ -105,7 +102,7 @@ export default function FlowEditor() {
                   )}
                 </>
               ) : (
-                <Button type="default" onClick={startDraftFromPublished}>
+                <Button type="primary" onClick={startDraftFromPublished}>
                   {`Create new version ${nextDraftVersion}`}
                 </Button>
               )
@@ -113,7 +110,7 @@ export default function FlowEditor() {
             {canManageCatalog && isEditing && (
               <>
                 <Button
-                  type="default"
+                  type="primary"
                   disabled={currentStatus === 'draft' && !canEditCurrentDraft}
                   onClick={async () => {
                     const ok = await saveFlow({ publish: false });
@@ -124,7 +121,7 @@ export default function FlowEditor() {
                 >
                   Save
                 </Button>
-                <Button type="primary" onClick={openPublishDialog} disabled={currentStatus === 'draft' && !canEditCurrentDraft}>
+                <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={currentStatus === 'draft' && !canEditCurrentDraft}>
                   Request publication
                 </Button>
               </>
