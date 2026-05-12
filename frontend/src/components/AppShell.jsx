@@ -36,7 +36,7 @@ function buildNavItems(userRoles) {
     { key: '/requests', icon: <GithubOutlined />, label: 'Requests' },
     { key: isProductOwnerOnly ? '/product-pipeline' : '/run-launch', icon: <PlayCircleOutlined />, label: 'Run Launch' },
     { key: '/run-console', icon: <DeploymentUnitOutlined />, label: 'Runs' },
-    { key: '/settings', icon: <SettingOutlined />, label: 'Runtime Settings' },
+    { key: '/settings', icon: <SettingOutlined />, label: 'Settings' },
   ];
 }
 
@@ -62,7 +62,7 @@ const routeMeta = {
   '/product-pipeline': { title: 'Idea to Dev', menuKey: '/product-pipeline' },
   '/run-launch': { title: 'Run Launch', menuKey: '/run-launch' },
   '/run-console': { title: 'Run Console', menuKey: '/run-console' },
-  '/settings': { title: 'Runtime Settings', menuKey: '/settings' },
+  '/settings': { title: 'Settings', menuKey: '/settings' },
   '/gates-inbox': { title: 'Gates Inbox', menuKey: '/run-console' },
   '/human-gate': { title: 'Human Gate', menuKey: '/run-console' },
   '/gate-input': { title: 'Human Input Gate', menuKey: '/run-console' },
@@ -156,7 +156,7 @@ export default function AppShell() {
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
   const displayName = user?.username || 'User';
   const userMenuItems = [
-    { key: 'settings', icon: <SettingOutlined />, label: 'Runtime Settings' },
+    { key: 'settings', icon: <SettingOutlined />, label: 'Settings' },
     { key: 'logout', icon: <LogoutOutlined />, label: 'Logout' },
   ];
 
