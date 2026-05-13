@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Layout, Menu, Space, Avatar, Typography, Button, Dropdown } from 'antd';
+import { Layout, Menu, Space, Avatar, Typography, Dropdown } from 'antd';
 import {
   ApartmentOutlined,
   AuditOutlined,
@@ -21,6 +21,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { apiRequest } from '../api/request.js';
+import { consumeJustLoggedIn } from '../loginTransition.js';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
@@ -96,6 +97,9 @@ function shortRunId(runId) {
   return `${value.slice(0, 8)}...`;
 }
 
+const LOGO_GRADIENT_CYCLE_MS = 42000;
+const LOGO_GRADIENT_RESET_MS = 41900;
+
 export default function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -103,6 +107,8 @@ export default function AppShell() {
   const { isDark, toggleMode } = useThemeMode();
   const [collapsed, setCollapsed] = useState(true);
   const [benchmarkLabCaseName, setBenchmarkLabCaseName] = useState(null);
+  const [logoAnimation, setLogoAnimation] = useState(null);
+  const [entering, setEntering] = useState(() => consumeJustLoggedIn());
   const userRoles = user?.roles || [];
   const navItems = buildNavItems(userRoles).filter((item) => {
     const allowedRoles = NAV_ITEM_ALLOWED_ROLES[item.key];
@@ -151,8 +157,19 @@ export default function AppShell() {
     ...(userRoles.includes('ADMIN') ? [{ key: '/users', icon: <TeamOutlined />, label: 'Users' }] : []),
   ];
   const userMenuItems = [
+    {
+      key: 'toggle-theme',
+      icon: isDark ? <SunOutlined /> : <MoonOutlined />,
+      label: isDark ? 'Light theme' : 'Dark theme',
+    },
     { key: 'logout', icon: <LogoutOutlined />, label: 'Logout' },
   ];
+
+  useEffect(() => {
+    if (!entering) return undefined;
+    const t = setTimeout(() => setEntering(false), 500);
+    return () => clearTimeout(t);
+  }, [entering]);
 
   useEffect(() => {
     if (!isBenchmarkLabRoute || !benchmarkCaseIdFromPath) {
@@ -183,8 +200,72 @@ export default function AppShell() {
     };
   }, [isBenchmarkLabRoute, benchmarkCaseIdFromPath]);
 
+  useEffect(() => {
+    if (!user || typeof window === 'undefined') {
+      setLogoAnimation(null);
+      return undefined;
+    }
+
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let intervalId = null;
+
+    const triggerLogoAnimation = () => {
+      setLogoAnimation('fill');
+    };
+
+    const startLoop = () => {
+      if (motionQuery.matches) {
+        setLogoAnimation(null);
+        return;
+      }
+      triggerLogoAnimation();
+      intervalId = window.setInterval(triggerLogoAnimation, LOGO_GRADIENT_CYCLE_MS);
+    };
+
+    const stopLoop = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const handleMotionPreferenceChange = () => {
+      stopLoop();
+      startLoop();
+    };
+
+    startLoop();
+
+    if (typeof motionQuery.addEventListener === 'function') {
+      motionQuery.addEventListener('change', handleMotionPreferenceChange);
+    } else {
+      motionQuery.addListener(handleMotionPreferenceChange);
+    }
+
+    return () => {
+      stopLoop();
+      if (typeof motionQuery.removeEventListener === 'function') {
+        motionQuery.removeEventListener('change', handleMotionPreferenceChange);
+      } else {
+        motionQuery.removeListener(handleMotionPreferenceChange);
+      }
+    };
+  }, [user?.username]);
+
+  useEffect(() => {
+    if (!logoAnimation || typeof window === 'undefined') {
+      return undefined;
+    }
+    const timeoutId = window.setTimeout(() => {
+      setLogoAnimation(null);
+    }, LOGO_GRADIENT_RESET_MS);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [logoAnimation]);
+
   return (
-    <Layout className="hg-layout">
+    <Layout className={`hg-layout${entering ? ' entering' : ''}`}>
       <Sider
         width={240}
         collapsedWidth={72}
@@ -200,7 +281,7 @@ export default function AppShell() {
             type="button"
             onClick={() => navigate('/overview')}
           >
-            <div className="brand-mark">HG</div>
+            <div className={`brand-mark ${logoAnimation ? `logo-anim-${logoAnimation}` : ''}`}>HG</div>
             {!collapsed && (
             <div>
               <Text strong>SDLC</Text>
@@ -232,6 +313,8 @@ export default function AppShell() {
               onClick: ({ key }) => {
                 if (key === 'logout') {
                   logout();
+                } else if (key === 'toggle-theme') {
+                  toggleMode();
                 } else {
                   navigate(key);
                 }
@@ -336,18 +419,6 @@ export default function AppShell() {
           </Space>
           <div className="hg-header-right">
             <div id="hg-header-actions-root" className="hg-header-actions" />
-            <span className="hg-header-vdivider" aria-hidden="true" />
-            <span className="theme-toggle-wrap theme-toggle-wrap-header">
-              <Button
-                type="text"
-                shape="circle"
-                className="theme-toggle-btn"
-                icon={isDark ? <SunOutlined /> : <MoonOutlined />}
-                onClick={toggleMode}
-                aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-                title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              />
-            </span>
           </div>
         </Header>
         <Content className="hg-content">

@@ -632,6 +632,18 @@ body {
   background: var(--bg);
 }
 
+@keyframes hgLayoutFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* Sider (brand-mark) stays at full opacity so the icon appears seamlessly
+   right after the flying clone lands. Only header + content fade in. */
+.hg-layout.entering .hg-header,
+.hg-layout.entering .hg-content {
+  animation: hgLayoutFadeIn 0.5s ease both;
+}
+
 .hg-sider {
   background: var(--surface) !important;
   border-right: 1px solid var(--border);
@@ -698,6 +710,52 @@ body {
   box-shadow: inset 0 0 0 1px var(--surface-hover-strong-border);
 }
 
+.hg-sider .ant-menu .ant-menu-item .ant-menu-item-icon,
+.hg-sider .ant-menu .ant-menu-submenu-title .ant-menu-item-icon {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  transition: transform 220ms ease-out;
+  will-change: transform;
+}
+
+.hg-sider .ant-menu .ant-menu-item:not(.ant-menu-item-selected):hover .ant-menu-item-icon,
+.hg-sider .ant-menu .ant-menu-submenu-title:hover .ant-menu-item-icon {
+  transform: scale(1.18);
+}
+
+.hg-sider .ant-menu .ant-menu-item-selected .ant-menu-item-icon {
+  animation: hgMenuIconSpringTilt 10s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transform-origin: 60% 58%;
+}
+
+@keyframes hgMenuIconSpringTilt {
+  0% {
+    transform: rotate(0deg);
+  }
+  4% {
+    transform: rotate(14deg);
+  }
+  7% {
+    transform: rotate(-8deg);
+  }
+  10% {
+    transform: rotate(5deg);
+  }
+  13% {
+    transform: rotate(-3deg);
+  }
+  16% {
+    transform: rotate(1.5deg);
+  }
+  20% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
 .hg-sider .ant-menu-root,
 .hg-sider .ant-menu-inline,
 .hg-sider .ant-menu-light {
@@ -737,12 +795,86 @@ body {
   font-weight: 700;
   letter-spacing: 0.5px;
   flex: 0 0 40px;
+  position: relative;
+  overflow: hidden;
+  will-change: transform, filter, border-radius;
 }
 
 :root[data-theme="dark"] .brand-mark {
   background: var(--primary);
   color: var(--btn-primary-text);
   border: 1px solid var(--primary-hover);
+}
+
+.brand-mark.logo-anim-fill {
+  isolation: isolate;
+}
+
+.brand-mark.logo-anim-fill::after {
+  content: "";
+  position: absolute;
+  inset: -48%;
+  background: linear-gradient(
+    135deg,
+    transparent 38%,
+    color-mix(in srgb, var(--indigo), #ffffff 28%) 50%,
+    transparent 62%
+  );
+  opacity: 0;
+  transform: translate(-38%, -38%);
+  pointer-events: none;
+  animation: hgLogoDiagonalSweep 10s ease-out;
+}
+
+:root[data-theme="dark"] .brand-mark.logo-anim-fill::after {
+  background: linear-gradient(
+    135deg,
+    transparent 38%,
+    color-mix(in srgb, var(--primary), #ffffff 34%) 50%,
+    transparent 62%
+  );
+}
+
+@keyframes hgLogoDiagonalSweep {
+  0% {
+    opacity: 0;
+    transform: translate(-38%, -38%);
+  }
+  18% {
+    opacity: 0.9;
+  }
+  72% {
+    opacity: 0.46;
+    transform: translate(28%, 28%);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(42%, 42%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hg-sider .ant-menu .ant-menu-item .ant-menu-item-icon,
+  .hg-sider .ant-menu .ant-menu-submenu-title .ant-menu-item-icon {
+    transition: none !important;
+  }
+
+  .hg-sider .ant-menu .ant-menu-item:hover .ant-menu-item-icon,
+  .hg-sider .ant-menu .ant-menu-submenu-title:hover .ant-menu-item-icon {
+    transform: none !important;
+  }
+
+  .hg-sider .ant-menu .ant-menu-item-selected .ant-menu-item-icon {
+    animation: none !important;
+  }
+
+  .brand-mark.logo-anim-fill::after {
+    animation: none !important;
+  }
+
+  .login-card .brand-mark::after {
+    animation: none !important;
+  }
 }
 
 .brand-collapsed {
@@ -4036,6 +4168,35 @@ body {
   gap: 12px;
 }
 
+.login-card .brand-mark {
+  isolation: isolate;
+}
+
+.login-card .brand-mark::after {
+  content: "";
+  position: absolute;
+  inset: -48%;
+  background: linear-gradient(
+    135deg,
+    transparent 38%,
+    color-mix(in srgb, var(--indigo), #ffffff 28%) 50%,
+    transparent 62%
+  );
+  opacity: 0;
+  transform: translate(-38%, -38%);
+  pointer-events: none;
+  animation: hgLogoDiagonalSweep 10s ease-out infinite;
+}
+
+:root[data-theme="dark"] .login-card .brand-mark::after {
+  background: linear-gradient(
+    135deg,
+    transparent 38%,
+    color-mix(in srgb, var(--primary), #ffffff 34%) 50%,
+    transparent 62%
+  );
+}
+
 .login-bg {
   position: relative;
   z-index: 1;
@@ -4163,6 +4324,12 @@ body {
 @keyframes login-cursor-blink {
   0%, 49% { opacity: 1; }
   50%, 100% { opacity: 0; }
+}
+
+.login-shell.login-exiting > * {
+  opacity: 0;
+  transition: opacity 0.38s ease;
+  pointer-events: none;
 }
 
 .login-hero-text {

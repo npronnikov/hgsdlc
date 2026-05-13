@@ -2,6 +2,13 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Alert, Button, Card, Form, Input, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { markJustLoggedIn } from '../loginTransition.js';
+
+// Target position of brand-mark inside the collapsed AppShell sidebar.
+// hg-sider padding: 10px; brand section padding-top: 8px;
+// brand-mark centered in (72 - 20) = 52px → left: 10 + (52-40)/2 = 16px
+const BRAND_TARGET_X = 16;
+const BRAND_TARGET_Y = 18;
 
 const { Title, Text } = Typography;
 
@@ -65,9 +72,13 @@ export default function Login() {
   const { user, login } = useAuth();
   const [error, setError] = useState(null);
   const typedText = useTypingAnimation(HERO_PHRASES);
+  const brandMarkRef = useRef(null);
+  const [animPhase, setAnimPhase] = useState('idle');
+  const [flyRect, setFlyRect] = useState(null);
+  const animatingRef = useRef(false);
 
   useEffect(() => {
-    if (user) {
+    if (user && !animatingRef.current) {
       navigate('/overview', { replace: true });
     }
   }, [user, navigate]);
@@ -76,18 +87,53 @@ export default function Login() {
     setError(null);
     try {
       await login(values.username, values.password);
-      navigate('/overview', { replace: true });
+
+      animatingRef.current = true;
+      const rect = brandMarkRef.current?.getBoundingClientRect() ?? null;
+      setFlyRect(rect);
+      setAnimPhase('fade-out');
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setAnimPhase('fly');
+        });
+      });
+
+      setTimeout(() => {
+        markJustLoggedIn();
+        navigate('/overview', { replace: true });
+      }, 1100);
     } catch (err) {
+      animatingRef.current = false;
       setError(err.message || 'Login failed');
     }
   };
 
+  const flyStyle = flyRect
+    ? {
+        position: 'fixed',
+        zIndex: 9999,
+        top: flyRect.top,
+        left: flyRect.left,
+        width: 40,
+        height: 40,
+        pointerEvents: 'none',
+        transform: animPhase === 'fly'
+          ? `translate(${BRAND_TARGET_X - flyRect.left}px, ${BRAND_TARGET_Y - flyRect.top}px)`
+          : 'translate(0, 0)',
+        transition: animPhase === 'fly'
+          ? 'transform 0.9s cubic-bezier(0.4, 0, 0.2, 1)'
+          : 'none',
+      }
+    : null;
+
   return (
-    <div className="login-shell">
+    <>
+    <div className={`login-shell${animPhase !== 'idle' ? ' login-exiting' : ''}`}>
       <div className="login-card">
         <div className="brand">
           <div className="brand-row">
-            <div className="brand-mark">HG</div>
+            <div className="brand-mark" ref={brandMarkRef}>HG</div>
             <Title level={2} style={{ margin: 0 }}>SDLC Platform</Title>
           </div>
           <Text type="secondary">Managed flow execution for Git-based engineering work</Text>
@@ -134,5 +180,9 @@ export default function Login() {
         </div>
       </div>
     </div>
+    {flyRect && animPhase !== 'idle' && (
+      <div className="brand-mark" style={flyStyle}>HG</div>
+    )}
+    </>
   );
 }
