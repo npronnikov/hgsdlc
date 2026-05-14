@@ -1,0 +1,89 @@
+package ru.hgd.sdlc.application.settings;
+
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+@Component
+public class AgentTemplateLoader {
+
+    public String agentLaunchCommandKey(String codingAgent) {
+        return SettingsService.AGENT_LAUNCH_COMMAND_KEY_PREFIX + normalizeCodingAgent(codingAgent);
+    }
+
+    public String agentSettingsJsonEnabledKey(String codingAgent) {
+        return SettingsService.AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX + normalizeCodingAgent(codingAgent);
+    }
+
+    public String agentSettingsJsonKey(String codingAgent) {
+        return SettingsService.AGENT_SETTINGS_JSON_KEY_PREFIX + normalizeCodingAgent(codingAgent);
+    }
+
+    public String agentInitCommandKey(String codingAgent) {
+        return SettingsService.AGENT_INIT_COMMAND_KEY_PREFIX + normalizeCodingAgent(codingAgent);
+    }
+
+    public String agentAutoInitWhenNoRuleKey(String codingAgent) {
+        return SettingsService.AGENT_AUTO_INIT_WHEN_NO_RULE_KEY_PREFIX + normalizeCodingAgent(codingAgent);
+    }
+
+    public String agentSettingsJsonTemplateResourcePath(String codingAgent) {
+        if ("claude".equals(codingAgent)) {
+            return "runtime/agent-settings-json/claude.settings.json";
+        }
+        if ("gigacode".equals(codingAgent)) {
+            return "runtime/agent-settings-json/gigacode.settings.json";
+        }
+        return "runtime/agent-settings-json/qwen.settings.json";
+    }
+
+    public String defaultAgentLaunchCommand(String codingAgent) {
+        String normalized = normalizeCodingAgent(codingAgent);
+        if ("claude".equals(normalized)) {
+            return "claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}";
+        }
+        if ("gigacode".equals(normalized)) {
+            return "gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";
+        }
+        return "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
+    }
+
+    public String defaultAgentInitCommand(String codingAgent) {
+        String normalized = normalizeCodingAgent(codingAgent);
+        if ("claude".equals(normalized)) {
+            return "claude -p \"/init\" --permission-mode acceptEdits";
+        }
+        if ("gigacode".equals(normalized)) {
+            return "gigacode -p \"/init\" --approval-mode auto-edit";
+        }
+        return "qwen -p \"/init\" --approval-mode yolo";
+    }
+
+    public String loadTemplate(String codingAgent) {
+        String normalizedAgent = normalizeCodingAgent(codingAgent);
+        String resourcePath = agentSettingsJsonTemplateResourcePath(normalizedAgent);
+        return loadClasspathResource(resourcePath);
+    }
+
+    private String loadClasspathResource(String path) {
+        ClassLoader classLoader = AgentTemplateLoader.class.getClassLoader();
+        try (InputStream inputStream = classLoader.getResourceAsStream(path)) {
+            if (inputStream == null) {
+                return "{\n}\n";
+            }
+            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to load resource: " + path);
+        }
+    }
+
+    private String normalizeCodingAgent(String codingAgent) {
+        if (codingAgent == null || codingAgent.isBlank()) {
+            throw new ValidationException("coding_agent is required");
+        }
+        return codingAgent.trim().toLowerCase().replace('-', '_');
+    }
+}

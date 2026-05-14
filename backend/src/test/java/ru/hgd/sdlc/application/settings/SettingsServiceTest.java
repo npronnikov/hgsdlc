@@ -16,7 +16,7 @@ class SettingsServiceTest {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
 
-        SettingsService service = new SettingsService(repository);
+        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
 
         Assertions.assertEquals(
                 "qwen -p \"/init\" --approval-mode yolo",
@@ -45,7 +45,7 @@ class SettingsServiceTest {
                     return setting;
                 });
 
-        SettingsService service = new SettingsService(repository);
+        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
@@ -79,7 +79,7 @@ class SettingsServiceTest {
                     return setting;
                 });
 
-        SettingsService service = new SettingsService(repository);
+        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
@@ -125,7 +125,7 @@ class SettingsServiceTest {
                     return setting;
                 });
 
-        SettingsService service = new SettingsService(repository);
+        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",

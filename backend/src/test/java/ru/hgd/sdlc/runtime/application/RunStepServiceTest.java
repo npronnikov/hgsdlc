@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
 import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
@@ -16,8 +17,16 @@ import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
+import ru.hgd.sdlc.application.execution.support.ArtifactMaterializer;
+import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
+import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.NodeCheckpointService;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.StepSummaryService;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -48,7 +57,6 @@ class RunStepServiceTest {
     private RunPublishService runPublishService;
     private InstructionTemplateRenderer instructionTemplateRenderer;
     private StepContextResolver stepContextResolver;
-    private JsonSchemaValidator jsonSchemaValidator;
     private RunStepService service;
 
     @BeforeEach
@@ -67,8 +75,6 @@ class RunStepServiceTest {
         runPublishService = Mockito.mock(RunPublishService.class);
         instructionTemplateRenderer = Mockito.mock(InstructionTemplateRenderer.class);
         stepContextResolver = Mockito.mock(StepContextResolver.class);
-        jsonSchemaValidator = new JsonSchemaValidator(new ObjectMapper());
-
         service = new RunStepService(
                 runRepository,
                 nodeExecutionRepository,
@@ -77,7 +83,6 @@ class RunStepServiceTest {
                 runtimeStepTxService,
                 executionTraceBuilder,
                 new ObjectMapper(),
-                jsonSchemaValidator,
                 settingsService,
                 nodeExecutionRouter,
                 processExecutionPort,
@@ -90,6 +95,19 @@ class RunStepServiceTest {
                 128,
                 16384
         );
+        injectCollaborators(service);
+    }
+
+    private void injectCollaborators(RunStepService svc) {
+        ReflectionTestUtils.setField(svc, "jsonPayloads", Mockito.mock(JsonPayloads.class));
+        ReflectionTestUtils.setField(svc, "runWorkspacePaths", Mockito.mock(RunWorkspacePaths.class));
+        ReflectionTestUtils.setField(svc, "workspaceFs", Mockito.mock(WorkspaceFs.class));
+        ReflectionTestUtils.setField(svc, "artifactPathResolver", Mockito.mock(ArtifactPathResolver.class));
+        ReflectionTestUtils.setField(svc, "humanInputArtifactResolver", Mockito.mock(HumanInputArtifactResolver.class));
+        ReflectionTestUtils.setField(svc, "stepSummaryService", Mockito.mock(StepSummaryService.class));
+        ReflectionTestUtils.setField(svc, "nodeCheckpointService", Mockito.mock(NodeCheckpointService.class));
+        ReflectionTestUtils.setField(svc, "gatePayloadBuilder", Mockito.mock(GatePayloadBuilder.class));
+        ReflectionTestUtils.setField(svc, "artifactMaterializer", Mockito.mock(ArtifactMaterializer.class));
     }
 
     @Test
@@ -180,11 +198,12 @@ class RunStepServiceTest {
         RunStepService smallService = new RunStepService(
                 runRepository, nodeExecutionRepository, artifactVersionRepository,
                 auditEventRepository, runtimeStepTxService, executionTraceBuilder,
-                new ObjectMapper(), jsonSchemaValidator, settingsService, nodeExecutionRouter,
+                new ObjectMapper(), settingsService, nodeExecutionRouter,
                 processExecutionPort, workspacePort, clockPort, runPublishService,
                 instructionTemplateRenderer, stepContextResolver,
                 List.of(), 3, 16384
         );
+        injectCollaborators(smallService);
 
         UUID runId = UUID.randomUUID();
         NodeExecutionEntity nodeExec = nodeExecFor(runId, "step", "command");

@@ -5,7 +5,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
-import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -34,7 +33,6 @@ class PublicationServiceTest {
     private RuleRepository ruleRepository;
     private WorkflowRepository workflowRepository;
     private SettingsRepository settingsRepository;
-    private SkillPackageService skillPackageService;
     private PublicationService service;
 
     @BeforeEach
@@ -44,7 +42,6 @@ class PublicationServiceTest {
         ruleRepository = Mockito.mock(RuleRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
         settingsRepository = Mockito.mock(SettingsRepository.class);
-        skillPackageService = Mockito.mock(SkillPackageService.class);
 
         service = new PublicationService(
                 publicationRepository,
@@ -52,7 +49,9 @@ class PublicationServiceTest {
                 ruleRepository,
                 workflowRepository,
                 settingsRepository,
-                skillPackageService
+                Mockito.mock(CatalogYamlWriter.class),
+                Mockito.mock(CatalogGitClient.class),
+                Mockito.mock(ScmApiClient.class)
         );
     }
 

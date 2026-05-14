@@ -13,6 +13,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -21,8 +26,6 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -50,7 +53,6 @@ class RunLifecycleServiceTest {
     private FlowYamlParser flowYamlParser;
     private SettingsService settingsService;
     private CatalogContentResolver catalogContentResolver;
-    private WorkspacePort workspacePort;
     private IdentityPort identityPort;
     private RunPublishService runPublishService;
     private RunLifecycleService service;
@@ -66,14 +68,12 @@ class RunLifecycleServiceTest {
         flowYamlParser = Mockito.mock(FlowYamlParser.class);
         settingsService = Mockito.mock(SettingsService.class);
         catalogContentResolver = Mockito.mock(CatalogContentResolver.class);
-        workspacePort = Mockito.mock(WorkspacePort.class);
         identityPort = Mockito.mock(IdentityPort.class);
         runPublishService = Mockito.mock(RunPublishService.class);
 
         service = new RunLifecycleService(
                 runRepository,
                 nodeExecutionRepository,
-                projectRepository,
                 flowVersionRepository,
                 runtimeStepTxService,
                 runStepService,
@@ -81,11 +81,15 @@ class RunLifecycleServiceTest {
                 new ObjectMapper(),
                 settingsService,
                 catalogContentResolver,
-                Mockito.mock(ProcessExecutionPort.class),
-                workspacePort,
                 Mockito.mock(ClockPort.class),
                 identityPort,
-                runPublishService
+                runPublishService,
+                Mockito.mock(JsonPayloads.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(WorkspaceFs.class),
+                Mockito.mock(CreateRunValidator.class),
+                Mockito.mock(RunWorkspaceBootstrap.class),
+                projectRepository
         );
     }
 
@@ -159,7 +163,7 @@ class RunLifecycleServiceTest {
         Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
         Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(false);
         Mockito.when(runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
-                Mockito.eq(projectId), Mockito.eq("main"), Mockito.any()
+                Mockito.eq(projectId), Mockito.any(), Mockito.any()
         )).thenReturn(true);
 
         Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, user));

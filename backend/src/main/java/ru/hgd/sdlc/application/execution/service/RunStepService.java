@@ -15,17 +15,18 @@ import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.exception.*;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
+import ru.hgd.sdlc.application.execution.support.ArtifactMaterializer;
 import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
+import ru.hgd.sdlc.application.execution.support.NodeCheckpointService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.StepSummaryService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
-import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -42,7 +43,6 @@ import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.function.Function;
 
@@ -52,16 +52,6 @@ public class RunStepService {
     private static final int DEFAULT_MAX_TICK_ITERATIONS = 128;
     private static final int DEFAULT_MAX_INLINE_ARTIFACT_TOKENS = 16_384;
     private static final int APPROX_BYTES_PER_TOKEN = 4;
-    private static final int MAX_GLOB_MATCHES_PER_PATTERN = 1024;
-    private static final String REWORK_REASON_TARGET_MISSING = "rework_target_missing";
-    private static final String REWORK_REASON_TARGET_KIND_UNSUPPORTED = "rework_target_kind_unsupported";
-    private static final String REWORK_REASON_TARGET_CHECKPOINT_DISABLED = "rework_target_checkpoint_disabled";
-    private static final String REWORK_REASON_TARGET_CHECKPOINT_NOT_FOUND = "target_checkpoint_not_found";
-    private static final String STEP_SUMMARY_FILE_NAME = "step-summary.json";
-    private static final String STEP_SUMMARY_AI_SCHEMA_PATH = "schemas/step-summary-ai.schema.json";
-    private static final String STEP_SUMMARY_COMMAND_SCHEMA_PATH = "schemas/step-summary-command.schema.json";
-    private static final String STEP_SUMMARY_HUMAN_INPUT_SCHEMA_PATH = "schemas/step-summary-human-input.schema.json";
-    private static final String STEP_SUMMARY_HUMAN_APPROVAL_SCHEMA_PATH = "schemas/step-summary-human-approval.schema.json";
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
     private static final Set<String> FAILURE_TRANSITIONS = Set.of("on_failure");
 
@@ -72,7 +62,6 @@ public class RunStepService {
     private final RuntimeStepTxService runtimeStepTxService;
     private final ExecutionTraceBuilder executionTraceBuilder;
     private final ObjectMapper objectMapper;
-    private final JsonSchemaValidator jsonSchemaValidator;
     private final SettingsService settingsService;
     private final NodeExecutionRouter nodeExecutionRouter;
     private final ProcessExecutionPort processExecutionPort;
@@ -90,7 +79,10 @@ public class RunStepService {
     @Autowired WorkspaceFs workspaceFs;
     @Autowired ArtifactPathResolver artifactPathResolver;
     @Autowired HumanInputArtifactResolver humanInputArtifactResolver;
-    @Autowired RunGitCommandRunner runGitCommandRunner;
+    @Autowired StepSummaryService stepSummaryService;
+    @Autowired NodeCheckpointService nodeCheckpointService;
+    @Autowired GatePayloadBuilder gatePayloadBuilder;
+    @Autowired ArtifactMaterializer artifactMaterializer;
 
     public RunStepService(
             ExecutionRunRepository runRepository,
@@ -100,7 +92,6 @@ public class RunStepService {
             RuntimeStepTxService runtimeStepTxService,
             ExecutionTraceBuilder executionTraceBuilder,
             ObjectMapper objectMapper,
-            JsonSchemaValidator jsonSchemaValidator,
             SettingsService settingsService,
             NodeExecutionRouter nodeExecutionRouter,
             ProcessExecutionPort processExecutionPort,
@@ -119,7 +110,6 @@ public class RunStepService {
         this.runtimeStepTxService = runtimeStepTxService;
         this.executionTraceBuilder = executionTraceBuilder;
         this.objectMapper = objectMapper;
-        this.jsonSchemaValidator = jsonSchemaValidator;
         this.settingsService = settingsService;
         this.nodeExecutionRouter = nodeExecutionRouter;
         this.processExecutionPort = processExecutionPort;
@@ -761,225 +751,11 @@ public class RunStepService {
     }
 
     private String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        String nodeKind = normalizeNodeKind(node);
-        if ("human_approval".equals(nodeKind) || "human_input".equals(nodeKind)) {
-            ReworkDiscardAvailability reworkAvailability = resolveReworkDiscardAvailability(run, node);
-            payload.put("rework_mode", reworkAvailability.mode());
-            payload.put("rework_keep_changes", reworkAvailability.keepChanges());
-            payload.put("rework_keep_changes_selectable", reworkAvailability.keepChangesSelectable());
-            payload.put("rework_discard_available", reworkAvailability.discardAvailable());
-            if (reworkAvailability.unavailableReason() != null) {
-                payload.put("rework_discard_unavailable_reason", reworkAvailability.unavailableReason());
-            }
-        }
-        appendGitSummaryPayload(run, payload, nodeKind);
-        if ("human_input".equals(nodeKind)) {
-            List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution);
-            if (!humanInputArtifacts.isEmpty()) {
-                payload.put("human_input_artifacts", humanInputArtifacts);
-            }
-        } else {
-            List<Map<String, Object>> contextArtifacts = resolveGateContextArtifacts(run, node);
-            if (!contextArtifacts.isEmpty()) {
-                payload.put("execution_context_artifacts", contextArtifacts);
-            }
-        }
-        String inputArtifactKey = trimToNull(node.getInputArtifact());
-        if (inputArtifactKey != null) {
-            ArtifactVersionEntity inputArtifact = artifactVersionRepository
-                    .findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(run.getId(), inputArtifactKey)
-                    .orElse(null);
-            if (inputArtifact != null) {
-                String content = readFileContent(Path.of(inputArtifact.getPath()));
-                payload.put("input_artifact_key", inputArtifactKey);
-                payload.put("input_artifact_version_id", inputArtifact.getId().toString());
-                payload.put("input_artifact_path", inputArtifact.getPath());
-                if (content != null) {
-                    payload.put("input_artifact_content", content);
-                }
-            }
-        }
-        String outputArtifactKey = trimToNull(node.getOutputArtifact());
-        if (outputArtifactKey != null) {
-            payload.put("output_artifact_key", outputArtifactKey);
-        }
-        String userInstructions = trimToNull(node.getInstruction());
-        if (userInstructions != null) {
-            payload.put("user_instructions", userInstructions);
-        }
-        if (payload.isEmpty()) {
-            return null;
-        }
-        return toJson(payload);
-    }
-
-    private void appendGitSummaryPayload(RunEntity run, Map<String, Object> payload, String nodeKind) {
-        List<GitChangeEntry> changes = listGitChanges(run);
-        int addedLines = changes.stream().mapToInt(GitChangeEntry::added).sum();
-        int removedLines = changes.stream().mapToInt(GitChangeEntry::removed).sum();
-        payload.put("git_changes", changes.stream().map((entry) -> mapOf(
-                "path", entry.path(),
-                "status", entry.status(),
-                "added", entry.added(),
-                "removed", entry.removed(),
-                "is_binary", entry.binary())).toList());
-        payload.put("git_summary", mapOf(
-                "files_changed", changes.size(),
-                "added_lines", addedLines,
-                "removed_lines", removedLines,
-                "status_label", "human_input".equals(nodeKind) ? "Awaiting input" : "Ready for review"));
-    }
-
-    private ReworkDiscardAvailability resolveReworkDiscardAvailability(RunEntity run, NodeModel approvalNode) {
-        String targetNodeId = approvalNode == null ? null : trimToNull(approvalNode.getHandlerTransition("on_rework"));
-        if (targetNodeId == null) {
-            return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
-        }
-        FlowModel flowModel = parseFlowSnapshot(run);
-        NodeModel targetNode = flowModel.getNodes().stream()
-                .filter((candidate) -> targetNodeId.equals(candidate.getId()))
-                .findFirst()
-                .orElse(null);
-        if (targetNode == null) {
-            return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
-        }
-        String targetKind = normalizeNodeKind(targetNode);
-        if (!"ai".equals(targetKind) && !"command".equals(targetKind)) {
-            return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_KIND_UNSUPPORTED);
-        }
-        if (!Boolean.TRUE.equals(targetNode.getCheckpointBeforeRun())) {
-            return new ReworkDiscardAvailability("keep", true, false, false,
-                    REWORK_REASON_TARGET_CHECKPOINT_DISABLED);
-        }
-        NodeExecutionEntity targetExecution = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), targetNodeId)
-                .orElse(null);
-        String checkpointCommitSha = targetExecution == null ? null
-                : trimToNull(targetExecution.getCheckpointCommitSha());
-        if (targetExecution == null || !targetExecution.isCheckpointEnabled() || checkpointCommitSha == null) {
-            return new ReworkDiscardAvailability("keep", true, true, false, REWORK_REASON_TARGET_CHECKPOINT_NOT_FOUND);
-        }
-        return new ReworkDiscardAvailability("keep", true, true, true, null);
-    }
-
-    private List<Map<String, Object>> resolveGateContextArtifacts(RunEntity run, NodeModel node) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        List<ExecutionContextEntry> entries = node.getExecutionContext() == null ? List.of()
-                : node.getExecutionContext();
-        for (ExecutionContextEntry entry : entries) {
-            if (entry == null || entry.getType() == null) {
-                continue;
-            }
-            String type = normalize(entry.getType());
-            if (!"artifact_ref".equals(type)) {
-                continue;
-            }
-            String fileName = trimToNull(entry.getPath());
-            if (fileName == null) {
-                continue;
-            }
-            Path path = resolveArtifactRefPath(run, entry.getNodeId(), entry.getScope(), fileName);
-            if (path == null || !workspacePort.exists(path)) {
-                continue;
-            }
-            String content = readFileContent(path);
-            Map<String, Object> artifactInfo = new LinkedHashMap<>();
-            artifactInfo.put("artifact_key", artifactKeyForPath(fileName));
-            artifactInfo.put("source_node_id", entry.getNodeId() == null ? "" : entry.getNodeId());
-            artifactInfo.put("path", path.toString());
-            if (content != null) {
-                artifactInfo.put("content", content);
-            }
-            result.add(artifactInfo);
-        }
-        return result;
-    }
-
-    private List<Map<String, Object>> resolveHumanInputOutputArtifacts(
-            RunEntity run,
-            NodeModel node,
-            NodeExecutionEntity execution) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (HumanInputEditableArtifact artifact : resolveHumanInputEditableArtifacts(run, node, execution)) {
-            Path outputPath = resolveProducedArtifactPath(run, execution, "run", artifact.path());
-            String content = readFileContent(outputPath);
-            result.add(mapOf(
-                    "artifact_key", artifact.artifactKey(),
-                    "path", artifact.path(),
-                    "workspace_path", relativizePath(resolveProjectRoot(run), outputPath),
-                    "scope", artifact.scope(),
-                    "required", artifact.required(),
-                    "source_node_id", artifact.sourceNodeId(),
-                    "source_artifact_version_id", artifact.sourceArtifactVersionId(),
-                    "source_path", artifact.sourcePath(),
-                    "content", content));
-        }
-        return result;
+        return gatePayloadBuilder.buildGatePayload(run, node, execution);
     }
 
     private void createHumanInputOutputFiles(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        List<HumanInputEditableArtifact> editableArtifacts = resolveHumanInputEditableArtifacts(run, node, execution);
-        for (HumanInputEditableArtifact artifact : editableArtifacts) {
-            Path sourcePath = Path.of(artifact.sourcePath());
-            Path outputPath = resolveProducedArtifactPath(run, execution, "run", artifact.path());
-            createDirectories(outputPath.getParent());
-            if (workspacePort.exists(sourcePath) && !workspacePort.isDirectory(sourcePath)) {
-                try {
-                    workspacePort.copy(sourcePath, outputPath, StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException ex) {
-                    throw new ValidationException("Failed to copy human_input artifact: " + artifact.path());
-                }
-            } else if (!workspacePort.exists(outputPath)) {
-                writeFile(outputPath, new byte[0]);
-            }
-            recordArtifactVersion(
-                    run,
-                    execution.getNodeId(),
-                    artifact.artifactKey(),
-                    outputPath,
-                    ArtifactScope.RUN,
-                    ArtifactKind.HUMAN_INPUT,
-                    null);
-        }
-    }
-
-    private String readFileContent(Path path) {
-        if (path == null || !workspacePort.exists(path) || workspacePort.isDirectory(path)) {
-            return null;
-        }
-        try {
-            long size = workspacePort.size(path);
-            if (size > 512_000) {
-                return null;
-            }
-            return workspacePort.readString(path, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            log.warn("Failed to read artifact content: path={}", path, ex);
-            return null;
-        }
-    }
-
-    private String readInlineArtifactContent(Path path) {
-        if (path == null || !workspacePort.exists(path) || workspacePort.isDirectory(path)) {
-            return "";
-        }
-        try {
-            String content = workspacePort.readString(path, StandardCharsets.UTF_8);
-            return content == null ? "" : content;
-        } catch (IOException ex) {
-            log.warn("Failed to read inline artifact content: path={}", path, ex);
-            return "";
-        }
-    }
-
-    private Map<String, Object> byRefArtifactContext(Path path, String artifactKey, String sourceNodeId) {
-        return Map.of(
-                "type", "artifact_ref",
-                "artifact_key", artifactKey,
-                "path", path.toString(),
-                "source_node_id", sourceNodeId,
-                "transfer_mode", "by_ref");
+        gatePayloadBuilder.createHumanInputOutputFiles(run, node, execution);
     }
 
     private RunStatus resolveTerminalStatus(UUID runId) {
@@ -1102,52 +878,7 @@ public class RunStepService {
             NodeExecutionEntity execution,
             String nodeKind,
             CommandResult commandResult) {
-        List<PathRequirement> declared = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
-        for (PathRequirement requirement : declared) {
-            if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
-                continue;
-            }
-            if (isGlobPattern(requirement.getPath())) {
-                continue;
-            }
-            Path path = resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
-            String content = renderArtifactContent(run, node, nodeKind, commandResult, requirement.getPath());
-            writeFile(path, content.getBytes(StandardCharsets.UTF_8));
-        }
-    }
-
-    private String renderArtifactContent(
-            RunEntity run,
-            NodeModel node,
-            String nodeKind,
-            CommandResult commandResult,
-            String path) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("# ").append(node.getTitle() == null ? node.getId() : node.getTitle()).append("\n\n");
-        sb.append("- run_id: ").append(run.getId()).append("\n");
-        sb.append("- flow: ").append(run.getFlowCanonicalName()).append("\n");
-        sb.append("- node_id: ").append(node.getId()).append("\n");
-        sb.append("- node_kind: ").append(nodeKind).append("\n");
-        sb.append("- artifact_path: ").append(path).append("\n");
-        sb.append("- generated_at: ").append(clockPort.now()).append("\n\n");
-        sb.append("## Feature request\n\n");
-        sb.append(run.getFeatureRequest()).append("\n\n");
-        if (node.getInstruction() != null && !node.getInstruction().isBlank()) {
-            sb.append("## Node instruction\n\n");
-            sb.append(node.getInstruction()).append("\n\n");
-        }
-        if (commandResult != null) {
-            sb.append("## Command output\n\n");
-            sb.append("```text\n");
-            if (commandResult.stdout() != null && !commandResult.stdout().isBlank()) {
-                sb.append(commandResult.stdout()).append("\n");
-            }
-            if (commandResult.stderr() != null && !commandResult.stderr().isBlank()) {
-                sb.append("STDERR:\n").append(commandResult.stderr()).append("\n");
-            }
-            sb.append("```\n");
-        }
-        return sb.toString();
+        artifactMaterializer.materializeDeclaredArtifacts(run, node, execution, nodeKind, commandResult);
     }
 
     private void validateNodeOutputs(
@@ -1156,105 +887,16 @@ public class RunStepService {
             NodeExecutionEntity execution,
             Map<String, String> beforeMutations,
             Map<String, Map<String, String>> beforeGlobProduced) {
-        List<PathRequirement> produced = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
-        for (PathRequirement requirement : produced) {
-            if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
-                continue;
-            }
-            if (isGlobPattern(requirement.getPath())) {
-                validateGlobArtifact(run, execution, requirement, beforeGlobProduced.get(requirement.getPath()));
-            } else {
-                Path path = resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
-                boolean exists = workspacePort.exists(path);
-                if (Boolean.TRUE.equals(requirement.getRequired()) && !exists) {
-                    throw new NodeFailureException(
-                            "NODE_VALIDATION_FAILED",
-                            "Required produced artifact missing: " + requirement.getPath(),
-                            true);
-                }
-                if (exists) {
-                    recordArtifactVersion(
-                            run,
-                            execution.getNodeId(),
-                            artifactKeyForPath(requirement.getPath()),
-                            path,
-                            toArtifactScope(requirement.getScope()),
-                            ArtifactKind.PRODUCED,
-                            null);
-                }
-            }
-        }
-
-        List<PathRequirement> mutations = node.getExpectedMutations() == null ? List.of() : node.getExpectedMutations();
-        for (PathRequirement mutation : mutations) {
-            if (mutation == null || mutation.getPath() == null || mutation.getPath().isBlank()) {
-                continue;
-            }
-            Path path = resolvePath(run, mutation.getScope(), mutation.getPath());
-            String beforeChecksum = beforeMutations.get(path.toString());
-            String afterChecksum = fileChecksumOrNull(path);
-            boolean changed = beforeChecksum == null ? afterChecksum != null : !beforeChecksum.equals(afterChecksum);
-            if (Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
-                throw new NodeFailureException(
-                        "NODE_VALIDATION_FAILED",
-                        "Required expected_mutation not detected: " + mutation.getPath(),
-                        true);
-            }
-            if (changed && workspacePort.exists(path)) {
-                recordArtifactVersion(
-                        run,
-                        execution.getNodeId(),
-                        artifactKeyForPath(mutation.getPath()),
-                        path,
-                        toArtifactScope(mutation.getScope()),
-                        ArtifactKind.MUTATION,
-                        null);
-            }
-        }
+        artifactMaterializer.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
     }
 
     private Map<String, String> snapshotMutations(RunEntity run, List<PathRequirement> mutations) {
-        Map<String, String> snapshot = new HashMap<>();
-        if (mutations == null) {
-            return snapshot;
-        }
-        for (PathRequirement mutation : mutations) {
-            if (mutation == null || mutation.getPath() == null || mutation.getPath().isBlank()) {
-                continue;
-            }
-            Path path = resolvePath(run, mutation.getScope(), mutation.getPath());
-            snapshot.put(path.toString(), fileChecksumOrNull(path));
-        }
-        return snapshot;
+        return artifactMaterializer.snapshotMutations(run, mutations);
     }
 
     private Map<String, Map<String, String>> snapshotGlobProducedArtifacts(
             RunEntity run, NodeExecutionEntity execution, List<PathRequirement> produced) {
-        Map<String, Map<String, String>> perPattern = new HashMap<>();
-        if (produced == null) {
-            return perPattern;
-        }
-        for (PathRequirement req : produced) {
-            if (req == null || req.getPath() == null || req.getPath().isBlank()) {
-                continue;
-            }
-            if (!isGlobPattern(req.getPath())) {
-                continue;
-            }
-            Path base = resolveGlobBase(run, execution, req.getScope());
-            Map<String, String> snapshot = new HashMap<>();
-            try {
-                List<Path> existing = workspacePort.glob(base, req.getPath());
-                for (Path p : existing) {
-                    String rel = base.relativize(p).toString().replace('\\', '/');
-                    snapshot.put(rel, fileChecksumOrNull(p));
-                }
-            } catch (IOException e) {
-                log.warn("glob_pre_snapshot_failed pattern={} run={}: {}", req.getPath(), run.getId(), e.getMessage());
-            }
-            perPattern.put(req.getPath(), snapshot);
-        }
-        return perPattern;
+        return artifactMaterializer.snapshotGlobProducedArtifacts(run, execution, produced);
     }
 
     private List<Map<String, Object>> resolveExecutionContext(RunEntity run, NodeModel node) {
@@ -1329,6 +971,24 @@ public class RunStepService {
                     "size_tokens_approx", approxTokens(candidate.sizeBytes())));
         }
         return resolved;
+    }
+
+    private Map<String, Object> byRefArtifactContext(Path path, String artifactKey, String sourceNodeId) {
+        return Map.of(
+                "type", "artifact_ref",
+                "artifact_key", artifactKey,
+                "path", path.toString(),
+                "source_node_id", sourceNodeId,
+                "transfer_mode", "by_ref");
+    }
+
+    private String readInlineArtifactContent(Path path) {
+        try {
+            return workspacePort.readString(path, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            log.warn("Failed to read inline artifact content: path={}", path, ex);
+            return "";
+        }
     }
 
     private void applyTransition(
@@ -1414,27 +1074,11 @@ public class RunStepService {
     }
 
     private String extractStepSummaryRoute(String stepSummaryJson) {
-        if (stepSummaryJson == null) {
-            return null;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(stepSummaryJson);
-            return trimToNull(root.path("route").asText(null));
-        } catch (Exception ignored) {
-            return null;
-        }
+        return stepSummaryService.extractStepSummaryRoute(stepSummaryJson);
     }
 
     private String extractStringFromJson(String json, String field) {
-        if (json == null || field == null) {
-            return null;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(json);
-            return trimToNull(root.path(field).asText(null));
-        } catch (Exception ignored) {
-            return null;
-        }
+        return stepSummaryService.extractStringFromJson(json, field);
     }
 
     private AgentSessionSelection selectAgentSession(RunEntity run, NodeModel node, ReworkContext reworkContext) {
@@ -1490,167 +1134,7 @@ public class RunStepService {
             NodeModel node,
             NodeExecutionEntity execution,
             String nodeKind) {
-        if (!Boolean.TRUE.equals(node.getCheckpointBeforeRun())) {
-            return;
-        }
-        if (!Set.of("ai", "command").contains(nodeKind)) {
-            return;
-        }
-
-        Path operationRoot = resolveNodeExecutionRoot(run, execution);
-        Path workingDirectory = resolveProjectScopeRoot(resolveRunWorkspaceRoot(run));
-        String checkpointCommitMessage = "checkpoint:" + node.getId() + ":" + execution.getId();
-        configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
-
-        CommandResult addResult = runGitCommand(
-                run,
-                execution,
-                "checkpoint_add",
-                List.of("git", "add", "-A"),
-                workingDirectory,
-                operationRoot);
-        ensureGitCommandSuccess("checkpoint add", addResult);
-
-        CommandResult commitResult = runGitCommand(
-                run,
-                execution,
-                "checkpoint_commit",
-                List.of("git", "commit", "--allow-empty", "-m", checkpointCommitMessage),
-                workingDirectory,
-                operationRoot);
-        ensureGitCommandSuccess("checkpoint commit", commitResult);
-
-        CommandResult shaResult = runGitCommand(
-                run,
-                execution,
-                "checkpoint_rev_parse",
-                List.of("git", "rev-parse", "HEAD"),
-                workingDirectory,
-                operationRoot);
-        ensureGitCommandSuccess("checkpoint rev-parse", shaResult);
-
-        String checkpointSha = parseCheckpointSha(shaResult.stdout());
-        if (checkpointSha == null) {
-            runtimeStepTxService.appendAudit(
-                    run.getId(),
-                    execution.getId(),
-                    null,
-                    "checkpoint_creation_failed",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    mapOf(
-                            "phase", "rev_parse",
-                            "reason", "empty_or_invalid_sha",
-                            "stdout", truncate(shaResult.stdout(), 4000),
-                            "stderr", truncate(shaResult.stderr(), 4000)));
-            throw new NodeFailureException(
-                    "CHECKPOINT_CREATION_FAILED",
-                    "Failed to resolve checkpoint commit SHA",
-                    false);
-        }
-
-        runtimeStepTxService.markNodeExecutionCheckpoint(run.getId(), execution.getId(), checkpointSha,
-                clockPort.now());
-        runtimeStepTxService.appendAudit(
-                run.getId(),
-                execution.getId(),
-                null,
-                "checkpoint_created",
-                ActorType.SYSTEM,
-                "runtime",
-                mapOf(
-                        "checkpoint_commit_sha", checkpointSha,
-                        "stdout", truncate(commitResult.stdout(), 4000),
-                        "stderr", truncate(commitResult.stderr(), 4000)));
-    }
-
-    private void configureCheckpointGitIdentity(
-            RunEntity run,
-            NodeExecutionEntity execution,
-            Path workingDirectory,
-            Path operationRoot) {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = trimToNull(settings.localGitUsername());
-        String localEmail = trimToNull(settings.localGitEmail());
-        if (localUser == null || localEmail == null) {
-            throw new NodeFailureException(
-                    "CHECKPOINT_CREATION_FAILED",
-                    "Runtime local git identity is empty",
-                    false);
-        }
-
-        CommandResult configNameResult = runGitCommand(
-                run,
-                execution,
-                "checkpoint_config_user_name",
-                List.of("git", "config", "user.name", localUser),
-                workingDirectory,
-                operationRoot);
-        ensureGitCommandSuccess("checkpoint config user.name", configNameResult);
-
-        CommandResult configEmailResult = runGitCommand(
-                run,
-                execution,
-                "checkpoint_config_user_email",
-                List.of("git", "config", "user.email", localEmail),
-                workingDirectory,
-                operationRoot);
-        ensureGitCommandSuccess("checkpoint config user.email", configEmailResult);
-    }
-
-    private CommandResult runGitCommand(
-            RunEntity run,
-            NodeExecutionEntity execution,
-            String operationName,
-            List<String> command,
-            Path workingDirectory,
-            Path operationRoot) {
-        Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
-        Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
-        try {
-            return runGitCommandRunner.runGitCommand(run.getId(), command, workingDirectory, stdoutPath, stderrPath);
-        } catch (IOException ex) {
-            runtimeStepTxService.appendAudit(
-                    run.getId(),
-                    execution == null ? null : execution.getId(),
-                    null,
-                    "checkpoint_command_failed",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    mapOf(
-                            "operation", operationName,
-                            "command", command,
-                            "error", ex.getMessage()));
-            throw new NodeFailureException(
-                    "CHECKPOINT_CREATION_FAILED",
-                    "Checkpoint command failed: " + operationName,
-                    false);
-        }
-    }
-
-    private void ensureGitCommandSuccess(String operation, CommandResult result) {
-        if (result.exitCode() == 0) {
-            return;
-        }
-        throw new NodeFailureException(
-                "CHECKPOINT_CREATION_FAILED",
-                operation + " failed with exit code " + result.exitCode(),
-                false,
-                mapOf(
-                        "stdout", truncate(result.stdout(), 4000),
-                        "stderr", truncate(result.stderr(), 4000)));
-    }
-
-    private String parseCheckpointSha(String stdout) {
-        String normalized = trimToNull(stdout);
-        if (normalized == null) {
-            return null;
-        }
-        String firstLine = normalized.split("\\R", 2)[0].trim();
-        if (firstLine.matches("^[0-9a-fA-F]{40}$")) {
-            return firstLine.toLowerCase(Locale.ROOT);
-        }
-        return null;
+        nodeCheckpointService.createCheckpointBeforeExecution(run, node, execution, nodeKind);
     }
 
     private List<HumanInputEditableArtifact> resolveHumanInputEditableArtifacts(
@@ -1725,50 +1209,6 @@ public class RunStepService {
         return runWorkspacePaths.resolveGlobBase(run, execution, scopeRaw);
     }
 
-    private void validateGlobArtifact(
-            RunEntity run,
-            NodeExecutionEntity execution,
-            PathRequirement requirement,
-            Map<String, String> snapshot) {
-        Path base = resolveGlobBase(run, execution, requirement.getScope());
-        List<Path> matches;
-        try {
-            matches = workspacePort.glob(base, requirement.getPath());
-        } catch (IOException e) {
-            throw new NodeFailureException("NODE_VALIDATION_FAILED",
-                    "Glob evaluation failed for: " + requirement.getPath(), true);
-        }
-        if (matches.size() > MAX_GLOB_MATCHES_PER_PATTERN) {
-            throw new NodeFailureException("GLOB_RESULT_TOO_LARGE",
-                    "Glob pattern matched more than " + MAX_GLOB_MATCHES_PER_PATTERN
-                            + " files: " + requirement.getPath(), true);
-        }
-        List<GlobMatch> newOrChanged = new ArrayList<>();
-        for (Path match : matches) {
-            String rel = base.relativize(match).toString().replace('\\', '/');
-            String afterChecksum = fileChecksumOrNull(match);
-            String beforeChecksum = snapshot == null ? null : snapshot.get(rel);
-            boolean isNew = beforeChecksum == null && afterChecksum != null;
-            boolean isChanged = beforeChecksum != null && afterChecksum != null
-                    && !beforeChecksum.equals(afterChecksum);
-            if (isNew || isChanged) {
-                newOrChanged.add(new GlobMatch(match, rel));
-            }
-        }
-        if (Boolean.TRUE.equals(requirement.getRequired()) && newOrChanged.isEmpty()) {
-            throw new NodeFailureException("NODE_VALIDATION_FAILED",
-                    "Required produced artifact has no new or changed matches (glob): "
-                            + requirement.getPath(), true);
-        }
-        for (GlobMatch m : newOrChanged) {
-            recordArtifactVersion(run, execution.getNodeId(),
-                    artifactKeyForGlobMatch(m.relPath()), m.path(),
-                    toArtifactScope(requirement.getScope()), ArtifactKind.PRODUCED, null);
-        }
-    }
-
-    private record GlobMatch(Path path, String relPath) {}
-
     private Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw,
             String fileName) {
         return artifactPathResolver.resolveProducedArtifactPath(run, execution, scopeRaw, fileName);
@@ -1780,14 +1220,6 @@ public class RunStepService {
 
     private Path resolveArtifactRefGlobMatch(Path base, String pattern) {
         return artifactPathResolver.resolveArtifactRefGlobMatch(base, pattern);
-    }
-
-    private String relativizePath(Path root, Path path) {
-        try {
-            return root.relativize(path).toString().replace('\\', '/');
-        } catch (Exception ex) {
-            return path.toAbsolutePath().normalize().toString().replace('\\', '/');
-        }
     }
 
     private String fileChecksumOrNull(Path path) {
@@ -1804,26 +1236,6 @@ public class RunStepService {
 
     private void createDirectories(Path path) {
         workspaceFs.createDirectories(path);
-    }
-
-    private void recordArtifactVersion(
-            RunEntity run,
-            String nodeId,
-            String artifactKey,
-            Path path,
-            ArtifactScope scope,
-            ArtifactKind kind,
-            Integer explicitSizeBytes) {
-        long size = explicitSizeBytes == null ? fileSize(path) : explicitSizeBytes.longValue();
-        runtimeStepTxService.recordArtifactVersion(
-                run.getId(),
-                nodeId,
-                artifactKey,
-                path.toString(),
-                scope,
-                kind,
-                fileChecksumOrNull(path),
-                size);
     }
 
     private ArtifactScope toArtifactScope(String scopeRaw) {
@@ -1882,197 +1294,6 @@ public class RunStepService {
         return artifactPathResolver.artifactKeyForGlobMatch(relativePath);
     }
 
-    private List<GitChangeEntry> listGitChanges(RunEntity run) {
-        CommandResult statusResult = runGitQuery(run, List.of("git", "status", "--porcelain", "--untracked-files=all"));
-        if (statusResult.exitCode() != 0) {
-            throw new ValidationException("Failed to read git status for run: " + run.getId());
-        }
-        List<String> changedPaths = expandGitPaths(run, parseGitStatusPaths(statusResult.stdout()));
-        CommandResult numstatResult = runGitQuery(run, List.of("git", "diff", "--numstat"));
-        if (numstatResult.exitCode() != 0) {
-            throw new ValidationException("Failed to read git numstat for run: " + run.getId());
-        }
-        Map<String, GitNumstat> numstatByPath = parseGitNumstat(numstatResult.stdout());
-        List<GitChangeEntry> result = new ArrayList<>();
-        for (String path : changedPaths) {
-            String status = inferGitStatus(path, statusResult.stdout());
-            GitNumstat stat = numstatByPath.get(path);
-            if (stat == null && "untracked".equals(status)) {
-                stat = readUntrackedNumstat(run, path);
-            }
-            int added = stat == null ? 0 : stat.added();
-            int removed = stat == null ? 0 : stat.removed();
-            boolean binary = stat != null && stat.binary();
-            result.add(new GitChangeEntry(path, status, added, removed, binary));
-        }
-        return result;
-    }
-
-    private GitNumstat readUntrackedNumstat(RunEntity run, String path) {
-        CommandResult result = runGitQuery(run, List.of(
-                "git", "diff", "--numstat", "--no-index", "--", "/dev/null", path));
-        if (result.exitCode() != 0 && result.exitCode() != 1) {
-            return null;
-        }
-        Map<String, GitNumstat> parsed = parseGitNumstat(result.stdout());
-        if (parsed.containsKey(path)) {
-            return parsed.get(path);
-        }
-        if (!parsed.isEmpty()) {
-            return parsed.values().iterator().next();
-        }
-        return null;
-    }
-
-    private List<String> expandGitPaths(RunEntity run, List<String> rawPaths) {
-        if (rawPaths == null || rawPaths.isEmpty()) {
-            return List.of();
-        }
-        Path projectRoot = resolveProjectRoot(run);
-        List<String> expanded = new ArrayList<>();
-        for (String raw : rawPaths) {
-            String path = trimToNull(raw);
-            if (path == null) {
-                continue;
-            }
-            Path resolved = projectRoot.resolve(path).normalize();
-            if (!resolved.startsWith(projectRoot)) {
-                continue;
-            }
-            if (workspacePort.isDirectory(resolved)) {
-                try {
-                    for (Path file : workspacePort.listRegularFilesRecursively(resolved)) {
-                        expanded.add(projectRoot.relativize(file).toString().replace('\\', '/'));
-                    }
-                } catch (IOException ex) {
-                    expanded.add(path.replace('\\', '/'));
-                }
-            } else {
-                expanded.add(path.replace('\\', '/'));
-            }
-        }
-        return expanded.stream().distinct().toList();
-    }
-
-    private CommandResult runGitQuery(RunEntity run, List<String> command) {
-        Path operationRoot = resolveRunScopeRoot(resolveRunWorkspaceRoot(run)).resolve(".runtime")
-                .resolve("gate-review");
-        String suffix = String.valueOf(System.nanoTime());
-        Path stdoutPath = operationRoot.resolve("git-" + suffix + ".stdout.log");
-        Path stderrPath = operationRoot.resolve("git-" + suffix + ".stderr.log");
-        try {
-            return runGitCommandRunner.runGitCommand(
-                    run.getId(),
-                    command,
-                    resolveProjectRoot(run),
-                    Math.max(10, settingsService.getAiTimeoutSeconds()),
-                    stdoutPath,
-                    stderrPath);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to execute git command for run: " + run.getId());
-        }
-    }
-
-    private List<String> parseGitStatusPaths(String rawStatus) {
-        List<String> paths = new ArrayList<>();
-        if (rawStatus == null || rawStatus.isBlank()) {
-            return paths;
-        }
-        for (String line : rawStatus.split("\n")) {
-            if (line == null || line.isBlank() || line.length() < 4) {
-                continue;
-            }
-            String pathPart = line.substring(3).trim();
-            if (pathPart.contains(" -> ")) {
-                String[] parts = pathPart.split(" -> ");
-                pathPart = parts[parts.length - 1].trim();
-            }
-            if (!pathPart.isBlank()) {
-                paths.add(pathPart);
-            }
-        }
-        return paths.stream().distinct().toList();
-    }
-
-    private Map<String, GitNumstat> parseGitNumstat(String rawNumstat) {
-        Map<String, GitNumstat> stats = new LinkedHashMap<>();
-        if (rawNumstat == null || rawNumstat.isBlank()) {
-            return stats;
-        }
-        for (String line : rawNumstat.split("\n")) {
-            if (line == null || line.isBlank()) {
-                continue;
-            }
-            String[] parts = line.split("\t");
-            if (parts.length < 3) {
-                continue;
-            }
-            String addedRaw = parts[0].trim();
-            String removedRaw = parts[1].trim();
-            String path = normalizeNumstatPath(parts[2].trim());
-            boolean binary = "-".equals(addedRaw) || "-".equals(removedRaw);
-            int added = binary ? 0 : parseIntSafe(addedRaw);
-            int removed = binary ? 0 : parseIntSafe(removedRaw);
-            stats.put(path, new GitNumstat(added, removed, binary));
-        }
-        return stats;
-    }
-
-    private String normalizeNumstatPath(String rawPath) {
-        String path = rawPath == null ? "" : rawPath.trim();
-        if (path.contains(" => ")) {
-            String[] parts = path.split(" => ");
-            path = parts[parts.length - 1].trim();
-        }
-        if (path.startsWith("b/")) {
-            path = path.substring(2);
-        }
-        return path;
-    }
-
-    private int parseIntSafe(String value) {
-        try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException ex) {
-            return 0;
-        }
-    }
-
-    private String inferGitStatus(String path, String rawStatus) {
-        if (rawStatus == null || rawStatus.isBlank()) {
-            return "modified";
-        }
-        for (String line : rawStatus.split("\n")) {
-            if (line == null || line.isBlank() || line.length() < 4) {
-                continue;
-            }
-            String candidatePath = line.substring(3).trim();
-            if (candidatePath.contains(" -> ")) {
-                String[] parts = candidatePath.split(" -> ");
-                candidatePath = parts[parts.length - 1].trim();
-            }
-            if (!path.equals(candidatePath)) {
-                continue;
-            }
-            String code = line.substring(0, 2).trim();
-            if (code.isBlank()) {
-                return "modified";
-            }
-            if ("??".equals(code))
-                return "untracked";
-            if (code.contains("A"))
-                return "added";
-            if (code.contains("D"))
-                return "deleted";
-            if (code.contains("R"))
-                return "renamed";
-            if (code.contains("M"))
-                return "modified";
-            return code.toLowerCase(Locale.ROOT);
-        }
-        return "modified";
-    }
-
     private Map<String, Object> mapOf(Object... keyValues) {
         return jsonPayloads.mapOf(keyValues);
     }
@@ -2123,25 +1344,11 @@ public class RunStepService {
         return jsonPayloads.toJson(value);
     }
 
-    private record GitNumstat(
-            int added,
-            int removed,
-            boolean binary) {
-    }
-
     private record InlineArtifactContext(
             String artifactKey,
             Path path,
             String sourceNodeId,
             long sizeBytes) {
-    }
-
-    private record ReworkDiscardAvailability(
-            String mode,
-            boolean keepChanges,
-            boolean keepChangesSelectable,
-            boolean discardAvailable,
-            String unavailableReason) {
     }
 
     private record RetryPolicy(
@@ -2211,120 +1418,15 @@ public class RunStepService {
     }
 
     private String extractStepSummary(RunEntity run, NodeExecutionEntity execution, String stdout) {
-        String fileSummary = extractStepSummaryFromFile(run, execution);
-        if (fileSummary != null) {
-            return fileSummary;
-        }
-        return extractStepSummaryFromStdout(stdout);
-    }
-
-    private String extractStepSummaryFromFile(RunEntity run, NodeExecutionEntity execution) {
-        Path summaryPath = resolveStepSummaryPath(run, execution);
-        if (!workspacePort.exists(summaryPath) || workspacePort.isDirectory(summaryPath)) {
-            return null;
-        }
-        try {
-            String raw = workspacePort.readString(summaryPath, StandardCharsets.UTF_8);
-            return parseStepSummary(raw);
-        } catch (IOException ex) {
-            log.warn("Failed to read step summary file at {}: {}", summaryPath, ex.getMessage());
-            return null;
-        }
-    }
-
-    private String extractStepSummaryFromStdout(String stdout) {
-        if (stdout == null) {
-            return null;
-        }
-        int markerIdx = stdout.lastIndexOf("STEP_SUMMARY:");
-        if (markerIdx < 0) {
-            return null;
-        }
-        String after = stdout.substring(markerIdx + "STEP_SUMMARY:".length());
-        int jsonBlockStart = after.indexOf("```json");
-        if (jsonBlockStart < 0) {
-            return null;
-        }
-        int contentStart = after.indexOf('\n', jsonBlockStart);
-        if (contentStart < 0) {
-            return null;
-        }
-        contentStart++;
-        int jsonEnd = after.indexOf("```", contentStart);
-        if (jsonEnd < 0) {
-            return null;
-        }
-        String json = after.substring(contentStart, jsonEnd).trim();
-        return parseStepSummary(json);
+        return stepSummaryService.extractStepSummary(run, execution, stdout);
     }
 
     private Path resolveStepSummaryPath(RunEntity run, NodeExecutionEntity execution) {
-        return resolveNodeExecutionRoot(run, execution).resolve(STEP_SUMMARY_FILE_NAME);
-    }
-
-    private String parseStepSummary(String rawJson) {
-        String json = trimToNull(rawJson);
-        if (json == null) {
-            return null;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(json);
-            if (!root.isObject()) {
-                return null;
-            }
-            return json;
-        } catch (Exception ignored) {
-            return null;
-        }
+        return stepSummaryService.resolveStepSummaryPath(run, execution);
     }
 
     private void validateStepSummaryOrThrow(String stepSummaryJson, String nodeKind, String nodeId, int attemptNo) {
-        String schemaPath = resolveStepSummarySchemaPath(nodeKind);
-        if (schemaPath == null) {
-            return;
-        }
-        try {
-            JsonNode root = objectMapper.readTree(stepSummaryJson);
-            jsonSchemaValidator.validate(root, schemaPath);
-        } catch (ValidationException ex) {
-            throw new NodeFailureException(
-                    "NODE_SUMMARY_VALIDATION_FAILED",
-                    "Step summary validation failed for node " + nodeId + ": " + ex.getMessage(),
-                    false,
-                    mapOf(
-                            "node_id", nodeId,
-                            "attempt", attemptNo,
-                            "node_kind", nodeKind,
-                            "schema_path", schemaPath,
-                            "error", ex.getMessage()
-                    )
-            );
-        } catch (Exception ex) {
-            throw new NodeFailureException(
-                    "NODE_SUMMARY_VALIDATION_FAILED",
-                    "Step summary is not a valid JSON object for node " + nodeId,
-                    false,
-                    mapOf(
-                            "node_id", nodeId,
-                            "attempt", attemptNo,
-                            "node_kind", nodeKind
-                    )
-            );
-        }
-    }
-
-    private String resolveStepSummarySchemaPath(String nodeKind) {
-        String normalizedNodeKind = normalize(nodeKind);
-        if (normalizedNodeKind == null) {
-            return null;
-        }
-        return switch (normalizedNodeKind) {
-            case "ai" -> STEP_SUMMARY_AI_SCHEMA_PATH;
-            case "command" -> STEP_SUMMARY_COMMAND_SCHEMA_PATH;
-            case "human_input" -> STEP_SUMMARY_HUMAN_INPUT_SCHEMA_PATH;
-            case "human_approval" -> STEP_SUMMARY_HUMAN_APPROVAL_SCHEMA_PATH;
-            default -> null;
-        };
+        stepSummaryService.validateStepSummaryOrThrow(stepSummaryJson, nodeKind, nodeId, attemptNo);
     }
 
     private record AgentSessionSelection(

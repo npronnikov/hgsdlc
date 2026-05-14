@@ -11,34 +11,20 @@ import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
-import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
-import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
-import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
-import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.*;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.function.Function;
 
 @Service
 public class GateDecisionService {
@@ -47,51 +33,48 @@ public class GateDecisionService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
-    private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final RuntimeStepTxService runtimeStepTxService;
-    private final SettingsService settingsService;
-    private final ObjectMapper objectMapper;
-    private final ProcessExecutionPort processExecutionPort;
-    private final WorkspacePort workspacePort;
     private final IdentityPort identityPort;
     private final JsonPayloads jsonPayloads;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspaceFs workspaceFs;
     private final ArtifactPathResolver artifactPathResolver;
     private final HumanInputArtifactResolver humanInputArtifactResolver;
+    private final ObjectMapper objectMapper;
+    private final GateStepSummaryBuilder gateStepSummaryBuilder;
+    private final GateCheckpointRollback gateCheckpointRollback;
+    private final GateSubmissionValidator gateSubmissionValidator;
 
     public GateDecisionService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
-            ExecutionArtifactVersionRepository artifactVersionRepository,
             RuntimeStepTxService runtimeStepTxService,
-            SettingsService settingsService,
-            ObjectMapper objectMapper,
-            ProcessExecutionPort processExecutionPort,
-            WorkspacePort workspacePort,
             IdentityPort identityPort,
             JsonPayloads jsonPayloads,
             RunWorkspacePaths runWorkspacePaths,
             WorkspaceFs workspaceFs,
             ArtifactPathResolver artifactPathResolver,
-            HumanInputArtifactResolver humanInputArtifactResolver
+            HumanInputArtifactResolver humanInputArtifactResolver,
+            ObjectMapper objectMapper,
+            GateStepSummaryBuilder gateStepSummaryBuilder,
+            GateCheckpointRollback gateCheckpointRollback,
+            GateSubmissionValidator gateSubmissionValidator
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
-        this.artifactVersionRepository = artifactVersionRepository;
         this.runtimeStepTxService = runtimeStepTxService;
-        this.settingsService = settingsService;
-        this.objectMapper = objectMapper;
-        this.processExecutionPort = processExecutionPort;
-        this.workspacePort = workspacePort;
         this.identityPort = identityPort;
         this.jsonPayloads = jsonPayloads;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspaceFs = workspaceFs;
         this.artifactPathResolver = artifactPathResolver;
         this.humanInputArtifactResolver = humanInputArtifactResolver;
+        this.objectMapper = objectMapper;
+        this.gateStepSummaryBuilder = gateStepSummaryBuilder;
+        this.gateCheckpointRollback = gateCheckpointRollback;
+        this.gateSubmissionValidator = gateSubmissionValidator;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -128,7 +111,7 @@ public class GateDecisionService {
         }
         NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
-        List<HumanInputEditableArtifact> allowedArtifacts = resolveHumanInputEditableArtifacts(run, node, gateExecution);
+        List<HumanInputEditableArtifact> allowedArtifacts = humanInputArtifactResolver.resolve(run, node, gateExecution);
         Map<String, HumanInputEditableArtifact> allowedByComposite = new LinkedHashMap<>();
         for (HumanInputEditableArtifact allowed : allowedArtifacts) {
             allowedByComposite.put(artifactCompositeKey(allowed.artifactKey(), allowed.path(), allowed.scope()), allowed);
@@ -138,15 +121,15 @@ public class GateDecisionService {
         }
         Map<String, String> checksumBeforeEdit = new LinkedHashMap<>();
         for (HumanInputEditableArtifact allowed : allowedArtifacts) {
-            Path outputPath = resolveProducedArtifactPath(run, gateExecution, allowed.scope(), allowed.path());
+            Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, gateExecution, allowed.scope(), allowed.path());
             checksumBeforeEdit.put(
                     artifactCompositeKey(allowed.artifactKey(), allowed.path(), allowed.scope()),
-                    fileChecksumOrNull(outputPath)
+                    workspaceFs.fileChecksumOrNull(outputPath)
             );
         }
 
         for (SubmittedArtifact artifact : command.artifacts()) {
-            validateSubmittedArtifact(artifact);
+            gateSubmissionValidator.validateSubmittedArtifact(artifact);
             HumanInputEditableArtifact expected = allowedByComposite.get(
                     artifactCompositeKey(artifact.artifactKey(), artifact.path(), artifact.scope())
             );
@@ -154,26 +137,26 @@ public class GateDecisionService {
                 throw new ValidationException("Submitted artifact is not allowed for this human_input gate: "
                         + artifact.artifactKey() + " (" + artifact.path() + ")");
             }
-            byte[] content = decodeBase64(artifact.contentBase64());
-            Path path = resolveProducedArtifactPath(run, gateExecution, expected.scope(), expected.path());
-            writeFile(path, content);
-            recordArtifactVersion(
+            byte[] content = gateSubmissionValidator.decodeBase64(artifact.contentBase64());
+            Path path = artifactPathResolver.resolveProducedArtifactPath(run, gateExecution, expected.scope(), expected.path());
+            workspaceFs.writeFile(path, content);
+            gateSubmissionValidator.recordArtifactVersion(
                     run,
                     gate.getNodeId(),
                     expected.artifactKey(),
                     path,
-                    toArtifactScope(expected.scope()),
+                    artifactPathResolver.toArtifactScope(expected.scope()),
                     ArtifactKind.HUMAN_INPUT,
                     content.length
             );
         }
-        List<String> validationErrors = validateHumanInputOutputs(run, gateExecution, allowedArtifacts, checksumBeforeEdit);
+        List<String> validationErrors = gateSubmissionValidator.validateHumanInputOutputs(run, gateExecution, allowedArtifacts, checksumBeforeEdit);
         if (!validationErrors.isEmpty()) {
             runtimeStepTxService.markGateValidationFailed(
                     run.getId(),
                     gate.getId(),
                     gate.getNodeExecutionId(),
-                    trimToNull(command.comment()),
+                    TextUtil.trimToNull(command.comment()),
                     validationErrors
             );
             throw new UnprocessableEntityException(validationErrors.getFirst());
@@ -186,17 +169,16 @@ public class GateDecisionService {
                 "gate_input_submitted",
                 ActorType.HUMAN,
                 identityPort.resolveActorId(user),
-                mapOf("comment", trimToNull(command.comment()))
+                jsonPayloads.mapOf("comment", TextUtil.trimToNull(command.comment()))
         );
         GateInstanceEntity updatedGate = runtimeStepTxService.submitGateInput(
                 run.getId(),
                 gate.getId(),
                 gate.getNodeExecutionId(),
-                trimToNull(command.comment())
+                TextUtil.trimToNull(command.comment())
         );
-        Map<String, Object> submitSummary = buildGateSubmitStepSummary(node, gateExecution, trimToNull(command.comment()));
-        String submitSummaryJson = toJson(submitSummary);
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), submitSummaryJson);
+        Map<String, Object> submitSummary = gateStepSummaryBuilder.buildGateSubmitStepSummary(node, gateExecution, TextUtil.trimToNull(command.comment()));
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(submitSummary));
         applyTransition(run, null, updatedGate, node.getHandlerTransition("on_submit"), "on_submit");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
@@ -229,12 +211,11 @@ public class GateDecisionService {
                 gate.getId(),
                 gate.getNodeExecutionId(),
                 identityPort.resolveActorId(user),
-                trimToNull(command.comment()),
+                TextUtil.trimToNull(command.comment()),
                 command.reviewedArtifactVersionIds()
         );
-        Map<String, Object> approveSummary = buildGateApproveStepSummary(node, gateExecution, trimToNull(command.comment()));
-        String approveSummaryJson = toJson(approveSummary);
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), approveSummaryJson);
+        Map<String, Object> approveSummary = gateStepSummaryBuilder.buildGateApproveStepSummary(node, gateExecution, TextUtil.trimToNull(command.comment()));
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(approveSummary));
         applyTransition(run, null, updatedGate, node.getHandlerTransition("on_approve"), "on_approve");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
@@ -277,7 +258,7 @@ public class GateDecisionService {
         boolean keepChanges = checkpointConfigured ? requestedKeepChanges : true;
         String effectiveMode = keepChanges ? "keep" : "discard";
 
-        String sessionPolicyRaw = trimToNull(command.sessionPolicy());
+        String sessionPolicyRaw = TextUtil.trimToNull(command.sessionPolicy());
         ReworkSessionPolicy sessionPolicyEffective;
         boolean sharedSessionMode = run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION;
         if (!keepChanges) {
@@ -303,9 +284,9 @@ public class GateDecisionService {
         }
 
         if (!keepChanges) {
-            rollbackWorkspaceToCheckpoint(run, transitionTarget, gate.getId());
+            gateCheckpointRollback.rollback(run, transitionTarget, gate.getId());
         }
-        String reworkInstruction = trimToNull(command.instruction());
+        String reworkInstruction = TextUtil.trimToNull(command.instruction());
         NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
         GateInstanceEntity updatedGate = runtimeStepTxService.requestRework(
@@ -314,82 +295,21 @@ public class GateDecisionService {
                 gate.getNodeExecutionId(),
                 identityPort.resolveActorId(user),
                 effectiveMode,
-                trimToNull(command.comment()),
+                TextUtil.trimToNull(command.comment()),
                 reworkInstruction,
                 sessionPolicyRaw,
                 sessionPolicyEffective.apiValue(),
                 command.reviewedArtifactVersionIds()
         );
-        Map<String, Object> reworkSummary = buildGateReworkStepSummary(
+        Map<String, Object> reworkSummary = gateStepSummaryBuilder.buildGateReworkStepSummary(
                 node, gateExecution, keepChanges, sessionPolicyEffective.apiValue(),
-                reworkInstruction, trimToNull(command.comment()));
-        String reworkSummaryJson = toJson(reworkSummary);
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), reworkSummaryJson);
+                reworkInstruction, TextUtil.trimToNull(command.comment()));
+        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(reworkSummary));
         applyTransition(run, null, updatedGate, transitionTarget, "on_rework");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
 
-    private List<String> validateHumanInputOutputs(
-            RunEntity run,
-            NodeExecutionEntity execution,
-            List<HumanInputEditableArtifact> allowedArtifacts,
-            Map<String, String> checksumBeforeEdit
-    ) {
-        List<String> errors = new ArrayList<>();
-        for (HumanInputEditableArtifact artifact : allowedArtifacts) {
-            if (!artifact.required()) {
-                continue;
-            }
-            Path path = resolveProducedArtifactPath(run, execution, artifact.scope(), artifact.path());
-            if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
-                errors.add("Required human_input artifact missing: " + artifact.path());
-                continue;
-            }
-            if (isFileEmptyOrBlank(path)) {
-                errors.add("Required human_input artifact is empty: " + artifact.path());
-                continue;
-            }
-            String currentChecksum = fileChecksumOrNull(path);
-            String previousChecksum = checksumBeforeEdit.get(
-                    artifactCompositeKey(artifact.artifactKey(), artifact.path(), artifact.scope())
-            );
-            if (previousChecksum != null && previousChecksum.equals(currentChecksum)) {
-                errors.add("Required human_input artifact was not modified: " + artifact.path());
-            }
-        }
-        return errors;
-    }
-
-    private List<HumanInputEditableArtifact> resolveHumanInputEditableArtifacts(
-            RunEntity run,
-            NodeModel humanInputNode,
-            NodeExecutionEntity execution
-    ) {
-        return humanInputArtifactResolver.resolve(run, humanInputNode, execution);
-    }
-
-    private boolean isProducedArtifactDeclared(NodeModel sourceNode, String artifactPath, String scope) {
-        return artifactPathResolver.isProducedArtifactDeclared(sourceNode, artifactPath, scope);
-    }
-
-    private boolean isFileEmptyOrBlank(Path path) {
-        try {
-            if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
-                return true;
-            }
-            long size = workspacePort.size(path);
-            if (size == 0) {
-                return true;
-            }
-            if (size > 1_048_576) {
-                return false;
-            }
-            String content = workspacePort.readString(path, StandardCharsets.UTF_8);
-            return content.trim().isEmpty();
-        } catch (IOException ex) {
-            return true;
-        }
-    }
+    // ---- Private helpers ----
 
     private void applyTransition(
             RunEntity run,
@@ -410,183 +330,6 @@ public class GateDecisionService {
                 targetNodeId,
                 transitionLabel
         );
-    }
-
-    private void rollbackWorkspaceToCheckpoint(RunEntity run, String reworkTargetNodeId, UUID gateId) {
-        NodeExecutionEntity targetExecution = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), reworkTargetNodeId)
-                .orElseThrow(() -> new ValidationException(
-                        "CHECKPOINT_NOT_FOUND_FOR_REWORK: execution not found for node " + reworkTargetNodeId
-                ));
-
-        String checkpointCommitSha = trimToNull(targetExecution.getCheckpointCommitSha());
-        if (!targetExecution.isCheckpointEnabled() || checkpointCommitSha == null) {
-            throw new ValidationException(
-                    "CHECKPOINT_NOT_FOUND_FOR_REWORK: checkpoint is missing for node " + reworkTargetNodeId
-            );
-        }
-
-        Path operationRoot = resolveRunScopeRoot(resolveRunWorkspaceRoot(run)).resolve(".runtime").resolve("rework-reset");
-        Path workingDirectory = resolveProjectScopeRoot(resolveRunWorkspaceRoot(run));
-        CommandResult resetResult;
-        CommandResult cleanResult;
-        try {
-            ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
-                    new ProcessExecutionPort.ProcessExecutionRequest(
-                            run.getId(),
-                            List.of("git", "reset", "--hard", checkpointCommitSha),
-                            workingDirectory,
-                            settingsService.getAiTimeoutSeconds(),
-                            operationRoot.resolve("checkpoint_reset.stdout.log"),
-                            operationRoot.resolve("checkpoint_reset.stderr.log"),
-                            true
-                    )
-            );
-            resetResult = new CommandResult(
-                    result.exitCode(),
-                    result.stdout(),
-                    result.stderr(),
-                    result.stdoutPath(),
-                    result.stderrPath()
-            );
-            ProcessExecutionPort.ProcessExecutionResult clean = processExecutionPort.execute(
-                    new ProcessExecutionPort.ProcessExecutionRequest(
-                            run.getId(),
-                            List.of("git", "clean", "-fd"),
-                            workingDirectory,
-                            settingsService.getAiTimeoutSeconds(),
-                            operationRoot.resolve("checkpoint_clean.stdout.log"),
-                            operationRoot.resolve("checkpoint_clean.stderr.log"),
-                            true
-                    )
-            );
-            cleanResult = new CommandResult(
-                    clean.exitCode(),
-                    clean.stdout(),
-                    clean.stderr(),
-                    clean.stdoutPath(),
-                    clean.stderrPath()
-            );
-        } catch (IOException ex) {
-            runtimeStepTxService.appendAudit(
-                    run.getId(),
-                    null,
-                    gateId,
-                    "checkpoint_reset_failed",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    mapOf(
-                            "rework_target_node_id", reworkTargetNodeId,
-                            "checkpoint_commit_sha", checkpointCommitSha,
-                            "error", ex.getMessage()
-                    )
-            );
-            throw new ValidationException(
-                    "REWORK_RESET_FAILED: git reset --hard failed for checkpoint " + checkpointCommitSha
-            );
-        }
-        if (resetResult.exitCode() != 0) {
-            runtimeStepTxService.appendAudit(
-                    run.getId(),
-                    null,
-                    gateId,
-                    "checkpoint_reset_failed",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    mapOf(
-                            "rework_target_node_id", reworkTargetNodeId,
-                            "checkpoint_commit_sha", checkpointCommitSha,
-                            "stdout", truncate(resetResult.stdout(), 4000),
-                            "stderr", truncate(resetResult.stderr(), 4000)
-                    )
-            );
-            throw new ValidationException(
-                    "REWORK_RESET_FAILED: git reset --hard failed for checkpoint " + checkpointCommitSha
-            );
-        }
-        if (cleanResult.exitCode() != 0) {
-            runtimeStepTxService.appendAudit(
-                    run.getId(),
-                    null,
-                    gateId,
-                    "checkpoint_reset_failed",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    mapOf(
-                            "phase", "clean",
-                            "rework_target_node_id", reworkTargetNodeId,
-                            "checkpoint_commit_sha", checkpointCommitSha,
-                            "stdout", truncate(cleanResult.stdout(), 4000),
-                            "stderr", truncate(cleanResult.stderr(), 4000)
-                    )
-            );
-            throw new ValidationException(
-                    "REWORK_RESET_FAILED: git clean -fd failed after reset for checkpoint " + checkpointCommitSha
-            );
-        }
-
-        runtimeStepTxService.appendAudit(
-                run.getId(),
-                null,
-                gateId,
-                "checkpoint_reset_applied",
-                ActorType.SYSTEM,
-                "runtime",
-                mapOf(
-                        "rework_target_node_id", reworkTargetNodeId,
-                        "checkpoint_commit_sha", checkpointCommitSha,
-                        "reset_stdout", truncate(resetResult.stdout(), 4000),
-                        "reset_stderr", truncate(resetResult.stderr(), 4000),
-                        "clean_stdout", truncate(cleanResult.stdout(), 4000),
-                        "clean_stderr", truncate(cleanResult.stderr(), 4000)
-                )
-        );
-    }
-
-    private Map<String, Object> buildGateSubmitStepSummary(NodeModel node, NodeExecutionEntity execution, String comment) {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("step_id", node.getId());
-        data.put("attempt", execution.getAttemptNo());
-        data.put("status", "done");
-        data.put("route", "on_submit");
-        data.put("decision", "submit");
-        if (comment != null) data.put("comment", comment);
-        data.put("actions", List.of("user_submitted_input"));
-        return data;
-    }
-
-    private Map<String, Object> buildGateApproveStepSummary(NodeModel node, NodeExecutionEntity execution, String comment) {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("step_id", node.getId());
-        data.put("attempt", execution.getAttemptNo());
-        data.put("status", "done");
-        data.put("route", "on_approve");
-        data.put("decision", "approve");
-        if (comment != null) data.put("comment", comment);
-        data.put("actions", List.of("user_approved"));
-        return data;
-    }
-
-    private Map<String, Object> buildGateReworkStepSummary(
-            NodeModel node, NodeExecutionEntity execution,
-            boolean keepChanges, String sessionPolicy,
-            String reworkInstruction, String comment) {
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("step_id", node.getId());
-        data.put("attempt", execution.getAttemptNo());
-        data.put("status", "done");
-        data.put("route", "on_rework");
-        data.put("decision", "rework");
-        data.put("keep_changes", keepChanges);
-        data.put("session_policy", sessionPolicy);
-        if (reworkInstruction != null) data.put("rework_instruction", reworkInstruction);
-        if (comment != null) data.put("comment", comment);
-        data.put("actions", List.of("user_requested_rework"));
-        return data;
-    }
-
-    private String toJson(Object value) {
-        return jsonPayloads.toJson(value);
     }
 
     private boolean isCheckpointEnabledForReworkTarget(RunEntity run, String targetNodeId) {
@@ -616,7 +359,7 @@ public class GateDecisionService {
         }
         boolean sessionExists = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(run.getId(), transitionTargetNodeId)
-                .map((nodeExecution) -> trimToNull(nodeExecution.getAgentSessionId()))
+                .map((nodeExecution) -> TextUtil.trimToNull(nodeExecution.getAgentSessionId()))
                 .isPresent();
         if (!sessionExists) {
             throw new ValidationException(
@@ -644,44 +387,32 @@ public class GateDecisionService {
         return normalized;
     }
 
-    private void validateSubmittedArtifact(SubmittedArtifact artifact) {
-        if (artifact == null) {
-            throw new ValidationException("artifact entry is required");
-        }
-        if (artifact.artifactKey() == null || artifact.artifactKey().isBlank()) {
-            throw new ValidationException("artifact_key is required");
-        }
-        if (artifact.path() == null || artifact.path().isBlank()) {
-            throw new ValidationException("path is required");
-        }
-        if (artifact.scope() == null || artifact.scope().isBlank()) {
-            throw new ValidationException("scope is required");
-        }
-        if (artifact.contentBase64() == null || artifact.contentBase64().isBlank()) {
-            throw new ValidationException("content_base64 is required");
-        }
+    private String artifactCompositeKey(String artifactKey, String path, String scope) {
+        String key = TextUtil.trimToNull(artifactKey);
+        String p = TextUtil.trimToNull(path);
+        return String.join("::",
+                key == null ? "" : key,
+                p == null ? "" : p,
+                artifactPathResolver.defaultScope(scope)
+        );
     }
 
-    private void recordArtifactVersion(
-            RunEntity run,
-            String nodeId,
-            String artifactKey,
-            Path path,
-            ArtifactScope scope,
-            ArtifactKind kind,
-            Integer explicitSizeBytes
-    ) {
-        long size = explicitSizeBytes == null ? fileSize(path) : explicitSizeBytes.longValue();
-        runtimeStepTxService.recordArtifactVersion(
-                run.getId(),
-                nodeId,
-                artifactKey,
-                path.toString(),
-                scope,
-                kind,
-                fileChecksumOrNull(path),
-                size
-        );
+    private String normalizeNodeKind(NodeModel node) {
+        String kind = TextUtil.trimToNull(node.getNodeKind());
+        if (kind == null) {
+            kind = TextUtil.trimToNull(node.getType());
+        }
+        if (kind == null && node.getGateKind() != null) {
+            kind = node.getGateKind();
+        }
+        if (kind == null) {
+            return "";
+        }
+        String normalized = TextUtil.normalize(kind);
+        if ("external_command".equals(normalized)) {
+            return "command";
+        }
+        return normalized;
     }
 
     private FlowModel parseFlowSnapshot(RunEntity run) {
@@ -712,107 +443,5 @@ public class GateDecisionService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-    }
-
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
-        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
-    }
-
-    private Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspacePaths.resolveProjectScopeRoot(runWorkspaceRoot);
-    }
-
-    private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
-    }
-
-    private Path resolveNodeExecutionRoot(RunEntity run, NodeExecutionEntity execution) {
-        return runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
-    }
-
-    private Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw, String fileName) {
-        return artifactPathResolver.resolveProducedArtifactPath(run, execution, scopeRaw, fileName);
-    }
-
-    private Path resolveArtifactRefPath(RunEntity run, String sourceNodeId, String scopeRaw, String fileName) {
-        return artifactPathResolver.resolveArtifactRefPath(run, sourceNodeId, scopeRaw, fileName);
-    }
-
-    private byte[] decodeBase64(String value) {
-        try {
-            return Base64.getDecoder().decode(value);
-        } catch (IllegalArgumentException ex) {
-            throw new ValidationException("Invalid content_base64");
-        }
-    }
-
-    private String fileChecksumOrNull(Path path) {
-        return workspaceFs.fileChecksumOrNull(path);
-    }
-
-    private long fileSize(Path path) {
-        return workspaceFs.fileSize(path);
-    }
-
-    private void writeFile(Path path, byte[] bytes) {
-        workspaceFs.writeFile(path, bytes);
-    }
-
-    private void createDirectories(Path path) {
-        workspaceFs.createDirectories(path);
-    }
-
-    private ArtifactScope toArtifactScope(String scopeRaw) {
-        return artifactPathResolver.toArtifactScope(scopeRaw);
-    }
-
-    private String defaultScope(String scopeRaw) {
-        return artifactPathResolver.defaultScope(scopeRaw);
-    }
-
-    private String normalizeNodeKind(NodeModel node) {
-        String kind = trimToNull(node.getNodeKind());
-        if (kind == null) {
-            kind = trimToNull(node.getType());
-        }
-        if (kind == null && node.getGateKind() != null) {
-            kind = node.getGateKind();
-        }
-        if (kind == null) {
-            return "";
-        }
-        String normalized = normalize(kind);
-        if ("external_command".equals(normalized)) {
-            return "command";
-        }
-        return normalized;
-    }
-
-    private String artifactKeyForPath(String path) {
-        return artifactPathResolver.artifactKeyForPath(path);
-    }
-
-    private String artifactCompositeKey(String artifactKey, String path, String scope) {
-        return String.join("::",
-                trimToNull(artifactKey) == null ? "" : trimToNull(artifactKey),
-                trimToNull(path) == null ? "" : trimToNull(path),
-                defaultScope(scope)
-        );
-    }
-
-    private String truncate(String value, int maxLength) {
-        return TextUtil.truncate(value, maxLength);
-    }
-
-    private Map<String, Object> mapOf(Object... keyValues) {
-        return jsonPayloads.mapOf(keyValues);
-    }
-
-    private String normalize(String value) {
-        return TextUtil.normalize(value);
-    }
-
-    private String trimToNull(String value) {
-        return TextUtil.trimToNull(value);
     }
 }

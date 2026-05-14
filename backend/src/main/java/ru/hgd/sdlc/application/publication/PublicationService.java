@@ -1,10 +1,8 @@
 package ru.hgd.sdlc.application.publication;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
-import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
@@ -15,7 +13,6 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
-import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -23,38 +20,26 @@ import ru.hgd.sdlc.domain.publication.*;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 
 @Service
 public class PublicationService implements PublicationCommandUseCase, PublicationQueryUseCase {
-    private static final ObjectMapper JSON = new ObjectMapper();
     private static final String TEAM_SCOPE = "team";
     private static final String DB_SOURCE_REF = "db";
-    private static final String DEFAULT_CODING_AGENT = "gigacode";
-    private static final String DEFAULT_PUSH_USER = "x-access-token";
-    private static final String SCM_PROVIDER_GITHUB = "github";
-    private static final String SCM_PROVIDER_GITEA = "gitea";
-    private static final String DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
     private final RuleRepository ruleRepository;
     private final WorkflowRepository workflowRepository;
     private final SettingsRepository systemSettingRepository;
-    private final SkillPackageService skillPackageService;
+    private final CatalogYamlWriter catalogYamlWriter;
+    private final CatalogGitClient catalogGitClient;
+    private final ScmApiClient scmApiClient;
 
     public PublicationService(
             PublicationRepository publicationRepository,
@@ -62,14 +47,18 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
             RuleRepository ruleRepository,
             WorkflowRepository workflowRepository,
             SettingsRepository systemSettingRepository,
-            SkillPackageService skillPackageService
+            CatalogYamlWriter catalogYamlWriter,
+            CatalogGitClient catalogGitClient,
+            ScmApiClient scmApiClient
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
         this.ruleRepository = ruleRepository;
         this.workflowRepository = workflowRepository;
         this.systemSettingRepository = systemSettingRepository;
-        this.skillPackageService = skillPackageService;
+        this.catalogYamlWriter = catalogYamlWriter;
+        this.catalogGitClient = catalogGitClient;
+        this.scmApiClient = scmApiClient;
     }
 
     @Transactional
@@ -658,31 +647,32 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         CatalogGitSettings settings = loadCatalogGitSettings();
         String sourceDir = "skills/" + skill.getSkillId() + "/" + skill.getVersion();
 
-        Path repoPath = resolvePublishRepoPath(settings.workspaceRoot(), settings.repoUrl());
-        syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
+        Path repoPath = CatalogGitClient.resolveCatalogRepoPath(settings.workspaceRoot(), settings.repoUrl());
+        catalogGitClient.syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
 
         String branchName = "publish/skill/" + skill.getSkillId() + "/" + skill.getVersion().replace('.', '-') + "/" + Instant.now().toEpochMilli();
         job.setStep("git_prepare");
         job.setBranchName(branchName);
         publicationRepository.saveJob(job);
 
-        runGit(List.of("git", "-C", repoPath.toString(), "checkout", "-B", branchName, "origin/" + settings.defaultBranch()));
-        configureGitIdentity(repoPath);
-
-        writeSkillFiles(repoPath, sourceDir, skill, settings.defaultBranch());
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "checkout", "-B", branchName, "origin/" + settings.defaultBranch()));
+        catalogGitClient.configureGitIdentity(repoPath);
+        catalogYamlWriter.writeSkillFiles(repoPath, sourceDir, skill, settings.defaultBranch());
 
         job.setStep("git_commit");
         publicationRepository.saveJob(job);
-        runGit(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
-        runGit(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(skill): " + skill.getCanonicalName()));
-        String commitSha = runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(skill): " + skill.getCanonicalName()));
+        String commitSha = catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
 
-        pushBranch(repoPath, settings, branchName);
+        catalogGitClient.pushBranch(repoPath, settings.repoUrl(), settings.gitUsername(), settings.scmApiToken(), branchName);
 
         job.setStep("create_pr");
         publicationRepository.saveJob(job);
-        PrResult prResult = createPullRequest(settings, branchName, skill.getCanonicalName());
-        checkoutOrCreateBranch(repoPath, settings.defaultBranch());
+        ScmApiClient.PrResult prResult = scmApiClient.createPullRequest(
+                settings.repoUrl(), settings.defaultBranch(), settings.scmProvider(),
+                settings.scmApiBaseUrl(), settings.scmApiToken(), branchName, skill.getCanonicalName());
+        catalogGitClient.checkoutOrCreateBranch(repoPath, settings.defaultBranch());
         return new PublishResult(commitSha, prResult.url(), prResult.number(), branchName, true);
     }
 
@@ -697,30 +687,31 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         CatalogGitSettings settings = loadCatalogGitSettings();
         String sourceDir = "rules/" + rule.getRuleId() + "/" + rule.getVersion();
 
-        Path repoPath = resolvePublishRepoPath(settings.workspaceRoot(), settings.repoUrl());
-        syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
+        Path repoPath = CatalogGitClient.resolveCatalogRepoPath(settings.workspaceRoot(), settings.repoUrl());
+        catalogGitClient.syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
 
         String branchName = "publish/rule/" + rule.getRuleId() + "/" + rule.getVersion().replace('.', '-') + "/" + Instant.now().toEpochMilli();
         job.setStep("git_prepare");
         job.setBranchName(branchName);
         publicationRepository.saveJob(job);
 
-        runGit(List.of("git", "-C", repoPath.toString(), "checkout", "-B", branchName, "origin/" + settings.defaultBranch()));
-        configureGitIdentity(repoPath);
-
-        writeRuleFiles(repoPath, sourceDir, rule, settings.defaultBranch());
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "checkout", "-B", branchName, "origin/" + settings.defaultBranch()));
+        catalogGitClient.configureGitIdentity(repoPath);
+        catalogYamlWriter.writeRuleFiles(repoPath, sourceDir, rule, settings.defaultBranch());
 
         job.setStep("git_commit");
         publicationRepository.saveJob(job);
-        runGit(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
-        runGit(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(rule): " + rule.getCanonicalName()));
-        String commitSha = runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
-        pushBranch(repoPath, settings, branchName);
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(rule): " + rule.getCanonicalName()));
+        String commitSha = catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
+        catalogGitClient.pushBranch(repoPath, settings.repoUrl(), settings.gitUsername(), settings.scmApiToken(), branchName);
 
         job.setStep("create_pr");
         publicationRepository.saveJob(job);
-        PrResult prResult = createPullRequest(settings, branchName, rule.getCanonicalName());
-        checkoutOrCreateBranch(repoPath, settings.defaultBranch());
+        ScmApiClient.PrResult prResult = scmApiClient.createPullRequest(
+                settings.repoUrl(), settings.defaultBranch(), settings.scmProvider(),
+                settings.scmApiBaseUrl(), settings.scmApiToken(), branchName, rule.getCanonicalName());
+        catalogGitClient.checkoutOrCreateBranch(repoPath, settings.defaultBranch());
         return new PublishResult(commitSha, prResult.url(), prResult.number(), branchName, true);
     }
 
@@ -735,291 +726,55 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         CatalogGitSettings settings = loadCatalogGitSettings();
         String sourceDir = "flows/" + flow.getFlowId() + "/" + flow.getVersion();
 
-        Path repoPath = resolvePublishRepoPath(settings.workspaceRoot(), settings.repoUrl());
-        syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
+        Path repoPath = CatalogGitClient.resolveCatalogRepoPath(settings.workspaceRoot(), settings.repoUrl());
+        catalogGitClient.syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
 
         String branchName = "publish/flow/" + flow.getFlowId() + "/" + flow.getVersion().replace('.', '-') + "/" + Instant.now().toEpochMilli();
         job.setStep("git_prepare");
         job.setBranchName(branchName);
         publicationRepository.saveJob(job);
 
-        runGit(List.of("git", "-C", repoPath.toString(), "checkout", "-B", branchName, "origin/" + settings.defaultBranch()));
-        configureGitIdentity(repoPath);
-
-        writeFlowFiles(repoPath, sourceDir, flow, settings.defaultBranch());
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "checkout", "-B", branchName, "origin/" + settings.defaultBranch()));
+        catalogGitClient.configureGitIdentity(repoPath);
+        catalogYamlWriter.writeFlowFiles(repoPath, sourceDir, flow, settings.defaultBranch());
 
         job.setStep("git_commit");
         publicationRepository.saveJob(job);
-        runGit(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
-        runGit(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(flow): " + flow.getCanonicalName()));
-        String commitSha = runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
-        pushBranch(repoPath, settings, branchName);
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "add", sourceDir));
+        catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "commit", "-m", "publish(flow): " + flow.getCanonicalName()));
+        String commitSha = catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
+        catalogGitClient.pushBranch(repoPath, settings.repoUrl(), settings.gitUsername(), settings.scmApiToken(), branchName);
 
         job.setStep("create_pr");
         publicationRepository.saveJob(job);
-        PrResult prResult = createPullRequest(settings, branchName, flow.getCanonicalName());
-        checkoutOrCreateBranch(repoPath, settings.defaultBranch());
+        ScmApiClient.PrResult prResult = scmApiClient.createPullRequest(
+                settings.repoUrl(), settings.defaultBranch(), settings.scmProvider(),
+                settings.scmApiBaseUrl(), settings.scmApiToken(), branchName, flow.getCanonicalName());
+        catalogGitClient.checkoutOrCreateBranch(repoPath, settings.defaultBranch());
         return new PublishResult(commitSha, prResult.url(), prResult.number(), branchName, true);
-    }
-
-    private void writeSkillFiles(Path repoPath, String sourceDir, SkillVersion skill, String baseBranch) throws IOException {
-        Path dir = repoPath.resolve(sourceDir);
-        Files.createDirectories(dir);
-        List<SkillFileEntity> files = skillRepository.findBySkillVersionIdOrderByPathAsc(skill.getId());
-        if (files.isEmpty()) {
-            String markdown = skillPackageService.normalizeText(skill.getSkillMarkdown());
-            files = List.of(SkillFileEntity.builder()
-                    .id(skill.getId())
-                    .skillVersionId(skill.getId())
-                    .path("SKILL.md")
-                    .role(ru.hgd.sdlc.domain.catalog.skill.SkillFileRole.INSTRUCTION)
-                    .mediaType("text/markdown")
-                    .executable(false)
-                    .textContent(markdown)
-                    .sizeBytes(markdown.getBytes(StandardCharsets.UTF_8).length)
-                    .createdAt(skill.getSavedAt())
-                    .updatedAt(skill.getSavedAt())
-                    .build());
-        }
-
-        for (SkillFileEntity file : files) {
-            Path filePath = dir.resolve(file.getPath()).normalize();
-            if (!filePath.startsWith(dir)) {
-                throw new ValidationException("Skill package path escapes source directory: " + file.getPath());
-            }
-            Files.createDirectories(filePath.getParent());
-            Files.writeString(filePath, skillPackageService.normalizeText(file.getTextContent()), StandardCharsets.UTF_8);
-        }
-
-        List<SkillPackageService.PreparedSkillFile> preparedFiles = files.stream()
-                .map(file -> new SkillPackageService.PreparedSkillFile(
-                        file.getPath(),
-                        file.getRole(),
-                        file.getMediaType(),
-                        file.isExecutable(),
-                        skillPackageService.normalizeText(file.getTextContent()),
-                        file.getSizeBytes()
-                ))
-                .toList();
-        String checksum = skill.getChecksum();
-        if (checksum == null || checksum.isBlank()) {
-            checksum = skillPackageService.computePackageChecksum(preparedFiles);
-        }
-
-        StringBuilder metadata = new StringBuilder();
-        metadata.append("entity_type: skill\n");
-        metadata.append("id: ").append(skill.getSkillId()).append('\n');
-        metadata.append("version: ").append(toYamlString(skill.getVersion())).append('\n');
-        metadata.append("canonical_name: ").append(skill.getCanonicalName()).append('\n');
-        metadata.append("display_name: ").append(toYamlString(skill.getName())).append('\n');
-        metadata.append("description: ").append(toYamlString(skill.getDescription())).append('\n');
-        metadata.append("coding_agent: ").append(skill.getCodingAgent() == null ? DEFAULT_CODING_AGENT : skill.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
-        metadata.append("team_code: ").append(toYamlString(skill.getTeamCode())).append('\n');
-        metadata.append("platform_code: ").append(toYamlString(skill.getPlatformCode())).append('\n');
-        metadata.append("tags: ").append(toYamlInlineList(skill.getTags())).append('\n');
-        metadata.append("skill_kind: ").append(toYamlString(skill.getSkillKind())).append('\n');
-        metadata.append("scope: ").append(toYamlString(skill.getScope())).append('\n');
-        metadata.append("approved_by: ").append(toYamlString(skill.getApprovedBy())).append('\n');
-        metadata.append("approved_at: ").append(toYamlInstant(skill.getApprovedAt())).append('\n');
-        metadata.append("published_at: ").append(toYamlInstant(skill.getPublishedAt())).append('\n');
-        metadata.append("source_ref: ").append(toYamlString(baseBranch)).append('\n');
-        metadata.append("source_path: ").append(toYamlString(sourceDir)).append('\n');
-        metadata.append("lifecycle_status: ").append(toYamlLowerName(skill.getLifecycleStatus())).append('\n');
-        metadata.append("forked_from: ").append(toYamlString(skill.getForkedFrom())).append('\n');
-        metadata.append("forked_by: ").append(toYamlString(skill.getForkedBy())).append('\n');
-        metadata.append("checksum: ").append(toYamlString(checksum)).append('\n');
-        Files.writeString(dir.resolve("metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
-    }
-
-    private void writeRuleFiles(Path repoPath, String sourceDir, RuleVersion rule, String baseBranch) throws IOException {
-        Path dir = repoPath.resolve(sourceDir);
-        Files.createDirectories(dir);
-        Files.writeString(dir.resolve("RULE.md"), rule.getRuleMarkdown(), StandardCharsets.UTF_8);
-
-        String checksum = ChecksumUtil.sha256(rule.getRuleMarkdown());
-        String metadata = String.join("\n",
-                "entity_type: rule",
-                "id: " + rule.getRuleId(),
-                "version: " + toYamlString(rule.getVersion()),
-                "canonical_name: " + rule.getCanonicalName(),
-                "display_name: " + toYamlString(rule.getTitle()),
-                "description: " + toYamlString(rule.getDescription()),
-                "coding_agent: " + (rule.getCodingAgent() == null ? DEFAULT_CODING_AGENT : rule.getCodingAgent().name().toLowerCase(Locale.ROOT)),
-                "team_code: " + toYamlString(rule.getTeamCode()),
-                "platform_code: " + toYamlString(rule.getPlatformCode()),
-                "tags: " + toYamlInlineList(rule.getTags()),
-                "rule_kind: " + toYamlString(rule.getRuleKind()),
-                "scope: " + toYamlString(rule.getScope()),
-                "approved_by: " + toYamlString(rule.getApprovedBy()),
-                "approved_at: " + toYamlInstant(rule.getApprovedAt()),
-                "published_at: " + toYamlInstant(rule.getPublishedAt()),
-                "source_ref: " + toYamlString(baseBranch),
-                "source_path: " + toYamlString(sourceDir),
-                "lifecycle_status: " + toYamlLowerName(rule.getLifecycleStatus()),
-                "forked_from: " + toYamlString(rule.getForkedFrom()),
-                "forked_by: " + toYamlString(rule.getForkedBy()),
-                "checksum: " + toYamlString(checksum),
-                "");
-        Files.writeString(dir.resolve("metadata.yaml"), metadata, StandardCharsets.UTF_8);
-    }
-
-    private void writeFlowFiles(Path repoPath, String sourceDir, FlowVersion flow, String baseBranch) throws IOException {
-        Path dir = repoPath.resolve(sourceDir);
-        Files.createDirectories(dir);
-        Files.writeString(dir.resolve("FLOW.yaml"), flow.getFlowYaml(), StandardCharsets.UTF_8);
-
-        String checksum = ChecksumUtil.sha256(flow.getFlowYaml());
-        String metadata = String.join("\n",
-                "entity_type: flow",
-                "id: " + flow.getFlowId(),
-                "version: " + toYamlString(flow.getVersion()),
-                "canonical_name: " + flow.getCanonicalName(),
-                "display_name: " + toYamlString(flow.getTitle()),
-                "description: " + toYamlString(flow.getDescription()),
-                "coding_agent: " + toYamlString(flow.getCodingAgent()),
-                "team_code: " + toYamlString(flow.getTeamCode()),
-                "platform_code: " + toYamlString(flow.getPlatformCode()),
-                "tags: " + toYamlInlineList(flow.getTags()),
-                "flow_kind: " + toYamlString(flow.getFlowKind()),
-                "risk_level: " + toYamlString(flow.getRiskLevel()),
-                "scope: " + toYamlString(flow.getScope()),
-                "approved_by: " + toYamlString(flow.getApprovedBy()),
-                "approved_at: " + toYamlInstant(flow.getApprovedAt()),
-                "published_at: " + toYamlInstant(flow.getPublishedAt()),
-                "source_ref: " + toYamlString(baseBranch),
-                "source_path: " + toYamlString(sourceDir),
-                "lifecycle_status: " + toYamlLowerName(flow.getLifecycleStatus()),
-                "forked_from: " + toYamlString(flow.getForkedFrom()),
-                "forked_by: " + toYamlString(flow.getForkedBy()),
-                "checksum: " + toYamlString(checksum),
-                "");
-        Files.writeString(dir.resolve("metadata.yaml"), metadata, StandardCharsets.UTF_8);
-    }
-
-    private String toYamlString(String value) {
-        if (value == null || value.isBlank()) {
-            return "''";
-        }
-        return "\"" + value.replace("\"", "\\\"") + "\"";
-    }
-
-    private String toYamlInstant(Instant value) {
-        if (value == null) {
-            return "''";
-        }
-        return toYamlString(value.toString());
-    }
-
-    private String toYamlLowerName(Enum<?> value) {
-        if (value == null) {
-            return "''";
-        }
-        return value.name().toLowerCase(Locale.ROOT);
-    }
-
-    private String toYamlInlineList(List<String> values) {
-        if (values == null || values.isEmpty()) {
-            return "[]";
-        }
-        String joined = values.stream()
-                .filter((item) -> item != null && !item.isBlank())
-                .map(this::toYamlString)
-                .reduce((a, b) -> a + ", " + b)
-                .orElse("");
-        if (joined.isBlank()) {
-            return "[]";
-        }
-        return "[" + joined + "]";
-    }
-
-    private PrResult createPullRequest(CatalogGitSettings settings, String branchName, String canonicalName) {
-        if (settings.scmApiToken() == null || settings.scmApiToken().isBlank()) {
-            throw new ValidationException("scm_api_token is required for PR mode");
-        }
-        if (settings.scmApiBaseUrl() == null || settings.scmApiBaseUrl().isBlank()) {
-            throw new ValidationException("scm_api_base_url is required for PR mode");
-        }
-        RepoCoordinates repo = parseRepoCoordinates(settings.repoUrl());
-        try {
-            Map<String, Object> payload = Map.of(
-                    "title", "Publish " + canonicalName,
-                    "head", branchName,
-                    "base", settings.defaultBranch(),
-                    "body", "Automated publication from SDLC"
-            );
-            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                    .uri(URI.create(settings.scmApiBaseUrl() + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
-                    .timeout(Duration.ofSeconds(30))
-                    .header("Content-Type", "application/json");
-            if (SCM_PROVIDER_GITEA.equals(settings.scmProvider())) {
-                requestBuilder.header("Accept", "application/json");
-                requestBuilder.header("Authorization", "token " + settings.scmApiToken());
-            } else {
-                requestBuilder.header("Accept", "application/vnd.github+json");
-                requestBuilder.header("Authorization", "Bearer " + settings.scmApiToken());
-                requestBuilder.header("X-GitHub-Api-Version", "2022-11-28");
-            }
-            HttpRequest request = requestBuilder
-                    .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload)))
-                    .build();
-            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + truncate(response.body(), 1000));
-            }
-            Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
-            Object prUrl = parsed.get("html_url");
-            if (prUrl == null) {
-                prUrl = parsed.get("url");
-            }
-            Object number = parsed.get("number");
-            return new PrResult(prUrl == null ? null : String.valueOf(prUrl), number instanceof Number n ? n.intValue() : null);
-        } catch (IOException | InterruptedException ex) {
-            throw new ValidationException("PR creation failed: " + ex.getMessage());
-        }
-    }
-
-    private RepoCoordinates parseRepoCoordinates(String repoUrl) {
-        if (repoUrl == null || repoUrl.isBlank()) {
-            throw new ValidationException("catalog_repo_url is required");
-        }
-        String trimmed = repoUrl.trim();
-        String path;
-        if (trimmed.startsWith("git@")) {
-            int separatorIndex = trimmed.indexOf(':');
-            if (separatorIndex < 0 || separatorIndex + 1 >= trimmed.length()) {
-                throw new ValidationException("Repository URL must include owner/repo: " + repoUrl);
-            }
-            path = trimmed.substring(separatorIndex + 1);
-        } else {
-            try {
-                URI parsed = URI.create(trimmed);
-                path = parsed.getPath();
-                if (path.startsWith("/")) {
-                    path = path.substring(1);
-                }
-            } catch (IllegalArgumentException ex) {
-                throw new ValidationException("Invalid repository URL: " + repoUrl);
-            }
-        }
-        if (path.endsWith(".git")) {
-            path = path.substring(0, path.length() - 4);
-        }
-        String[] parts = path.split("/");
-        if (parts.length < 2) {
-            throw new ValidationException("Repository URL must include owner/repo: " + repoUrl);
-        }
-        return new RepoCoordinates(parts[0], parts[1]);
     }
 
     private CatalogGitSettings loadCatalogGitSettings() {
         String repoUrl = valueOrDefault(SettingsService.CATALOG_REPO_URL_KEY, "");
         String branch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
         String username = valueOrDefault(SettingsService.CATALOG_GIT_USERNAME_KEY, "");
-        String scmProvider = normalizeScmProvider(valueOrDefault(SettingsService.CATALOG_SCM_PROVIDER_KEY, SCM_PROVIDER_GITHUB));
-        String scmApiBaseUrl = normalizeScmApiBaseUrl(
-                scmProvider,
-                valueOrDefault(SettingsService.CATALOG_SCM_API_BASE_URL_KEY, SCM_PROVIDER_GITHUB.equals(scmProvider) ? DEFAULT_GITHUB_API_BASE_URL : "")
-        );
+        String rawProvider = valueOrDefault(SettingsService.CATALOG_SCM_PROVIDER_KEY, ScmApiClient.SCM_PROVIDER_GITHUB);
+        String scmProvider = rawProvider.trim().toLowerCase(Locale.ROOT);
+        if (!ScmApiClient.SCM_PROVIDER_GITHUB.equals(scmProvider) && !ScmApiClient.SCM_PROVIDER_GITEA.equals(scmProvider)) {
+            throw new ValidationException("scm_provider must be github or gitea");
+        }
+        String rawApiBaseUrl = valueOrDefault(SettingsService.CATALOG_SCM_API_BASE_URL_KEY,
+                ScmApiClient.SCM_PROVIDER_GITHUB.equals(scmProvider) ? ScmApiClient.DEFAULT_GITHUB_API_BASE_URL : "");
+        String scmApiBaseUrl;
+        if (rawApiBaseUrl == null || rawApiBaseUrl.isBlank()) {
+            scmApiBaseUrl = ScmApiClient.SCM_PROVIDER_GITHUB.equals(scmProvider) ? ScmApiClient.DEFAULT_GITHUB_API_BASE_URL : "";
+        } else {
+            String normalized = rawApiBaseUrl.trim();
+            if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+                throw new ValidationException("scm_api_base_url must start with http:// or https://");
+            }
+            scmApiBaseUrl = normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
+        }
         String scmApiToken = valueOrDefault(SettingsService.CATALOG_SCM_API_TOKEN_KEY, "");
         String workspaceRoot = valueOrDefault(SettingsService.WORKSPACE_ROOT_KEY, "/tmp/workspace");
         if (repoUrl.isBlank()) {
@@ -1028,15 +783,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         if (branch.isBlank()) {
             throw new ValidationException("catalog_default_branch is required");
         }
-        return new CatalogGitSettings(
-                repoUrl,
-                branch,
-                username,
-                scmProvider,
-                scmApiBaseUrl,
-                scmApiToken,
-                workspaceRoot
-        );
+        return new CatalogGitSettings(repoUrl, branch, username, scmProvider, scmApiBaseUrl, scmApiToken, workspaceRoot);
     }
 
     private String valueOrDefault(String key, String fallback) {
@@ -1053,131 +800,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
             return false;
         }
         return TEAM_SCOPE.equals(scope.trim().toLowerCase(Locale.ROOT));
-    }
-
-    private Path resolvePublishRepoPath(String workspaceRoot, String repoUrl) {
-        return resolveCatalogRepoPath(workspaceRoot, repoUrl);
-    }
-
-    private Path resolveRuntimeMirrorPath(String workspaceRoot, String repoUrl) {
-        return resolveCatalogRepoPath(workspaceRoot, repoUrl);
-    }
-
-    private Path resolveCatalogRepoPath(String workspaceRoot, String repoUrl) {
-        String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
-        return Path.of(workspaceRoot).toAbsolutePath().normalize().resolve(".catalog-repo").resolve(suffix);
-    }
-
-    private void syncMirror(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
-        Files.createDirectories(mirrorPath.getParent());
-        if (!Files.isDirectory(mirrorPath.resolve(".git"))) {
-            runGit(List.of("git", "clone", "--branch", branch, "--single-branch", repoUrl, mirrorPath.toString()));
-            return;
-        }
-        runGit(List.of("git", "-C", mirrorPath.toString(), "remote", "set-url", "origin", repoUrl));
-        runGit(List.of("git", "-C", mirrorPath.toString(), "fetch", "--prune", "--tags", "origin"));
-    }
-
-    private void checkoutOrCreateBranch(Path repoPath, String branch) throws IOException, InterruptedException {
-        try {
-            runGit(List.of("git", "-C", repoPath.toString(), "checkout", branch));
-        } catch (ValidationException ex) {
-            runGit(List.of("git", "-C", repoPath.toString(), "checkout", "-B", branch, "origin/" + branch));
-        }
-    }
-
-    private void configureGitIdentity(Path repoPath) throws IOException, InterruptedException {
-        String username = valueOrDefault(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY, SettingsService.DEFAULT_LOCAL_GIT_USERNAME);
-        String email = valueOrDefault(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY, SettingsService.DEFAULT_LOCAL_GIT_EMAIL);
-        runGit(List.of("git", "-C", repoPath.toString(), "config", "user.name", username));
-        runGit(List.of("git", "-C", repoPath.toString(), "config", "user.email", email));
-    }
-
-    private void pushBranch(Path repoPath, CatalogGitSettings settings, String branchName) throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>(List.of("git", "-C", repoPath.toString()));
-        if (isHttpRepoUrl(settings.repoUrl()) && settings.scmApiToken() != null && !settings.scmApiToken().isBlank()) {
-            String username = (settings.gitUsername() == null || settings.gitUsername().isBlank())
-                    ? DEFAULT_PUSH_USER
-                    : settings.gitUsername();
-            command.add("-c");
-            command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, settings.scmApiToken()));
-        }
-        command.addAll(List.of("push", "--set-upstream", "origin", branchName));
-        runGit(command);
-    }
-
-    private boolean isHttpRepoUrl(String repoUrl) {
-        if (repoUrl == null || repoUrl.isBlank()) {
-            return false;
-        }
-        try {
-            URI uri = URI.create(repoUrl);
-            String scheme = uri.getScheme();
-            return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
-    }
-
-    private String encodeBasicAuth(String username, String token) {
-        String value = username + ":" + token;
-        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private String normalizeScmProvider(String provider) {
-        if (provider == null || provider.isBlank()) {
-            return SCM_PROVIDER_GITHUB;
-        }
-        String normalized = provider.trim().toLowerCase(Locale.ROOT);
-        if (!SCM_PROVIDER_GITHUB.equals(normalized) && !SCM_PROVIDER_GITEA.equals(normalized)) {
-            throw new ValidationException("scm_provider must be github or gitea");
-        }
-        return normalized;
-    }
-
-    private String normalizeScmApiBaseUrl(String provider, String apiBaseUrl) {
-        if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
-            if (SCM_PROVIDER_GITHUB.equals(provider)) {
-                return DEFAULT_GITHUB_API_BASE_URL;
-            }
-            return "";
-        }
-        String normalized = apiBaseUrl.trim();
-        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
-            throw new ValidationException("scm_api_base_url must start with http:// or https://");
-        }
-        return normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
-    }
-
-    private void runGit(List<String> command) throws IOException, InterruptedException {
-        runGitWithOutput(command);
-    }
-
-    private String runGitWithOutput(List<String> command) throws IOException, InterruptedException {
-        ProcessBuilder builder = new ProcessBuilder(command);
-        builder.redirectErrorStream(true);
-        Process process = builder.start();
-        byte[] outputBytes = process.getInputStream().readAllBytes();
-        boolean finished = process.waitFor(5, java.util.concurrent.TimeUnit.MINUTES);
-        String output = new String(outputBytes, StandardCharsets.UTF_8);
-        if (!finished) {
-            process.destroyForcibly();
-            throw new ValidationException("Git command timed out");
-        }
-        if (process.exitValue() != 0) {
-            throw new ValidationException("Git command failed: " + truncate(output, 2000));
-        }
-        return output;
-    }
-
-    private String truncate(String value, int max) {
-        if (value == null) {
-            return "";
-        }
-        if (value.length() <= max) {
-            return value;
-        }
-        return value.substring(0, max);
     }
 
     private void requireApprover(User user) {
@@ -1200,10 +822,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
             String scmApiToken,
             String workspaceRoot
     ) {}
-
-    private record RepoCoordinates(String owner, String repo) {}
-
-    private record PrResult(String url, Integer number) {}
 
     private record PublishResult(String commitSha, String prUrl, Integer prNumber, String sourceRef, boolean awaitingMerge) {}
 }

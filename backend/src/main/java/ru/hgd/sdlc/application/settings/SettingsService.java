@@ -13,9 +13,6 @@ import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,8 +48,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String CATALOG_SCM_API_TOKEN_KEY = "catalog.scm.api_token";
     public static final String CATALOG_LOCAL_GIT_USERNAME_KEY = "catalog.local_git.username";
     public static final String CATALOG_LOCAL_GIT_EMAIL_KEY = "catalog.local_git.email";
-    public static final String DEFAULT_LOCAL_GIT_USERNAME = "hgsdlc";
-    public static final String DEFAULT_LOCAL_GIT_EMAIL = "hgsdlc@sdlc.com";
+    public static final String DEFAULT_LOCAL_GIT_USERNAME = SettingsNormalizer.DEFAULT_LOCAL_GIT_USERNAME;
+    public static final String DEFAULT_LOCAL_GIT_EMAIL = SettingsNormalizer.DEFAULT_LOCAL_GIT_EMAIL;
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
@@ -66,9 +63,15 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     private static final String DEFAULT_CATALOG_GITHUB_API_BASE_URL = "https://api.github.com";
 
     private final SettingsRepository repository;
+    private final SettingsNormalizer normalizer;
+    private final AgentTemplateLoader agentTemplateLoader;
 
-    public SettingsService(SettingsRepository repository) {
+    public SettingsService(SettingsRepository repository,
+                           SettingsNormalizer normalizer,
+                           AgentTemplateLoader agentTemplateLoader) {
         this.repository = repository;
+        this.normalizer = normalizer;
+        this.agentTemplateLoader = agentTemplateLoader;
     }
 
     @Override
@@ -82,7 +85,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         if (codingAgent == null || codingAgent.isBlank()) {
             throw new ValidationException("coding_agent is required");
         }
-        String normalizedAgent = codingAgent.trim().toLowerCase(Locale.ROOT);
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
         return new AgentCommandResult(
                 normalizedAgent,
                 getRuntimeAgentLaunchCommand(normalizedAgent),
@@ -162,7 +165,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return repository.findById(CODING_AGENT_KEY)
                 .map(SystemSetting::getSettingValue)
                 .filter((value) -> !value.isBlank())
-                .map(this::normalizeCodingAgent)
+                .map(normalizer::normalizeCodingAgent)
                 .orElse(DEFAULT_CODING_AGENT);
     }
 
@@ -171,34 +174,34 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public String getRuntimeAgentLaunchCommand(String codingAgent) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String settingKey = agentLaunchCommandKey(normalizedAgent);
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String settingKey = agentTemplateLoader.agentLaunchCommandKey(normalizedAgent);
         return repository.findById(settingKey)
                 .map(SystemSetting::getSettingValue)
                 .filter((value) -> value != null && !value.isBlank())
-                .orElseGet(() -> defaultAgentLaunchCommand(normalizedAgent));
+                .orElseGet(() -> agentTemplateLoader.defaultAgentLaunchCommand(normalizedAgent));
     }
 
     public Optional<SystemSetting> getRuntimeAgentLaunchCommandSetting(String codingAgent) {
-        return repository.findById(agentLaunchCommandKey(normalizeCodingAgent(codingAgent)));
+        return repository.findById(agentTemplateLoader.agentLaunchCommandKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
     public String getRuntimeAgentInitCommand(String codingAgent) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String settingKey = agentInitCommandKey(normalizedAgent);
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String settingKey = agentTemplateLoader.agentInitCommandKey(normalizedAgent);
         return repository.findById(settingKey)
                 .map(SystemSetting::getSettingValue)
                 .filter((value) -> value != null && !value.isBlank())
-                .orElseGet(() -> defaultAgentInitCommand(normalizedAgent));
+                .orElseGet(() -> agentTemplateLoader.defaultAgentInitCommand(normalizedAgent));
     }
 
     public Optional<SystemSetting> getRuntimeAgentInitCommandSetting(String codingAgent) {
-        return repository.findById(agentInitCommandKey(normalizeCodingAgent(codingAgent)));
+        return repository.findById(agentTemplateLoader.agentInitCommandKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
     public boolean isRuntimeAgentAutoInitWhenNoRule(String codingAgent) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        return repository.findById(agentAutoInitWhenNoRuleKey(normalizedAgent))
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return repository.findById(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizedAgent))
                 .map(SystemSetting::getSettingValue)
                 .map(String::trim)
                 .filter((value) -> !value.isBlank())
@@ -207,12 +210,12 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public Optional<SystemSetting> getRuntimeAgentAutoInitWhenNoRuleSetting(String codingAgent) {
-        return repository.findById(agentAutoInitWhenNoRuleKey(normalizeCodingAgent(codingAgent)));
+        return repository.findById(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
     public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        return repository.findById(agentSettingsJsonEnabledKey(normalizedAgent))
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return repository.findById(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent))
                 .map(SystemSetting::getSettingValue)
                 .map(String::trim)
                 .filter((value) -> !value.isBlank())
@@ -221,24 +224,22 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public Optional<SystemSetting> getRuntimeAgentSettingsJsonEnabledSetting(String codingAgent) {
-        return repository.findById(agentSettingsJsonEnabledKey(normalizeCodingAgent(codingAgent)));
+        return repository.findById(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
     public String getRuntimeAgentSettingsJsonTemplate(String codingAgent) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String resourcePath = agentSettingsJsonTemplateResourcePath(normalizedAgent);
-        return loadClasspathResource(resourcePath);
+        return agentTemplateLoader.loadTemplate(normalizer.normalizeCodingAgent(codingAgent));
     }
 
     public String getRuntimeAgentSettingsJson(String codingAgent) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        return repository.findById(agentSettingsJsonKey(normalizedAgent))
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return repository.findById(agentTemplateLoader.agentSettingsJsonKey(normalizedAgent))
                 .map(SystemSetting::getSettingValue)
                 .orElse("");
     }
 
     public Optional<SystemSetting> getRuntimeAgentSettingsJsonSetting(String codingAgent) {
-        return repository.findById(agentSettingsJsonKey(normalizeCodingAgent(codingAgent)));
+        return repository.findById(agentTemplateLoader.agentSettingsJsonKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
     public int getAiTimeoutSeconds() {
@@ -270,7 +271,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return repository.findById(PROMPT_LANGUAGE_KEY)
                 .map(SystemSetting::getSettingValue)
                 .filter(v -> !v.isBlank())
-                .map(this::normalizePromptLanguage)
+                .map(normalizer::normalizePromptLanguage)
                 .orElse(DEFAULT_PROMPT_LANGUAGE);
     }
 
@@ -315,7 +316,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     // ---- Runtime settings — updates ----
 
     public SystemSetting updateWorkspaceRoot(String workspaceRoot, String actorId) {
-        String normalized = normalizeWorkspaceRoot(workspaceRoot);
+        String normalized = normalizer.normalizeWorkspaceRoot(workspaceRoot);
         SystemSetting setting = repository.findById(WORKSPACE_ROOT_KEY)
                 .orElseGet(() -> SystemSetting.builder().settingKey(WORKSPACE_ROOT_KEY).build());
         setting.setSettingValue(normalized);
@@ -325,7 +326,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public SystemSetting updateRuntimeCodingAgent(String codingAgent, String actorId) {
-        String normalized = normalizeCodingAgent(codingAgent);
+        String normalized = normalizer.normalizeCodingAgent(codingAgent);
         SystemSetting setting = repository.findById(CODING_AGENT_KEY)
                 .orElseGet(() -> SystemSetting.builder().settingKey(CODING_AGENT_KEY).build());
         setting.setSettingValue(normalized);
@@ -354,7 +355,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public SystemSetting updatePromptLanguage(String language, String actorId) {
-        String normalized = normalizePromptLanguage(language);
+        String normalized = normalizer.normalizePromptLanguage(language);
         SystemSetting setting = repository.findById(PROMPT_LANGUAGE_KEY)
                 .orElseGet(() -> SystemSetting.builder().settingKey(PROMPT_LANGUAGE_KEY).build());
         setting.setSettingValue(normalized);
@@ -364,10 +365,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public SystemSetting updateRuntimeAgentLaunchCommand(String codingAgent, String launchCommand, String actorId) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String normalizedCommand = normalizeAgentLaunchCommand(launchCommand);
-        SystemSetting setting = repository.findById(agentLaunchCommandKey(normalizedAgent))
-                .orElseGet(() -> SystemSetting.builder().settingKey(agentLaunchCommandKey(normalizedAgent)).build());
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedCommand = normalizer.normalizeAgentLaunchCommand(launchCommand);
+        SystemSetting setting = repository.findById(agentTemplateLoader.agentLaunchCommandKey(normalizedAgent))
+                .orElseGet(() -> SystemSetting.builder().settingKey(agentTemplateLoader.agentLaunchCommandKey(normalizedAgent)).build());
         setting.setSettingValue(normalizedCommand);
         setting.setUpdatedAt(Instant.now());
         setting.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
@@ -375,9 +376,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public SystemSetting updateRuntimeAgentInitCommand(String codingAgent, String initCommand, String actorId) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String normalizedCommand = normalizeAgentInitCommand(initCommand);
-        String key = agentInitCommandKey(normalizedAgent);
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedCommand = normalizer.normalizeAgentInitCommand(initCommand);
+        String key = agentTemplateLoader.agentInitCommandKey(normalizedAgent);
         SystemSetting setting = repository.findById(key)
                 .orElseGet(() -> SystemSetting.builder().settingKey(key).build());
         setting.setSettingValue(normalizedCommand);
@@ -387,8 +388,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public SystemSetting updateRuntimeAgentAutoInitWhenNoRule(String codingAgent, boolean enabled, String actorId) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String key = agentAutoInitWhenNoRuleKey(normalizedAgent);
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String key = agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizedAgent);
         SystemSetting setting = repository.findById(key)
                 .orElseGet(() -> SystemSetting.builder().settingKey(key).build());
         setting.setSettingValue(Boolean.toString(enabled));
@@ -398,8 +399,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String key = agentSettingsJsonEnabledKey(normalizedAgent);
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String key = agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent);
         SystemSetting setting = repository.findById(key)
                 .orElseGet(() -> SystemSetting.builder().settingKey(key).build());
         setting.setSettingValue(Boolean.toString(enabled));
@@ -409,9 +410,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public SystemSetting updateRuntimeAgentSettingsJson(String codingAgent, String settingsJson, String actorId) {
-        String normalizedAgent = normalizeCodingAgent(codingAgent);
-        String key = agentSettingsJsonKey(normalizedAgent);
-        String normalizedSettingsJson = normalizeAgentSettingsJson(settingsJson);
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String key = agentTemplateLoader.agentSettingsJsonKey(normalizedAgent);
+        String normalizedSettingsJson = normalizer.normalizeAgentSettingsJson(settingsJson);
         SystemSetting setting = repository.findById(key)
                 .orElseGet(() -> SystemSetting.builder().settingKey(key).build());
         setting.setSettingValue(normalizedSettingsJson);
@@ -438,19 +439,15 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         Optional<SystemSetting> cert                = repository.findById(CATALOG_GIT_CERTIFICATE);
         Optional<SystemSetting> certKey             = repository.findById(CATALOG_GIT_CERTIFICATE_KEY);
         Optional<SystemSetting> gitUser             = repository.findById(CATALOG_GIT_USERNAME_KEY);
-        Optional<SystemSetting> gitPassword         = repository.findById(CATALOG_GIT_PASSWORD_KEY);
         Optional<SystemSetting> scmProviderSetting  = repository.findById(CATALOG_SCM_PROVIDER_KEY);
         Optional<SystemSetting> scmApiBaseUrlSetting = repository.findById(CATALOG_SCM_API_BASE_URL_KEY);
         Optional<SystemSetting> scmApiTokenSetting  = repository.findById(CATALOG_SCM_API_TOKEN_KEY);
-        LegacyTokenMigrationResult migration = migrateLegacyGitPasswordToScmToken(gitPassword, scmApiTokenSetting);
-        gitPassword = migration.gitPasswordSetting();
-        scmApiTokenSetting = migration.scmApiTokenSetting();
         Optional<SystemSetting> localGitUser        = repository.findById(CATALOG_LOCAL_GIT_USERNAME_KEY);
         Optional<SystemSetting> localGitEmail       = repository.findById(CATALOG_LOCAL_GIT_EMAIL_KEY);
         Optional<SystemSetting> promptLanguageSetting = repository.findById(PROMPT_LANGUAGE_KEY);
         String effectiveCodingAgent = codingAgentSetting.map(SystemSetting::getSettingValue)
                 .filter((value) -> !value.isBlank())
-                .map(this::normalizeCodingAgent)
+                .map(normalizer::normalizeCodingAgent)
                 .orElse(DEFAULT_CODING_AGENT);
         Optional<SystemSetting> agentLaunchCommandSetting = getRuntimeAgentLaunchCommandSetting(effectiveCodingAgent);
         Optional<SystemSetting> agentInitCommandSetting = getRuntimeAgentInitCommandSetting(effectiveCodingAgent);
@@ -462,7 +459,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 allowParallelRunsSetting.orElse(null),
                 catalogRepoUrl.orElse(null), catalogBranch.orElse(null), catalogVerifyChecksum.orElse(null), publishMode.orElse(null),
                 sshPrivate.orElse(null), sshPublic.orElse(null), sshPass.orElse(null),
-                cert.orElse(null), certKey.orElse(null), gitUser.orElse(null), gitPassword.orElse(null),
+                cert.orElse(null), certKey.orElse(null), gitUser.orElse(null),
                 scmProviderSetting.orElse(null), scmApiBaseUrlSetting.orElse(null), scmApiTokenSetting.orElse(null),
                 localGitUser.orElse(null), localGitEmail.orElse(null), promptLanguageSetting.orElse(null),
                 agentLaunchCommandSetting.orElse(null), agentInitCommandSetting.orElse(null),
@@ -470,19 +467,19 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 agentSettingsJsonEnabledSetting.orElse(null)
         );
         String resolvedScmProvider = scmProviderSetting.map(SystemSetting::getSettingValue)
-                .map(this::normalizeScmProvider)
+                .map(normalizer::normalizeScmProvider)
                 .orElse(DEFAULT_CATALOG_SCM_PROVIDER);
-        String resolvedScmApiBaseUrl = normalizeScmApiBaseUrl(
+        String resolvedScmApiBaseUrl = normalizer.normalizeScmApiBaseUrl(
                 resolvedScmProvider,
                 scmApiBaseUrlSetting.map(SystemSetting::getSettingValue).orElse(null)
         );
-        String resolvedScmApiToken = trimToEmpty(scmApiTokenSetting.map(SystemSetting::getSettingValue).orElse(null));
+        String resolvedScmApiToken = normalizer.trimToEmpty(scmApiTokenSetting.map(SystemSetting::getSettingValue).orElse(null));
         return new RuntimeSettings(
                 workspaceSetting.map(SystemSetting::getSettingValue).orElse(getWorkspaceRoot()),
                 effectiveCodingAgent,
                 aiTimeoutSetting.map(SystemSetting::getSettingValue).map(Integer::parseInt).orElse(DEFAULT_AI_TIMEOUT_SECONDS),
                 allowParallelRunsSetting.map(SystemSetting::getSettingValue).map(Boolean::parseBoolean).orElse(DEFAULT_ALLOW_PARALLEL_RUNS),
-                promptLanguageSetting.map(SystemSetting::getSettingValue).map(this::normalizePromptLanguage).orElse(DEFAULT_PROMPT_LANGUAGE),
+                promptLanguageSetting.map(SystemSetting::getSettingValue).map(normalizer::normalizePromptLanguage).orElse(DEFAULT_PROMPT_LANGUAGE),
                 getRuntimeAgentLaunchCommand(effectiveCodingAgent),
                 getRuntimeAgentInitCommand(effectiveCodingAgent),
                 isRuntimeAgentAutoInitWhenNoRule(effectiveCodingAgent),
@@ -530,7 +527,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         boolean normalizedAllowParallelRuns = allowParallelRuns != null ? allowParallelRuns : isAllowParallelRuns();
         SystemSetting allowParallelRunsSetting = updateAllowParallelRuns(normalizedAllowParallelRuns, actorId);
         SystemSetting promptLanguageSetting = updatePromptLanguage(promptLanguage, actorId);
-        String normalizedAgent = normalizeCodingAgent(codingAgentSetting.getSettingValue());
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgentSetting.getSettingValue());
         SystemSetting agentLaunchCommandSetting = updateRuntimeAgentLaunchCommand(
                 normalizedAgent,
                 agentLaunchCommand,
@@ -553,7 +550,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 actorId
         );
         String normalizedAgentSettingsJsonValue = agentSettingsJson != null
-                ? normalizeAgentSettingsJson(agentSettingsJson)
+                ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
                 : getRuntimeAgentSettingsJson(normalizedAgent);
         SystemSetting agentSettingsJsonSetting = updateRuntimeAgentSettingsJson(
                 normalizedAgent,
@@ -605,16 +602,16 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 "",
                 repository.findById(CATALOG_SCM_PROVIDER_KEY)
                         .map(SystemSetting::getSettingValue)
-                        .map(this::normalizeScmProvider)
+                        .map(normalizer::normalizeScmProvider)
                         .orElse(DEFAULT_CATALOG_SCM_PROVIDER),
-                normalizeScmApiBaseUrl(
+                normalizer.normalizeScmApiBaseUrl(
                         repository.findById(CATALOG_SCM_PROVIDER_KEY)
                                 .map(SystemSetting::getSettingValue)
-                                .map(this::normalizeScmProvider)
+                                .map(normalizer::normalizeScmProvider)
                                 .orElse(DEFAULT_CATALOG_SCM_PROVIDER),
                         repository.findById(CATALOG_SCM_API_BASE_URL_KEY).map(SystemSetting::getSettingValue).orElse(null)
                 ),
-                trimToEmpty(repository.findById(CATALOG_SCM_API_TOKEN_KEY).map(SystemSetting::getSettingValue).orElse("")),
+                normalizer.trimToEmpty(repository.findById(CATALOG_SCM_API_TOKEN_KEY).map(SystemSetting::getSettingValue).orElse("")),
                 resolveSettingValue(repository.findById(CATALOG_LOCAL_GIT_USERNAME_KEY), DEFAULT_LOCAL_GIT_USERNAME),
                 resolveSettingValue(repository.findById(CATALOG_LOCAL_GIT_EMAIL_KEY), DEFAULT_LOCAL_GIT_EMAIL),
                 latestSetting.getUpdatedAt(),
@@ -644,34 +641,34 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     ) {
         String effectiveCodingAgent = getRuntimeCodingAgent();
         SystemSetting repo      = upsert(CATALOG_REPO_URL_KEY, catalogRepoUrl == null ? "" : catalogRepoUrl.trim(), actorId);
-        SystemSetting branch    = upsert(CATALOG_DEFAULT_BRANCH_KEY, normalizeBranch(catalogDefaultBranch), actorId);
+        SystemSetting branch    = upsert(CATALOG_DEFAULT_BRANCH_KEY, normalizer.normalizeBranch(catalogDefaultBranch), actorId);
         SystemSetting verifyChecksum = upsert(
                 CATALOG_VERIFY_CHECKSUM_KEY,
                 Boolean.toString(catalogVerifyChecksum != null ? catalogVerifyChecksum : isCatalogVerifyChecksum()),
                 actorId
         );
-        SystemSetting mode      = upsert(CATALOG_PUBLISH_MODE_KEY, normalizePublishMode(publishMode), actorId);
+        SystemSetting mode      = upsert(CATALOG_PUBLISH_MODE_KEY, normalizer.normalizePublishMode(publishMode), actorId);
         SystemSetting sshPr     = upsert(CATALOG_GIT_SSH_PRIVATE_KEY, gitSshPrivateKey == null ? "" : gitSshPrivateKey, actorId);
         SystemSetting sshPb     = upsert(CATALOG_GIT_SSH_PUBLIC_KEY, gitSshPublicKey == null ? "" : gitSshPublicKey, actorId);
         SystemSetting sshPs     = upsert(CATALOG_GIT_SSH_PASSPHRASE, gitSshPassphrase == null ? "" : gitSshPassphrase, actorId);
         SystemSetting cert      = upsert(CATALOG_GIT_CERTIFICATE, gitCertificate == null ? "" : gitCertificate, actorId);
         SystemSetting certKey   = upsert(CATALOG_GIT_CERTIFICATE_KEY, gitCertificateKey == null ? "" : gitCertificateKey, actorId);
         SystemSetting user      = upsert(CATALOG_GIT_USERNAME_KEY, gitUsername == null ? "" : gitUsername.trim(), actorId);
-        String normalizedScmApiToken = trimToEmpty(scmApiToken);
+        String normalizedScmApiToken = normalizer.trimToEmpty(scmApiToken);
         if (normalizedScmApiToken.isBlank()) {
-            normalizedScmApiToken = trimToEmpty(gitPasswordOrPat);
+            normalizedScmApiToken = normalizer.trimToEmpty(gitPasswordOrPat);
         }
         SystemSetting pass      = upsert(CATALOG_GIT_PASSWORD_KEY, "", actorId);
-        String normalizedScmProvider = normalizeScmProvider(scmProvider);
+        String normalizedScmProvider = normalizer.normalizeScmProvider(scmProvider);
         SystemSetting scmProviderSetting = upsert(CATALOG_SCM_PROVIDER_KEY, normalizedScmProvider, actorId);
         SystemSetting scmApiBaseUrlSetting = upsert(
                 CATALOG_SCM_API_BASE_URL_KEY,
-                normalizeScmApiBaseUrl(normalizedScmProvider, scmApiBaseUrl),
+                normalizer.normalizeScmApiBaseUrl(normalizedScmProvider, scmApiBaseUrl),
                 actorId
         );
         SystemSetting scmApiTokenSetting = upsert(CATALOG_SCM_API_TOKEN_KEY, normalizedScmApiToken, actorId);
-        SystemSetting localUser = upsert(CATALOG_LOCAL_GIT_USERNAME_KEY, normalizeLocalGitUsername(localGitUsername), actorId);
-        SystemSetting localEmail = upsert(CATALOG_LOCAL_GIT_EMAIL_KEY, normalizeLocalGitEmail(localGitEmail), actorId);
+        SystemSetting localUser = upsert(CATALOG_LOCAL_GIT_USERNAME_KEY, normalizer.normalizeLocalGitUsername(localGitUsername), actorId);
+        SystemSetting localEmail = upsert(CATALOG_LOCAL_GIT_EMAIL_KEY, normalizer.normalizeLocalGitEmail(localGitEmail), actorId);
         SystemSetting latest    = latestOf(
                 repo, branch, verifyChecksum, mode, sshPr, sshPb, sshPs, cert, certKey, user, pass,
                 scmProviderSetting, scmApiBaseUrlSetting, scmApiTokenSetting, localUser, localEmail
@@ -701,7 +698,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 "",
                 scmProviderSetting.getSettingValue(),
                 scmApiBaseUrlSetting.getSettingValue(),
-                scmApiTokenSetting.getSettingValue(),
+                normalizer.trimToEmpty(scmApiTokenSetting.getSettingValue()),
                 resolveSettingValue(Optional.of(localUser), DEFAULT_LOCAL_GIT_USERNAME),
                 resolveSettingValue(Optional.of(localEmail), DEFAULT_LOCAL_GIT_EMAIL),
                 latest.getUpdatedAt(),
@@ -740,215 +737,11 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 .orElse(defaultValue);
     }
 
-    // ---- Normalization ----
-
-    private String normalizeBranch(String branch) {
-        if (branch == null || branch.isBlank()) {
-            return DEFAULT_CATALOG_DEFAULT_BRANCH;
-        }
-        return branch.trim();
-    }
-
-    private String normalizePublishMode(String mode) {
-        if (mode == null || mode.isBlank()) {
-            return DEFAULT_CATALOG_PUBLISH_MODE;
-        }
-        String normalized = mode.trim().toLowerCase();
-        if (!normalized.equals("local") && !normalized.equals("pr")) {
-            throw new ValidationException("publish_mode must be local or pr");
-        }
-        return normalized;
-    }
-
-    private String normalizeScmProvider(String provider) {
-        String normalized = provider == null ? "" : provider.trim().toLowerCase(Locale.ROOT);
-        if (normalized.isBlank()) {
-            return DEFAULT_CATALOG_SCM_PROVIDER;
-        }
-        if (!normalized.equals("github") && !normalized.equals("gitea")) {
-            throw new ValidationException("scm_provider must be github or gitea");
-        }
-        return normalized;
-    }
-
-    private String normalizeScmApiBaseUrl(String provider, String rawBaseUrl) {
-        String normalizedProvider = normalizeScmProvider(provider);
-        if (rawBaseUrl == null || rawBaseUrl.isBlank()) {
-            if ("github".equals(normalizedProvider)) {
-                return DEFAULT_CATALOG_GITHUB_API_BASE_URL;
-            }
-            return "";
-        }
-        String trimmed = rawBaseUrl.trim();
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-            throw new ValidationException("scm_api_base_url must start with http:// or https://");
-        }
-        return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
-    }
-
-    private String trimToEmpty(String value) {
-        return value == null ? "" : value.trim();
-    }
-
-    private LegacyTokenMigrationResult migrateLegacyGitPasswordToScmToken(
-            Optional<SystemSetting> gitPasswordSetting,
-            Optional<SystemSetting> scmApiTokenSetting
-    ) {
-        String legacyValue = trimToEmpty(gitPasswordSetting.map(SystemSetting::getSettingValue).orElse(""));
-        String scmTokenValue = trimToEmpty(scmApiTokenSetting.map(SystemSetting::getSettingValue).orElse(""));
-        if (legacyValue.isBlank() || !scmTokenValue.isBlank()) {
-            return new LegacyTokenMigrationResult(gitPasswordSetting, scmApiTokenSetting);
-        }
-        Instant now = Instant.now();
-        SystemSetting tokenSetting = scmApiTokenSetting
-                .orElseGet(() -> SystemSetting.builder().settingKey(CATALOG_SCM_API_TOKEN_KEY).build());
-        tokenSetting.setSettingValue(legacyValue);
-        tokenSetting.setUpdatedAt(now);
-        tokenSetting.setUpdatedBy("system");
-        tokenSetting = repository.save(tokenSetting);
-
-        SystemSetting legacySetting = gitPasswordSetting
-                .orElseGet(() -> SystemSetting.builder().settingKey(CATALOG_GIT_PASSWORD_KEY).build());
-        legacySetting.setSettingValue("");
-        legacySetting.setUpdatedAt(now);
-        legacySetting.setUpdatedBy("system");
-        legacySetting = repository.save(legacySetting);
-        return new LegacyTokenMigrationResult(Optional.of(legacySetting), Optional.of(tokenSetting));
-    }
-
     private boolean isPrPublishModeAvailable() {
         RuntimeSettings settings = getRuntimeSettings();
-        String apiBaseUrl = trimToEmpty(settings.scmApiBaseUrl());
-        String apiToken = trimToEmpty(settings.scmApiToken());
+        String apiBaseUrl = normalizer.trimToEmpty(settings.scmApiBaseUrl());
+        String apiToken = normalizer.trimToEmpty(settings.scmApiToken());
         return !apiBaseUrl.isBlank() && !apiToken.isBlank();
-    }
-
-    private String normalizeLocalGitUsername(String username) {
-        if (username == null || username.isBlank()) {
-            return DEFAULT_LOCAL_GIT_USERNAME;
-        }
-        return username.trim();
-    }
-
-    private String normalizeLocalGitEmail(String email) {
-        if (email == null || email.isBlank()) {
-            return DEFAULT_LOCAL_GIT_EMAIL;
-        }
-        return email.trim();
-    }
-
-    private String normalizeWorkspaceRoot(String workspaceRoot) {
-        if (workspaceRoot == null || workspaceRoot.isBlank()) {
-            throw new ValidationException("workspace_root is required");
-        }
-        java.nio.file.Path path = java.nio.file.Path.of(workspaceRoot.trim()).toAbsolutePath().normalize();
-        if (!path.isAbsolute()) {
-            throw new ValidationException("workspace_root must be an absolute path");
-        }
-        return path.toString();
-    }
-
-    private String normalizePromptLanguage(String language) {
-        if (language == null || language.isBlank()) {
-            return DEFAULT_PROMPT_LANGUAGE;
-        }
-        String normalized = language.trim().toLowerCase(Locale.ROOT);
-        if (!normalized.equals("en") && !normalized.equals("ru")) {
-            throw new ValidationException("prompt_language must be en or ru");
-        }
-        return normalized;
-    }
-
-    private String normalizeCodingAgent(String codingAgent) {
-        if (codingAgent == null || codingAgent.isBlank()) {
-            throw new ValidationException("coding_agent is required");
-        }
-        return codingAgent.trim().toLowerCase().replace('-', '_');
-    }
-
-    private String normalizeAgentLaunchCommand(String command) {
-        if (command == null || command.isBlank()) {
-            throw new ValidationException("agent_launch_command is required");
-        }
-        return command.trim();
-    }
-
-    private String normalizeAgentInitCommand(String command) {
-        if (command == null || command.isBlank()) {
-            throw new ValidationException("agent_init_command is required");
-        }
-        return command.trim();
-    }
-
-    private String agentLaunchCommandKey(String codingAgent) {
-        return AGENT_LAUNCH_COMMAND_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
-    private String agentSettingsJsonEnabledKey(String codingAgent) {
-        return AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
-    private String agentSettingsJsonKey(String codingAgent) {
-        return AGENT_SETTINGS_JSON_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
-    private String agentInitCommandKey(String codingAgent) {
-        return AGENT_INIT_COMMAND_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
-    private String agentAutoInitWhenNoRuleKey(String codingAgent) {
-        return AGENT_AUTO_INIT_WHEN_NO_RULE_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
-    private String agentSettingsJsonTemplateResourcePath(String codingAgent) {
-        if ("claude".equals(codingAgent)) {
-            return "runtime/agent-settings-json/claude.settings.json";
-        }
-        if ("gigacode".equals(codingAgent)) {
-            return "runtime/agent-settings-json/gigacode.settings.json";
-        }
-        return "runtime/agent-settings-json/qwen.settings.json";
-    }
-
-    private String defaultAgentLaunchCommand(String codingAgent) {
-        String normalized = normalizeCodingAgent(codingAgent);
-        if ("claude".equals(normalized)) {
-            return "claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}";
-        }
-        if ("gigacode".equals(normalized)) {
-            return "gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";
-        }
-        return "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
-    }
-
-    private String defaultAgentInitCommand(String codingAgent) {
-        String normalized = normalizeCodingAgent(codingAgent);
-        if ("claude".equals(normalized)) {
-            return "claude -p \"/init\" --permission-mode acceptEdits";
-        }
-        if ("gigacode".equals(normalized)) {
-            return "gigacode -p \"/init\" --approval-mode auto-edit";
-        }
-        return "qwen -p \"/init\" --approval-mode yolo";
-    }
-
-    private String normalizeAgentSettingsJson(String settingsJson) {
-        if (settingsJson == null || settingsJson.isBlank()) {
-            return "";
-        }
-        return settingsJson;
-    }
-
-    private String loadClasspathResource(String path) {
-        ClassLoader classLoader = SettingsService.class.getClassLoader();
-        try (InputStream inputStream = classLoader.getResourceAsStream(path)) {
-            if (inputStream == null) {
-                return "{\n}\n";
-            }
-            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to load resource: " + path);
-        }
     }
 
     private void validateAiTimeoutSeconds(int aiTimeoutSeconds) {
@@ -1007,10 +800,5 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String agentSettingsJson,
             String agentSettingsJsonTemplate,
             boolean agentSettingsJsonEnabled
-    ) {}
-
-    private record LegacyTokenMigrationResult(
-            Optional<SystemSetting> gitPasswordSetting,
-            Optional<SystemSetting> scmApiTokenSetting
     ) {}
 }

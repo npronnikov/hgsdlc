@@ -117,7 +117,7 @@ public class GitReviewService {
         );
     }
 
-    private List<GitChangeEntry> listGitChanges(RunEntity run) {
+    public List<GitChangeEntry> listGitChanges(RunEntity run) {
         CommandResult statusResult = runGitQuery(run, List.of("git", "status", "--porcelain", "--untracked-files=all"));
         if (statusResult.exitCode() != 0) {
             throw new ValidationException("Failed to read git status for run: " + run.getId());
