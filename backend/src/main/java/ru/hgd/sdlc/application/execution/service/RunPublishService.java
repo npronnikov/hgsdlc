@@ -11,6 +11,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -18,6 +20,7 @@ import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -54,6 +57,7 @@ public class RunPublishService {
     private final SettingsService settingsService;
     private final TaskExecutor taskExecutor;
     private final ObjectMapper objectMapper;
+    private final RunWorkspacePaths runWorkspacePaths;
     private final String publishCommitMessageTemplate;
     private final String publishPrBodyTemplate;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
@@ -66,6 +70,7 @@ public class RunPublishService {
             SettingsService settingsService,
             TaskExecutor taskExecutor,
             ObjectMapper objectMapper,
+            RunWorkspacePaths runWorkspacePaths,
             @Value("classpath:runtime/publish-commit-message-template.txt") Resource publishCommitMessageTemplateResource,
             @Value("classpath:runtime/publish-pr-body-template.md") Resource publishPrBodyTemplateResource
     ) {
@@ -76,6 +81,7 @@ public class RunPublishService {
         this.settingsService = settingsService;
         this.taskExecutor = taskExecutor;
         this.objectMapper = objectMapper;
+        this.runWorkspacePaths = runWorkspacePaths;
         this.publishCommitMessageTemplate = readTemplate(
                 publishCommitMessageTemplateResource,
                 "Failed to load runtime publish commit message template"
@@ -475,13 +481,7 @@ public class RunPublishService {
                             true
                     )
             );
-            return new CommandResult(
-                    result.exitCode(),
-                    result.stdout(),
-                    result.stderr(),
-                    result.stdoutPath(),
-                    result.stderrPath()
-            );
+            return new CommandResult(result.exitCode(), result.stdout(), result.stderr(), result.stdoutPath(), result.stderrPath());
         } catch (IOException ex) {
             throw new PublishException("publish", "GIT_COMMAND_IO_FAILED", "Failed to execute git command: " + ex.getMessage());
         }
@@ -544,11 +544,7 @@ public class RunPublishService {
     }
 
     private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
-        if (storedRoot == null) {
-            return Path.of(settingsService.getWorkspaceRoot(), run.getId().toString()).toAbsolutePath().normalize();
-        }
-        return Path.of(storedRoot).toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
     }
 
     private Path resolveProjectRoot(RunEntity run) {
@@ -556,7 +552,7 @@ public class RunPublishService {
     }
 
     private Path resolvePublishOperationRoot(RunEntity run) {
-        return resolveRunWorkspaceRoot(run).resolve(".hgsdlc").resolve(".runtime").resolve("publish").toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunScopeRoot(resolveRunWorkspaceRoot(run)).resolve(".runtime").resolve("publish").toAbsolutePath().normalize();
     }
 
     private boolean isGitWorkspace(RunEntity run) {
@@ -570,11 +566,7 @@ public class RunPublishService {
     }
 
     private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return TextUtil.trimToNull(value);
     }
 
     private String renderPublishCommitMessage(RunEntity run) {
@@ -611,19 +603,8 @@ public class RunPublishService {
         if (value == null) {
             return "";
         }
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength);
+        return TextUtil.truncate(value, maxLength);
     }
-
-    private record CommandResult(
-            int exitCode,
-            String stdout,
-            String stderr,
-            String stdoutPath,
-            String stderrPath
-    ) {}
 
     private record RepoCoordinates(String owner, String repo) {}
 

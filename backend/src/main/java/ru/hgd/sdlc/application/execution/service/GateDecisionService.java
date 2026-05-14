@@ -11,8 +11,16 @@ import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
+import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -46,6 +54,11 @@ public class GateDecisionService {
     private final ProcessExecutionPort processExecutionPort;
     private final WorkspacePort workspacePort;
     private final IdentityPort identityPort;
+    private final JsonPayloads jsonPayloads;
+    private final RunWorkspacePaths runWorkspacePaths;
+    private final WorkspaceFs workspaceFs;
+    private final ArtifactPathResolver artifactPathResolver;
+    private final HumanInputArtifactResolver humanInputArtifactResolver;
 
     public GateDecisionService(
             ExecutionRunRepository runRepository,
@@ -57,7 +70,12 @@ public class GateDecisionService {
             ObjectMapper objectMapper,
             ProcessExecutionPort processExecutionPort,
             WorkspacePort workspacePort,
-            IdentityPort identityPort
+            IdentityPort identityPort,
+            JsonPayloads jsonPayloads,
+            RunWorkspacePaths runWorkspacePaths,
+            WorkspaceFs workspaceFs,
+            ArtifactPathResolver artifactPathResolver,
+            HumanInputArtifactResolver humanInputArtifactResolver
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -69,6 +87,11 @@ public class GateDecisionService {
         this.processExecutionPort = processExecutionPort;
         this.workspacePort = workspacePort;
         this.identityPort = identityPort;
+        this.jsonPayloads = jsonPayloads;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.workspaceFs = workspaceFs;
+        this.artifactPathResolver = artifactPathResolver;
+        this.humanInputArtifactResolver = humanInputArtifactResolver;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -342,78 +365,11 @@ public class GateDecisionService {
             NodeModel humanInputNode,
             NodeExecutionEntity execution
     ) {
-        FlowModel flowModel = parseFlowSnapshot(run);
-        Map<String, NodeModel> nodesById = flowModel.getNodes() == null
-                ? Map.of()
-                : flowModel.getNodes().stream()
-                .filter((candidate) -> candidate != null && candidate.getId() != null && !candidate.getId().isBlank())
-                .collect(java.util.stream.Collectors.toMap(NodeModel::getId, Function.identity(), (a, b) -> a));
-        List<HumanInputEditableArtifact> result = new ArrayList<>();
-        List<ExecutionContextEntry> entries = humanInputNode.getExecutionContext() == null ? List.of() : humanInputNode.getExecutionContext();
-        for (ExecutionContextEntry entry : entries) {
-            if (entry == null) {
-                continue;
-            }
-            String type = normalize(entry.getType());
-            if (!"artifact_ref".equals(type)) {
-                continue;
-            }
-            String scope = defaultScope(entry.getScope());
-            if (!"run".equals(scope)) {
-                continue;
-            }
-            String sourceNodeId = trimToNull(entry.getNodeId());
-            String artifactPath = trimToNull(entry.getPath());
-            if (sourceNodeId == null || artifactPath == null) {
-                continue;
-            }
-            NodeModel sourceNode = nodesById.get(sourceNodeId);
-            if (sourceNode == null) {
-                continue;
-            }
-            if (!Boolean.TRUE.equals(entry.getModifiable())) {
-                continue;
-            }
-            if (!isProducedArtifactDeclared(sourceNode, artifactPath, scope)) {
-                continue;
-            }
-            Path sourcePath = resolveArtifactRefPath(run, sourceNodeId, scope, artifactPath);
-            if (sourcePath == null || !workspacePort.exists(sourcePath) || workspacePort.isDirectory(sourcePath)) {
-                continue;
-            }
-            ArtifactVersionEntity sourceVersion = artifactVersionRepository
-                    .findByRunIdAndNodeIdAndArtifactKey(run.getId(), sourceNodeId, artifactKeyForPath(artifactPath))
-                    .orElse(null);
-            result.add(new HumanInputEditableArtifact(
-                    artifactKeyForPath(artifactPath),
-                    artifactPath,
-                    "run",
-                    Boolean.TRUE.equals(entry.getRequired()),
-                    sourceNodeId,
-                    sourcePath.toString(),
-                    sourceVersion == null ? null : sourceVersion.getId().toString()
-            ));
-        }
-        return result;
+        return humanInputArtifactResolver.resolve(run, humanInputNode, execution);
     }
 
     private boolean isProducedArtifactDeclared(NodeModel sourceNode, String artifactPath, String scope) {
-        if (sourceNode == null || sourceNode.getProducedArtifacts() == null || artifactPath == null || artifactPath.isBlank()) {
-            return false;
-        }
-        for (PathRequirement requirement : sourceNode.getProducedArtifacts()) {
-            if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
-                continue;
-            }
-            if (!artifactPath.equals(requirement.getPath())) {
-                continue;
-            }
-            if (!scope.equals(defaultScope(requirement.getScope()))) {
-                continue;
-            }
-            return true;
-        }
-        return false;
+        return artifactPathResolver.isProducedArtifactDeclared(sourceNode, artifactPath, scope);
     }
 
     private boolean isFileEmptyOrBlank(Path path) {
@@ -630,11 +586,7 @@ public class GateDecisionService {
     }
 
     private String toJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Failed to serialize step-summary JSON");
-        }
+        return jsonPayloads.toJson(value);
     }
 
     private boolean isCheckpointEnabledForReworkTarget(RunEntity run, String targetNodeId) {
@@ -762,115 +714,28 @@ public class GateDecisionService {
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
 
-    private Path resolveRunWorkspaceRoot(String workspaceRoot, UUID runId) {
-        return Path.of(workspaceRoot).resolve(runId.toString()).toAbsolutePath().normalize();
+    private Path resolveRunWorkspaceRoot(RunEntity run) {
+        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
     }
 
     private Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveProjectScopeRoot(runWorkspaceRoot);
     }
 
     private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
-    }
-
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
-        if (storedRoot != null) {
-            return Path.of(storedRoot).toAbsolutePath().normalize();
-        }
-        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), run.getId());
+        return runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
     }
 
     private Path resolveNodeExecutionRoot(RunEntity run, NodeExecutionEntity execution) {
-        Path path = resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
-                .resolve("nodes")
-                .resolve(execution.getNodeId())
-                .resolve("attempt-" + execution.getAttemptNo());
-        createDirectories(path);
-        return path;
-    }
-
-    private Path resolvePath(RunEntity run, String scopeRaw, String value) {
-        if (value == null || value.isBlank()) {
-            throw new ValidationException("Path is required");
-        }
-        if (Path.of(value).isAbsolute()) {
-            throw new ValidationException("Absolute path is forbidden: " + value);
-        }
-        Path runWorkspaceRoot = resolveRunWorkspaceRoot(run);
-        Path root = "project".equals(defaultScope(scopeRaw))
-                ? resolveProjectScopeRoot(runWorkspaceRoot)
-                : resolveRunScopeRoot(runWorkspaceRoot);
-        Path resolved = root.resolve(value).normalize();
-        if (!resolved.startsWith(root)) {
-            throw new ValidationException("Path escapes root: " + value);
-        }
-        return resolved;
+        return runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
     }
 
     private Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw, String fileName) {
-        if ("project".equals(defaultScope(scopeRaw))) {
-            return resolvePath(run, scopeRaw, fileName);
-        }
-        Path nodeDir = resolveNodeExecutionRoot(run, execution);
-        Path resolved = nodeDir.resolve(fileName).normalize();
-        if (!resolved.startsWith(nodeDir)) {
-            throw new ValidationException("Path escapes node dir: " + fileName);
-        }
-        return resolved;
+        return artifactPathResolver.resolveProducedArtifactPath(run, execution, scopeRaw, fileName);
     }
 
     private Path resolveArtifactRefPath(RunEntity run, String sourceNodeId, String scopeRaw, String fileName) {
-        if ("project".equals(defaultScope(scopeRaw))) {
-            if (isGlobPattern(fileName)) {
-                return resolveArtifactRefGlobMatch(resolveProjectScopeRoot(resolveRunWorkspaceRoot(run)), fileName);
-            }
-            return resolvePath(run, "project", fileName);
-        }
-        if (sourceNodeId == null || sourceNodeId.isBlank()) {
-            throw new ValidationException("node_id is required for run-scoped artifact_ref");
-        }
-        NodeExecutionEntity sourceExecution = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                        run.getId(), sourceNodeId, NodeExecutionStatus.SUCCEEDED)
-                .orElse(null);
-        if (sourceExecution == null) {
-            return null;
-        }
-        Path nodeDir = resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
-                .resolve("nodes")
-                .resolve(sourceExecution.getNodeId())
-                .resolve("attempt-" + sourceExecution.getAttemptNo());
-        if (isGlobPattern(fileName)) {
-            return resolveArtifactRefGlobMatch(nodeDir, fileName);
-        }
-        return nodeDir.resolve(fileName).normalize();
-    }
-
-    private boolean isGlobPattern(String path) {
-        return path != null && path.contains("*");
-    }
-
-    private Path resolveArtifactRefGlobMatch(Path base, String pattern) {
-        List<Path> matches;
-        try {
-            matches = workspacePort.glob(base, pattern).stream()
-                    .map((path) -> path.toAbsolutePath().normalize())
-                    .filter((path) -> path.startsWith(base))
-                    .sorted((left, right) -> left.toString().compareTo(right.toString()))
-                    .toList();
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to resolve artifact_ref glob: " + pattern);
-        }
-        if (matches.isEmpty()) {
-            return null;
-        }
-        if (matches.size() > 1) {
-            throw new ValidationException(
-                    "artifact_ref glob is ambiguous: " + pattern + " (matches: " + matches.size() + ")");
-        }
-        return matches.getFirst();
+        return artifactPathResolver.resolveArtifactRefPath(run, sourceNodeId, scopeRaw, fileName);
     }
 
     private byte[] decodeBase64(String value) {
@@ -882,48 +747,27 @@ public class GateDecisionService {
     }
 
     private String fileChecksumOrNull(Path path) {
-        if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
-            return null;
-        }
-        try {
-            return ChecksumUtil.sha256(new String(workspacePort.readAllBytes(path), StandardCharsets.UTF_8));
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to read file checksum: " + path);
-        }
+        return workspaceFs.fileChecksumOrNull(path);
     }
 
     private long fileSize(Path path) {
-        try {
-            return workspacePort.exists(path) ? workspacePort.size(path) : 0L;
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to read file size: " + path);
-        }
+        return workspaceFs.fileSize(path);
     }
 
     private void writeFile(Path path, byte[] bytes) {
-        createDirectories(path.getParent());
-        try {
-            workspacePort.write(path, bytes);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to write file: " + path);
-        }
+        workspaceFs.writeFile(path, bytes);
     }
 
     private void createDirectories(Path path) {
-        try {
-            workspacePort.createDirectories(path);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to create directories: " + path);
-        }
+        workspaceFs.createDirectories(path);
     }
 
     private ArtifactScope toArtifactScope(String scopeRaw) {
-        return "project".equals(defaultScope(scopeRaw)) ? ArtifactScope.PROJECT : ArtifactScope.RUN;
+        return artifactPathResolver.toArtifactScope(scopeRaw);
     }
 
     private String defaultScope(String scopeRaw) {
-        String normalized = normalize(scopeRaw);
-        return "project".equals(normalized) ? "project" : "run";
+        return artifactPathResolver.defaultScope(scopeRaw);
     }
 
     private String normalizeNodeKind(NodeModel node) {
@@ -945,13 +789,7 @@ public class GateDecisionService {
     }
 
     private String artifactKeyForPath(String path) {
-        String normalized = path.replace('\\', '/');
-        int slash = normalized.lastIndexOf('/');
-        String fileName = slash >= 0 ? normalized.substring(slash + 1) : normalized;
-        int dot = fileName.lastIndexOf('.');
-        String key = dot > 0 ? fileName.substring(0, dot) : fileName;
-        String trimmed = trimToNull(key);
-        return trimmed == null ? "artifact" : trimmed;
+        return artifactPathResolver.artifactKeyForPath(path);
     }
 
     private String artifactCompositeKey(String artifactKey, String path, String scope) {
@@ -963,60 +801,18 @@ public class GateDecisionService {
     }
 
     private String truncate(String value, int maxLength) {
-        if (value == null) {
-            return null;
-        }
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength);
+        return TextUtil.truncate(value, maxLength);
     }
 
     private Map<String, Object> mapOf(Object... keyValues) {
-        if (keyValues == null || keyValues.length % 2 != 0) {
-            throw new ValidationException("Invalid payload map");
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        for (int i = 0; i < keyValues.length; i += 2) {
-            Object key = keyValues[i];
-            if (!(key instanceof String keyString)) {
-                throw new ValidationException("Invalid payload map key");
-            }
-            map.put(keyString, keyValues[i + 1]);
-        }
-        return map;
+        return jsonPayloads.mapOf(keyValues);
     }
 
     private String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        return TextUtil.normalize(value);
     }
 
     private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return TextUtil.trimToNull(value);
     }
-
-    private record HumanInputEditableArtifact(
-            String artifactKey,
-            String path,
-            String scope,
-            boolean required,
-            String sourceNodeId,
-            String sourcePath,
-            String sourceArtifactVersionId
-    ) {}
-
-    private record CommandResult(
-            int exitCode,
-            String stdout,
-            String stderr,
-            String stdoutPath,
-            String stderrPath
-    ) {}
 }

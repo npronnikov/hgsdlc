@@ -42,6 +42,7 @@ export default function FlowEditor() {
     publishLabel, releaseLabel,
     flowVersionLabel,
     validationErrors,
+    monacoTheme,
     canEditCurrentDraft, canDeleteDraft,
     canManageCatalog,
     nextDraftVersion, currentStatus,
@@ -392,6 +393,7 @@ export default function FlowEditor() {
         open={importModalOpen}
         onClose={() => setImportModalOpen(false)}
         onImport={importFlowYaml}
+        monacoTheme={monacoTheme}
       />
     </div>
   );

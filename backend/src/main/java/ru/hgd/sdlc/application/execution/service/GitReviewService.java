@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
@@ -22,6 +23,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -206,13 +208,7 @@ public class GitReviewService {
                             true
                     )
             );
-            return new CommandResult(
-                    result.exitCode(),
-                    result.stdout(),
-                    result.stderr(),
-                    result.stdoutPath(),
-                    result.stderrPath()
-            );
+            return new CommandResult(result.exitCode(), result.stdout(), result.stderr(), result.stdoutPath(), result.stderrPath());
         } catch (IOException ex) {
             throw new ValidationException("Failed to execute git command for run: " + run.getId());
         }
@@ -417,7 +413,7 @@ public class GitReviewService {
     }
 
     private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
+        String storedRoot = TextUtil.trimToNull(run.getWorkspaceRoot());
         if (storedRoot != null) {
             return Path.of(storedRoot).toAbsolutePath().normalize();
         }
@@ -448,24 +444,12 @@ public class GitReviewService {
     }
 
     private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return TextUtil.trimToNull(value);
     }
 
     private record GitNumstat(
             int added,
             int removed,
             boolean binary
-    ) {}
-
-    private record CommandResult(
-            int exitCode,
-            String stdout,
-            String stderr,
-            String stdoutPath,
-            String stderrPath
     ) {}
 }

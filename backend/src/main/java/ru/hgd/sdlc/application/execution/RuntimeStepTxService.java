@@ -6,16 +6,17 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
 import java.util.*;
@@ -35,6 +36,7 @@ public class RuntimeStepTxService {
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final ObjectMapper objectMapper;
+    private final JsonPayloads jsonPayloads;
 
     public RuntimeStepTxService(
             ExecutionRunRepository runRepository,
@@ -42,7 +44,8 @@ public class RuntimeStepTxService {
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionArtifactVersionRepository artifactVersionRepository,
             ExecutionAuditEventRepository auditEventRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            JsonPayloads jsonPayloads
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -50,6 +53,7 @@ public class RuntimeStepTxService {
         this.artifactVersionRepository = artifactVersionRepository;
         this.auditEventRepository = auditEventRepository;
         this.objectMapper = objectMapper;
+        this.jsonPayloads = jsonPayloads;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1066,33 +1070,15 @@ public class RuntimeStepTxService {
         if (value == null) {
             return "{}";
         }
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength);
+        return TextUtil.truncate(value, maxLength);
     }
 
     private String toJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Failed to serialize JSON payload");
-        }
+        return jsonPayloads.toJson(value);
     }
 
     private Map<String, Object> mapOf(Object... keyValues) {
-        if (keyValues == null || keyValues.length % 2 != 0) {
-            throw new ValidationException("Invalid payload map");
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        for (int i = 0; i < keyValues.length; i += 2) {
-            Object key = keyValues[i];
-            if (!(key instanceof String keyString)) {
-                throw new ValidationException("Invalid payload map key");
-            }
-            map.put(keyString, keyValues[i + 1]);
-        }
-        return map;
+        return jsonPayloads.mapOf(keyValues);
     }
 
     private RunEntity getRun(UUID runId) {
@@ -1111,10 +1097,6 @@ public class RuntimeStepTxService {
     }
 
     private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return TextUtil.trimToNull(value);
     }
 }

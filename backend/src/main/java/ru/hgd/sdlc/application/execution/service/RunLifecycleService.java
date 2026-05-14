@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,6 +13,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -22,6 +28,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
@@ -66,6 +73,10 @@ public class RunLifecycleService {
     private final ClockPort clockPort;
     private final IdentityPort identityPort;
     private final RunPublishService runPublishService;
+    @Autowired JsonPayloads jsonPayloads;
+    @Autowired RunWorkspacePaths runWorkspacePaths;
+    @Autowired WorkspaceFs workspaceFs;
+    @Autowired RunGitCommandRunner runGitCommandRunner;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -697,24 +708,7 @@ public class RunLifecycleService {
             Path stdoutPath,
             Path stderrPath
     ) throws IOException {
-        ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
-                new ProcessExecutionPort.ProcessExecutionRequest(
-                        runId,
-                        command,
-                        workingDirectory,
-                        timeoutSeconds,
-                        stdoutPath,
-                        stderrPath,
-                        true
-                )
-        );
-        return new CommandResult(
-                result.exitCode(),
-                result.stdout(),
-                result.stderr(),
-                result.stdoutPath(),
-                result.stderrPath()
-        );
+        return runGitCommandRunner.runGitCommand(runId, command, workingDirectory, timeoutSeconds, stdoutPath, stderrPath);
     }
 
     private void validateCreateRunCommand(CreateRunCommand command) {
@@ -760,23 +754,19 @@ public class RunLifecycleService {
     }
 
     private Path resolveRunWorkspaceRoot(String workspaceRoot, UUID runId) {
-        return Path.of(workspaceRoot).resolve(runId.toString()).toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunWorkspaceRoot(workspaceRoot, runId);
     }
 
     private Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveProjectScopeRoot(runWorkspaceRoot);
     }
 
     private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
     }
 
     private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
-        if (storedRoot != null) {
-            return Path.of(storedRoot).toAbsolutePath().normalize();
-        }
-        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), run.getId());
+        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
     }
 
     private void writeContextManifest(
@@ -791,20 +781,11 @@ public class RunLifecycleService {
     }
 
     private void writeFile(Path path, byte[] bytes) {
-        createDirectories(path.getParent());
-        try {
-            workspacePort.write(path, bytes);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to write file: " + path);
-        }
+        workspaceFs.writeFile(path, bytes);
     }
 
     private void createDirectories(Path path) {
-        try {
-            workspacePort.createDirectories(path);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to create directories: " + path);
-        }
+        workspaceFs.createDirectories(path);
     }
 
     private void deleteDirectoryContents(Path directory) {
@@ -984,11 +965,7 @@ public class RunLifecycleService {
     }
 
     private String toJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Failed to serialize JSON payload");
-        }
+        return jsonPayloads.toJson(value);
     }
 
     private List<String> parseContextManifestEntries(String rawJson) {
@@ -1010,25 +987,11 @@ public class RunLifecycleService {
     }
 
     private Map<String, Object> mapOf(Object... keyValues) {
-        if (keyValues == null || keyValues.length % 2 != 0) {
-            throw new ValidationException("Invalid payload map");
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        for (int i = 0; i < keyValues.length; i += 2) {
-            Object key = keyValues[i];
-            if (!(key instanceof String keyString)) {
-                throw new ValidationException("Invalid payload map key");
-            }
-            map.put(keyString, keyValues[i + 1]);
-        }
-        return map;
+        return jsonPayloads.mapOf(keyValues);
     }
 
     private String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        return TextUtil.normalize(value);
     }
 
     private String redactRepoUrl(String repoUrl) {
@@ -1039,30 +1002,12 @@ public class RunLifecycleService {
     }
 
     private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return TextUtil.trimToNull(value);
     }
 
     private String truncate(String value, int maxLength) {
-        if (value == null) {
-            return null;
-        }
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength);
+        return TextUtil.truncate(value, maxLength);
     }
-
-    private record CommandResult(
-            int exitCode,
-            String stdout,
-            String stderr,
-            String stdoutPath,
-            String stderrPath
-    ) {}
 
     private static class NodeFailureException extends RuntimeException {
         private final String errorCode;

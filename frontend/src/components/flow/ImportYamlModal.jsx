@@ -1,10 +1,24 @@
 import { useRef, useState } from 'react';
-import { Button, Input, message, Modal, Typography } from 'antd';
+import { Button, message, Modal, Typography } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
+import Editor from '@monaco-editor/react';
+import { configureMonacoThemes } from '../../utils/monacoTheme.js';
 
 const { Text } = Typography;
 
-export function ImportYamlModal({ open, onClose, onImport }) {
+const YAML_EDITOR_OPTIONS = {
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  automaticLayout: true,
+  wordWrap: 'on',
+  fontFamily: "'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace",
+  fontSize: 13,
+  lineHeight: 20,
+  tabSize: 2,
+  insertSpaces: true,
+};
+
+export function ImportYamlModal({ open, onClose, onImport, monacoTheme }) {
   const [yamlText, setYamlText] = useState('');
   const fileInputRef = useRef(null);
 
@@ -54,7 +68,7 @@ export function ImportYamlModal({ open, onClose, onImport }) {
       okButtonProps={{ disabled: !yamlText.trim() }}
       width={720}
     >
-      <div style={{ display: 'grid', gap: 12 }}>
+      <div className="import-yaml-modal-content">
         <Text type="secondary">
           Paste YAML content or upload a .yaml file. This will replace the current nodes and flow metadata.
         </Text>
@@ -73,13 +87,17 @@ export function ImportYamlModal({ open, onClose, onImport }) {
             Upload .yaml file
           </Button>
         </div>
-        <Input.TextArea
-          rows={18}
-          value={yamlText}
-          onChange={(e) => setYamlText(e.target.value)}
-          placeholder="Paste flow YAML here..."
-          className="dialog-textarea-mono"
-        />
+        <div className="import-yaml-editor-wrap">
+          <Editor
+            height="420px"
+            language="yaml"
+            beforeMount={configureMonacoThemes}
+            theme={monacoTheme}
+            value={yamlText}
+            onChange={(value) => setYamlText(value ?? '')}
+            options={YAML_EDITOR_OPTIONS}
+          />
+        </div>
       </div>
     </Modal>
   );

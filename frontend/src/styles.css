@@ -626,6 +626,18 @@ body {
   font-size: var(--fs-13);
 }
 
+.import-yaml-modal-content {
+  display: grid;
+  gap: 12px;
+}
+
+.import-yaml-editor-wrap {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  min-height: 420px;
+}
+
 .hg-layout {
   min-height: 100vh;
   height: 100vh;

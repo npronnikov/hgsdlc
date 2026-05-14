@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -46,6 +47,7 @@ public class GateAskService {
     private final WorkspacePort workspacePort;
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
+    private final RunWorkspacePaths runWorkspacePaths;
     private final String enTemplate;
     private final String ruTemplate;
 
@@ -58,6 +60,7 @@ public class GateAskService {
             WorkspacePort workspacePort,
             @Lazy SettingsService settingsService,
             ObjectMapper objectMapper,
+            RunWorkspacePaths runWorkspacePaths,
             @Value("classpath:runtime/ask-prompt-template.en.md") Resource enTemplateResource,
             @Value("classpath:runtime/ask-prompt-template.ru.md") Resource ruTemplateResource
     ) {
@@ -69,6 +72,7 @@ public class GateAskService {
         this.workspacePort = workspacePort;
         this.settingsService = settingsService;
         this.objectMapper = objectMapper;
+        this.runWorkspacePaths = runWorkspacePaths;
         this.enTemplate = readResource(enTemplateResource);
         this.ruTemplate = readResource(ruTemplateResource);
     }
@@ -244,23 +248,12 @@ public class GateAskService {
     }
 
     private Path resolveAskRoot(RunEntity run, UUID gateId) {
-        Path runWorkspaceRoot = resolveRunWorkspaceRoot(run);
+        Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         return runWorkspaceRoot.resolve(".hgsdlc").resolve("ask").resolve(gateId.toString());
     }
 
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = run.getWorkspaceRoot();
-        if (storedRoot != null && !storedRoot.isBlank()) {
-            return Path.of(storedRoot).toAbsolutePath().normalize();
-        }
-        return Path.of(settingsService.getWorkspaceRoot())
-                .resolve(run.getId().toString())
-                .toAbsolutePath()
-                .normalize();
-    }
-
     private Path resolveProjectRoot(RunEntity run) {
-        return resolveRunWorkspaceRoot(run);
+        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
     }
 
     private String shellQuote(String value) {

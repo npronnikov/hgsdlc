@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -13,8 +14,17 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.exception.*;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
+import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -75,6 +85,12 @@ public class RunStepService {
     private final int maxTickIterations;
     private final int maxInlineArtifactTokens;
     private final long maxInlineArtifactBytes;
+    @Autowired JsonPayloads jsonPayloads;
+    @Autowired RunWorkspacePaths runWorkspacePaths;
+    @Autowired WorkspaceFs workspaceFs;
+    @Autowired ArtifactPathResolver artifactPathResolver;
+    @Autowired HumanInputArtifactResolver humanInputArtifactResolver;
+    @Autowired RunGitCommandRunner runGitCommandRunner;
 
     public RunStepService(
             ExecutionRunRepository runRepository,
@@ -116,7 +132,7 @@ public class RunStepService {
                 : codingAgentStrategies)
                 .stream()
                 .collect(java.util.stream.Collectors.toUnmodifiableMap(
-                        (strategy) -> normalize(strategy.codingAgent()),
+                        (strategy) -> TextUtil.normalize(strategy.codingAgent()),
                         Function.identity(),
                         (left, right) -> left));
         this.maxTickIterations = maxTickIterations == null ? DEFAULT_MAX_TICK_ITERATIONS : maxTickIterations;
@@ -1077,13 +1093,7 @@ public class RunStepService {
     }
 
     private String truncate(String value, int maxLength) {
-        if (value == null) {
-            return null;
-        }
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength);
+        return TextUtil.truncate(value, maxLength);
     }
 
     private void materializeDeclaredArtifacts(
@@ -1598,21 +1608,7 @@ public class RunStepService {
         Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
         Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
         try {
-            ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
-                    new ProcessExecutionPort.ProcessExecutionRequest(
-                            run.getId(),
-                            command,
-                            workingDirectory,
-                            settingsService.getAiTimeoutSeconds(),
-                            stdoutPath,
-                            stderrPath,
-                            true));
-            return new CommandResult(
-                    result.exitCode(),
-                    result.stdout(),
-                    result.stderr(),
-                    result.stdoutPath(),
-                    result.stderrPath());
+            return runGitCommandRunner.runGitCommand(run.getId(), command, workingDirectory, stdoutPath, stderrPath);
         } catch (IOException ex) {
             runtimeStepTxService.appendAudit(
                     run.getId(),
@@ -1661,80 +1657,11 @@ public class RunStepService {
             RunEntity run,
             NodeModel humanInputNode,
             NodeExecutionEntity execution) {
-        FlowModel flowModel = parseFlowSnapshot(run);
-        Map<String, NodeModel> nodesById = flowModel.getNodes() == null
-                ? Map.of()
-                : flowModel.getNodes().stream()
-                        .filter((candidate) -> candidate != null && candidate.getId() != null
-                                && !candidate.getId().isBlank())
-                        .collect(java.util.stream.Collectors.toMap(NodeModel::getId, Function.identity(), (a, b) -> a));
-        List<HumanInputEditableArtifact> result = new ArrayList<>();
-        List<ExecutionContextEntry> entries = humanInputNode.getExecutionContext() == null ? List.of()
-                : humanInputNode.getExecutionContext();
-        for (ExecutionContextEntry entry : entries) {
-            if (entry == null) {
-                continue;
-            }
-            String type = normalize(entry.getType());
-            if (!"artifact_ref".equals(type)) {
-                continue;
-            }
-            String scope = defaultScope(entry.getScope());
-            if (!"run".equals(scope)) {
-                continue;
-            }
-            String sourceNodeId = trimToNull(entry.getNodeId());
-            String artifactPath = trimToNull(entry.getPath());
-            if (sourceNodeId == null || artifactPath == null) {
-                continue;
-            }
-            NodeModel sourceNode = nodesById.get(sourceNodeId);
-            if (sourceNode == null) {
-                continue;
-            }
-            if (!Boolean.TRUE.equals(entry.getModifiable())) {
-                continue;
-            }
-            if (!isProducedArtifactDeclared(sourceNode, artifactPath, scope)) {
-                continue;
-            }
-            Path sourcePath = resolveArtifactRefPath(run, sourceNodeId, scope, artifactPath);
-            if (sourcePath == null || !workspacePort.exists(sourcePath) || workspacePort.isDirectory(sourcePath)) {
-                continue;
-            }
-            ArtifactVersionEntity sourceVersion = artifactVersionRepository
-                    .findByRunIdAndNodeIdAndArtifactKey(run.getId(), sourceNodeId, artifactKeyForPath(artifactPath))
-                    .orElse(null);
-            result.add(new HumanInputEditableArtifact(
-                    artifactKeyForPath(artifactPath),
-                    artifactPath,
-                    "run",
-                    Boolean.TRUE.equals(entry.getRequired()),
-                    sourceNodeId,
-                    sourcePath.toString(),
-                    sourceVersion == null ? null : sourceVersion.getId().toString()));
-        }
-        return result;
+        return humanInputArtifactResolver.resolve(run, humanInputNode, execution);
     }
 
     private boolean isProducedArtifactDeclared(NodeModel sourceNode, String artifactPath, String scope) {
-        if (sourceNode == null || sourceNode.getProducedArtifacts() == null || artifactPath == null
-                || artifactPath.isBlank()) {
-            return false;
-        }
-        for (PathRequirement requirement : sourceNode.getProducedArtifacts()) {
-            if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
-                continue;
-            }
-            if (!artifactPath.equals(requirement.getPath())) {
-                continue;
-            }
-            if (!scope.equals(defaultScope(requirement.getScope()))) {
-                continue;
-            }
-            return true;
-        }
-        return false;
+        return artifactPathResolver.isProducedArtifactDeclared(sourceNode, artifactPath, scope);
     }
 
     private FlowModel parseFlowSnapshot(RunEntity run) {
@@ -1763,65 +1690,39 @@ public class RunStepService {
     }
 
     private Path resolveRunWorkspaceRoot(String workspaceRoot, UUID runId) {
-        return Path.of(workspaceRoot).resolve(runId.toString()).toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunWorkspaceRoot(workspaceRoot, runId);
     }
 
     private Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveProjectScopeRoot(runWorkspaceRoot);
     }
 
     private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
     }
 
     private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
-        if (storedRoot != null) {
-            return Path.of(storedRoot).toAbsolutePath().normalize();
-        }
-        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), run.getId());
+        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
     }
 
     private Path resolveProjectRoot(RunEntity run) {
-        return resolveProjectScopeRoot(resolveRunWorkspaceRoot(run));
+        return runWorkspacePaths.resolveProjectRoot(run);
     }
 
     private Path resolveNodeExecutionRoot(RunEntity run, NodeExecutionEntity execution) {
-        Path path = resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
-                .resolve("nodes")
-                .resolve(execution.getNodeId())
-                .resolve("attempt-" + execution.getAttemptNo());
-        createDirectories(path);
-        return path;
+        return runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
     }
 
     private Path resolvePath(RunEntity run, String scopeRaw, String value) {
-        if (value == null || value.isBlank()) {
-            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Path is required", false);
-        }
-        if (Path.of(value).isAbsolute()) {
-            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Absolute path is forbidden: " + value, false);
-        }
-        Path runWorkspaceRoot = resolveRunWorkspaceRoot(run);
-        Path root = "project".equals(defaultScope(scopeRaw))
-                ? resolveProjectScopeRoot(runWorkspaceRoot)
-                : resolveRunScopeRoot(runWorkspaceRoot);
-        Path resolved = root.resolve(value).normalize();
-        if (!resolved.startsWith(root)) {
-            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes root: " + value, false);
-        }
-        return resolved;
+        return runWorkspacePaths.resolvePath(run, scopeRaw, value);
     }
 
     private boolean isGlobPattern(String path) {
-        return path.contains("*");
+        return runWorkspacePaths.isGlobPattern(path);
     }
 
     private Path resolveGlobBase(RunEntity run, NodeExecutionEntity execution, String scopeRaw) {
-        if ("project".equals(defaultScope(scopeRaw))) {
-            return resolveProjectRoot(run);
-        }
-        return resolveNodeExecutionRoot(run, execution);
+        return runWorkspacePaths.resolveGlobBase(run, execution, scopeRaw);
     }
 
     private void validateGlobArtifact(
@@ -1870,69 +1771,15 @@ public class RunStepService {
 
     private Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw,
             String fileName) {
-        if ("project".equals(defaultScope(scopeRaw))) {
-            return resolvePath(run, scopeRaw, fileName);
-        }
-        Path nodeDir = resolveNodeExecutionRoot(run, execution);
-        Path resolved = nodeDir.resolve(fileName).normalize();
-        if (!resolved.startsWith(nodeDir)) {
-            throw new NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes node dir: " + fileName, false);
-        }
-        return resolved;
+        return artifactPathResolver.resolveProducedArtifactPath(run, execution, scopeRaw, fileName);
     }
 
     private Path resolveArtifactRefPath(RunEntity run, String sourceNodeId, String scopeRaw, String fileName) {
-        if ("project".equals(defaultScope(scopeRaw))) {
-            if (isGlobPattern(fileName)) {
-                return resolveArtifactRefGlobMatch(resolveProjectRoot(run), fileName);
-            }
-            return resolvePath(run, "project", fileName);
-        }
-        if (sourceNodeId == null || sourceNodeId.isBlank()) {
-            throw new NodeFailureException("MISSING_EXECUTION_CONTEXT",
-                    "node_id is required for run-scoped artifact_ref", false);
-        }
-        NodeExecutionEntity sourceExecution = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                        run.getId(), sourceNodeId, NodeExecutionStatus.SUCCEEDED)
-                .orElse(null);
-        if (sourceExecution == null) {
-            return null;
-        }
-        Path nodeDir = resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
-                .resolve("nodes")
-                .resolve(sourceExecution.getNodeId())
-                .resolve("attempt-" + sourceExecution.getAttemptNo());
-        if (isGlobPattern(fileName)) {
-            return resolveArtifactRefGlobMatch(nodeDir, fileName);
-        }
-        return nodeDir.resolve(fileName).normalize();
+        return artifactPathResolver.resolveArtifactRefPath(run, sourceNodeId, scopeRaw, fileName);
     }
 
     private Path resolveArtifactRefGlobMatch(Path base, String pattern) {
-        List<Path> matches;
-        try {
-            matches = workspacePort.glob(base, pattern).stream()
-                    .map((path) -> path.toAbsolutePath().normalize())
-                    .filter((path) -> path.startsWith(base))
-                    .sorted((left, right) -> left.toString().compareTo(right.toString()))
-                    .toList();
-        } catch (IOException ex) {
-            throw new NodeFailureException(
-                    "MISSING_EXECUTION_CONTEXT",
-                    "Failed to resolve artifact_ref glob: " + pattern,
-                    false);
-        }
-        if (matches.isEmpty()) {
-            return null;
-        }
-        if (matches.size() > 1) {
-            throw new NodeFailureException(
-                    "MISSING_EXECUTION_CONTEXT",
-                    "artifact_ref glob is ambiguous: " + pattern + " (matches: " + matches.size() + ")",
-                    false);
-        }
-        return matches.getFirst();
+        return artifactPathResolver.resolveArtifactRefGlobMatch(base, pattern);
     }
 
     private String relativizePath(Path root, Path path) {
@@ -1944,39 +1791,19 @@ public class RunStepService {
     }
 
     private String fileChecksumOrNull(Path path) {
-        if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
-            return null;
-        }
-        try {
-            return ChecksumUtil.sha256(new String(workspacePort.readAllBytes(path), StandardCharsets.UTF_8));
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to read file checksum: " + path);
-        }
+        return workspaceFs.fileChecksumOrNull(path);
     }
 
     private long fileSize(Path path) {
-        try {
-            return workspacePort.exists(path) ? workspacePort.size(path) : 0L;
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to read file size: " + path);
-        }
+        return workspaceFs.fileSize(path);
     }
 
     private void writeFile(Path path, byte[] bytes) {
-        createDirectories(path.getParent());
-        try {
-            workspacePort.write(path, bytes);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to write file: " + path);
-        }
+        workspaceFs.writeFile(path, bytes);
     }
 
     private void createDirectories(Path path) {
-        try {
-            workspacePort.createDirectories(path);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to create directories: " + path);
-        }
+        workspaceFs.createDirectories(path);
     }
 
     private void recordArtifactVersion(
@@ -2000,12 +1827,11 @@ public class RunStepService {
     }
 
     private ArtifactScope toArtifactScope(String scopeRaw) {
-        return "project".equals(defaultScope(scopeRaw)) ? ArtifactScope.PROJECT : ArtifactScope.RUN;
+        return artifactPathResolver.toArtifactScope(scopeRaw);
     }
 
     private String defaultScope(String scopeRaw) {
-        String normalized = normalize(scopeRaw);
-        return "project".equals(normalized) ? "project" : "run";
+        return artifactPathResolver.defaultScope(scopeRaw);
     }
 
     private String firstAllowedRole(List<String> allowedRoles) {
@@ -2049,22 +1875,11 @@ public class RunStepService {
     }
 
     private String artifactKeyForPath(String path) {
-        String normalized = path.replace('\\', '/');
-        int slash = normalized.lastIndexOf('/');
-        String fileName = slash >= 0 ? normalized.substring(slash + 1) : normalized;
-        int dot = fileName.lastIndexOf('.');
-        String key = dot > 0 ? fileName.substring(0, dot) : fileName;
-        String trimmed = trimToNull(key);
-        return trimmed == null ? "artifact" : trimmed;
+        return artifactPathResolver.artifactKeyForPath(path);
     }
 
     private String artifactKeyForGlobMatch(String relativePath) {
-        String normalized = relativePath.replace('\\', '/');
-        if (normalized.length() <= 255) {
-            return normalized;
-        }
-        String hash = ChecksumUtil.sha256(normalized).substring(0, 8);
-        return normalized.substring(0, 255 - 1 - hash.length()) + "#" + hash;
+        return artifactPathResolver.artifactKeyForGlobMatch(relativePath);
     }
 
     private List<GitChangeEntry> listGitChanges(RunEntity run) {
@@ -2146,21 +1961,13 @@ public class RunStepService {
         Path stdoutPath = operationRoot.resolve("git-" + suffix + ".stdout.log");
         Path stderrPath = operationRoot.resolve("git-" + suffix + ".stderr.log");
         try {
-            ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
-                    new ProcessExecutionPort.ProcessExecutionRequest(
-                            run.getId(),
-                            command,
-                            resolveProjectRoot(run),
-                            Math.max(10, settingsService.getAiTimeoutSeconds()),
-                            stdoutPath,
-                            stderrPath,
-                            true));
-            return new CommandResult(
-                    result.exitCode(),
-                    result.stdout(),
-                    result.stderr(),
-                    result.stdoutPath(),
-                    result.stderrPath());
+            return runGitCommandRunner.runGitCommand(
+                    run.getId(),
+                    command,
+                    resolveProjectRoot(run),
+                    Math.max(10, settingsService.getAiTimeoutSeconds()),
+                    stdoutPath,
+                    stderrPath);
         } catch (IOException ex) {
             throw new ValidationException("Failed to execute git command for run: " + run.getId());
         }
@@ -2267,25 +2074,11 @@ public class RunStepService {
     }
 
     private Map<String, Object> mapOf(Object... keyValues) {
-        if (keyValues == null || keyValues.length % 2 != 0) {
-            throw new ValidationException("Invalid payload map");
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        for (int i = 0; i < keyValues.length; i += 2) {
-            Object key = keyValues[i];
-            if (!(key instanceof String keyString)) {
-                throw new ValidationException("Invalid payload map key");
-            }
-            map.put(keyString, keyValues[i + 1]);
-        }
-        return map;
+        return jsonPayloads.mapOf(keyValues);
     }
 
     private String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        return TextUtil.normalize(value);
     }
 
     private String normalizeTransferMode(String value) {
@@ -2323,19 +2116,11 @@ public class RunStepService {
     }
 
     private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return TextUtil.trimToNull(value);
     }
 
     private String toJson(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Failed to serialize JSON payload");
-        }
+        return jsonPayloads.toJson(value);
     }
 
     private record GitNumstat(
@@ -2349,24 +2134,6 @@ public class RunStepService {
             Path path,
             String sourceNodeId,
             long sizeBytes) {
-    }
-
-    private record HumanInputEditableArtifact(
-            String artifactKey,
-            String path,
-            String scope,
-            boolean required,
-            String sourceNodeId,
-            String sourcePath,
-            String sourceArtifactVersionId) {
-    }
-
-    private record CommandResult(
-            int exitCode,
-            String stdout,
-            String stderr,
-            String stdoutPath,
-            String stderrPath) {
     }
 
     private record ReworkDiscardAvailability(

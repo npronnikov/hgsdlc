@@ -16,6 +16,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -260,7 +261,7 @@ public class NodeLogService {
     }
 
     private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
+        String storedRoot = TextUtil.trimToNull(run.getWorkspaceRoot());
         if (storedRoot != null) {
             return Path.of(storedRoot).toAbsolutePath().normalize();
         }
@@ -269,13 +270,5 @@ public class NodeLogService {
 
     private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
         return runWorkspaceRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 }
