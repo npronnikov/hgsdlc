@@ -1455,6 +1455,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
           <div className="human-gate-drawer-footer">
             {activeActionPanel === 'approve' && (
               <Button
+                type="primary"
                 onClick={async () => {
                   const ok = await approve();
                   if (!ok) return;
@@ -1468,7 +1469,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
             {activeActionPanel === 'rework' && (
               <Button
                 type="default"
-                danger
                 onClick={async () => {
                   const ok = await requestRework();
                   if (!ok) return;
