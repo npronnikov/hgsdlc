@@ -5,42 +5,24 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
-import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
-import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
+import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
-import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
-import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.RunGateOrchestrationService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
-import ru.hgd.sdlc.application.execution.service.StepContextResolver;
-import ru.hgd.sdlc.application.execution.support.ArtifactMaterializer;
-import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
-import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
-import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.NodeCheckpointService;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.StepSummaryService;
-import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Instant;
-import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,80 +31,45 @@ class RunStepServiceTest {
 
     private ExecutionRunRepository runRepository;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
-    private ExecutionArtifactVersionRepository artifactVersionRepository;
-    private ExecutionAuditEventRepository auditEventRepository;
     private RunStateTxService runStateTxService;
     private NodeExecutionTxService nodeExecutionTxService;
-    private GateTxService gateTxService;
-    private PublishPipelineTxService publishPipelineTxService;
     private AuditTxService auditTxService;
-    private ExecutionTraceBuilder executionTraceBuilder;
-    private SettingsService settingsService;
     private NodeExecutionRouter nodeExecutionRouter;
-    private ProcessExecutionPort processExecutionPort;
-    private WorkspacePort workspacePort;
-    private ClockPort clockPort;
-    private RunPublishService runPublishService;
-    private InstructionTemplateRenderer instructionTemplateRenderer;
-    private StepContextResolver stepContextResolver;
+    private JsonPayloads jsonPayloads;
+    private NodeCheckpointService nodeCheckpointService;
+    private RunGateOrchestrationService runGateOrchestrationService;
+    private AiNodeExecutionService aiNodeExecutionService;
+    private CommandNodeExecutionService commandNodeExecutionService;
     private RunStepService service;
 
     @BeforeEach
     void setUp() {
         runRepository = Mockito.mock(ExecutionRunRepository.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
-        auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
         runStateTxService = Mockito.mock(RunStateTxService.class);
         nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
-        gateTxService = Mockito.mock(GateTxService.class);
-        publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
-        executionTraceBuilder = Mockito.mock(ExecutionTraceBuilder.class);
-        settingsService = Mockito.mock(SettingsService.class);
         nodeExecutionRouter = Mockito.mock(NodeExecutionRouter.class);
-        processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        workspacePort = Mockito.mock(WorkspacePort.class);
-        clockPort = Mockito.mock(ClockPort.class);
-        runPublishService = Mockito.mock(RunPublishService.class);
-        instructionTemplateRenderer = Mockito.mock(InstructionTemplateRenderer.class);
-        stepContextResolver = Mockito.mock(StepContextResolver.class);
+        jsonPayloads = Mockito.mock(JsonPayloads.class);
+        nodeCheckpointService = Mockito.mock(NodeCheckpointService.class);
+        runGateOrchestrationService = Mockito.mock(RunGateOrchestrationService.class);
+        aiNodeExecutionService = Mockito.mock(AiNodeExecutionService.class);
+        commandNodeExecutionService = Mockito.mock(CommandNodeExecutionService.class);
         service = new RunStepService(
                 runRepository,
                 nodeExecutionRepository,
-                artifactVersionRepository,
-                auditEventRepository,
                 runStateTxService,
                 nodeExecutionTxService,
-                gateTxService,
-                publishPipelineTxService,
                 auditTxService,
-                executionTraceBuilder,
                 new ObjectMapper(),
-                settingsService,
                 nodeExecutionRouter,
-                processExecutionPort,
-                workspacePort,
-                clockPort,
-                runPublishService,
-                instructionTemplateRenderer,
-                stepContextResolver,
-                List.of(),
+                jsonPayloads,
+                nodeCheckpointService,
+                runGateOrchestrationService,
+                aiNodeExecutionService,
+                commandNodeExecutionService,
                 128
         );
-        injectCollaborators(service);
-    }
-
-    private void injectCollaborators(RunStepService svc) {
-        ReflectionTestUtils.setField(svc, "jsonPayloads", Mockito.mock(JsonPayloads.class));
-        ReflectionTestUtils.setField(svc, "runWorkspacePaths", Mockito.mock(RunWorkspacePaths.class));
-        ReflectionTestUtils.setField(svc, "workspaceFs", Mockito.mock(WorkspaceFs.class));
-        ReflectionTestUtils.setField(svc, "artifactPathResolver", Mockito.mock(ArtifactPathResolver.class));
-        ReflectionTestUtils.setField(svc, "humanInputArtifactResolver", Mockito.mock(HumanInputArtifactResolver.class));
-        ReflectionTestUtils.setField(svc, "stepSummaryService", Mockito.mock(StepSummaryService.class));
-        ReflectionTestUtils.setField(svc, "nodeCheckpointService", Mockito.mock(NodeCheckpointService.class));
-        ReflectionTestUtils.setField(svc, "gatePayloadBuilder", Mockito.mock(GatePayloadBuilder.class));
-        ReflectionTestUtils.setField(svc, "artifactMaterializer", Mockito.mock(ArtifactMaterializer.class));
     }
 
     @Test
@@ -211,20 +158,20 @@ class RunStepServiceTest {
     @Test
     void customMaxIterationsLimitIsRespected() {
         RunStepService smallService = new RunStepService(
-                runRepository, nodeExecutionRepository, artifactVersionRepository,
-                auditEventRepository,
+                runRepository,
+                nodeExecutionRepository,
                 runStateTxService,
                 nodeExecutionTxService,
-                gateTxService,
-                publishPipelineTxService,
                 auditTxService,
-                executionTraceBuilder,
-                new ObjectMapper(), settingsService, nodeExecutionRouter,
-                processExecutionPort, workspacePort, clockPort, runPublishService,
-                instructionTemplateRenderer, stepContextResolver,
-                List.of(), 3
+                new ObjectMapper(),
+                nodeExecutionRouter,
+                jsonPayloads,
+                nodeCheckpointService,
+                runGateOrchestrationService,
+                aiNodeExecutionService,
+                commandNodeExecutionService,
+                3
         );
-        injectCollaborators(smallService);
 
         UUID runId = UUID.randomUUID();
         NodeExecutionEntity nodeExec = nodeExecFor(runId, "step", "command");
@@ -248,41 +195,39 @@ class RunStepServiceTest {
     }
 
     @Test
-    void executeAiNodeMapsTemplateRenderErrorToNodeFailureException() {
+    void executeAiNodeDelegatesToAiNodeExecutionService() {
         UUID runId = UUID.randomUUID();
-        RunEntity run = RunEntity.builder()
-                .id(runId)
-                .status(RunStatus.RUNNING)
-                .flowSnapshotJson(commandFlowJson("ai-step"))
+        RunEntity run = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
+        var node = ru.hgd.sdlc.application.catalog.workflow.result.NodeModel.builder()
+                .id("ai-step")
+                .nodeKind("ai")
                 .build();
         NodeExecutionEntity execution = nodeExecFor(runId, "ai-step", "ai");
 
-        ru.hgd.sdlc.application.catalog.workflow.result.NodeModel node =
-                ru.hgd.sdlc.application.catalog.workflow.result.NodeModel.builder()
-                        .id("ai-step")
-                        .type("ai")
-                        .nodeKind("ai")
-                        .instruction("${step.ai_review.verdict}")
-                        .executionContext(List.of())
-                        .checkpointBeforeRun(false)
-                        .build();
+        Mockito.when(aiNodeExecutionService.execute(service, run, node, execution)).thenReturn(true);
 
-        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(node.getInstruction())).thenReturn(true);
-        Mockito.when(stepContextResolver.resolve(Mockito.eq(run), Mockito.any()))
-                .thenReturn(Map.of("step", Map.of(), "run", Map.of()));
-        Mockito.when(instructionTemplateRenderer.renderInstruction(Mockito.eq(node.getInstruction()), Mockito.anyMap()))
-                .thenThrow(new InstructionTemplateRenderer.TemplateRenderException(
-                        "TEMPLATE_VAR_UNRESOLVED",
-                        "Instruction template variable is unresolved: step.ai_review.verdict",
-                        null
-                ));
+        boolean result = service.executeAiNode(run, node, execution);
 
-        RunStepService.NodeFailureException ex = Assertions.assertThrows(
-                RunStepService.NodeFailureException.class,
-                () -> service.executeAiNode(run, node, execution)
-        );
-        Assertions.assertEquals("TEMPLATE_VAR_UNRESOLVED", ex.getErrorCode());
-        Assertions.assertTrue(ex.getMessage().contains("Instruction template variable is unresolved"));
+        Assertions.assertTrue(result);
+        Mockito.verify(aiNodeExecutionService).execute(service, run, node, execution);
+    }
+
+    @Test
+    void executeCommandNodeDelegatesToCommandNodeExecutionService() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
+        var node = ru.hgd.sdlc.application.catalog.workflow.result.NodeModel.builder()
+                .id("cmd-step")
+                .nodeKind("command")
+                .build();
+        NodeExecutionEntity execution = nodeExecFor(runId, "cmd-step", "command");
+
+        Mockito.when(commandNodeExecutionService.execute(service, run, node, execution)).thenReturn(false);
+
+        boolean result = service.executeCommandNode(run, node, execution);
+
+        Assertions.assertFalse(result);
+        Mockito.verify(commandNodeExecutionService).execute(service, run, node, execution);
     }
 
     private RunEntity runningRunWithFlow(UUID runId, String currentNodeId) {

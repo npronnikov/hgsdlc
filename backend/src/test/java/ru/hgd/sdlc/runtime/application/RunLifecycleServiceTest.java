@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.runtime.application;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +14,7 @@ import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
+import ru.hgd.sdlc.application.execution.support.GiveUpTransitionResolver;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -82,7 +82,6 @@ class RunLifecycleServiceTest {
                 auditTxService,
                 runStepService,
                 flowYamlParser,
-                new ObjectMapper(),
                 settingsService,
                 catalogContentResolver,
                 Mockito.mock(ClockPort.class),
@@ -93,6 +92,7 @@ class RunLifecycleServiceTest {
                 Mockito.mock(WorkspaceFs.class),
                 Mockito.mock(CreateRunValidator.class),
                 Mockito.mock(RunWorkspaceBootstrap.class),
+                Mockito.mock(GiveUpTransitionResolver.class),
                 projectRepository
         );
     }

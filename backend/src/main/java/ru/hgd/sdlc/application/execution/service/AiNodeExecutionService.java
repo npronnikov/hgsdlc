@@ -1,39 +1,108 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
-import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
+import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
-import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 @Service
 public class AiNodeExecutionService {
 
+    private final InstructionTemplateRenderer instructionTemplateRenderer;
+    private final StepContextResolver stepContextResolver;
+    private final NodeExecutionSupportService nodeExecutionSupportService;
+    private final NodeExecutionTxService nodeExecutionTxService;
+    private final AuditTxService auditTxService;
+    private final ExecutionTraceBuilder executionTraceBuilder;
+    private final ProcessExecutionPort processExecutionPort;
+    private final SettingsService settingsService;
+    private final RunWorkspacePaths runWorkspacePaths;
+    private final ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private final ExecutionRunRepository runRepository;
+    private final JsonPayloads jsonPayloads;
+    private final ObjectMapper objectMapper;
+    private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
+
+    public AiNodeExecutionService(
+            InstructionTemplateRenderer instructionTemplateRenderer,
+            StepContextResolver stepContextResolver,
+            NodeExecutionSupportService nodeExecutionSupportService,
+            NodeExecutionTxService nodeExecutionTxService,
+            AuditTxService auditTxService,
+            ExecutionTraceBuilder executionTraceBuilder,
+            ProcessExecutionPort processExecutionPort,
+            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            ExecutionRunRepository runRepository,
+            JsonPayloads jsonPayloads,
+            ObjectMapper objectMapper,
+            List<CodingAgentPort> codingAgentStrategies
+    ) {
+        this.instructionTemplateRenderer = instructionTemplateRenderer;
+        this.stepContextResolver = stepContextResolver;
+        this.nodeExecutionSupportService = nodeExecutionSupportService;
+        this.nodeExecutionTxService = nodeExecutionTxService;
+        this.auditTxService = auditTxService;
+        this.executionTraceBuilder = executionTraceBuilder;
+        this.processExecutionPort = processExecutionPort;
+        this.settingsService = settingsService;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.runRepository = runRepository;
+        this.jsonPayloads = jsonPayloads;
+        this.objectMapper = objectMapper;
+        this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
+                : codingAgentStrategies)
+                .stream()
+                .collect(java.util.stream.Collectors.toUnmodifiableMap(
+                        strategy -> TextUtil.normalize(strategy.codingAgent()),
+                        Function.identity(),
+                        (left, right) -> left));
+    }
+
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        FlowModel flowModel = stepService.parseFlowSnapshot(run);
-        stepService.renderAiNodeInstructionTemplate(run, flowModel, node);
-        RunStepService.ReworkContext reworkContext = resolveReworkContext(stepService, run, node, flowModel);
-        List<java.util.Map<String, Object>> resolvedContext = stepService.resolveExecutionContext(run, node);
-        List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(stepService, run.getId());
-        CodingAgentPort strategy = stepService.resolveCodingAgentStrategy(flowModel);
-        RunStepService.AgentSessionSelection agentSessionSelection = selectAgentSession(stepService, run, node, reworkContext);
-        stepService.nodeExecutionTxService().assignAgentSession(
+        FlowModel flowModel = parseFlowSnapshot(run);
+        renderAiNodeInstructionTemplate(run, flowModel, node);
+        ReworkContext reworkContext = resolveReworkContext(run, node, flowModel);
+        List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
+        List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run.getId());
+        CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
+        AgentSessionSelection agentSessionSelection = selectAgentSession(run, node, reworkContext);
+        nodeExecutionTxService.assignAgentSession(
                 run.getId(),
                 execution.getId(),
                 agentSessionSelection.sessionMode(),
@@ -47,8 +116,8 @@ public class AiNodeExecutionService {
                     node,
                     execution,
                     resolvedContext,
-                    stepService.resolveProjectRoot(run),
-                    stepService.resolveNodeExecutionRoot(run, execution),
+                    runWorkspacePaths.resolveProjectRoot(run),
+                    runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
                     workflowProgress,
                     agentSessionSelection.commandMode(),
                     agentSessionSelection.sessionId(),
@@ -56,14 +125,14 @@ public class AiNodeExecutionService {
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }
-        stepService.auditTxService().appendAudit(
+        auditTxService.appendAudit(
                 run.getId(),
                 execution.getId(),
                 null,
                 "prompt_package_built",
                 ActorType.SYSTEM,
                 "runtime",
-                stepService.executionTraceBuilder().promptPackageBuiltPayload(
+                executionTraceBuilder.promptPackageBuiltPayload(
                         run.getFlowCanonicalName(),
                         node,
                         execution.getAttemptNo(),
@@ -73,14 +142,14 @@ public class AiNodeExecutionService {
                         agentInvocationContext.promptPath().toString(),
                         agentInvocationContext.rulePath().toString(),
                         agentInvocationContext.skillsRoot().toString()));
-        stepService.auditTxService().appendAudit(
+        auditTxService.appendAudit(
                 run.getId(),
                 execution.getId(),
                 null,
                 "agent_invocation_started",
                 ActorType.SYSTEM,
                 "runtime",
-                stepService.executionTraceBuilder().agentInvocationStartedPayload(
+                executionTraceBuilder.agentInvocationStartedPayload(
                         node,
                         agentInvocationContext.promptPackage().promptChecksum(),
                         agentInvocationContext.workingDirectory().toString(),
@@ -88,30 +157,33 @@ public class AiNodeExecutionService {
                         agentSessionSelection.sessionMode().apiValue(),
                         agentSessionSelection.sessionId()));
 
-        java.util.Map<String, String> beforeMutations = stepService.snapshotMutations(run, node.getExpectedMutations());
-        java.util.Map<String, java.util.Map<String, String>> beforeGlobProduced = stepService.snapshotGlobProducedArtifacts(run, execution, node.getProducedArtifacts());
+        Map<String, String> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
+        Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
+                run,
+                execution,
+                node.getProducedArtifacts());
         ru.hgd.sdlc.application.execution.result.CommandResult agentResult;
         try {
-            agentResult = stepService.runProcess(
+            agentResult = runProcess(
                     run.getId(),
                     agentInvocationContext.command(),
                     agentInvocationContext.workingDirectory(),
-                    stepService.settingsService().getAiTimeoutSeconds(),
+                    settingsService.getAiTimeoutSeconds(),
                     agentInvocationContext.stdoutPath(),
                     agentInvocationContext.stderrPath());
         } catch (ProcessExecutionPort.ProcessCancelledException ex) {
-            stepService.nodeExecutionTxService().markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
+            nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
             return false;
         } catch (IOException ex) {
             if (agentSessionSelection.commandMode() == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
-                stepService.auditTxService().appendAudit(
+                auditTxService.appendAudit(
                         run.getId(),
                         execution.getId(),
                         null,
                         "agent_session_resume_failed",
                         ActorType.SYSTEM,
                         "runtime",
-                        stepService.jsonPayloads().mapOf(
+                        jsonPayloads.mapOf(
                                 "session_id", agentSessionSelection.sessionId(),
                                 "node_execution_id", execution.getId(),
                                 "reason", ex.getMessage()
@@ -121,20 +193,20 @@ public class AiNodeExecutionService {
             }
             throw new RunStepService.NodeFailureException("AGENT_EXECUTION_FAILED", ex.getMessage(), false);
         }
-        if (stepService.isRunCancelled(run.getId())) {
-            stepService.nodeExecutionTxService().markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
+        if (isRunCancelled(run.getId())) {
+            nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
             return false;
         }
         if (agentResult.exitCode() != 0) {
             if (agentSessionSelection.commandMode() == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
-                stepService.auditTxService().appendAudit(
+                auditTxService.appendAudit(
                         run.getId(),
                         execution.getId(),
                         null,
                         "agent_session_resume_failed",
                         ActorType.SYSTEM,
                         "runtime",
-                        stepService.jsonPayloads().mapOf(
+                        jsonPayloads.mapOf(
                                 "session_id", agentSessionSelection.sessionId(),
                                 "node_execution_id", execution.getId(),
                                 "reason", "exit_code=" + agentResult.exitCode(),
@@ -146,7 +218,7 @@ public class AiNodeExecutionService {
                         "AGENT_SESSION_RESUME_FAILED",
                         capitalize(strategy.codingAgent()) + " session resume failed with exit code " + agentResult.exitCode(),
                         false,
-                        stepService.jsonPayloads().mapOf(
+                        jsonPayloads.mapOf(
                                 "exit_code", agentResult.exitCode(),
                                 "session_id", agentSessionSelection.sessionId(),
                                 "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
@@ -157,21 +229,21 @@ public class AiNodeExecutionService {
                     "AGENT_EXECUTION_FAILED",
                     capitalize(strategy.codingAgent()) + " execution failed with exit code " + agentResult.exitCode(),
                     false,
-                    stepService.jsonPayloads().mapOf(
+                    jsonPayloads.mapOf(
                             "exit_code", agentResult.exitCode(),
                             "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
                             "stderr", TextUtil.truncate(agentResult.stderr(), 4000)));
         }
-        stepService.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
+        nodeExecutionSupportService.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
 
-        stepService.auditTxService().appendAudit(
+        auditTxService.appendAudit(
                 run.getId(),
                 execution.getId(),
                 null,
                 "agent_invocation_finished",
                 ActorType.AGENT,
                 strategy.codingAgent(),
-                stepService.jsonPayloads().mapOf(
+                jsonPayloads.mapOf(
                         "node_id", node.getId(),
                         "prompt_checksum", agentInvocationContext.promptPackage().promptChecksum(),
                         "status", "ok",
@@ -181,27 +253,27 @@ public class AiNodeExecutionService {
                         "stdout", TextUtil.truncate(agentResult.stdout(), 12000),
                         "stderr", TextUtil.truncate(agentResult.stderr(), 12000)));
 
-        String stepSummaryJson = stepService.extractStepSummary(run, execution, agentResult.stdout());
+        String stepSummaryJson = nodeExecutionSupportService.extractStepSummary(run, execution, agentResult.stdout());
         if (stepSummaryJson == null) {
-            stepService.auditTxService().appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), execution.getId(), null,
                     "step_summary_missing", ActorType.SYSTEM, "runtime",
-                    java.util.Map.of(
+                    Map.of(
                             "node_id", node.getId(),
-                            "step_summary_path", stepService.resolveStepSummaryPath(run, execution).toString()));
+                            "step_summary_path", nodeExecutionSupportService.resolveStepSummaryPath(run, execution).toString()));
         } else {
-            stepService.validateStepSummaryOrThrow(stepSummaryJson, "ai", node.getId(), execution.getAttemptNo());
+            nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, "ai", node.getId(), execution.getAttemptNo());
         }
 
-        String route = stepService.extractStepSummaryRoute(stepSummaryJson);
+        String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);
         String handlerName = route != null ? route : "on_success";
         HandlerConfig handler = node.getHandler(handlerName);
         if (handler == null) {
             List<String> availableRoutes = new ArrayList<>(node.getHandlers().keySet());
-            stepService.auditTxService().appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), execution.getId(), null,
                     "transition_not_found", ActorType.SYSTEM, "runtime",
-                    stepService.jsonPayloads().mapOf(
+                    jsonPayloads.mapOf(
                             "node_id", node.getId(),
                             "requested_route", handlerName,
                             "available_routes", availableRoutes
@@ -211,19 +283,19 @@ public class AiNodeExecutionService {
                     "TRANSITION_NOT_FOUND",
                     "Requested route not declared in flow: " + handlerName + " on node " + node.getId(),
                     false,
-                    stepService.jsonPayloads().mapOf("requested_route", handlerName, "available_routes", availableRoutes)
+                    jsonPayloads.mapOf("requested_route", handlerName, "available_routes", availableRoutes)
             );
         }
-        stepService.nodeExecutionTxService().markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
+        nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
         Integer maxLoopCount = handler.getMaxLoopCount();
         if (maxLoopCount != null) {
-            int completedCount = stepService.nodeExecutionRepository()
+            int completedCount = nodeExecutionRepository
                     .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
             if (completedCount > maxLoopCount) {
-                stepService.auditTxService().appendAudit(
+                auditTxService.appendAudit(
                         run.getId(), execution.getId(), null,
                         "ai_rework_loop_exhausted", ActorType.SYSTEM, "runtime",
-                        stepService.jsonPayloads().mapOf(
+                        jsonPayloads.mapOf(
                                 "node_id", node.getId(),
                                 "handler", handlerName,
                                 "completed_count", completedCount,
@@ -236,10 +308,10 @@ public class AiNodeExecutionService {
             }
         }
         if (!"on_success".equals(handlerName) && !"on_failure".equals(handlerName)) {
-            stepService.auditTxService().appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), execution.getId(), null,
                     "ai_rework_requested", ActorType.SYSTEM, "runtime",
-                    stepService.jsonPayloads().mapOf(
+                    jsonPayloads.mapOf(
                             "node_id", node.getId(),
                             "handler", handlerName,
                             "transition", handler.getTransition()
@@ -250,8 +322,7 @@ public class AiNodeExecutionService {
         return true;
     }
 
-    private RunStepService.ReworkContext resolveReworkContext(
-            RunStepService stepService,
+    private ReworkContext resolveReworkContext(
             RunEntity run,
             NodeModel node,
             FlowModel flowModel
@@ -259,54 +330,81 @@ public class AiNodeExecutionService {
         String currentNodeId = node.getId();
 
         for (NodeModel flowNode : flowModel.getNodes()) {
-            if (flowNode == null) continue;
-            String kind = stepService.normalizeNodeKind(flowNode);
-            if (!"human_approval".equals(kind) && !"human_input".equals(kind)) continue;
-            if (!currentNodeId.equals(flowNode.getHandlerTransition("on_rework"))) continue;
+            if (flowNode == null) {
+                continue;
+            }
+            String kind = normalizeNodeKind(flowNode);
+            if (!"human_approval".equals(kind) && !"human_input".equals(kind)) {
+                continue;
+            }
+            if (!currentNodeId.equals(flowNode.getHandlerTransition("on_rework"))) {
+                continue;
+            }
 
-            NodeExecutionEntity latestGateExec = stepService.nodeExecutionRepository()
+            NodeExecutionEntity latestGateExec = nodeExecutionRepository
                     .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
                             run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
                     .orElse(null);
-            if (latestGateExec == null || latestGateExec.getStepSummaryJson() == null) continue;
+            if (latestGateExec == null || latestGateExec.getStepSummaryJson() == null) {
+                continue;
+            }
 
-            if (!"on_rework".equals(stepService.extractStepSummaryRoute(latestGateExec.getStepSummaryJson()))) continue;
+            if (!"on_rework".equals(nodeExecutionSupportService.extractStepSummaryRoute(latestGateExec.getStepSummaryJson()))) {
+                continue;
+            }
 
-            String reworkInstruction = stepService.extractStringFromJson(latestGateExec.getStepSummaryJson(), "rework_instruction");
-            String sessionPolicy = stepService.extractStringFromJson(latestGateExec.getStepSummaryJson(), "session_policy");
-            return new RunStepService.ReworkContext(reworkInstruction, sessionPolicy);
+            String reworkInstruction = nodeExecutionSupportService.extractStringFromJson(
+                    latestGateExec.getStepSummaryJson(),
+                    "rework_instruction");
+            String sessionPolicy = nodeExecutionSupportService.extractStringFromJson(
+                    latestGateExec.getStepSummaryJson(),
+                    "session_policy");
+            return new ReworkContext(reworkInstruction, sessionPolicy);
         }
 
         for (NodeModel flowNode : flowModel.getNodes()) {
-            if (flowNode == null) continue;
-            if (!"ai".equals(stepService.normalizeNodeKind(flowNode))) continue;
+            if (flowNode == null) {
+                continue;
+            }
+            if (!"ai".equals(normalizeNodeKind(flowNode))) {
+                continue;
+            }
 
             for (Map.Entry<String, HandlerConfig> entry : flowNode.getHandlers().entrySet()) {
                 String handlerName = entry.getKey();
-                if ("on_success".equals(handlerName) || "on_failure".equals(handlerName)) continue;
-                if (!currentNodeId.equals(entry.getValue().getTransition())) continue;
+                if ("on_success".equals(handlerName) || "on_failure".equals(handlerName)) {
+                    continue;
+                }
+                if (!currentNodeId.equals(entry.getValue().getTransition())) {
+                    continue;
+                }
 
-                NodeExecutionEntity latestExec = stepService.nodeExecutionRepository()
+                NodeExecutionEntity latestExec = nodeExecutionRepository
                         .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
                                 run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
                         .orElse(null);
-                if (latestExec == null) continue;
-                if (!handlerName.equals(stepService.extractStepSummaryRoute(latestExec.getStepSummaryJson()))) continue;
+                if (latestExec == null) {
+                    continue;
+                }
+                if (!handlerName.equals(nodeExecutionSupportService.extractStepSummaryRoute(latestExec.getStepSummaryJson()))) {
+                    continue;
+                }
 
                 String sessionPolicy = TextUtil.trimToNull(entry.getValue().getSessionPolicy());
-                if (sessionPolicy == null) sessionPolicy = "resume_previous_session";
-                return new RunStepService.ReworkContext(null, sessionPolicy);
+                if (sessionPolicy == null) {
+                    sessionPolicy = "resume_previous_session";
+                }
+                return new ReworkContext(null, sessionPolicy);
             }
         }
 
         return null;
     }
 
-    private RunStepService.AgentSessionSelection selectAgentSession(
-            RunStepService stepService,
+    private AgentSessionSelection selectAgentSession(
             RunEntity run,
             NodeModel node,
-            RunStepService.ReworkContext reworkContext
+            ReworkContext reworkContext
     ) {
         AiSessionMode runSessionMode = run.getAiSessionMode() == null
                 ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS
@@ -321,15 +419,15 @@ public class AiNodeExecutionService {
                         false
                 );
             }
-            AgentSessionCommandMode commandMode = stepService.nodeExecutionRepository()
+            AgentSessionCommandMode commandMode = nodeExecutionRepository
                     .existsByRunIdAndAgentSessionId(run.getId(), runSessionId)
                     ? AgentSessionCommandMode.RESUME_PREVIOUS_SESSION
                     : AgentSessionCommandMode.NEW_SESSION;
-            return new RunStepService.AgentSessionSelection(runSessionMode, commandMode, runSessionId);
+            return new AgentSessionSelection(runSessionMode, commandMode, runSessionId);
         }
 
         if (reworkContext != null && "resume_previous_session".equals(reworkContext.sessionPolicy())) {
-            String previousSessionId = stepService.nodeExecutionRepository()
+            String previousSessionId = nodeExecutionRepository
                     .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(run.getId(), node.getId())
                     .map(NodeExecutionEntity::getAgentSessionId)
                     .map(TextUtil::trimToNull)
@@ -341,28 +439,28 @@ public class AiNodeExecutionService {
                         false
                 );
             }
-            return new RunStepService.AgentSessionSelection(
+            return new AgentSessionSelection(
                     runSessionMode,
                     AgentSessionCommandMode.RESUME_PREVIOUS_SESSION,
                     previousSessionId
             );
         }
 
-        return new RunStepService.AgentSessionSelection(
+        return new AgentSessionSelection(
                 runSessionMode,
                 AgentSessionCommandMode.NEW_SESSION,
                 UUID.randomUUID().toString()
         );
     }
 
-    private List<AgentPromptBuilder.WorkflowProgressEntry> loadWorkflowProgress(RunStepService stepService, UUID runId) {
-        List<NodeExecutionEntity> executions = stepService.nodeExecutionRepository()
+    private List<AgentPromptBuilder.WorkflowProgressEntry> loadWorkflowProgress(UUID runId) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository
                 .findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
                         runId, "ai", NodeExecutionStatus.SUCCEEDED);
         List<AgentPromptBuilder.WorkflowProgressEntry> result = new ArrayList<>();
         for (int i = 0; i < executions.size(); i++) {
             NodeExecutionEntity exec = executions.get(i);
-            String summary = extractFirstAction(stepService, exec.getStepSummaryJson());
+            String summary = extractFirstAction(exec.getStepSummaryJson());
             if (summary != null) {
                 result.add(new AgentPromptBuilder.WorkflowProgressEntry(i + 1, exec.getNodeId(), summary));
             }
@@ -370,13 +468,13 @@ public class AiNodeExecutionService {
         return result;
     }
 
-    private String extractFirstAction(RunStepService stepService, String stepSummaryJson) {
+    private String extractFirstAction(String stepSummaryJson) {
         if (stepSummaryJson == null) {
             return null;
         }
         try {
-            com.fasterxml.jackson.databind.JsonNode root = stepService.objectMapper().readTree(stepSummaryJson);
-            com.fasterxml.jackson.databind.JsonNode actions = root.path("actions");
+            JsonNode root = objectMapper.readTree(stepSummaryJson);
+            JsonNode actions = root.path("actions");
             if (actions.isArray() && !actions.isEmpty()) {
                 String action = actions.get(0).asText("").trim();
                 return action.isEmpty() ? null : action;
@@ -386,6 +484,100 @@ public class AiNodeExecutionService {
         return null;
     }
 
+    private CodingAgentPort resolveCodingAgentStrategy(FlowModel flowModel) {
+        String flowCodingAgent = TextUtil.normalize(TextUtil.trimToNull(flowModel.getCodingAgent()));
+        String runtimeCodingAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
+        if (!runtimeCodingAgent.equals(flowCodingAgent)) {
+            throw new RunStepService.NodeFailureException(
+                    "CODING_AGENT_MISMATCH",
+                    "Flow coding_agent does not match runtime settings: flow=" + flowCodingAgent + ", runtime="
+                            + runtimeCodingAgent,
+                    false);
+        }
+        CodingAgentPort strategy = codingAgentStrategiesByAgentId.get(runtimeCodingAgent);
+        if (strategy == null) {
+            throw new RunStepService.NodeFailureException(
+                    "UNSUPPORTED_CODING_AGENT",
+                    "Runtime coding_agent is not implemented: " + runtimeCodingAgent,
+                    false);
+        }
+        return strategy;
+    }
+
+    private void renderAiNodeInstructionTemplate(RunEntity run, FlowModel flowModel, NodeModel node) {
+        String instruction = node == null ? null : node.getInstruction();
+        if (!instructionTemplateRenderer.hasTemplateSyntax(instruction)) {
+            return;
+        }
+        try {
+            Map<String, Object> model = stepContextResolver.resolve(run, flowModel);
+            String renderedInstruction = instructionTemplateRenderer.renderInstruction(instruction, model);
+            node.setInstruction(renderedInstruction);
+        } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
+            throw new RunStepService.NodeFailureException(
+                    ex.getErrorCode(),
+                    ex.getMessage(),
+                    false
+            );
+        }
+    }
+
+    private ru.hgd.sdlc.application.execution.result.CommandResult runProcess(
+            UUID runId,
+            List<String> command,
+            java.nio.file.Path workingDirectory,
+            int timeoutSeconds,
+            java.nio.file.Path stdoutPath,
+            java.nio.file.Path stderrPath) throws IOException {
+        ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
+                new ProcessExecutionPort.ProcessExecutionRequest(
+                        runId,
+                        command,
+                        workingDirectory,
+                        timeoutSeconds,
+                        stdoutPath,
+                        stderrPath,
+                        true));
+        return new ru.hgd.sdlc.application.execution.result.CommandResult(
+                result.exitCode(),
+                result.stdout(),
+                result.stderr(),
+                result.stdoutPath(),
+                result.stderrPath());
+    }
+
+    private boolean isRunCancelled(UUID runId) {
+        return runRepository.findById(runId)
+                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
+                .orElse(false);
+    }
+
+    private FlowModel parseFlowSnapshot(RunEntity run) {
+        try {
+            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Invalid run flow_snapshot_json");
+        }
+    }
+
+    private String normalizeNodeKind(NodeModel node) {
+        String kind = TextUtil.trimToNull(node.getNodeKind());
+        if (kind == null) {
+            kind = TextUtil.trimToNull(node.getType());
+        }
+        if (kind == null && node.getGateKind() != null) {
+            kind = node.getGateKind();
+        }
+        if (kind == null) {
+            return "";
+        }
+        String normalized = TextUtil.normalize(kind);
+        if ("external_command".equals(normalized)) {
+            return "command";
+        }
+        return normalized;
+    }
+
     private String capitalize(String value) {
         String normalized = TextUtil.trimToNull(value);
         if (normalized == null) {
@@ -393,4 +585,15 @@ public class AiNodeExecutionService {
         }
         return Character.toUpperCase(normalized.charAt(0)) + normalized.substring(1);
     }
+
+    private record AgentSessionSelection(
+            AiSessionMode sessionMode,
+            AgentSessionCommandMode commandMode,
+            String sessionId
+    ) {}
+
+    private record ReworkContext(
+            String reworkInstruction,
+            String sessionPolicy
+    ) {}
 }

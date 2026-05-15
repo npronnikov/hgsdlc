@@ -1,7 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -21,7 +19,6 @@ import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
@@ -53,7 +50,6 @@ public class RunLifecycleService {
     private final AuditTxService auditTxService;
     private final RunStepService runStepService;
     private final FlowYamlParser flowYamlParser;
-    private final ObjectMapper objectMapper;
     private final SettingsService settingsService;
     private final CatalogContentResolver catalogContentResolver;
     private final ClockPort clockPort;
@@ -64,6 +60,7 @@ public class RunLifecycleService {
     private final WorkspaceFs workspaceFs;
     private final CreateRunValidator createRunValidator;
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
+    private final GiveUpTransitionResolver giveUpTransitionResolver;
     private final ProjectRepository projectRepository;
 
     public RunLifecycleService(
@@ -74,7 +71,6 @@ public class RunLifecycleService {
             AuditTxService auditTxService,
             RunStepService runStepService,
             FlowYamlParser flowYamlParser,
-            ObjectMapper objectMapper,
             SettingsService settingsService,
             CatalogContentResolver catalogContentResolver,
             ClockPort clockPort,
@@ -85,6 +81,7 @@ public class RunLifecycleService {
             WorkspaceFs workspaceFs,
             CreateRunValidator createRunValidator,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
+            GiveUpTransitionResolver giveUpTransitionResolver,
             ProjectRepository projectRepository
     ) {
         this.runRepository = runRepository;
@@ -94,7 +91,6 @@ public class RunLifecycleService {
         this.auditTxService = auditTxService;
         this.runStepService = runStepService;
         this.flowYamlParser = flowYamlParser;
-        this.objectMapper = objectMapper;
         this.settingsService = settingsService;
         this.catalogContentResolver = catalogContentResolver;
         this.clockPort = clockPort;
@@ -105,6 +101,7 @@ public class RunLifecycleService {
         this.workspaceFs = workspaceFs;
         this.createRunValidator = createRunValidator;
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
+        this.giveUpTransitionResolver = giveUpTransitionResolver;
         this.projectRepository = projectRepository;
     }
 
@@ -264,21 +261,7 @@ public class RunLifecycleService {
         if (run.getStatus() != RunStatus.FAILED || !"NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
             throw new ConflictException("Give up is allowed only for failed AI node validation");
         }
-        FlowModel flowModel = parseFlowSnapshot(run);
-        NodeModel node = flowModel.getNodes() == null ? null
-                : flowModel.getNodes().stream()
-                        .filter(n -> run.getCurrentNodeId().equals(n.getId()))
-                        .findFirst()
-                        .orElse(null);
-        String onFailureTarget = node == null ? null : node.getHandlerTransition("on_failure");
-        if (onFailureTarget == null || onFailureTarget.isBlank()) {
-            throw new ConflictException("Current node does not support retry/give-up: no on_failure handler defined");
-        }
-        boolean targetExists = flowModel.getNodes().stream()
-                .anyMatch(n -> onFailureTarget.equals(n.getId()));
-        if (!targetExists) {
-            throw new ConflictException("on_failure target node not found in flow: " + onFailureTarget);
-        }
+        String onFailureTarget = giveUpTransitionResolver.resolveOnFailureTarget(run);
         String actorId = identityPort.resolveActorId(user);
         runStateTxService.giveUpRun(run.getId(), onFailureTarget, run.getCurrentNodeId(), actorId);
         return getRunEntity(runId);
@@ -312,17 +295,4 @@ public class RunLifecycleService {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
-
-    private FlowModel parseFlowSnapshot(RunEntity run) {
-        String json = run.getFlowSnapshotJson();
-        if (json == null || json.isBlank()) {
-            throw new ConflictException("Run has no flow snapshot");
-        }
-        try {
-            return objectMapper.readValue(json, FlowModel.class);
-        } catch (JsonProcessingException ex) {
-            throw new ConflictException("Failed to parse flow snapshot: " + ex.getMessage());
-        }
-    }
-
 }

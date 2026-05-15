@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -25,18 +27,70 @@ public class GateSubmissionValidator {
     private final WorkspacePort workspacePort;
     private final WorkspaceFs workspaceFs;
     private final ArtifactPathResolver artifactPathResolver;
+    private final HumanInputArtifactResolver humanInputArtifactResolver;
     private final AuditTxService auditTxService;
 
     public GateSubmissionValidator(
             WorkspacePort workspacePort,
             WorkspaceFs workspaceFs,
             ArtifactPathResolver artifactPathResolver,
+            HumanInputArtifactResolver humanInputArtifactResolver,
             AuditTxService auditTxService
     ) {
         this.workspacePort = workspacePort;
         this.workspaceFs = workspaceFs;
         this.artifactPathResolver = artifactPathResolver;
+        this.humanInputArtifactResolver = humanInputArtifactResolver;
         this.auditTxService = auditTxService;
+    }
+
+    public List<String> applyAndValidateHumanInputSubmission(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            List<SubmittedArtifact> submittedArtifacts
+    ) {
+        List<HumanInputEditableArtifact> allowedArtifacts = humanInputArtifactResolver.resolve(run, node, execution);
+        Map<String, HumanInputEditableArtifact> allowedByComposite = new LinkedHashMap<>();
+        for (HumanInputEditableArtifact allowed : allowedArtifacts) {
+            allowedByComposite.put(artifactCompositeKey(allowed.artifactKey(), allowed.path(), allowed.scope()), allowed);
+        }
+        if (allowedByComposite.isEmpty()) {
+            throw new ValidationException("human_input has no modifiable artifacts in execution_context");
+        }
+
+        Map<String, String> checksumBeforeEdit = new LinkedHashMap<>();
+        for (HumanInputEditableArtifact allowed : allowedArtifacts) {
+            Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, allowed.scope(), allowed.path());
+            checksumBeforeEdit.put(
+                    artifactCompositeKey(allowed.artifactKey(), allowed.path(), allowed.scope()),
+                    workspaceFs.fileChecksumOrNull(outputPath)
+            );
+        }
+
+        for (SubmittedArtifact artifact : submittedArtifacts) {
+            validateSubmittedArtifact(artifact);
+            HumanInputEditableArtifact expected = allowedByComposite.get(
+                    artifactCompositeKey(artifact.artifactKey(), artifact.path(), artifact.scope())
+            );
+            if (expected == null) {
+                throw new ValidationException("Submitted artifact is not allowed for this human_input gate: "
+                        + artifact.artifactKey() + " (" + artifact.path() + ")");
+            }
+            byte[] content = decodeBase64(artifact.contentBase64());
+            Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, expected.scope(), expected.path());
+            workspaceFs.writeFile(path, content);
+            recordArtifactVersion(
+                    run,
+                    node.getId(),
+                    expected.artifactKey(),
+                    path,
+                    artifactPathResolver.toArtifactScope(expected.scope()),
+                    ArtifactKind.HUMAN_INPUT,
+                    content.length
+            );
+        }
+        return validateHumanInputOutputs(run, execution, allowedArtifacts, checksumBeforeEdit);
     }
 
     public List<String> validateHumanInputOutputs(

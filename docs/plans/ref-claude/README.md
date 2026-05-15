@@ -1,88 +1,42 @@
 # Рефакторинг God-классов — индекс
 
-Полный план: `/Users/nick/.claude/plans/context-backend-majestic-pony.md`
+Полный контекстный план: `/Users/nick/.claude/plans/context-backend-majestic-pony.md`
 
-## Порядок фаз (жёсткий)
+## Текущий статус (2026-05-15)
 
-```
-Phase 0 — shared helpers (нулевой риск)
-  0.1 TextUtil
-  0.2 JsonPayloads
-  0.3 CommandResult (record)
-  0.4 RunWorkspacePaths
-  0.5 WorkspaceFs
-  0.6 ArtifactPathResolver
-  0.7 HumanInputArtifactResolver + HumanInputEditableArtifact (record)
-  0.8 RunGitCommandRunner
+| Фаза | Статус | Факт |
+|---|---|---|
+| 2.1 RuntimeStepTxService split | ✅ | `RuntimeStepTxService` удалён, инъекций нет |
+| 2.2 RunStepService slim orchestrator | ✅ (компромисс по LOC) | `RunStepService` **398 LOC**, AI/command-ветка вынесена |
+| 2.3 RunLifecycleService thin orchestration | ✅ | `RunLifecycleService` **298 LOC** |
+| 2.4 GateDecisionService slim | ✅ | `GateDecisionService` **260 LOC**, procedural-группы вынесены |
+| 2.5 PublicationService decomposition | ⏳ | pending |
+| 2.6 SettingsService decomposition | ⏳ | pending |
 
-Phase 1 — тематические модули (средний риск)
-  Execution:
-    1.1  NodeCheckpointService          ← RunStepService
-    1.2  GitReviewService (расширить)   ← RunStepService git-status block
-    1.3  StepSummaryService             ← RunStepService
-    1.4  GatePayloadBuilder             ← RunStepService
-    1.5  ArtifactMaterializer           ← RunStepService
-    1.6  RunWorkspaceBootstrap          ← RunLifecycleService
-    1.7  WorkBranchService              ← RunLifecycleService
-    1.8  CreateRunValidator             ← RunLifecycleService
-    1.9  GateCheckpointRollback         ← GateDecisionService
-    1.10 GateSubmissionValidator        ← GateDecisionService
-    1.11 GateStepSummaryBuilder         ← GateDecisionService
-  Publication:
-    1.12 CatalogGitClient               ← PublicationService
-    1.13 ScmApiClient                   ← PublicationService + PrPollService
-    1.14 CatalogYamlWriter              ← PublicationService
-  Settings:
-    1.15 SettingsNormalizer             ← SettingsService
-    1.16 AgentTemplateLoader            ← SettingsService
-    1.17 LegacyGitPasswordMigration     ← SettingsService → bootstrap/
+## Текущие размеры ключевых классов
 
-Phase 2 — расщепление оркестраторов (высокий риск)
-  2.1 RuntimeStepTxService → 5 TX-сервисов
-  2.2 RunStepService → slim orchestrator + AiNodeExecutor + CommandNodeExecutor
-  2.3 RunLifecycleService → slim (~250 LOC)
-  2.4 GateDecisionService → slim (~250 LOC)
-  2.5 PublicationService → slim + 3 стратегии + PublicationPipeline
-  2.6 SettingsService → slim + SystemSettingStore + RuntimeSettingsAssembler
-```
+| Класс | LOC |
+|---|---:|
+| `RunStepService` | 398 |
+| `RunLifecycleService` | 298 |
+| `GateDecisionService` | 260 |
+| `PublicationService` | 827 |
+| `SettingsService` | 804 |
 
-## Файлы per-class
+## Что сделано в фазах 2.2–2.4
 
-| Файл | God-класс | Текущий LOC | Целевой LOC |
-|---|---|---|---|
-| [run-step-service.md](run-step-service.md) | RunStepService | 2579 | ~250 + 6 collaborators |
-| [runtime-step-tx-service.md](runtime-step-tx-service.md) | RuntimeStepTxService | 1120 | удалён → 5 TX-сервисов |
-| [run-lifecycle-service.md](run-lifecycle-service.md) | RunLifecycleService | 1081 | ~250 + 3 collaborators |
-| [gate-decision-service.md](gate-decision-service.md) | GateDecisionService | 1022 | ~250 + 3 collaborators |
-| [publication-service.md](publication-service.md) | PublicationService | 1209 | ~280 + 5 классов |
-| [settings-service.md](settings-service.md) | SettingsService | 1016 | ~200 + 4 класса |
+1. `RunStepService` очищен до orchestration-ядра (tick-loop/retry/transition), AI и command вынесены.
+2. `RunLifecycleService` утоньшён до orchestration API (`create/start/resume/cancel/retry/give-up/recover`).
+3. `GateDecisionService` утоньшён до decision-layer (`submit/approve/rework`):
+- policy-блок (flow parsing, role/session/checkpoint правила) вынесен в `GateDecisionPolicyService`;
+- transition orchestration вынесен в `GateTransitionService`;
+- input-submission orchestration вынесен в `GateSubmissionValidator`.
 
-## Phase 0 backbone — потребители
+## Верификация
 
-Все Phase 0 helpers используются несколькими классами. Создавать в этом порядке:
+- `cd backend && ./gradlew test` — зелёный.
 
-```
-domain/shared/util/TextUtil.java
-application/execution/result/CommandResult.java          (public record)
-application/execution/result/HumanInputEditableArtifact.java (public record)
-application/execution/support/JsonPayloads.java
-application/execution/support/RunWorkspacePaths.java
-application/execution/support/WorkspaceFs.java
-application/execution/support/ArtifactPathResolver.java
-application/execution/support/HumanInputArtifactResolver.java
-application/execution/support/RunGitCommandRunner.java
-```
+## Следующие фазы
 
-После создания каждого: удалить дубли из RunStepService, RunLifecycleService, GateDecisionService, RuntimeStepTxService, GateAskService, NodeLogService, RunPublishService, GitReviewService.
-
-## Acceptance-критерии Phase 0
-
-```bash
-git grep -nE 'private (Path|void|String|long|boolean) (resolveRunWorkspaceRoot|resolveProjectScopeRoot|resolveRunScopeRoot|writeFile|createDirectories|truncate|toJson|mapOf|trimToNull|normalize)\b' \
-  backend/src/main/java/ru/hgd/sdlc/application/execution \
-  backend/src/main/java/ru/hgd/sdlc/application/settings \
-  backend/src/main/java/ru/hgd/sdlc/application/publication | wc -l
-# → 0
-
-cd backend && ./gradlew test
-```
+1. **2.5**: декомпозиция `PublicationService` (pipeline + strategy split).
+2. **2.6**: декомпозиция `SettingsService` (store + assembler).
