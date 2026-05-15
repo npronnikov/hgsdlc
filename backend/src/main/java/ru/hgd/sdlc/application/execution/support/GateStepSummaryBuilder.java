@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 
 import java.util.LinkedHashMap;
@@ -16,7 +17,7 @@ public class GateStepSummaryBuilder {
         data.put("step_id", node.getId());
         data.put("attempt", execution.getAttemptNo());
         data.put("status", "done");
-        data.put("route", "on_submit");
+        data.put("route", TransitionName.ON_SUBMIT);
         data.put("decision", "submit");
         if (comment != null) data.put("comment", comment);
         data.put("actions", List.of("user_submitted_input"));
@@ -28,7 +29,7 @@ public class GateStepSummaryBuilder {
         data.put("step_id", node.getId());
         data.put("attempt", execution.getAttemptNo());
         data.put("status", "done");
-        data.put("route", "on_approve");
+        data.put("route", TransitionName.ON_APPROVE);
         data.put("decision", "approve");
         if (comment != null) data.put("comment", comment);
         data.put("actions", List.of("user_approved"));
@@ -43,7 +44,7 @@ public class GateStepSummaryBuilder {
         data.put("step_id", node.getId());
         data.put("attempt", execution.getAttemptNo());
         data.put("status", "done");
-        data.put("route", "on_rework");
+        data.put("route", TransitionName.ON_REWORK);
         data.put("decision", "rework");
         data.put("keep_changes", keepChanges);
         data.put("session_policy", sessionPolicy);

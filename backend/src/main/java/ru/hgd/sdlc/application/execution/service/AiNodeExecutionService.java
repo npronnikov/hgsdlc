@@ -26,6 +26,8 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -262,11 +264,11 @@ public class AiNodeExecutionService {
                             "node_id", node.getId(),
                             "step_summary_path", nodeExecutionSupportService.resolveStepSummaryPath(run, execution).toString()));
         } else {
-            nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, "ai", node.getId(), execution.getAttemptNo());
+            nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, NodeKind.AI, node.getId(), execution.getAttemptNo());
         }
 
         String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);
-        String handlerName = route != null ? route : "on_success";
+        String handlerName = route != null ? route : TransitionName.ON_SUCCESS;
         HandlerConfig handler = node.getHandler(handlerName);
         if (handler == null) {
             List<String> availableRoutes = new ArrayList<>(node.getHandlers().keySet());
@@ -300,14 +302,14 @@ public class AiNodeExecutionService {
                                 "handler", handlerName,
                                 "completed_count", completedCount,
                                 "max_loop_count", maxLoopCount,
-                                "fallback", "on_failure"
+                                "fallback", TransitionName.ON_FAILURE
                         )
                 );
-                stepService.applyTransition(run, execution, null, node.getHandlerTransition("on_failure"), "on_failure");
+                stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_FAILURE), TransitionName.ON_FAILURE);
                 return true;
             }
         }
-        if (!"on_success".equals(handlerName) && !"on_failure".equals(handlerName)) {
+        if (!TransitionName.ON_SUCCESS.equals(handlerName) && !TransitionName.ON_FAILURE.equals(handlerName)) {
             auditTxService.appendAudit(
                     run.getId(), execution.getId(), null,
                     "ai_rework_requested", ActorType.SYSTEM, "runtime",
@@ -334,10 +336,10 @@ public class AiNodeExecutionService {
                 continue;
             }
             String kind = normalizeNodeKind(flowNode);
-            if (!"human_approval".equals(kind) && !"human_input".equals(kind)) {
+            if (!NodeKind.HUMAN_APPROVAL.equals(kind) && !NodeKind.HUMAN_INPUT.equals(kind)) {
                 continue;
             }
-            if (!currentNodeId.equals(flowNode.getHandlerTransition("on_rework"))) {
+            if (!currentNodeId.equals(flowNode.getHandlerTransition(TransitionName.ON_REWORK))) {
                 continue;
             }
 
@@ -349,7 +351,7 @@ public class AiNodeExecutionService {
                 continue;
             }
 
-            if (!"on_rework".equals(nodeExecutionSupportService.extractStepSummaryRoute(latestGateExec.getStepSummaryJson()))) {
+            if (!TransitionName.ON_REWORK.equals(nodeExecutionSupportService.extractStepSummaryRoute(latestGateExec.getStepSummaryJson()))) {
                 continue;
             }
 
@@ -366,13 +368,13 @@ public class AiNodeExecutionService {
             if (flowNode == null) {
                 continue;
             }
-            if (!"ai".equals(normalizeNodeKind(flowNode))) {
+            if (!NodeKind.AI.equals(normalizeNodeKind(flowNode))) {
                 continue;
             }
 
             for (Map.Entry<String, HandlerConfig> entry : flowNode.getHandlers().entrySet()) {
                 String handlerName = entry.getKey();
-                if ("on_success".equals(handlerName) || "on_failure".equals(handlerName)) {
+                if (TransitionName.ON_SUCCESS.equals(handlerName) || TransitionName.ON_FAILURE.equals(handlerName)) {
                     continue;
                 }
                 if (!currentNodeId.equals(entry.getValue().getTransition())) {
@@ -456,7 +458,7 @@ public class AiNodeExecutionService {
     private List<AgentPromptBuilder.WorkflowProgressEntry> loadWorkflowProgress(UUID runId) {
         List<NodeExecutionEntity> executions = nodeExecutionRepository
                 .findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
-                        runId, "ai", NodeExecutionStatus.SUCCEEDED);
+                        runId, NodeKind.AI, NodeExecutionStatus.SUCCEEDED);
         List<AgentPromptBuilder.WorkflowProgressEntry> result = new ArrayList<>();
         for (int i = 0; i < executions.size(); i++) {
             NodeExecutionEntity exec = executions.get(i);
@@ -572,8 +574,8 @@ public class AiNodeExecutionService {
             return "";
         }
         String normalized = TextUtil.normalize(kind);
-        if ("external_command".equals(normalized)) {
-            return "command";
+        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
+            return NodeKind.COMMAND;
         }
         return normalized;
     }

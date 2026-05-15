@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -56,7 +57,7 @@ public class NodeCheckpointService {
         if (!Boolean.TRUE.equals(node.getCheckpointBeforeRun())) {
             return;
         }
-        if (!Set.of("ai", "command").contains(nodeKind)) {
+        if (!Set.of(NodeKind.AI, NodeKind.COMMAND).contains(nodeKind)) {
             return;
         }
 

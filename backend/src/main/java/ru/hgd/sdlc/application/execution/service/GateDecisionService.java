@@ -23,11 +23,11 @@ import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
-import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
-import ru.hgd.sdlc.domain.execution.GateKind;
-import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -37,6 +37,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 public class GateDecisionService {
@@ -88,165 +89,111 @@ public class GateDecisionService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult submitInput(UUID gateId, SubmitInputCommand command, User user) {
         gateDecisionPolicyService.validateSubmitInputCommand(command);
+        GateContext ctx = loadGateContext(gateId, user,
+                gate -> gateDecisionPolicyService.validateSubmitInputGateState(gate, command.expectedGateVersion()));
 
-        GateInstanceEntity gate = getGateEntity(gateId);
-        RunEntity run = getRunEntity(gate.getRunId());
-        gateDecisionPolicyService.validateSubmitInputGateState(gate, command.expectedGateVersion());
-
-        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
-        NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
-        gateDecisionPolicyService.enforceGateRole(node, user);
-        if (!"human_input".equals(gateDecisionPolicyService.normalizeNodeKind(node))) {
+        if (!NodeKind.HUMAN_INPUT.equals(gateDecisionPolicyService.normalizeNodeKind(ctx.node()))) {
             throw new ValidationException("Current gate node is not human_input");
         }
-
-        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
-                .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
+        NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
 
         List<String> validationErrors = gateSubmissionValidator.applyAndValidateHumanInputSubmission(
-                run,
-                node,
-                gateExecution,
-                command.artifacts()
-        );
+                ctx.run(), ctx.node(), gateExecution, command.artifacts());
         if (!validationErrors.isEmpty()) {
-            gateTxService.markGateValidationFailed(
-                    run.getId(),
-                    gate.getId(),
-                    gate.getNodeExecutionId(),
-                    TextUtil.trimToNull(command.comment()),
-                    validationErrors
-            );
+            gateTxService.markGateValidationFailed(ctx.run().getId(), ctx.gate().getId(),
+                    ctx.gate().getNodeExecutionId(), TextUtil.trimToNull(command.comment()), validationErrors);
             throw new UnprocessableEntityException(validationErrors.getFirst());
         }
 
-        auditTxService.appendAudit(
-                run.getId(),
-                gate.getNodeExecutionId(),
-                gate.getId(),
-                "gate_input_submitted",
-                ActorType.HUMAN,
-                identityPort.resolveActorId(user),
-                jsonPayloads.mapOf("comment", TextUtil.trimToNull(command.comment()))
-        );
-        GateInstanceEntity updatedGate = gateTxService.submitGateInput(
-                run.getId(),
-                gate.getId(),
-                gate.getNodeExecutionId(),
-                TextUtil.trimToNull(command.comment())
-        );
-        var submitSummary = gateStepSummaryBuilder.buildGateSubmitStepSummary(
-                node,
-                gateExecution,
-                TextUtil.trimToNull(command.comment())
-        );
-        nodeExecutionTxService.markNodeExecutionSucceeded(
-                run.getId(),
-                gate.getNodeExecutionId(),
-                gate.getNodeId(),
-                jsonPayloads.toJson(submitSummary)
-        );
-        gateTransitionService.applyTransition(run, null, updatedGate, node.getHandlerTransition("on_submit"), "on_submit");
-        return new GateActionResult(updatedGate, getRunEntity(run.getId()));
+        auditTxService.appendAudit(ctx.run().getId(), ctx.gate().getNodeExecutionId(), ctx.gate().getId(),
+                AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN, identityPort.resolveActorId(user),
+                jsonPayloads.mapOf("comment", TextUtil.trimToNull(command.comment())));
+        GateInstanceEntity updatedGate = gateTxService.submitGateInput(ctx.run().getId(), ctx.gate().getId(),
+                ctx.gate().getNodeExecutionId(), TextUtil.trimToNull(command.comment()));
+        var summary = gateStepSummaryBuilder.buildGateSubmitStepSummary(
+                ctx.node(), gateExecution, TextUtil.trimToNull(command.comment()));
+        return finalizeGateDecision(ctx, updatedGate, summary,
+                ctx.node().getHandlerTransition(TransitionName.ON_SUBMIT), TransitionName.ON_SUBMIT);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, User user) {
         gateDecisionPolicyService.validateApproveCommand(command);
+        GateContext ctx = loadGateContext(gateId, user,
+                gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
 
-        GateInstanceEntity gate = getGateEntity(gateId);
-        RunEntity run = getRunEntity(gate.getRunId());
-        gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion());
-
-        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
-        NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
-        gateDecisionPolicyService.enforceGateRole(node, user);
-
-        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
-                .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
-        GateInstanceEntity updatedGate = gateTxService.approveGate(
-                run.getId(),
-                gate.getId(),
-                gate.getNodeExecutionId(),
-                identityPort.resolveActorId(user),
-                TextUtil.trimToNull(command.comment()),
-                command.reviewedArtifactVersionIds()
-        );
-        var approveSummary = gateStepSummaryBuilder.buildGateApproveStepSummary(
-                node,
-                gateExecution,
-                TextUtil.trimToNull(command.comment())
-        );
-        nodeExecutionTxService.markNodeExecutionSucceeded(
-                run.getId(),
-                gate.getNodeExecutionId(),
-                gate.getNodeId(),
-                jsonPayloads.toJson(approveSummary)
-        );
-        gateTransitionService.applyTransition(run, null, updatedGate, node.getHandlerTransition("on_approve"), "on_approve");
-        return new GateActionResult(updatedGate, getRunEntity(run.getId()));
+        NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
+        GateInstanceEntity updatedGate = gateTxService.approveGate(ctx.run().getId(), ctx.gate().getId(),
+                ctx.gate().getNodeExecutionId(), identityPort.resolveActorId(user),
+                TextUtil.trimToNull(command.comment()), command.reviewedArtifactVersionIds());
+        var summary = gateStepSummaryBuilder.buildGateApproveStepSummary(
+                ctx.node(), gateExecution, TextUtil.trimToNull(command.comment()));
+        return finalizeGateDecision(ctx, updatedGate, summary,
+                ctx.node().getHandlerTransition(TransitionName.ON_APPROVE), TransitionName.ON_APPROVE);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult requestRework(UUID gateId, ReworkGateCommand command, User user) {
         gateDecisionPolicyService.validateReworkCommand(command);
+        GateContext ctx = loadGateContext(gateId, user,
+                gate -> gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion()));
 
-        GateInstanceEntity gate = getGateEntity(gateId);
-        RunEntity run = getRunEntity(gate.getRunId());
-        gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion());
-
-        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
-        NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
-        gateDecisionPolicyService.enforceGateRole(node, user);
-
-        String transitionTarget = node.getHandlerTransition("on_rework");
+        String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_REWORK);
         if (transitionTarget == null) {
-            throw new ValidationException("on_rework transition is not configured for this gate node: " + node.getId());
+            throw new ValidationException("on_rework transition is not configured for this gate node: " + ctx.node().getId());
         }
-
         GateDecisionPolicyService.ReworkPlan reworkPlan = gateDecisionPolicyService.resolveReworkPlan(
-                run,
-                flowModel,
-                transitionTarget,
-                command
-        );
-
+                ctx.run(), ctx.flowModel(), transitionTarget, command);
         if (!reworkPlan.keepChanges()) {
-            gateCheckpointRollback.rollback(run, transitionTarget, gate.getId());
+            gateCheckpointRollback.rollback(ctx.run(), transitionTarget, ctx.gate().getId());
         }
 
         String reworkInstruction = TextUtil.trimToNull(command.instruction());
-        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
-                .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
-        GateInstanceEntity updatedGate = gateTxService.requestRework(
-                run.getId(),
-                gate.getId(),
-                gate.getNodeExecutionId(),
-                identityPort.resolveActorId(user),
-                reworkPlan.effectiveMode(),
-                TextUtil.trimToNull(command.comment()),
-                reworkInstruction,
-                reworkPlan.sessionPolicyRequested(),
-                reworkPlan.sessionPolicyEffective().apiValue(),
-                command.reviewedArtifactVersionIds()
-        );
-        var reworkSummary = gateStepSummaryBuilder.buildGateReworkStepSummary(
-                node,
-                gateExecution,
-                reworkPlan.keepChanges(),
-                reworkPlan.sessionPolicyEffective().apiValue(),
-                reworkInstruction,
-                TextUtil.trimToNull(command.comment())
-        );
-        nodeExecutionTxService.markNodeExecutionSucceeded(
-                run.getId(),
-                gate.getNodeExecutionId(),
-                gate.getNodeId(),
-                jsonPayloads.toJson(reworkSummary)
-        );
-        gateTransitionService.applyTransition(run, null, updatedGate, transitionTarget, "on_rework");
-        return new GateActionResult(updatedGate, getRunEntity(run.getId()));
+        NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
+        GateInstanceEntity updatedGate = gateTxService.requestRework(ctx.run().getId(), ctx.gate().getId(),
+                ctx.gate().getNodeExecutionId(), identityPort.resolveActorId(user),
+                reworkPlan.effectiveMode(), TextUtil.trimToNull(command.comment()),
+                reworkInstruction, reworkPlan.sessionPolicyRequested(),
+                reworkPlan.sessionPolicyEffective().apiValue(), command.reviewedArtifactVersionIds());
+        var summary = gateStepSummaryBuilder.buildGateReworkStepSummary(ctx.node(), gateExecution,
+                reworkPlan.keepChanges(), reworkPlan.sessionPolicyEffective().apiValue(),
+                reworkInstruction, TextUtil.trimToNull(command.comment()));
+        return finalizeGateDecision(ctx, updatedGate, summary, transitionTarget, TransitionName.ON_REWORK);
     }
+
+    // --- template helpers ---
+
+    private GateContext loadGateContext(UUID gateId, User user, Consumer<GateInstanceEntity> stateValidator) {
+        GateInstanceEntity gate = getGateEntity(gateId);
+        RunEntity run = getRunEntity(gate.getRunId());
+        stateValidator.accept(gate);
+        FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
+        NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());
+        gateDecisionPolicyService.enforceGateRole(node, user);
+        return new GateContext(gate, run, flowModel, node);
+    }
+
+    private NodeExecutionEntity loadGateExecution(UUID nodeExecutionId) {
+        return nodeExecutionRepository.findById(nodeExecutionId)
+                .orElseThrow(() -> new ValidationException("Gate execution not found: " + nodeExecutionId));
+    }
+
+    private GateActionResult finalizeGateDecision(
+            GateContext ctx,
+            GateInstanceEntity updatedGate,
+            Object summary,
+            String transitionNodeId,
+            String transitionName
+    ) {
+        nodeExecutionTxService.markNodeExecutionSucceeded(
+                ctx.run().getId(), ctx.gate().getNodeExecutionId(), ctx.gate().getNodeId(),
+                jsonPayloads.toJson(summary));
+        gateTransitionService.applyTransition(ctx.run(), null, updatedGate, transitionNodeId, transitionName);
+        return new GateActionResult(updatedGate, getRunEntity(ctx.run().getId()));
+    }
+
+    private record GateContext(
+            GateInstanceEntity gate, RunEntity run, FlowModel flowModel, NodeModel node) {}
 
     private GateInstanceEntity getGateEntity(UUID gateId) {
         return gateInstanceRepository.findById(gateId)

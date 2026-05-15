@@ -27,6 +27,8 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
@@ -233,7 +235,7 @@ public class RunLifecycleService {
                     .findFirstByRunIdAndNodeIdAndNodeKindAndStatusAndErrorCodeOrderByAttemptNoDesc(
                             run.getId(),
                             run.getCurrentNodeId(),
-                            "ai",
+                            NodeKind.AI,
                             NodeExecutionStatus.FAILED,
                             "NODE_VALIDATION_FAILED"
                     )
@@ -273,7 +275,7 @@ public class RunLifecycleService {
                 List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
         );
         for (RunEntity run : activeRuns) {
-            auditTxService.appendAudit(run.getId(), null, null, "run_recovered", ActorType.SYSTEM, "runtime", Map.of());
+            auditTxService.appendAudit(run.getId(), null, null, AuditEvent.RUN_RECOVERED, ActorType.SYSTEM, "runtime", Map.of());
             if (run.getStatus() == RunStatus.RUNNING) {
                 runTickSafely(run.getId());
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {

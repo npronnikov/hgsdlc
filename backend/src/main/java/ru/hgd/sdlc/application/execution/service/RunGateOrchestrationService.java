@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -30,7 +31,7 @@ import java.util.UUID;
 public class RunGateOrchestrationService {
 
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
-    private static final Set<String> FAILURE_TRANSITIONS = Set.of("on_failure");
+    private static final Set<String> FAILURE_TRANSITIONS = Set.of(TransitionName.ON_FAILURE);
 
     private final GateTxService gateTxService;
     private final NodeExecutionTxService nodeExecutionTxService;
@@ -91,10 +92,10 @@ public class RunGateOrchestrationService {
             if (gateKind == GateKind.HUMAN_INPUT) {
                 gatePayloadBuilder.createHumanInputOutputFiles(run, node, execution);
                 nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), null);
-                stepService.applyTransition(run, execution, null, node.getHandlerTransition("on_submit"), "auto_on_submit");
+                stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_SUBMIT), "auto_on_submit");
             } else {
                 nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), null);
-                stepService.applyTransition(run, execution, null, node.getHandlerTransition("on_approve"), "auto_on_approve");
+                stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_APPROVE), "auto_on_approve");
             }
             return true;
         }

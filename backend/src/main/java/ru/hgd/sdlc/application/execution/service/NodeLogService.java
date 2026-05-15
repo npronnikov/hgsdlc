@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.io.IOException;
@@ -56,14 +57,14 @@ public class NodeLogService {
                 .resolve("nodes")
                 .resolve(execution.getNodeId())
                 .resolve("attempt-" + execution.getAttemptNo());
-        String logFileName = "ai".equals(execution.getNodeKind()) ? "agent.stdout.log" : "command.stdout.log";
+        String logFileName = NodeKind.AI.equals(execution.getNodeKind()) ? "agent.stdout.log" : "command.stdout.log";
         Path logPath = nodeDir.resolve(logFileName);
         boolean running = execution.getStatus() == NodeExecutionStatus.RUNNING
                 || execution.getStatus() == NodeExecutionStatus.CREATED;
         if (!workspacePort.exists(logPath)) {
             return new NodeLogResult("", offset, running);
         }
-        if ("ai".equals(execution.getNodeKind())) {
+        if (NodeKind.AI.equals(execution.getNodeKind())) {
             return readAiNodeLog(logPath, offset, running);
         }
         return readRawNodeLog(logPath, offset, running);

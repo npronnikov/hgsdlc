@@ -23,6 +23,9 @@ import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -123,12 +126,12 @@ public class RunStepService {
             if (isRunCancelled(run.getId())) {
                 return false;
             }
-            if (("ai".equals(nodeKind) || "command".equals(nodeKind))
-                    && node.getHandlerTransition("on_failure") != null) {
-                if ("ai".equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
+            if ((NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind))
+                    && node.getHandlerTransition(TransitionName.ON_FAILURE) != null) {
+                if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
                     return true;
                 }
-                if ("node_validation_failed".equals(ex.auditEventType)) {
+                if (AuditEvent.NODE_VALIDATION_FAILED.equals(ex.auditEventType)) {
                     failRun(run, ex.errorCode, ex.getMessage());
                     return false;
                 }
@@ -143,7 +146,7 @@ public class RunStepService {
                         return false;
                     }
                 }
-                applyTransition(run, execution, null, node.getHandlerTransition("on_failure"), "on_failure");
+                applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_FAILURE), TransitionName.ON_FAILURE);
                 return true;
             }
             failRun(run, ex.errorCode, ex.getMessage());
@@ -173,7 +176,7 @@ public class RunStepService {
                     run.getId(),
                     execution.getId(),
                     null,
-                    "node_auto_retry_exhausted",
+                    AuditEvent.NODE_AUTO_RETRY_EXHAUSTED,
                     ActorType.SYSTEM,
                     "runtime",
                     jsonPayloads.mapOf(
@@ -190,7 +193,7 @@ public class RunStepService {
                 run.getId(),
                 execution.getId(),
                 null,
-                "node_auto_retry_scheduled",
+                AuditEvent.NODE_AUTO_RETRY_SCHEDULED,
                 ActorType.SYSTEM,
                 "runtime",
                 jsonPayloads.mapOf(
@@ -311,8 +314,8 @@ public class RunStepService {
             return "";
         }
         String normalized = TextUtil.normalize(kind);
-        if ("external_command".equals(normalized)) {
-            return "command";
+        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
+            return NodeKind.COMMAND;
         }
         return normalized;
     }
@@ -379,7 +382,7 @@ public class RunStepService {
                                     Map<String, Object> details) {
             super(message);
             this.errorCode = errorCode;
-            this.auditEventType = validationFailure ? "node_validation_failed" : "node_execution_failed";
+            this.auditEventType = validationFailure ? AuditEvent.NODE_VALIDATION_FAILED : AuditEvent.NODE_EXECUTION_FAILED;
             this.details = details == null ? Map.of() : details;
         }
 

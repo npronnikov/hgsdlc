@@ -15,6 +15,8 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -87,7 +89,7 @@ public class CommandNodeExecutionService {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
             return false;
         }
-        nodeExecutionSupportService.materializeDeclaredArtifacts(run, node, execution, "command", commandResult);
+        nodeExecutionSupportService.materializeDeclaredArtifacts(run, node, execution, NodeKind.COMMAND, commandResult);
         nodeExecutionSupportService.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
 
         auditTxService.appendAudit(
@@ -106,7 +108,7 @@ public class CommandNodeExecutionService {
 
         String stepSummaryJson = nodeExecutionSupportService.extractStepSummary(run, execution, commandResult.stdout());
         if (stepSummaryJson != null) {
-            nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, "command", node.getId(), execution.getAttemptNo());
+            nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, NodeKind.COMMAND, node.getId(), execution.getAttemptNo());
         }
         String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);
         if (stepSummaryJson != null) {
@@ -151,10 +153,10 @@ public class CommandNodeExecutionService {
                                     "handler", route,
                                     "completed_count", completedCount,
                                     "max_loop_count", maxLoopCount,
-                                    "fallback", "on_failure"
+                                    "fallback", TransitionName.ON_FAILURE
                             )
                     );
-                    stepService.applyTransition(run, execution, null, node.getHandlerTransition("on_failure"), "on_failure");
+                    stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_FAILURE), TransitionName.ON_FAILURE);
                     return true;
                 }
             }
@@ -162,7 +164,7 @@ public class CommandNodeExecutionService {
             return true;
         }
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
-        stepService.applyTransition(run, execution, null, node.getHandlerTransition("on_success"), "on_success");
+        stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_SUCCESS), TransitionName.ON_SUCCESS);
         return true;
     }
 

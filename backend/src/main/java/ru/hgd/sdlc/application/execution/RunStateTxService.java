@@ -20,6 +20,8 @@ import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -136,7 +138,7 @@ public class RunStateTxService {
             run.setStatus(RunStatus.RUNNING);
             run.setStartedAt(startedAt);
             runRepository.save(run);
-            appendAuditInternal(runId, null, null, "run_started", ActorType.SYSTEM, "runtime", Map.of());
+            appendAuditInternal(runId, null, null, AuditEvent.RUN_STARTED, ActorType.SYSTEM, "runtime", Map.of());
         }
         return run;
     }
@@ -172,7 +174,7 @@ public class RunStateTxService {
             nodeExecutionRepository.save(execution);
         }
 
-        appendAuditInternal(runId, null, null, "run_cancelled", ActorType.HUMAN, actorId,
+        appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, ActorType.HUMAN, actorId,
                 jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
         return run;
     }
@@ -240,7 +242,7 @@ public class RunStateTxService {
             run.setPrStatus(RunPublishStatus.SKIPPED);
         }
         runRepository.save(run);
-        String auditEventType = terminalStatus == RunStatus.FAILED ? "run_failed" : "run_completed";
+        String auditEventType = terminalStatus == RunStatus.FAILED ? AuditEvent.RUN_FAILED : AuditEvent.RUN_COMPLETED;
         appendAuditInternal(runId, executionId, null, auditEventType, ActorType.SYSTEM, "runtime",
                 Map.of("terminal_status", terminalStatus.name().toLowerCase()));
         return run;
@@ -263,7 +265,7 @@ public class RunStateTxService {
                 ActorType.HUMAN,
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
                 jsonPayloads.mapOf(
-                        "reason", "node_validation_failed",
+                        "reason", AuditEvent.NODE_VALIDATION_FAILED,
                         "node_id", nodeId,
                         "previous_attempt_no", previousAttemptNo
                 )
@@ -320,7 +322,7 @@ public class RunStateTxService {
                 "transition_applied",
                 ActorType.HUMAN,
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf("transition", "on_failure", "target_node_id", onFailureNodeId)
+                jsonPayloads.mapOf("transition", TransitionName.ON_FAILURE, "target_node_id", onFailureNodeId)
         );
         return run;
     }
@@ -343,7 +345,7 @@ public class RunStateTxService {
                 runId,
                 null,
                 null,
-                "run_failed",
+                AuditEvent.RUN_FAILED,
                 ActorType.SYSTEM,
                 "runtime",
                 Map.of(

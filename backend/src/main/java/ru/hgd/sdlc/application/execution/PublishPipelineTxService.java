@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -256,7 +257,7 @@ public class PublishPipelineTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(Instant.now());
         runRepository.save(run);
-        appendAuditInternal(runId, null, null, "run_completed", ActorType.SYSTEM, "runtime",
+        appendAuditInternal(runId, null, null, AuditEvent.RUN_COMPLETED, ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("terminal_status", RunStatus.COMPLETED.name().toLowerCase(Locale.ROOT)));
         return run;
     }

@@ -15,6 +15,8 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -83,7 +85,7 @@ public class GatePayloadBuilder {
     public String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         Map<String, Object> payload = new LinkedHashMap<>();
         String nodeKind = normalizeNodeKind(node);
-        if ("human_approval".equals(nodeKind) || "human_input".equals(nodeKind)) {
+        if (NodeKind.HUMAN_APPROVAL.equals(nodeKind) || NodeKind.HUMAN_INPUT.equals(nodeKind)) {
             ReworkDiscardAvailability reworkAvailability = resolveReworkDiscardAvailability(run, node);
             payload.put("rework_mode", reworkAvailability.mode());
             payload.put("rework_keep_changes", reworkAvailability.keepChanges());
@@ -94,7 +96,7 @@ public class GatePayloadBuilder {
             }
         }
         appendGitSummaryPayload(run, payload, nodeKind);
-        if ("human_input".equals(nodeKind)) {
+        if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
             List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution);
             if (!humanInputArtifacts.isEmpty()) {
                 payload.put("human_input_artifacts", humanInputArtifacts);
@@ -175,12 +177,12 @@ public class GatePayloadBuilder {
                 "files_changed", changes.size(),
                 "added_lines", addedLines,
                 "removed_lines", removedLines,
-                "status_label", "human_input".equals(nodeKind) ? "Awaiting input" : "Ready for review"));
+                "status_label", NodeKind.HUMAN_INPUT.equals(nodeKind) ? "Awaiting input" : "Ready for review"));
     }
 
     private ReworkDiscardAvailability resolveReworkDiscardAvailability(RunEntity run, NodeModel approvalNode) {
         String targetNodeId = approvalNode == null ? null
-                : TextUtil.trimToNull(approvalNode.getHandlerTransition("on_rework"));
+                : TextUtil.trimToNull(approvalNode.getHandlerTransition(TransitionName.ON_REWORK));
         if (targetNodeId == null) {
             return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
         }
@@ -193,7 +195,7 @@ public class GatePayloadBuilder {
             return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
         }
         String targetKind = normalizeNodeKind(targetNode);
-        if (!"ai".equals(targetKind) && !"command".equals(targetKind)) {
+        if (!NodeKind.AI.equals(targetKind) && !NodeKind.COMMAND.equals(targetKind)) {
             return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_KIND_UNSUPPORTED);
         }
         if (!Boolean.TRUE.equals(targetNode.getCheckpointBeforeRun())) {
@@ -307,8 +309,8 @@ public class GatePayloadBuilder {
             return "";
         }
         String normalized = TextUtil.normalize(kind);
-        if ("external_command".equals(normalized)) {
-            return "command";
+        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
+            return NodeKind.COMMAND;
         }
         return normalized;
     }

@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -180,10 +181,10 @@ public class StepSummaryService {
             return null;
         }
         return switch (normalized) {
-            case "ai" -> STEP_SUMMARY_AI_SCHEMA_PATH;
-            case "command" -> STEP_SUMMARY_COMMAND_SCHEMA_PATH;
-            case "human_input" -> STEP_SUMMARY_HUMAN_INPUT_SCHEMA_PATH;
-            case "human_approval" -> STEP_SUMMARY_HUMAN_APPROVAL_SCHEMA_PATH;
+            case NodeKind.AI -> STEP_SUMMARY_AI_SCHEMA_PATH;
+            case NodeKind.COMMAND -> STEP_SUMMARY_COMMAND_SCHEMA_PATH;
+            case NodeKind.HUMAN_INPUT -> STEP_SUMMARY_HUMAN_INPUT_SCHEMA_PATH;
+            case NodeKind.HUMAN_APPROVAL -> STEP_SUMMARY_HUMAN_APPROVAL_SCHEMA_PATH;
             default -> null;
         };
     }

@@ -19,6 +19,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -118,7 +119,7 @@ public class GateTxService {
                 runId,
                 nodeExecutionId,
                 gateId,
-                "node_validation_failed",
+                AuditEvent.NODE_VALIDATION_FAILED,
                 ActorType.SYSTEM,
                 "runtime",
                 Map.of("errors", validationErrors)
@@ -162,7 +163,7 @@ public class GateTxService {
                 runId,
                 nodeExecutionId,
                 gateId,
-                "gate_approved",
+                AuditEvent.GATE_APPROVED,
                 ActorType.HUMAN,
                 actorId,
                 jsonPayloads.mapOf(
@@ -202,7 +203,7 @@ public class GateTxService {
                 runId,
                 nodeExecutionId,
                 gateId,
-                "gate_rework_requested",
+                AuditEvent.GATE_REWORK_REQUESTED,
                 ActorType.HUMAN,
                 actorId,
                 jsonPayloads.mapOf(

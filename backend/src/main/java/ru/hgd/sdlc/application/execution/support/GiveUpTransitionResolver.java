@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -24,7 +25,7 @@ public class GiveUpTransitionResolver {
                 .filter(n -> run.getCurrentNodeId().equals(n.getId()))
                 .findFirst()
                 .orElse(null);
-        String onFailureTarget = node == null ? null : node.getHandlerTransition("on_failure");
+        String onFailureTarget = node == null ? null : node.getHandlerTransition(TransitionName.ON_FAILURE);
         if (onFailureTarget == null || onFailureTarget.isBlank()) {
             throw new ConflictException("Current node does not support retry/give-up: no on_failure handler defined");
         }

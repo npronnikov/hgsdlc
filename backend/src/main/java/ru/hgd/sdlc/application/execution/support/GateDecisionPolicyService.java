@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -73,8 +74,8 @@ public class GateDecisionPolicyService {
             return "";
         }
         String normalized = TextUtil.normalize(kind);
-        if ("external_command".equals(normalized)) {
-            return "command";
+        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
+            return NodeKind.COMMAND;
         }
         return normalized;
     }
@@ -211,12 +212,12 @@ public class GateDecisionPolicyService {
         }
         NodeModel targetNode = requireNode(flowModel, targetNodeId);
         String targetKind = normalizeNodeKind(targetNode);
-        return Set.of("ai", "command").contains(targetKind) && Boolean.TRUE.equals(targetNode.getCheckpointBeforeRun());
+        return Set.of(NodeKind.AI, NodeKind.COMMAND).contains(targetKind) && Boolean.TRUE.equals(targetNode.getCheckpointBeforeRun());
     }
 
     private void ensureResumeSessionExists(RunEntity run, FlowModel flowModel, String transitionTargetNodeId) {
         NodeModel transitionTarget = requireNode(flowModel, transitionTargetNodeId);
-        if (!"ai".equals(normalizeNodeKind(transitionTarget))) {
+        if (!NodeKind.AI.equals(normalizeNodeKind(transitionTarget))) {
             throw new ValidationException(
                     "session_policy=resume_previous_session is only available for AI rework targets"
             );
