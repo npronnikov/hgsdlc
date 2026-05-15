@@ -185,12 +185,12 @@ git grep -n 'SettingsService\|settingsService\.' backend/src/main/java/ | grep -
 
 ## Миграционный чеклист
 
-- [ ] Phase 1.15 SettingsNormalizer создан (3 копии normalizeScm* схлопнуты)
-- [ ] Phase 1.16 AgentTemplateLoader создан
-- [ ] Phase 1.17 LegacyGitPasswordMigration вынесен в bootstrap/
-- [ ] Phase 2.6 SystemSettingStore создан — все upsert/latestOf/resolveSettingValue переехали
-- [ ] Phase 2.6 RuntimeSettingsAssembler создан — composit методы переехали
-- [ ] SettingsService делегирует в SystemSettingStore (все typed getters — однострочные)
-- [ ] `wc -l SettingsService.java` < 250
-- [ ] Публичные константы ключей не тронуты (binary compatibility)
-- [ ] `./gradlew test` — зелёные
+- [x] Phase 1.15 SettingsNormalizer создан (3 копии normalizeScm* схлопнуты)
+- [x] Phase 1.16 AgentTemplateLoader создан
+- [x] Phase 1.17 LegacyGitPasswordMigration вынесен в bootstrap/
+- [x] Phase 2.6 SystemSettingStore создан — все upsert/latestOf/resolveSettingValue переехали
+- [x] Phase 2.6 RuntimeSettingsAssembler создан — composit методы переехали
+- [x] SettingsService делегирует в SystemSettingStore (typed getters и update-методы — делегаты)
+- [ ] `wc -l SettingsService.java` < 250 (компромисс: сейчас 381, требуется отдельный cleanup)
+- [x] Публичные константы ключей не тронуты (binary compatibility)
+- [x] `./gradlew test` — зелёные

@@ -198,7 +198,7 @@ interface PublicationStrategy {
 - [ ] Phase 1.14 CatalogYamlWriter создан (writeSkillFiles/writeRuleFiles/writeFlowFiles вынесены)
 - [ ] Phase 1.12 CatalogGitClient создан, PublicationService и PrPollService используют его
 - [ ] Phase 1.13 ScmApiClient создан, PublicationService и PrPollService используют его
-- [ ] Phase 2.5 PublicationPipeline + 3 стратегии созданы, PublicationService делегирует
-- [ ] `wc -l PublicationService.java` < 320
-- [ ] `wc -l PublicationPrPollService.java` — уменьшился за счёт CatalogGitClient + ScmApiClient
-- [ ] `./gradlew test` — зелёные
+- [x] Phase 2.5 PublicationPipeline + 3 стратегии созданы, PublicationService делегирует
+- [x] `wc -l PublicationService.java` < 320
+- [x] `wc -l PublicationPrPollService.java` — уменьшился за счёт CatalogGitClient + ScmApiClient
+- [x] `./gradlew test` — зелёные

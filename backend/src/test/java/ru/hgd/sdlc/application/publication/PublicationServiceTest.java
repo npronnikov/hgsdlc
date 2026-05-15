@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -32,7 +32,6 @@ class PublicationServiceTest {
     private SkillRepository skillRepository;
     private RuleRepository ruleRepository;
     private WorkflowRepository workflowRepository;
-    private SettingsRepository settingsRepository;
     private PublicationService service;
 
     @BeforeEach
@@ -41,18 +40,22 @@ class PublicationServiceTest {
         skillRepository = Mockito.mock(SkillRepository.class);
         ruleRepository = Mockito.mock(RuleRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
-        settingsRepository = Mockito.mock(SettingsRepository.class);
-
-        service = new PublicationService(
+        PublicationPipeline publicationPipeline = new PublicationPipeline(
                 publicationRepository,
-                skillRepository,
-                ruleRepository,
-                workflowRepository,
-                settingsRepository,
                 Mockito.mock(CatalogYamlWriter.class),
                 Mockito.mock(CatalogGitClient.class),
-                Mockito.mock(ScmApiClient.class)
+                Mockito.mock(ScmApiClient.class),
+                Mockito.mock(SettingsService.class)
         );
+        SkillPublicationStrategy skillStrategy = new SkillPublicationStrategy(
+                publicationRepository,
+                skillRepository,
+                publicationPipeline
+        );
+        RulePublicationStrategy ruleStrategy = Mockito.mock(RulePublicationStrategy.class);
+        FlowPublicationStrategy flowStrategy = Mockito.mock(FlowPublicationStrategy.class);
+
+        service = new PublicationService(publicationRepository, skillStrategy, ruleStrategy, flowStrategy);
     }
 
     @Test

@@ -10,8 +10,8 @@
 | 2.2 RunStepService slim orchestrator | ✅ (компромисс по LOC) | `RunStepService` **398 LOC**, AI/command-ветка вынесена |
 | 2.3 RunLifecycleService thin orchestration | ✅ | `RunLifecycleService` **298 LOC** |
 | 2.4 GateDecisionService slim | ✅ | `GateDecisionService` **260 LOC**, procedural-группы вынесены |
-| 2.5 PublicationService decomposition | ⏳ | pending |
-| 2.6 SettingsService decomposition | ⏳ | pending |
+| 2.5 PublicationService decomposition | ✅ | `PublicationService` делегирует в `Skill/Rule/FlowPublicationStrategy` |
+| 2.6 SettingsService decomposition | ✅ (компромисс по LOC) | `SettingsService` делегирует в `SystemSettingStore` + `RuntimeSettingsAssembler` |
 
 ## Текущие размеры ключевых классов
 
@@ -20,8 +20,8 @@
 | `RunStepService` | 398 |
 | `RunLifecycleService` | 298 |
 | `GateDecisionService` | 260 |
-| `PublicationService` | 827 |
-| `SettingsService` | 804 |
+| `PublicationService` | 141 |
+| `SettingsService` | 381 |
 
 ## Что сделано в фазах 2.2–2.4
 
@@ -38,5 +38,4 @@
 
 ## Следующие фазы
 
-1. **2.5**: декомпозиция `PublicationService` (pipeline + strategy split).
-2. **2.6**: декомпозиция `SettingsService` (store + assembler).
+1. Завершить cleanup `SettingsService` до целевого LOC (текущий компромисс: 381).

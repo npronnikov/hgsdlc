@@ -11,12 +11,20 @@ import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 class SettingsServiceTest {
 
+    private SettingsService newService(SettingsRepository repository) {
+        SettingsNormalizer normalizer = new SettingsNormalizer();
+        AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
+        SystemSettingStore systemSettingStore = new SystemSettingStore(repository, normalizer, agentTemplateLoader);
+        RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer);
+        return new SettingsService(systemSettingStore, runtimeSettingsAssembler);
+    }
+
     @Test
     void defaultAgentInitCommandsMatchConfiguredBootstrapPrompts() {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
 
-        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
+        SettingsService service = newService(repository);
 
         Assertions.assertEquals(
                 "qwen -p \"/init\" --approval-mode yolo",
@@ -45,7 +53,7 @@ class SettingsServiceTest {
                     return setting;
                 });
 
-        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
+        SettingsService service = newService(repository);
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
@@ -79,7 +87,7 @@ class SettingsServiceTest {
                     return setting;
                 });
 
-        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
+        SettingsService service = newService(repository);
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",
@@ -125,7 +133,7 @@ class SettingsServiceTest {
                     return setting;
                 });
 
-        SettingsService service = new SettingsService(repository, new SettingsNormalizer(), new AgentTemplateLoader());
+        SettingsService service = newService(repository);
         service.updateRuntimeSettings(
                 "/tmp/workspace",
                 "qwen",

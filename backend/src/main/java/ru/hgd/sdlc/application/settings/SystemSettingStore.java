@@ -1,0 +1,350 @@
+package ru.hgd.sdlc.application.settings;
+
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.time.Instant;
+import java.util.Optional;
+
+@Component
+public class SystemSettingStore {
+
+    private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
+    private static final String DEFAULT_CODING_AGENT = "qwen";
+    private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
+    private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
+    private static final String DEFAULT_PROMPT_LANGUAGE = "en";
+    private static final String DEFAULT_CATALOG_REPO_URL = "";
+    private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
+    private static final boolean DEFAULT_CATALOG_VERIFY_CHECKSUM = true;
+
+    private final SettingsRepository repository;
+    private final SettingsNormalizer normalizer;
+    private final AgentTemplateLoader agentTemplateLoader;
+
+    public SystemSettingStore(
+            SettingsRepository repository,
+            SettingsNormalizer normalizer,
+            AgentTemplateLoader agentTemplateLoader
+    ) {
+        this.repository = repository;
+        this.normalizer = normalizer;
+        this.agentTemplateLoader = agentTemplateLoader;
+    }
+
+    public Optional<SystemSetting> findSetting(String key) {
+        return repository.findById(key);
+    }
+
+    public String getWorkspaceRoot() {
+        return repository.findById(SettingsService.WORKSPACE_ROOT_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .orElse(DEFAULT_WORKSPACE_ROOT);
+    }
+
+    public Optional<SystemSetting> getWorkspaceRootSetting() {
+        return repository.findById(SettingsService.WORKSPACE_ROOT_KEY);
+    }
+
+    public String getRuntimeCodingAgent() {
+        return repository.findById(SettingsService.CODING_AGENT_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(normalizer::normalizeCodingAgent)
+                .orElse(DEFAULT_CODING_AGENT);
+    }
+
+    public Optional<SystemSetting> getRuntimeCodingAgentSetting() {
+        return repository.findById(SettingsService.CODING_AGENT_KEY);
+    }
+
+    public String getRuntimeAgentLaunchCommand(String codingAgent) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String settingKey = agentTemplateLoader.agentLaunchCommandKey(normalizedAgent);
+        return repository.findById(settingKey)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> value != null && !value.isBlank())
+                .orElseGet(() -> agentTemplateLoader.defaultAgentLaunchCommand(normalizedAgent));
+    }
+
+    public Optional<SystemSetting> getRuntimeAgentLaunchCommandSetting(String codingAgent) {
+        return repository.findById(agentTemplateLoader.agentLaunchCommandKey(normalizer.normalizeCodingAgent(codingAgent)));
+    }
+
+    public String getRuntimeAgentInitCommand(String codingAgent) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String settingKey = agentTemplateLoader.agentInitCommandKey(normalizedAgent);
+        return repository.findById(settingKey)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> value != null && !value.isBlank())
+                .orElseGet(() -> agentTemplateLoader.defaultAgentInitCommand(normalizedAgent));
+    }
+
+    public Optional<SystemSetting> getRuntimeAgentInitCommandSetting(String codingAgent) {
+        return repository.findById(agentTemplateLoader.agentInitCommandKey(normalizer.normalizeCodingAgent(codingAgent)));
+    }
+
+    public boolean isRuntimeAgentAutoInitWhenNoRule(String codingAgent) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return repository.findById(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizedAgent))
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .map(Boolean::parseBoolean)
+                .orElse(false);
+    }
+
+    public Optional<SystemSetting> getRuntimeAgentAutoInitWhenNoRuleSetting(String codingAgent) {
+        return repository.findById(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizer.normalizeCodingAgent(codingAgent)));
+    }
+
+    public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return repository.findById(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent))
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .map(Boolean::parseBoolean)
+                .orElse(false);
+    }
+
+    public Optional<SystemSetting> getRuntimeAgentSettingsJsonEnabledSetting(String codingAgent) {
+        return repository.findById(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizer.normalizeCodingAgent(codingAgent)));
+    }
+
+    public String getRuntimeAgentSettingsJsonTemplate(String codingAgent) {
+        return agentTemplateLoader.loadTemplate(normalizer.normalizeCodingAgent(codingAgent));
+    }
+
+    public String getRuntimeAgentSettingsJson(String codingAgent) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return repository.findById(agentTemplateLoader.agentSettingsJsonKey(normalizedAgent))
+                .map(SystemSetting::getSettingValue)
+                .orElse("");
+    }
+
+    public Optional<SystemSetting> getRuntimeAgentSettingsJsonSetting(String codingAgent) {
+        return repository.findById(agentTemplateLoader.agentSettingsJsonKey(normalizer.normalizeCodingAgent(codingAgent)));
+    }
+
+    public int getAiTimeoutSeconds() {
+        return repository.findById(SettingsService.AI_TIMEOUT_SECONDS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_AI_TIMEOUT_SECONDS);
+    }
+
+    public Optional<SystemSetting> getAiTimeoutSecondsSetting() {
+        return repository.findById(SettingsService.AI_TIMEOUT_SECONDS_KEY);
+    }
+
+    public boolean isAllowParallelRuns() {
+        return repository.findById(SettingsService.ALLOW_PARALLEL_RUNS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .map(Boolean::parseBoolean)
+                .orElse(DEFAULT_ALLOW_PARALLEL_RUNS);
+    }
+
+    public Optional<SystemSetting> getAllowParallelRunsSetting() {
+        return repository.findById(SettingsService.ALLOW_PARALLEL_RUNS_KEY);
+    }
+
+    public String getPromptLanguage() {
+        return repository.findById(SettingsService.PROMPT_LANGUAGE_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(normalizer::normalizePromptLanguage)
+                .orElse(DEFAULT_PROMPT_LANGUAGE);
+    }
+
+    public Optional<SystemSetting> getPromptLanguageSetting() {
+        return repository.findById(SettingsService.PROMPT_LANGUAGE_KEY);
+    }
+
+    public String getCatalogRepoUrl() {
+        return repository.findById(SettingsService.CATALOG_REPO_URL_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .orElse(DEFAULT_CATALOG_REPO_URL);
+    }
+
+    public Optional<SystemSetting> getCatalogRepoUrlSetting() {
+        return repository.findById(SettingsService.CATALOG_REPO_URL_KEY);
+    }
+
+    public String getCatalogDefaultBranch() {
+        return repository.findById(SettingsService.CATALOG_DEFAULT_BRANCH_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .orElse(DEFAULT_CATALOG_DEFAULT_BRANCH);
+    }
+
+    public Optional<SystemSetting> getCatalogDefaultBranchSetting() {
+        return repository.findById(SettingsService.CATALOG_DEFAULT_BRANCH_KEY);
+    }
+
+    public boolean isCatalogVerifyChecksum() {
+        return repository.findById(SettingsService.CATALOG_VERIFY_CHECKSUM_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .map(Boolean::parseBoolean)
+                .orElse(DEFAULT_CATALOG_VERIFY_CHECKSUM);
+    }
+
+    public Optional<SystemSetting> getCatalogVerifyChecksumSetting() {
+        return repository.findById(SettingsService.CATALOG_VERIFY_CHECKSUM_KEY);
+    }
+
+    public String getCatalogPublishMode() {
+        return repository.findById(SettingsService.CATALOG_PUBLISH_MODE_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(normalizer::normalizePublishMode)
+                .orElse("pr");
+    }
+
+    public Optional<SystemSetting> getCatalogPublishModeSetting() {
+        return repository.findById(SettingsService.CATALOG_PUBLISH_MODE_KEY);
+    }
+
+    public String getCatalogScmProvider() {
+        return repository.findById(SettingsService.CATALOG_SCM_PROVIDER_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(normalizer::normalizeScmProvider)
+                .orElse("github");
+    }
+
+    public String getCatalogScmApiBaseUrl() {
+        String provider = getCatalogScmProvider();
+        return normalizer.normalizeScmApiBaseUrl(
+                provider,
+                repository.findById(SettingsService.CATALOG_SCM_API_BASE_URL_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
+    }
+
+    public String getCatalogScmApiToken() {
+        return normalizer.trimToEmpty(
+                repository.findById(SettingsService.CATALOG_SCM_API_TOKEN_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse("")
+        );
+    }
+
+    public String getCatalogLocalGitUsername() {
+        return resolveSettingValue(
+                repository.findById(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY),
+                SettingsService.DEFAULT_LOCAL_GIT_USERNAME
+        );
+    }
+
+    public String getCatalogLocalGitEmail() {
+        return resolveSettingValue(
+                repository.findById(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY),
+                SettingsService.DEFAULT_LOCAL_GIT_EMAIL
+        );
+    }
+
+    public SystemSetting updateWorkspaceRoot(String workspaceRoot, String actorId) {
+        return upsert(
+                SettingsService.WORKSPACE_ROOT_KEY,
+                normalizer.normalizeWorkspaceRoot(workspaceRoot),
+                actorId
+        );
+    }
+
+    public SystemSetting updateRuntimeCodingAgent(String codingAgent, String actorId) {
+        return upsert(
+                SettingsService.CODING_AGENT_KEY,
+                normalizer.normalizeCodingAgent(codingAgent),
+                actorId
+        );
+    }
+
+    public SystemSetting updateAiTimeoutSeconds(int aiTimeoutSeconds, String actorId) {
+        validateAiTimeoutSeconds(aiTimeoutSeconds);
+        return upsert(SettingsService.AI_TIMEOUT_SECONDS_KEY, String.valueOf(aiTimeoutSeconds), actorId);
+    }
+
+    public SystemSetting updateAllowParallelRuns(boolean allowParallelRuns, String actorId) {
+        return upsert(SettingsService.ALLOW_PARALLEL_RUNS_KEY, Boolean.toString(allowParallelRuns), actorId);
+    }
+
+    public SystemSetting updatePromptLanguage(String language, String actorId) {
+        return upsert(SettingsService.PROMPT_LANGUAGE_KEY, normalizer.normalizePromptLanguage(language), actorId);
+    }
+
+    public SystemSetting updateRuntimeAgentLaunchCommand(String codingAgent, String launchCommand, String actorId) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedCommand = normalizer.normalizeAgentLaunchCommand(launchCommand);
+        return upsert(agentTemplateLoader.agentLaunchCommandKey(normalizedAgent), normalizedCommand, actorId);
+    }
+
+    public SystemSetting updateRuntimeAgentInitCommand(String codingAgent, String initCommand, String actorId) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedCommand = normalizer.normalizeAgentInitCommand(initCommand);
+        return upsert(agentTemplateLoader.agentInitCommandKey(normalizedAgent), normalizedCommand, actorId);
+    }
+
+    public SystemSetting updateRuntimeAgentAutoInitWhenNoRule(String codingAgent, boolean enabled, String actorId) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return upsert(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizedAgent), Boolean.toString(enabled), actorId);
+    }
+
+    public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        return upsert(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent), Boolean.toString(enabled), actorId);
+    }
+
+    public SystemSetting updateRuntimeAgentSettingsJson(String codingAgent, String settingsJson, String actorId) {
+        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
+        String normalizedValue = normalizer.normalizeAgentSettingsJson(settingsJson);
+        return upsert(agentTemplateLoader.agentSettingsJsonKey(normalizedAgent), normalizedValue, actorId);
+    }
+
+    public SystemSetting upsert(String key, String value, String actorId) {
+        SystemSetting setting = repository.findById(key)
+                .orElseGet(() -> SystemSetting.builder().settingKey(key).build());
+        setting.setSettingValue(value == null ? "" : value);
+        setting.setUpdatedAt(Instant.now());
+        setting.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
+        return repository.save(setting);
+    }
+
+    public SystemSetting latestOf(SystemSetting... settings) {
+        SystemSetting latest = null;
+        for (SystemSetting setting : settings) {
+            if (setting == null || setting.getUpdatedAt() == null) {
+                continue;
+            }
+            if (latest == null || setting.getUpdatedAt().isAfter(latest.getUpdatedAt())) {
+                latest = setting;
+            }
+        }
+        return latest;
+    }
+
+    public String resolveSettingValue(Optional<SystemSetting> setting, String defaultValue) {
+        return setting
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .orElse(defaultValue);
+    }
+
+    public void validateAiTimeoutSeconds(int aiTimeoutSeconds) {
+        if (aiTimeoutSeconds < 10) {
+            throw new ValidationException("ai_timeout_seconds must be at least 10");
+        }
+        if (aiTimeoutSeconds > 7200) {
+            throw new ValidationException("ai_timeout_seconds must not exceed 7200");
+        }
+    }
+}
