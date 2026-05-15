@@ -27,12 +27,9 @@ class FlowValidatorTest {
         return HandlerConfig.builder().transition(transition).maxLoopCount(maxLoopCount).build();
     }
 
-    private static Map<String, HandlerConfig> aiHandlers(String onSuccess, String onFailure) {
+    private static Map<String, HandlerConfig> aiHandlers(String onSuccess) {
         Map<String, HandlerConfig> m = new LinkedHashMap<>();
         m.put("on_success", hc(onSuccess));
-        if (onFailure != null && !onFailure.isBlank()) {
-            m.put("on_rework", hc(onFailure));
-        }
         return m;
     }
 
@@ -58,7 +55,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .handlers(aiHandlers("input", "end"))
+                .handlers(aiHandlers("input"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -109,7 +106,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .handlers(aiHandlers("input", "end"))
+                .handlers(aiHandlers("input"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -163,7 +160,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .handlers(aiHandlers("input", "end"))
+                .handlers(aiHandlers("input"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -217,7 +214,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .handlers(aiHandlers("input", "end"))
+                .handlers(aiHandlers("input"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -265,7 +262,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
-                .handlers(aiHandlers("input", "end"))
+                .handlers(aiHandlers("input"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -317,7 +314,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate A")
-                .handlers(aiHandlers("input", "producer-b"))
+                .handlers(aiHandlers("input"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("questions.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -405,7 +402,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("generate")
-                .handlers(aiHandlers("approval", "end"))
+                .handlers(aiHandlers("approval"))
                 .producedArtifacts(List.of(
                         PathRequirement.builder().path("input.md").scope("run").required(true).modifiable(false).build()
                 ))
@@ -437,7 +434,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("generate")
-                .handlers(aiHandlers("approval", "end"))
+                .handlers(aiHandlers("approval"))
                 .build();
         NodeModel approval = NodeModel.builder()
                 .id("approval")
@@ -516,15 +513,15 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("write")
-                .handlers(aiHandlers("critic", "end"))
+                .handlers(aiHandlers("critic"))
                 .build();
         Map<String, HandlerConfig> criticHandlers = new LinkedHashMap<>();
-        criticHandlers.put("on_success", hc("end"));
         criticHandlers.put("on_rework", hc("writer"));  // cyclic, no max_loop_count
+        criticHandlers.put("on_approve", hc("end"));
         NodeModel critic = NodeModel.builder()
                 .id("critic")
                 .type("ai")
-                .routingType("static")
+                .routingType("dynamic")
                 .executionContext(List.of())
                 .instruction("review")
                 .handlers(criticHandlers)
@@ -557,15 +554,15 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("write")
-                .handlers(aiHandlers("critic", "end"))
+                .handlers(aiHandlers("critic"))
                 .build();
         Map<String, HandlerConfig> criticHandlers = new LinkedHashMap<>();
-        criticHandlers.put("on_success", hc("end"));
         criticHandlers.put("on_rework", hc("writer", 3));  // cyclic, has max_loop_count
+        criticHandlers.put("on_approve", hc("end"));
         NodeModel critic = NodeModel.builder()
                 .id("critic")
                 .type("ai")
-                .routingType("static")
+                .routingType("dynamic")
                 .executionContext(List.of())
                 .instruction("review")
                 .handlers(criticHandlers)
@@ -654,7 +651,7 @@ class FlowValidatorTest {
                 .routingType("static")
                 .executionContext(List.of())
                 .instruction("Do work")
-                .handlers(aiHandlers("done", "ai"))
+                .handlers(aiHandlers("done"))
                 .build();
         NodeModel done = NodeModel.builder()
                 .id("done")
@@ -700,6 +697,37 @@ class FlowValidatorTest {
                 .build();
         List<String> errors = validator.validate(flow);
         Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI static node requires on_success")));
+    }
+
+    @Test
+    void aiStaticForbidsExtraHandlers() {
+        Map<String, HandlerConfig> handlers = new LinkedHashMap<>();
+        handlers.put("on_success", hc("done"));
+        handlers.put("on_rework", hc("done"));
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .handlers(handlers)
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("done")
+                .nodes(List.of(ai, done))
+                .build();
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI static node allows only on_success handler")));
     }
 
     @Test
@@ -769,15 +797,10 @@ class FlowValidatorTest {
                 .executionContext(List.of())
                 .instruction("Generate output")
                 .retryPolicy(retryPolicy)
-                .handlers(aiHandlers("done", "fail"))
+                .handlers(aiHandlers("done"))
                 .build();
         NodeModel done = NodeModel.builder()
                 .id("done")
-                .type("terminal")
-                .executionContext(List.of())
-                .build();
-        NodeModel fail = NodeModel.builder()
-                .id("fail")
                 .type("terminal")
                 .executionContext(List.of())
                 .build();
@@ -787,8 +810,8 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("ai")
-                .failureNodeId("fail")
-                .nodes(List.of(ai, done, fail))
+                .failureNodeId("done")
+                .nodes(List.of(ai, done))
                 .build();
     }
 }
