@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowCatalogPage;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.catalog.rule.RuleLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
@@ -24,7 +25,6 @@ import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.shared.util.InstantUuidCursor;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -51,6 +51,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     private final FlowYamlParser flowYamlParser;
     private final FlowValidator flowValidator;
     private final PublicationService publicationService;
+    private final ClockPort clockPort;
 
     public FlowService(
             WorkflowRepository repository,
@@ -58,7 +59,8 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             SkillRepository skillRepository,
             FlowYamlParser flowYamlParser,
             FlowValidator flowValidator,
-            PublicationService publicationService
+            PublicationService publicationService,
+            ClockPort clockPort
     ) {
         this.repository = repository;
         this.ruleRepository = ruleRepository;
@@ -66,6 +68,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         this.flowYamlParser = flowYamlParser;
         this.flowValidator = flowValidator;
         this.publicationService = publicationService;
+        this.clockPort = clockPort;
     }
 
     @Transactional(readOnly = true)
@@ -261,7 +264,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
 
         boolean publish = Boolean.TRUE.equals(command.publish());
         boolean release = Boolean.TRUE.equals(command.release());
-        boolean publishNow = false;
         boolean requestPublish = publish;
         String flowKind = parseFlowKind(command.flowKind());
         FlowLifecycleStatus lifecycleStatus = parseLifecycleStatus(command.lifecycleStatus());
@@ -300,13 +302,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         String canonicalName = command.flowId() + "@" + version;
         String updatedYaml = command.flowYaml();
 
-        boolean bumpDraftBeforeInsert = publishNow
-                && existingDraft != null
-                && existingDraft.getVersion().equals(version);
-        if (bumpDraftBeforeInsert) {
-            bumpDraftVersion(existingDraft, version);
-        }
-
         FlowVersion entity;
         boolean useExistingDraft = existingDraft != null && (!publish || !release);
         if (useExistingDraft) {
@@ -322,14 +317,8 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         entity.setCanonicalName(canonicalName);
         FlowStatus persistedStatus;
         FlowApprovalStatus approvalStatus;
-        Instant now = Instant.now();
-        if (publishNow) {
-            persistedStatus = FlowStatus.PUBLISHED;
-            approvalStatus = FlowApprovalStatus.PUBLISHED;
-            entity.setApprovedBy(resolveSavedBy(command.user()));
-            entity.setApprovedAt(now);
-            entity.setPublishedAt(now);
-        } else if (requestPublish) {
+        Instant now = clockPort.now();
+        if (requestPublish) {
             persistedStatus = FlowStatus.DRAFT;
             approvalStatus = FlowApprovalStatus.PENDING_APPROVAL;
         } else {
@@ -344,7 +333,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         entity.setRuleRefs(model.getRuleRefs());
         entity.setCodingAgent(codingAgent);
         entity.setFlowYaml(updatedYaml);
-        entity.setChecksum(publishNow ? ChecksumUtil.sha256(updatedYaml) : null);
+        entity.setChecksum(null);
         entity.setTeamCode(normalizeOptional(command.teamCode()));
         entity.setPlatformCode(normalizePlatformCode(command.platformCode()));
         entity.setTags(normalizeTags(command.tags()));
@@ -358,9 +347,9 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             entity.setForkedFrom(null);
             entity.setForkedBy(null);
         }
-        entity.setApprovedBy(publishNow ? entity.getApprovedBy() : null);
-        entity.setApprovedAt(publishNow ? entity.getApprovedAt() : null);
-        entity.setPublishedAt(publishNow ? entity.getPublishedAt() : null);
+        entity.setApprovedBy(null);
+        entity.setApprovedAt(null);
+        entity.setPublishedAt(null);
         entity.setSourceRef(normalizeOptional(command.sourceRef()));
         entity.setSourcePath(normalizeOptional(command.sourcePath()));
         entity.setLifecycleStatus(lifecycleStatus);
@@ -378,10 +367,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         FlowVersion saved = repository.save(entity);
         if (requestPublish) {
             publicationService.upsertFlowRequest(saved, resolveSavedBy(command.user()));
-        }
-
-        if (publishNow && existingDraft != null && !bumpDraftBeforeInsert) {
-            bumpDraftVersion(existingDraft, version);
         }
 
         return saved;
@@ -591,14 +576,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         return baseMajor + ".0";
     }
 
-    private void bumpDraftVersion(FlowVersion draft, String publishedVersion) {
-        String nextDraftVersion = nextMinor(publishedVersion);
-        draft.setVersion(nextDraftVersion);
-        draft.setCanonicalName(draft.getFlowId() + "@" + nextDraftVersion);
-        draft.setChecksum(null);
-        repository.saveAndFlush(draft);
-    }
-
     private void ensureDraftIsEditable(FlowVersion draft) {
         PublicationStatus publicationStatus = draft.getPublicationStatus();
         if (publicationStatus == PublicationStatus.PENDING_APPROVAL
@@ -733,13 +710,4 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         }
     }
 
-    private String nextMinor(String version) {
-        int[] parts = parseVersion(version);
-        return parts[0] + "." + (parts[1] + 1);
-    }
-
-    private String releaseVersion(String version) {
-        int[] parts = parseVersion(version);
-        return (parts[0] + 1) + ".0";
-    }
 }

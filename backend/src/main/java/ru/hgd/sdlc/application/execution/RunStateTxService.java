@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -46,19 +47,22 @@ public class RunStateTxService {
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
+    private final ClockPort clockPort;
 
     public RunStateTxService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionAuditEventRepository auditEventRepository,
-            JsonPayloads jsonPayloads
+            JsonPayloads jsonPayloads,
+            ClockPort clockPort
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
+        this.clockPort = clockPort;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -151,7 +155,8 @@ public class RunStateTxService {
         }
         RunStatus fromStatus = run.getStatus();
         run.setStatus(RunStatus.CANCELLED);
-        run.setFinishedAt(Instant.now());
+        Instant now = clockPort.now();
+        run.setFinishedAt(now);
         run.setPublishStatus(RunPublishStatus.SKIPPED);
         run.setPushStatus(RunPublishStatus.SKIPPED);
         run.setPrStatus(RunPublishStatus.SKIPPED);
@@ -160,7 +165,7 @@ public class RunStateTxService {
         gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
                 .ifPresent(gate -> {
                     gate.setStatus(GateStatus.CANCELLED);
-                    gate.setClosedAt(Instant.now());
+                    gate.setClosedAt(now);
                     gateInstanceRepository.save(gate);
                 });
 
@@ -170,7 +175,7 @@ public class RunStateTxService {
         );
         for (NodeExecutionEntity execution : cancellableExecutions) {
             execution.setStatus(NodeExecutionStatus.CANCELLED);
-            execution.setFinishedAt(Instant.now());
+            execution.setFinishedAt(now);
             nodeExecutionRepository.save(execution);
         }
 
@@ -217,7 +222,7 @@ public class RunStateTxService {
         }
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
         execution.setStatus(NodeExecutionStatus.SUCCEEDED);
-        execution.setFinishedAt(Instant.now());
+        execution.setFinishedAt(clockPort.now());
         nodeExecutionRepository.save(execution);
         appendAuditInternal(
                 runId,
@@ -230,7 +235,7 @@ public class RunStateTxService {
         );
 
         run.setStatus(terminalStatus);
-        run.setFinishedAt(Instant.now());
+        run.setFinishedAt(clockPort.now());
         run.setPublishErrorStep(null);
         if (terminalStatus == RunStatus.FAILED || terminalStatus == RunStatus.CANCELLED) {
             run.setPublishStatus(RunPublishStatus.SKIPPED);
@@ -339,7 +344,7 @@ public class RunStateTxService {
         run.setPrStatus(RunPublishStatus.SKIPPED);
         run.setErrorCode(errorCode);
         run.setErrorMessage(message);
-        run.setFinishedAt(Instant.now());
+        run.setFinishedAt(clockPort.now());
         runRepository.save(run);
         appendAuditInternal(
                 runId,
@@ -375,7 +380,7 @@ public class RunStateTxService {
                 .gateId(gateId)
                 .sequenceNo(nextSequence)
                 .eventType(eventType)
-                .eventTime(Instant.now())
+                .eventTime(clockPort.now())
                 .actorType(actorType)
                 .actorId(actorId)
                 .payloadJson(payload == null ? null : jsonPayloads.toJson(payload))

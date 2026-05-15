@@ -9,12 +9,16 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -97,6 +101,28 @@ public class ScmApiClient {
             String branchName,
             String canonicalName
     ) {
+        return createOrFindPullRequest(
+                repoUrl,
+                defaultBranch,
+                scmProvider,
+                scmApiBaseUrl,
+                scmApiToken,
+                branchName,
+                "Publish " + canonicalName,
+                "Automated publication from SDLC"
+        );
+    }
+
+    public PrResult createOrFindPullRequest(
+            String repoUrl,
+            String defaultBranch,
+            String scmProvider,
+            String scmApiBaseUrl,
+            String scmApiToken,
+            String branchName,
+            String title,
+            String body
+    ) {
         if (scmApiToken == null || scmApiToken.isBlank()) {
             throw new ValidationException("scm_api_token is required for PR mode");
         }
@@ -106,10 +132,10 @@ public class ScmApiClient {
         RepoCoordinates repo = parseRepoCoordinates(repoUrl);
         try {
             Map<String, Object> payload = Map.of(
-                    "title", "Publish " + canonicalName,
+                    "title", title,
                     "head", branchName,
                     "base", defaultBranch,
-                    "body", "Automated publication from SDLC"
+                    "body", body
             );
             HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(scmApiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
@@ -127,17 +153,27 @@ public class ScmApiClient {
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload)))
                     .build();
             HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + TextUtil.truncate(response.body(), 1000));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                return parsePrResult(response.body());
             }
-            Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
-            Object prUrl = parsed.get("html_url");
-            if (prUrl == null) {
-                prUrl = parsed.get("url");
+            if (response.statusCode() == 422 || response.statusCode() == 409) {
+                Optional<PrResult> existingPr = findExistingPullRequest(
+                        repo,
+                        defaultBranch,
+                        branchName,
+                        scmApiToken,
+                        scmProvider,
+                        scmApiBaseUrl
+                );
+                if (existingPr.isPresent()) {
+                    return existingPr.get();
+                }
             }
-            Object number = parsed.get("number");
-            return new PrResult(prUrl == null ? null : String.valueOf(prUrl), number instanceof Number n ? n.intValue() : null);
-        } catch (IOException | InterruptedException ex) {
+            throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + TextUtil.truncate(response.body(), 1000));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ValidationException("PR creation failed: " + ex.getMessage());
+        } catch (IOException ex) {
             throw new ValidationException("PR creation failed: " + ex.getMessage());
         }
     }
@@ -198,6 +234,83 @@ public class ScmApiClient {
             log.warn("Cannot parse pr_url '{}': {}", prUrl, ex.getMessage());
             return null;
         }
+    }
+
+    private Optional<PrResult> findExistingPullRequest(
+            RepoCoordinates repo,
+            String targetBranch,
+            String workBranch,
+            String token,
+            String provider,
+            String apiBaseUrl
+    ) {
+        try {
+            if (SCM_PROVIDER_GITEA.equals(provider)) {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(
+                                apiBaseUrl
+                                        + "/repos/"
+                                        + repo.owner()
+                                        + "/"
+                                        + repo.repo()
+                                        + "/pulls/"
+                                        + urlEncode(targetBranch)
+                                        + "/"
+                                        + urlEncode(workBranch)
+                        ))
+                        .timeout(Duration.ofSeconds(30))
+                        .header("Accept", "application/json")
+                        .header("Authorization", "token " + token)
+                        .GET()
+                        .build();
+                HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                    return Optional.empty();
+                }
+                return Optional.of(parsePrResult(response.body()));
+            }
+
+            String head = repo.owner() + ":" + workBranch;
+            String query = "state=open&head=" + urlEncode(head) + "&base=" + urlEncode(targetBranch);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(apiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls?" + query))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Authorization", "Bearer " + token)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .GET()
+                    .build();
+            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                return Optional.empty();
+            }
+            List<?> list = JSON.readValue(response.body(), List.class);
+            if (list == null || list.isEmpty() || !(list.getFirst() instanceof Map<?, ?> first)) {
+                return Optional.empty();
+            }
+            Object url = first.get("html_url");
+            Object number = first.get("number");
+            return Optional.of(new PrResult(
+                    url == null ? null : String.valueOf(url),
+                    number instanceof Number n ? n.intValue() : null
+            ));
+        } catch (Exception ex) {
+            return Optional.empty();
+        }
+    }
+
+    private PrResult parsePrResult(String body) throws IOException {
+        Map<?, ?> parsed = JSON.readValue(body, Map.class);
+        Object prUrl = parsed.get("html_url");
+        if (prUrl == null) {
+            prUrl = parsed.get("url");
+        }
+        Object number = parsed.get("number");
+        return new PrResult(prUrl == null ? null : String.valueOf(prUrl), number instanceof Number n ? n.intValue() : null);
+    }
+
+    private String urlEncode(String value) {
+        return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
     }
 
     public record RepoCoordinates(String owner, String repo) {}

@@ -16,13 +16,13 @@ import ru.hgd.sdlc.application.catalog.rule.result.RuleResult;
 import ru.hgd.sdlc.application.catalog.rule.result.RuleSummaryResult;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.content.MarkdownFrontmatterParser;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.rule.*;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.shared.util.InstantUuidCursor;
 
 import java.time.Instant;
@@ -43,16 +43,19 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
     private final MarkdownFrontmatterParser frontmatterParser;
     private final RuleTemplateService templateService;
     private final PublicationService publicationService;
+    private final ClockPort clockPort;
 
     public RuleService(
             RuleRepository repository,
             RuleTemplateService templateService,
-            PublicationService publicationService
+            PublicationService publicationService,
+            ClockPort clockPort
     ) {
         this.repository = repository;
         this.frontmatterParser = new MarkdownFrontmatterParser();
         this.templateService = templateService;
         this.publicationService = publicationService;
+        this.clockPort = clockPort;
     }
 
     @Transactional(readOnly = true)
@@ -231,7 +234,6 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         RuleProvider codingAgent = parseCodingAgent(command.codingAgent());
         boolean publish = Boolean.TRUE.equals(command.publish());
         boolean release = Boolean.TRUE.equals(command.release());
-        boolean publishNow = false;
         boolean requestPublish = publish;
         String ruleKind = parseRuleKind(command.ruleKind());
         if (codingAgent == null) {
@@ -269,13 +271,6 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         String canonicalName = command.ruleId() + "@" + version;
         String updatedMarkdown = command.ruleMarkdown();
 
-        boolean bumpDraftBeforeInsert = publishNow
-                && existingDraft != null
-                && existingDraft.getVersion().equals(version);
-        if (bumpDraftBeforeInsert) {
-            bumpDraftVersion(existingDraft, version);
-        }
-
         RuleVersion entity;
         boolean useExistingDraft = existingDraft != null && (!publish || !release);
         if (useExistingDraft) {
@@ -291,14 +286,8 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         entity.setCanonicalName(canonicalName);
         RuleStatus persistedStatus;
         RuleApprovalStatus approvalStatus;
-        Instant now = Instant.now();
-        if (publishNow) {
-            persistedStatus = RuleStatus.PUBLISHED;
-            approvalStatus = RuleApprovalStatus.PUBLISHED;
-            entity.setApprovedBy(resolveSavedBy(command.user()));
-            entity.setApprovedAt(now);
-            entity.setPublishedAt(now);
-        } else if (requestPublish) {
+        Instant now = clockPort.now();
+        if (requestPublish) {
             persistedStatus = RuleStatus.DRAFT;
             approvalStatus = RuleApprovalStatus.PENDING_APPROVAL;
         } else {
@@ -311,7 +300,7 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         entity.setDescription(command.description() == null ? null : command.description().trim());
         entity.setCodingAgent(codingAgent);
         entity.setRuleMarkdown(updatedMarkdown);
-        entity.setChecksum(publishNow ? ChecksumUtil.sha256(updatedMarkdown) : null);
+        entity.setChecksum(null);
         entity.setTeamCode(normalizeOptional(command.teamCode()));
         entity.setPlatformCode(normalizePlatformCode(command.platformCode()));
         entity.setTags(normalizeTags(command.tags()));
@@ -324,9 +313,9 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
             entity.setForkedFrom(null);
             entity.setForkedBy(null);
         }
-        entity.setApprovedBy(publishNow ? entity.getApprovedBy() : null);
-        entity.setApprovedAt(publishNow ? entity.getApprovedAt() : null);
-        entity.setPublishedAt(publishNow ? entity.getPublishedAt() : null);
+        entity.setApprovedBy(null);
+        entity.setApprovedAt(null);
+        entity.setPublishedAt(null);
         entity.setSourceRef(normalizeOptional(command.sourceRef()));
         entity.setSourcePath(normalizeOptional(command.sourcePath()));
         entity.setLifecycleStatus(parseLifecycleStatus(command.lifecycleStatus()));
@@ -344,10 +333,6 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         RuleVersion saved = repository.save(entity);
         if (requestPublish) {
             publicationService.upsertRuleRequest(saved, resolveSavedBy(command.user()));
-        }
-
-        if (publishNow && existingDraft != null && !bumpDraftBeforeInsert) {
-            bumpDraftVersion(existingDraft, version);
         }
 
         return new RuleResult(saved);
@@ -392,14 +377,6 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
             return INITIAL_VERSION;
         }
         return baseMajor + ".0";
-    }
-
-    private void bumpDraftVersion(RuleVersion draft, String publishedVersion) {
-        String nextDraftVersion = nextMinor(publishedVersion);
-        draft.setVersion(nextDraftVersion);
-        draft.setCanonicalName(draft.getRuleId() + "@" + nextDraftVersion);
-        draft.setChecksum(null);
-        repository.saveAndFlush(draft);
     }
 
     private void ensureDraftIsEditable(RuleVersion draft) {
@@ -656,11 +633,6 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         } catch (ValidationException ex) {
             return null;
         }
-    }
-
-    private String nextMinor(String version) {
-        int[] parts = parseVersion(version);
-        return parts[0] + "." + (parts[1] + 1);
     }
 
 }

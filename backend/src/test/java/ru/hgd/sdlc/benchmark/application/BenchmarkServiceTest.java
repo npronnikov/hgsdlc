@@ -31,6 +31,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 
 class BenchmarkServiceTest {
 
@@ -63,7 +64,8 @@ class BenchmarkServiceTest {
                 diffService,
                 settingsService,
                 new ObjectMapper(),
-                taskExecutor
+                taskExecutor,
+                fixedClock()
         );
 
         UUID caseId = UUID.randomUUID();
@@ -138,7 +140,8 @@ class BenchmarkServiceTest {
                 diffService,
                 settingsService,
                 new ObjectMapper(),
-                taskExecutor
+                taskExecutor,
+                fixedClock()
         );
 
         UUID caseId = UUID.randomUUID();
@@ -222,7 +225,8 @@ class BenchmarkServiceTest {
                 diffService,
                 settingsService,
                 new ObjectMapper(),
-                taskExecutor
+                taskExecutor,
+                fixedClock()
         );
 
         UUID sourceRunId = UUID.randomUUID();
@@ -361,7 +365,8 @@ class BenchmarkServiceTest {
                 diffService,
                 settingsService,
                 new ObjectMapper(),
-                taskExecutor
+                taskExecutor,
+                fixedClock()
         );
 
         UUID runAId = UUID.randomUUID();
@@ -429,7 +434,8 @@ class BenchmarkServiceTest {
                 diffService,
                 settingsService,
                 new ObjectMapper(),
-                taskExecutor
+                taskExecutor,
+                fixedClock()
         );
 
         UUID caseId = UUID.randomUUID();
@@ -461,5 +467,11 @@ class BenchmarkServiceTest {
 
         Assertions.assertEquals(1, runs.size());
         Assertions.assertEquals(BenchmarkStatus.FAILED, runs.get(0).getStatus());
+    }
+
+    private ClockPort fixedClock() {
+        ClockPort clockPort = Mockito.mock(ClockPort.class);
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-01-01T00:00:00Z"));
+        return clockPort;
     }
 }

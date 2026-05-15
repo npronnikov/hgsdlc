@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.catalog.rule.RuleTemplateService;
 import ru.hgd.sdlc.application.catalog.rule.command.SaveRuleCommand;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
@@ -29,7 +30,8 @@ class RuleServiceTest {
         service = new RuleService(
                 repository,
                 Mockito.mock(RuleTemplateService.class),
-                Mockito.mock(PublicationService.class)
+                Mockito.mock(PublicationService.class),
+                Mockito.mock(ClockPort.class)
         );
     }
 

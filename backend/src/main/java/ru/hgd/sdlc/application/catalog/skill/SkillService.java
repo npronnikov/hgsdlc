@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.catalog.skill.query.SkillCatalogQuery;
 import ru.hgd.sdlc.application.catalog.skill.result.*;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.content.MarkdownFrontmatterParser;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.*;
@@ -40,18 +41,21 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private final SkillTemplateService templateService;
     private final PublicationService publicationService;
     private final SkillPackageService skillPackageService;
+    private final ClockPort clockPort;
 
     public SkillService(
             SkillRepository repository,
             SkillTemplateService templateService,
             PublicationService publicationService,
-            SkillPackageService skillPackageService
+            SkillPackageService skillPackageService,
+            ClockPort clockPort
     ) {
         this.repository = repository;
         this.frontmatterParser = new MarkdownFrontmatterParser();
         this.templateService = templateService;
         this.publicationService = publicationService;
         this.skillPackageService = skillPackageService;
+        this.clockPort = clockPort;
     }
 
     @Transactional(readOnly = true)
@@ -136,7 +140,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         if (entity.getPublicationStatus() != PublicationStatus.PENDING_APPROVAL) {
             throw new ValidationException("Skill is not pending approval");
         }
-        Instant now = Instant.now();
+        Instant now = clockPort.now();
         entity.setApprovalStatus(SkillApprovalStatus.PUBLISHED);
         entity.setStatus(SkillStatus.PUBLISHED);
         entity.setPublicationStatus(PublicationStatus.PUBLISHED);
@@ -164,7 +168,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         }
         entity.setApprovalStatus(SkillApprovalStatus.REJECTED);
         entity.setStatus(SkillStatus.DRAFT);
-        entity.setSavedAt(Instant.now());
+        entity.setSavedAt(clockPort.now());
         entity.setSavedBy(resolveSavedBy(user));
         entity.setPublicationStatus(PublicationStatus.REJECTED);
         repository.save(entity);
@@ -319,7 +323,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         SkillProvider codingAgent = parseCodingAgent(command.codingAgent());
         boolean publish = Boolean.TRUE.equals(command.publish());
         boolean release = Boolean.TRUE.equals(command.release());
-        boolean publishNow = false;
         boolean requestPublish = publish;
         SkillLifecycleStatus lifecycleStatus = parseLifecycleStatus(command.lifecycleStatus());
         List<String> normalizedTags = normalizeTags(command.tags());
@@ -360,13 +363,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
                 : resolveDraftVersion(existingDraft, maxMinorForMajor, baseMajor, publishedVersions.isEmpty());
         String canonicalName = command.skillId() + "@" + version;
 
-        boolean bumpDraftBeforeInsert = publishNow
-                && existingDraft != null
-                && existingDraft.getVersion().equals(version);
-        if (bumpDraftBeforeInsert) {
-            bumpDraftVersion(existingDraft, version);
-        }
-
         SkillVersion entity;
         boolean useExistingDraft = existingDraft != null && (!publish || !release);
         if (useExistingDraft) {
@@ -382,14 +378,8 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         entity.setCanonicalName(canonicalName);
         SkillStatus persistedStatus;
         SkillApprovalStatus approvalStatus;
-        Instant now = Instant.now();
-        if (publishNow) {
-            persistedStatus = SkillStatus.PUBLISHED;
-            approvalStatus = SkillApprovalStatus.PUBLISHED;
-            entity.setApprovedBy(resolveSavedBy(command.user()));
-            entity.setApprovedAt(now);
-            entity.setPublishedAt(now);
-        } else if (requestPublish) {
+        Instant now = clockPort.now();
+        if (requestPublish) {
             persistedStatus = SkillStatus.DRAFT;
             approvalStatus = SkillApprovalStatus.PENDING_APPROVAL;
         } else {
@@ -428,16 +418,15 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         } else if (entity.getPublicationStatus() == null) {
             entity.setPublicationStatus(PublicationStatus.DRAFT);
         }
+        entity.setApprovedBy(null);
+        entity.setApprovedAt(null);
+        entity.setPublishedAt(null);
 
         SkillVersion saved = repository.save(entity);
         replaceSkillFiles(saved, preparedPackage.files());
         ensureTagsExist(normalizedTags);
         if (requestPublish) {
             publicationService.upsertSkillRequest(saved, resolveSavedBy(command.user()));
-        }
-
-        if (publishNow && existingDraft != null && !bumpDraftBeforeInsert) {
-            bumpDraftVersion(existingDraft, version);
         }
 
         return new SkillResult(saved);
@@ -454,7 +443,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private void replaceSkillFiles(SkillVersion saved, List<SkillPackageService.PreparedSkillFile> files) {
         repository.deleteBySkillVersionId(saved.getId());
         repository.flush();
-        Instant now = Instant.now();
+        Instant now = clockPort.now();
         List<SkillFileEntity> entities = files.stream()
                 .sorted(Comparator.comparing(SkillPackageService.PreparedSkillFile::path))
                 .map(file -> SkillFileEntity.builder()
@@ -538,14 +527,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
             return INITIAL_VERSION;
         }
         return baseMajor + ".0";
-    }
-
-    private void bumpDraftVersion(SkillVersion draft, String publishedVersion) {
-        String nextDraftVersion = nextMinor(publishedVersion);
-        draft.setVersion(nextDraftVersion);
-        draft.setCanonicalName(draft.getSkillId() + "@" + nextDraftVersion);
-        draft.setChecksum(null);
-        repository.saveAndFlush(draft);
     }
 
     private String computePackageChecksumForVersion(SkillVersion version) {
@@ -779,7 +760,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         }
         List<TagEntity> existing = repository.findByCodeIn(tags);
         List<String> existingCodes = existing.stream().map(TagEntity::getCode).toList();
-        Instant now = Instant.now();
+        Instant now = clockPort.now();
         List<TagEntity> toCreate = tags.stream()
                 .filter(code -> !existingCodes.contains(code))
                 .map(code -> TagEntity.builder()
@@ -848,11 +829,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         } catch (ValidationException ex) {
             return null;
         }
-    }
-
-    private String nextMinor(String version) {
-        int[] parts = parseVersion(version);
-        return parts[0] + "." + (parts[1] + 1);
     }
 
 }
