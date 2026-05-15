@@ -30,7 +30,9 @@ class FlowValidatorTest {
     private static Map<String, HandlerConfig> aiHandlers(String onSuccess, String onFailure) {
         Map<String, HandlerConfig> m = new LinkedHashMap<>();
         m.put("on_success", hc(onSuccess));
-        m.put("on_failure", hc(onFailure));
+        if (onFailure != null && !onFailure.isBlank()) {
+            m.put("on_rework", hc(onFailure));
+        }
         return m;
     }
 
@@ -53,6 +55,7 @@ class FlowValidatorTest {
         NodeModel producer = NodeModel.builder()
                 .id("producer")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
                 .handlers(aiHandlers("input", "end"))
@@ -90,6 +93,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("producer")
+                .failureNodeId("end")
                 .nodes(List.of(producer, input, end))
                 .build();
 
@@ -102,6 +106,7 @@ class FlowValidatorTest {
         NodeModel producer = NodeModel.builder()
                 .id("producer")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
                 .handlers(aiHandlers("input", "end"))
@@ -142,6 +147,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("producer")
+                .failureNodeId("end")
                 .nodes(List.of(producer, input, end))
                 .build();
 
@@ -154,6 +160,7 @@ class FlowValidatorTest {
         NodeModel producer = NodeModel.builder()
                 .id("producer")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
                 .handlers(aiHandlers("input", "end"))
@@ -194,6 +201,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("producer")
+                .failureNodeId("end")
                 .nodes(List.of(producer, input, end))
                 .build();
 
@@ -206,6 +214,7 @@ class FlowValidatorTest {
         NodeModel producer = NodeModel.builder()
                 .id("producer")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
                 .handlers(aiHandlers("input", "end"))
@@ -240,6 +249,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("producer")
+                .failureNodeId("end")
                 .nodes(List.of(producer, input, end))
                 .build();
 
@@ -252,6 +262,7 @@ class FlowValidatorTest {
         NodeModel producer = NodeModel.builder()
                 .id("producer")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate questions")
                 .handlers(aiHandlers("input", "end"))
@@ -289,6 +300,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("producer")
+                .failureNodeId("end")
                 .nodes(List.of(producer, input, end))
                 .build();
 
@@ -302,6 +314,7 @@ class FlowValidatorTest {
         NodeModel producerA = NodeModel.builder()
                 .id("producer-a")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate A")
                 .handlers(aiHandlers("input", "producer-b"))
@@ -311,7 +324,6 @@ class FlowValidatorTest {
                 .build();
         Map<String, HandlerConfig> producerBHandlers = new LinkedHashMap<>();
         producerBHandlers.put("on_success", hc("input"));
-        producerBHandlers.put("on_failure", hc("end"));
         NodeModel producerB = NodeModel.builder()
                 .id("producer-b")
                 .type("command")
@@ -360,6 +372,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("producer-a")
+                .failureNodeId("end")
                 .nodes(List.of(producerA, producerB, input, end))
                 .build();
 
@@ -389,6 +402,7 @@ class FlowValidatorTest {
         NodeModel src = NodeModel.builder()
                 .id("src")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("generate")
                 .handlers(aiHandlers("approval", "end"))
@@ -407,6 +421,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("src")
+                .failureNodeId("end")
                 .nodes(List.of(src, approval, end))
                 .build();
 
@@ -419,6 +434,7 @@ class FlowValidatorTest {
         NodeModel executor = NodeModel.builder()
                 .id("executor")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("generate")
                 .handlers(aiHandlers("approval", "end"))
@@ -442,6 +458,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("executor")
+                .failureNodeId("end")
                 .nodes(List.of(executor, approval, end))
                 .build();
 
@@ -453,7 +470,6 @@ class FlowValidatorTest {
     void reworkDiscardToCheckpointedCommandTargetPassesValidation() {
         Map<String, HandlerConfig> executorHandlers = new LinkedHashMap<>();
         executorHandlers.put("on_success", hc("approval"));
-        executorHandlers.put("on_failure", hc("end"));
         NodeModel executor = NodeModel.builder()
                 .id("executor")
                 .type("command")
@@ -484,6 +500,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("executor")
+                .failureNodeId("end")
                 .nodes(List.of(executor, approval, end))
                 .build();
 
@@ -496,17 +513,18 @@ class FlowValidatorTest {
         NodeModel writer = NodeModel.builder()
                 .id("writer")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("write")
                 .handlers(aiHandlers("critic", "end"))
                 .build();
         Map<String, HandlerConfig> criticHandlers = new LinkedHashMap<>();
         criticHandlers.put("on_success", hc("end"));
-        criticHandlers.put("on_failure", hc("writer")); // cyclic, no max_loop_count
         criticHandlers.put("on_rework", hc("writer"));  // cyclic, no max_loop_count
         NodeModel critic = NodeModel.builder()
                 .id("critic")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("review")
                 .handlers(criticHandlers)
@@ -523,6 +541,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("writer")
+                .failureNodeId("end")
                 .nodes(List.of(writer, critic, end))
                 .build();
 
@@ -535,17 +554,18 @@ class FlowValidatorTest {
         NodeModel writer = NodeModel.builder()
                 .id("writer")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("write")
                 .handlers(aiHandlers("critic", "end"))
                 .build();
         Map<String, HandlerConfig> criticHandlers = new LinkedHashMap<>();
         criticHandlers.put("on_success", hc("end"));
-        criticHandlers.put("on_failure", hc("writer", 3)); // cyclic, has max_loop_count
         criticHandlers.put("on_rework", hc("writer", 3));  // cyclic, has max_loop_count
         NodeModel critic = NodeModel.builder()
                 .id("critic")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("review")
                 .handlers(criticHandlers)
@@ -562,6 +582,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("writer")
+                .failureNodeId("end")
                 .nodes(List.of(writer, critic, end))
                 .build();
 
@@ -606,10 +627,145 @@ class FlowValidatorTest {
         Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("retry_policy.on_errors must be a non-empty array")));
     }
 
+    @Test
+    void failureNodeIdIsRequired() {
+        NodeModel terminal = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("done")
+                .nodes(List.of(terminal))
+                .build();
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("failure_node_id is required")));
+    }
+
+    @Test
+    void failureNodeIdMustBeTerminal() {
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .handlers(aiHandlers("done", "ai"))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("ai")
+                .nodes(List.of(ai, done))
+                .build();
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("failure_node_id must reference a terminal node")));
+    }
+
+    @Test
+    void aiStaticRequiresOnSuccess() {
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .handlers(Map.of("on_failure", hc("fail")))
+                .build();
+        NodeModel fail = NodeModel.builder()
+                .id("fail")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("fail")
+                .nodes(List.of(ai, fail))
+                .build();
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI static node requires on_success")));
+    }
+
+    @Test
+    void aiDynamicForbidsOnSuccess() {
+        Map<String, HandlerConfig> handlers = new LinkedHashMap<>();
+        handlers.put("on_success", hc("done"));
+        handlers.put("on_rework", hc("done"));
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("dynamic")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .handlers(handlers)
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("done")
+                .nodes(List.of(ai, done))
+                .build();
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI dynamic node forbids on_success")));
+    }
+
+    @Test
+    void aiDynamicRequiresCustomHandler() {
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("dynamic")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .handlers(Map.of("on_failure", hc("done")))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("done")
+                .nodes(List.of(ai, done))
+                .build();
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI dynamic node requires at least one custom on_* handler")));
+    }
+
     private FlowModel aiFlowWithRetryPolicy(ObjectNode retryPolicy) {
         NodeModel ai = NodeModel.builder()
                 .id("ai")
                 .type("ai")
+                .routingType("static")
                 .executionContext(List.of())
                 .instruction("Generate output")
                 .retryPolicy(retryPolicy)
@@ -631,6 +787,7 @@ class FlowValidatorTest {
                 .canonicalName("f@1.0")
                 .title("flow")
                 .startNodeId("ai")
+                .failureNodeId("fail")
                 .nodes(List.of(ai, done, fail))
                 .build();
     }

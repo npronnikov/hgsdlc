@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -18,23 +18,25 @@ public class GiveUpTransitionResolver {
         this.objectMapper = objectMapper;
     }
 
-    public String resolveOnFailureTarget(RunEntity run) {
+    public String resolveFailureTarget(RunEntity run) {
         FlowModel flowModel = parseFlowSnapshot(run);
-        NodeModel node = flowModel.getNodes() == null ? null
+        String failureTarget = flowModel == null ? null : flowModel.getFailureNodeId();
+        if (failureTarget == null || failureTarget.isBlank()) {
+            throw new ConflictException("Flow snapshot has no failure_node_id");
+        }
+        NodeModel targetNode = flowModel.getNodes() == null ? null
                 : flowModel.getNodes().stream()
-                .filter(n -> run.getCurrentNodeId().equals(n.getId()))
+                .filter(n -> failureTarget.equals(n.getId()))
                 .findFirst()
                 .orElse(null);
-        String onFailureTarget = node == null ? null : node.getHandlerTransition(TransitionName.ON_FAILURE);
-        if (onFailureTarget == null || onFailureTarget.isBlank()) {
-            throw new ConflictException("Current node does not support retry/give-up: no on_failure handler defined");
+        if (targetNode == null) {
+            throw new ConflictException("failure_node_id target node not found in flow: " + failureTarget);
         }
-        boolean targetExists = flowModel.getNodes().stream()
-                .anyMatch(n -> onFailureTarget.equals(n.getId()));
-        if (!targetExists) {
-            throw new ConflictException("on_failure target node not found in flow: " + onFailureTarget);
+        String targetKind = normalizeNodeKind(targetNode);
+        if (!NodeKind.TERMINAL.equals(targetKind)) {
+            throw new ConflictException("failure_node_id must reference terminal node: " + failureTarget);
         }
-        return onFailureTarget;
+        return failureTarget;
     }
 
     private FlowModel parseFlowSnapshot(RunEntity run) {
@@ -47,5 +49,19 @@ public class GiveUpTransitionResolver {
         } catch (JsonProcessingException ex) {
             throw new ConflictException("Failed to parse flow snapshot: " + ex.getMessage());
         }
+    }
+
+    private String normalizeNodeKind(NodeModel node) {
+        if (node == null) {
+            return null;
+        }
+        String kind = node.getNodeKind();
+        if (kind == null || kind.isBlank()) {
+            kind = node.getType();
+        }
+        if (kind == null) {
+            return null;
+        }
+        return kind.trim().toLowerCase().replace(' ', '_').replace('-', '_');
     }
 }

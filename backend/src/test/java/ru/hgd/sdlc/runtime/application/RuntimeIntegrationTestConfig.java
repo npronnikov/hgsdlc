@@ -239,7 +239,7 @@ public class RuntimeIntegrationTestConfig {
                 if (attemptNo <= 1) {
                     return new StepSummaryDirective("on_rework");
                 }
-                return new StepSummaryDirective("on_success");
+                return new StepSummaryDirective("on_done");
             }
             return null;
         }

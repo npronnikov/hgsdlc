@@ -4,7 +4,7 @@ import Editor from '@monaco-editor/react';
 import { useEffect } from 'react';
 import { configureMonacoThemes } from '../../utils/monacoTheme.js';
 import { EXECUTION_CONTEXT_TYPES } from '../../utils/flowValidator.js';
-import { DEFAULT_REWORK } from '../../utils/flowSerializer.js';
+import { DEFAULT_AI_ROUTING_TYPE, DEFAULT_REWORK } from '../../utils/flowSerializer.js';
 
 const { Title, Text } = Typography;
 
@@ -40,6 +40,17 @@ const AI_RETRY_ERROR_OPTIONS = [
     label: 'Node output validation failed',
   },
 ];
+const AI_CUSTOM_HANDLER_RESERVED_NAMES = new Set([
+  'on_success',
+  'on_failure',
+  'on_submit',
+  'on_approve',
+  'on_rework',
+]);
+const SESSION_POLICY_OPTIONS = [
+  { value: 'new_session', label: 'new_session' },
+  { value: 'resume_previous_session', label: 'resume_previous_session' },
+];
 const SHOW_AI_RESPONSE_SCHEMA_EDITOR = false;
 const SHOW_EXPECTED_CHANGES_EDITOR = false;
 
@@ -59,21 +70,57 @@ export function NodeEditPanel({ editor }) {
   const outputsAutoManaged = selectedNodeKind === 'human_input';
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
-  const hasAiReworkTarget = typeof selectedNode?.data?.onRework?.transition === 'string'
-    && selectedNode.data.onRework.transition.trim().length > 0;
-  const aiReworkEnabled = selectedNodeKind === 'ai'
-    && (selectedNode?.data?.onRework?.maxLoopCount ?? 0) > 0;
-  const aiCriticModeEnabled = selectedNodeKind === 'ai' && (aiReworkEnabled || hasAiReworkTarget);
+  const aiRoutingType = selectedNodeKind === 'ai'
+    ? ((selectedNode?.data?.routingType || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
+    : DEFAULT_AI_ROUTING_TYPE;
+  const dynamicAiHandlers = selectedNodeKind === 'ai' && aiRoutingType === 'dynamic'
+    ? (selectedNode?.data?.customHandlers || [])
+    : [];
+  const normalizeCustomHandlerName = (value) => {
+    const raw = String(value || '').trim().toLowerCase();
+    if (!raw) {
+      return '';
+    }
+    return raw.startsWith('on_') ? raw : `on_${raw}`;
+  };
+  const upsertAiCustomHandler = (index, updates) => {
+    const currentHandlers = Array.isArray(selectedNode?.data?.customHandlers)
+      ? selectedNode.data.customHandlers
+      : [];
+    if (index < 0 || index >= currentHandlers.length) {
+      return;
+    }
+    const nextHandlers = currentHandlers.map((handler, idx) => (idx === index ? { ...handler, ...updates } : handler));
+    updateSelectedNode({ customHandlers: nextHandlers });
+  };
+  const addAiCustomHandler = () => {
+    const currentHandlers = Array.isArray(selectedNode?.data?.customHandlers)
+      ? selectedNode.data.customHandlers
+      : [];
+    let suffix = currentHandlers.length + 1;
+    let candidate = `on_route_${suffix}`;
+    const used = new Set(currentHandlers.map((handler) => String(handler?.name || '').trim()));
+    while (used.has(candidate) || AI_CUSTOM_HANDLER_RESERVED_NAMES.has(candidate)) {
+      suffix += 1;
+      candidate = `on_route_${suffix}`;
+    }
+    updateSelectedNode({
+      customHandlers: [
+        ...currentHandlers,
+        { name: candidate, transition: '', maxLoopCount: null, sessionPolicy: '' },
+      ],
+    });
+  };
 
   useEffect(() => {
     if (
       selectedNodeKind === 'ai'
-      && aiCriticModeEnabled
+      && aiRoutingType === 'dynamic'
       && selectedNode?.data?.checkpointBeforeRun
     ) {
       updateSelectedNode({ checkpointBeforeRun: false });
     }
-  }, [selectedNodeKind, aiCriticModeEnabled, selectedNode?.data?.checkpointBeforeRun, updateSelectedNode]);
+  }, [selectedNodeKind, aiRoutingType, selectedNode?.data?.checkpointBeforeRun, updateSelectedNode]);
 
   const retryErrorOptions = (() => {
     const selected = Array.isArray(selectedNode?.data?.retryPolicy?.onErrors)
@@ -192,10 +239,15 @@ export function NodeEditPanel({ editor }) {
                     || value === 'ai'
                     ? selectedNode.data.onRework || { ...DEFAULT_REWORK }
                     : { ...DEFAULT_REWORK },
+                  customHandlers: value === 'ai'
+                    ? (selectedNode.data.customHandlers || [])
+                    : [],
+                  routingType: value === 'ai'
+                    ? (selectedNode.data.routingType || DEFAULT_AI_ROUTING_TYPE)
+                    : undefined,
                   executionContext: value === 'command' ? [] : (selectedNode.data.executionContext || []),
                   responseSchema: value === 'command' ? '' : (selectedNode.data.responseSchema || ''),
                   onSuccess: value === 'terminal' ? '' : selectedNode.data.onSuccess || '',
-                  onFailure: value === 'ai' || value === 'command' ? (selectedNode.data.onFailure || '') : '',
                   checkpointBeforeRun: value === 'ai' || value === 'command'
                     ? (selectedNode.data.checkpointBeforeRun ?? true)
                     : false,
@@ -360,64 +412,116 @@ export function NodeEditPanel({ editor }) {
               </div>
             </div>
             <div>
-              <Text className="muted">AI critic mode</Text>
-              <div
-                className="field-control"
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-              >
-                <div style={{ display: 'grid', gap: 2 }}>
-                  <Text>Enable review loop for this AI node</Text>
-                  <Text type="secondary">
-                    Uses route=on_rework from step-summary and routes via on_rework handler.
-                  </Text>
-                </div>
-                <Switch
-                  checked={aiCriticModeEnabled}
+              <Text className="muted">Routing type</Text>
+              <div className="field-control">
+                <Select
+                  value={aiRoutingType}
                   disabled={isReadOnly}
-                  checkedChildren="On"
-                  unCheckedChildren="Off"
-                  onChange={(checked) => {
-                    const currentRework = selectedNode.data.onRework || { ...DEFAULT_REWORK };
-                    if (checked) {
+                  options={[
+                    { value: 'static', label: 'static' },
+                    { value: 'dynamic', label: 'dynamic' },
+                  ]}
+                  onChange={(value) => {
+                    if (value === 'dynamic') {
                       updateSelectedNode({
-                        onRework: {
-                          ...currentRework,
-                          maxLoopCount: aiReworkEnabled ? currentRework.maxLoopCount : 3,
-                        },
+                        routingType: 'dynamic',
+                        onSuccess: '',
                         checkpointBeforeRun: false,
+                        customHandlers: Array.isArray(selectedNode.data.customHandlers)
+                          ? selectedNode.data.customHandlers
+                          : [],
                       });
                       return;
                     }
                     updateSelectedNode({
-                      onRework: {
-                        ...currentRework,
-                        maxLoopCount: null,
-                        transition: '',
-                      },
+                      routingType: 'static',
+                      onSuccess: selectedNode.data.onSuccess || '',
                     });
                   }}
                 />
               </div>
             </div>
-            {aiCriticModeEnabled && (
+            {aiRoutingType === 'dynamic' && (
               <div>
-                <Text className="muted">Max loop count (on_rework)</Text>
-                <div className="field-control">
-                  <InputNumber
-                    min={1}
-                    step={1}
-                    precision={0}
-                    value={selectedNode.data.onRework?.maxLoopCount ?? null}
+                <Text className="muted">Dynamic handlers</Text>
+                <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
+                  Add custom `on_*` handlers used by route from step-summary.
+                </Text>
+                <div className="context-list">
+                  {dynamicAiHandlers.map((handler, index) => {
+                    const normalizedName = normalizeCustomHandlerName(handler?.name);
+                    const isReserved = AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
+                    return (
+                      <div key={`custom-handler-${index}`} className="context-row">
+                        <div className="context-row-header">
+                          <Text className="muted">Handler #{index + 1}</Text>
+                          <Button
+                            size="small"
+                            type="default"
+                            danger
+                            className="artifact-delete-btn"
+                            icon={<DeleteOutlined />}
+                            disabled={isReadOnly}
+                            onClick={() => removeSelectedNodeListItem('customHandlers', index)}
+                          />
+                        </div>
+                        <div className="context-row-fields">
+                          <Input
+                            value={handler?.name || ''}
+                            disabled={isReadOnly}
+                            placeholder="on_rework"
+                            title="Custom route name, e.g. on_rework"
+                            status={isReserved ? 'error' : ''}
+                            onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
+                            onBlur={(event) => {
+                              const value = normalizeCustomHandlerName(event.target.value);
+                              upsertAiCustomHandler(index, { name: value });
+                            }}
+                          />
+                          {isReserved && (
+                            <Text type="danger">System handler name is not allowed for dynamic routes.</Text>
+                          )}
+                          <Select
+                            value={handler?.transition || undefined}
+                            disabled={isReadOnly}
+                            allowClear
+                            options={nodeIdOptions}
+                            placeholder="Select transition target"
+                            onChange={(value) => upsertAiCustomHandler(index, { transition: value || '' })}
+                          />
+                          <InputNumber
+                            min={1}
+                            step={1}
+                            precision={0}
+                            value={handler?.maxLoopCount ?? null}
+                            disabled={isReadOnly}
+                            style={{ width: '100%' }}
+                            placeholder="max_loop_count (optional)"
+                            onChange={(value) => {
+                              const normalized = Number.isInteger(value) && value > 0 ? value : null;
+                              upsertAiCustomHandler(index, { maxLoopCount: normalized });
+                            }}
+                          />
+                          <Select
+                            value={handler?.sessionPolicy || undefined}
+                            disabled={isReadOnly}
+                            allowClear
+                            options={SESSION_POLICY_OPTIONS}
+                            placeholder="session_policy (optional)"
+                            onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <Button
+                    type="default"
+                    icon={<PlusOutlined />}
                     disabled={isReadOnly}
-                    style={{ width: '100%' }}
-                    placeholder="e.g. 3"
-                    title="How many times the on_rework handler may loop before falling back to on_failure."
-                    onChange={(value) => {
-                      const normalized = Number.isInteger(value) && value > 0 ? value : null;
-                      const current = selectedNode.data.onRework || { ...DEFAULT_REWORK };
-                      updateSelectedNode({ onRework: { ...current, maxLoopCount: normalized } });
-                    }}
-                  />
+                    onClick={addAiCustomHandler}
+                  >
+                    Add handler
+                  </Button>
                 </div>
               </div>
             )}
@@ -487,7 +591,7 @@ export function NodeEditPanel({ editor }) {
           </>
         )}
 
-        {(selectedNodeKind === 'command' || (selectedNodeKind === 'ai' && !aiCriticModeEnabled)) && (
+        {(selectedNodeKind === 'command' || (selectedNodeKind === 'ai' && aiRoutingType === 'static')) && (
           <div>
             <Text className="muted">Save node state before launch</Text>
             <div
@@ -745,57 +849,24 @@ export function NodeEditPanel({ editor }) {
               <Title level={5}>Transitions</Title>
               {(selectedNodeKind === 'ai' || selectedNodeKind === 'command') && (
                 <>
-                  <div className="transition-block">
-                    <Text className="muted mono">on_success</Text>
-                    <div className="field-control">
-                      <Select
-                        value={selectedNode.data.onSuccess || undefined}
-                        disabled={isReadOnly}
-                        allowClear
-                        options={nodeIdOptions}
-                        placeholder="Select node"
-                        title="Transition node on success."
-                        onChange={(value) => updateSelectedNode({ onSuccess: value || '' })}
-                      />
-                    </div>
-                  </div>
-                  <div className="transition-block">
-                    <Text className="muted mono">on_failure</Text>
-                    <div className="field-control">
-                      <Select
-                        value={selectedNode.data.onFailure || undefined}
-                        disabled={isReadOnly}
-                        allowClear
-                        options={nodeIdOptions}
-                        placeholder="Select node"
-                        title="Transition node on failure."
-                        onChange={(value) => updateSelectedNode({ onFailure: value || '' })}
-                      />
-                    </div>
-                  </div>
-                  {selectedNodeKind === 'ai' && aiCriticModeEnabled && (
+                  {(selectedNodeKind === 'command' || aiRoutingType === 'static') && (
                     <div className="transition-block">
-                      <Text className="muted mono">on_rework</Text>
+                      <Text className="muted mono">on_success</Text>
                       <div className="field-control">
                         <Select
-                          value={(selectedNode.data.onRework || DEFAULT_REWORK).transition || undefined}
+                          value={selectedNode.data.onSuccess || undefined}
                           disabled={isReadOnly}
                           allowClear
                           options={nodeIdOptions}
                           placeholder="Select node"
-                          title="Transition node on AI rework route."
-                          onChange={(value) => {
-                            const current = selectedNode.data.onRework || DEFAULT_REWORK;
-                            updateSelectedNode({
-                              onRework: {
-                                ...current,
-                                transition: value || '',
-                              },
-                            });
-                          }}
+                          title="Transition node on success."
+                          onChange={(value) => updateSelectedNode({ onSuccess: value || '' })}
                         />
                       </div>
                     </div>
+                  )}
+                  {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
+                    <Text type="secondary">Dynamic AI transitions are configured in the Dynamic handlers section.</Text>
                   )}
                 </>
               )}

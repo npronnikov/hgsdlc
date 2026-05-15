@@ -17,6 +17,7 @@
       "description" : "Runtime baseline flow for snapshots",
       "fail_on_missing_declared_output" : true,
       "fail_on_missing_expected_mutation" : true,
+      "failure_node_id" : "complete",
       "id" : "baseline-flow",
       "nodes" : [ {
         "allowed_actions" : null,
@@ -40,11 +41,6 @@
         "instruction" : "echo \"snapshot line\" >> README.md\n",
         "max_failure_transitions" : null,
         "node_kind" : null,
-        "on_failure" : {
-          "max_loop_count" : null,
-          "session_policy" : null,
-          "transition" : "complete"
-        },
         "on_success" : {
           "max_loop_count" : null,
           "session_policy" : null,
@@ -60,6 +56,7 @@
         "response_schema" : null,
         "retry_policy" : null,
         "review_artifacts" : null,
+        "routing_type" : null,
         "skill_refs" : null,
         "success_exit_codes" : null,
         "title" : "Implement Change",
@@ -97,6 +94,7 @@
         "response_schema" : null,
         "retry_policy" : null,
         "review_artifacts" : null,
+        "routing_type" : null,
         "skill_refs" : null,
         "success_exit_codes" : null,
         "title" : "Review",
@@ -124,6 +122,7 @@
         "response_schema" : null,
         "retry_policy" : null,
         "review_artifacts" : null,
+        "routing_type" : null,
         "skill_refs" : null,
         "success_exit_codes" : null,
         "title" : "Terminal",

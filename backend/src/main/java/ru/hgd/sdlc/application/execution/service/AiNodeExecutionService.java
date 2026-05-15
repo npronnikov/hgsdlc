@@ -27,6 +27,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -268,7 +269,47 @@ public class AiNodeExecutionService {
         }
 
         String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);
-        String handlerName = route != null ? route : TransitionName.ON_SUCCESS;
+        String routingType = normalizeRoutingType(node.getRoutingType());
+        String handlerName;
+        if (RoutingType.STATIC.equals(routingType)) {
+            handlerName = TransitionName.ON_SUCCESS;
+            if (route != null) {
+                auditTxService.appendAudit(
+                        run.getId(),
+                        execution.getId(),
+                        null,
+                        "ai_static_route_ignored",
+                        ActorType.SYSTEM,
+                        "runtime",
+                        jsonPayloads.mapOf(
+                                "node_id", node.getId(),
+                                "route", route,
+                                "routing_type", routingType
+                        )
+                );
+            }
+        } else if (RoutingType.DYNAMIC.equals(routingType)) {
+            if (route == null) {
+                throw new RunStepService.NodeFailureException(
+                        "TRANSITION_NOT_FOUND",
+                        "step-summary route is required for AI dynamic node: " + node.getId(),
+                        false,
+                        jsonPayloads.mapOf(
+                                "node_id", node.getId(),
+                                "routing_type", routingType,
+                                "required_field", "route"
+                        )
+                );
+            }
+            handlerName = route;
+        } else {
+            throw new RunStepService.NodeFailureException(
+                    "INVALID_ROUTING_TYPE",
+                    "Unsupported routing_type for AI node: " + node.getId(),
+                    false,
+                    jsonPayloads.mapOf("node_id", node.getId(), "routing_type", node.getRoutingType())
+            );
+        }
         HandlerConfig handler = node.getHandler(handlerName);
         if (handler == null) {
             List<String> availableRoutes = new ArrayList<>(node.getHandlers().keySet());
@@ -290,23 +331,31 @@ public class AiNodeExecutionService {
         }
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
         Integer maxLoopCount = handler.getMaxLoopCount();
-        if (maxLoopCount != null) {
-            int completedCount = nodeExecutionRepository
-                    .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
-            if (completedCount > maxLoopCount) {
-                auditTxService.appendAudit(
+            if (maxLoopCount != null) {
+                int completedCount = nodeExecutionRepository
+                        .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
+                if (completedCount > maxLoopCount) {
+                    auditTxService.appendAudit(
                         run.getId(), execution.getId(), null,
                         "ai_rework_loop_exhausted", ActorType.SYSTEM, "runtime",
                         jsonPayloads.mapOf(
                                 "node_id", node.getId(),
                                 "handler", handlerName,
                                 "completed_count", completedCount,
-                                "max_loop_count", maxLoopCount,
-                                "fallback", TransitionName.ON_FAILURE
+                                "max_loop_count", maxLoopCount
                         )
                 );
-                stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_FAILURE), TransitionName.ON_FAILURE);
-                return true;
+                throw new RunStepService.NodeFailureException(
+                        "MAX_LOOP_COUNT_EXCEEDED",
+                        "Max loop count exceeded for handler " + handlerName + " on node " + node.getId(),
+                        false,
+                        jsonPayloads.mapOf(
+                                "node_id", node.getId(),
+                                "handler", handlerName,
+                                "completed_count", completedCount,
+                                "max_loop_count", maxLoopCount
+                        )
+                );
             }
         }
         if (!TransitionName.ON_SUCCESS.equals(handlerName) && !TransitionName.ON_FAILURE.equals(handlerName)) {
@@ -322,6 +371,13 @@ public class AiNodeExecutionService {
         }
         stepService.applyTransition(run, execution, null, handler.getTransition(), handlerName);
         return true;
+    }
+
+    private String normalizeRoutingType(String routingType) {
+        if (routingType == null) {
+            return null;
+        }
+        return routingType.trim().toLowerCase().replace(' ', '_').replace('-', '_');
     }
 
     private ReworkContext resolveReworkContext(

@@ -7,8 +7,7 @@
     "title",
     "type",
     "checkpoint_before_run",
-    "on_success",
-    "on_failure"
+    "on_success"
   ],
   "properties": {
     "id": { "type": "string", "minLength": 1 },

@@ -47,7 +47,7 @@ sections:
   project_changes_header: "Expected files to create in project:"
 
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
-  structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\",\n  \"route\": \"on_success\",\n  \"actions\": [\"describe each main action taken\"]\n}\n```\n\nSet `route` to the appropriate handler name declared for this node (e.g. `on_success`, `on_rework`, or a custom handler). If omitted, `on_success` is used by default.\nWrite only the JSON object to the file with no extra text."
+  structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\",\n  \"route\": \"on_success\",\n  \"actions\": [\"describe each main action taken\"]\n}\n```\n\nSet `route` to a declared handler for this node (for dynamic routing). For static routing, transition goes by `on_success` and `route` is ignored.\nWrite only the JSON object to the file with no extra text."
 
   # Always last. footer_no_skills is used when no skills are listed.
   footer: "Use repository rules and available skills."

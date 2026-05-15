@@ -152,12 +152,20 @@ public class CommandNodeExecutionService {
                                     "node_id", node.getId(),
                                     "handler", route,
                                     "completed_count", completedCount,
-                                    "max_loop_count", maxLoopCount,
-                                    "fallback", TransitionName.ON_FAILURE
+                                    "max_loop_count", maxLoopCount
                             )
                     );
-                    stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_FAILURE), TransitionName.ON_FAILURE);
-                    return true;
+                    throw new RunStepService.NodeFailureException(
+                            "MAX_LOOP_COUNT_EXCEEDED",
+                            "Max loop count exceeded for handler " + route + " on node " + node.getId(),
+                            false,
+                            jsonPayloads.mapOf(
+                                    "node_id", node.getId(),
+                                    "handler", route,
+                                    "completed_count", completedCount,
+                                    "max_loop_count", maxLoopCount
+                            )
+                    );
                 }
             }
             stepService.applyTransition(run, execution, null, handler.getTransition(), route);

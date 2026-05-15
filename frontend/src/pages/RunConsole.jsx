@@ -1234,15 +1234,15 @@ function RunDetailView({ runId }) {
 
   const giveUpAiValidation = () => {
     Modal.confirm({
-      title: 'Give up and continue via on_failure path?',
-      content: 'Runtime will skip the AI node and continue the flow through the on_failure transition.',
+      title: 'Give up and continue via failure path?',
+      content: 'Runtime will skip the AI node and continue the flow through failure path transition.',
       okText: 'Give up',
       okType: 'danger',
       cancelText: 'Cancel',
       onOk: async () => {
         try {
           await apiRequest(`/runs/${runId}/give-up`, { method: 'POST' });
-          message.success('Continuing via on_failure path');
+          message.success('Continuing via failure path');
           await load();
         } catch (err) {
           message.error(err.message || 'Failed to give up');

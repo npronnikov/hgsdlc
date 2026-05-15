@@ -84,6 +84,9 @@ public class NodeModel {
     @JsonProperty("retry_policy")
     private JsonNode retryPolicy;
 
+    @JsonProperty("routing_type")
+    private String routingType;
+
     private Boolean idempotent;
 
     @JsonProperty("checkpoint_before_run")

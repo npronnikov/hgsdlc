@@ -256,6 +256,9 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         if (model.getStartNodeId() == null || model.getStartNodeId().isBlank()) {
             throw new ValidationException("start_node_id is required in flow_yaml");
         }
+        if (model.getFailureNodeId() == null || model.getFailureNodeId().isBlank()) {
+            throw new ValidationException("failure_node_id is required in flow_yaml");
+        }
         String codingAgent = normalizeCodingAgent(command.codingAgent());
         if (codingAgent == null) {
             throw new ValidationException("coding_agent is required");

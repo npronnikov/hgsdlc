@@ -30,6 +30,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -126,27 +127,15 @@ public class RunStepService {
             if (isRunCancelled(run.getId())) {
                 return false;
             }
-            if ((NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind))
-                    && node.getHandlerTransition(TransitionName.ON_FAILURE) != null) {
+            if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)) {
                 if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
                     return true;
                 }
-                if (AuditEvent.NODE_VALIDATION_FAILED.equals(ex.auditEventType)) {
+                boolean transitioned = applyImplicitFailureTransition(run, flowModel, execution, node, ex);
+                if (!transitioned) {
                     failRun(run, ex.errorCode, ex.getMessage());
                     return false;
                 }
-                Integer maxTransitions = node.getMaxFailureTransitions();
-                if (maxTransitions != null) {
-                    int failedCount = nodeExecutionRepository
-                            .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.FAILED);
-                    if (failedCount >= maxTransitions) {
-                        failRun(run, ex.errorCode,
-                                "Max failure transitions (" + maxTransitions + ") exceeded for node " + node.getId()
-                                        + ": " + ex.getMessage());
-                        return false;
-                    }
-                }
-                applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_FAILURE), TransitionName.ON_FAILURE);
                 return true;
             }
             failRun(run, ex.errorCode, ex.getMessage());
@@ -276,6 +265,16 @@ public class RunStepService {
             GateInstanceEntity gate,
             String targetNodeId,
             String transitionLabel) {
+        applyTransition(run, execution, gate, targetNodeId, transitionLabel, null);
+    }
+
+    void applyTransition(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            GateInstanceEntity gate,
+            String targetNodeId,
+            String transitionLabel,
+            Map<String, Object> auditPayloadDetails) {
         if (targetNodeId == null || targetNodeId.isBlank()) {
             throw new NodeFailureException(
                     "INVALID_TRANSITION",
@@ -289,7 +288,8 @@ public class RunStepService {
                 execution == null ? null : execution.getId(),
                 gate == null ? null : gate.getId(),
                 targetNodeId,
-                transitionLabel);
+                transitionLabel,
+                auditPayloadDetails);
     }
 
     boolean isRunCancelled(UUID runId) {
@@ -362,6 +362,41 @@ public class RunStepService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new ValidationException("Run not found: " + runId));
+    }
+
+    private boolean applyImplicitFailureTransition(
+            RunEntity run,
+            FlowModel flowModel,
+            NodeExecutionEntity execution,
+            NodeModel failedNode,
+            NodeFailureException failure
+    ) {
+        String failureNodeId = TextUtil.trimToNull(flowModel == null ? null : flowModel.getFailureNodeId());
+        if (failureNodeId == null) {
+            return false;
+        }
+        NodeModel failureNodeModel;
+        try {
+            failureNodeModel = requireNode(flowModel, failureNodeId);
+        } catch (NodeFailureException ex) {
+            return false;
+        }
+        if (!NodeKind.TERMINAL.equals(normalizeNodeKind(failureNodeModel))) {
+            return false;
+        }
+        Map<String, Object> payloadDetails = new HashMap<>();
+        payloadDetails.put("failed_node_id", failedNode == null ? null : failedNode.getId());
+        payloadDetails.put("error_code", failure.getErrorCode());
+        payloadDetails.put("error_message", failure.getMessage());
+        applyTransition(
+                run,
+                execution,
+                null,
+                failureNodeId,
+                TransitionName.IMPLICIT_FAILURE,
+                payloadDetails
+        );
+        return true;
     }
 
     private record RetryPolicy(

@@ -73,6 +73,7 @@ class FlowYamlParserTest {
                 canonical_name: test@1.0
                 title: Test Flow
                 start_node_id: step
+                failure_node_id: step
                 nodes:
                   - id: step
                     title: Unknown step
@@ -95,6 +96,7 @@ class FlowYamlParserTest {
                 canonical_name: test@1.0
                 title: Test Flow
                 start_node_id: step
+                failure_node_id: done
                 nodes:
                   - id: step
                     title: Step
@@ -133,6 +135,7 @@ class FlowYamlParserTest {
                 canonical_name: ver-test@1.0
                 title: Version Test
                 start_node_id: complete
+                failure_node_id: complete
                 nodes:
                   - id: complete
                     title: Terminal
@@ -154,6 +157,7 @@ class FlowYamlParserTest {
                 title: Command Flow
                 status: published
                 start_node_id: run-cmd
+                failure_node_id: done
                 rule_refs: []
                 nodes:
                   - id: run-cmd
@@ -192,6 +196,7 @@ class FlowYamlParserTest {
                 title: Approval Flow
                 status: published
                 start_node_id: review
+                failure_node_id: done
                 rule_refs: []
                 nodes:
                   - id: review
@@ -238,10 +243,12 @@ class FlowYamlParserTest {
                 title: FTL Flow
                 status: published
                 start_node_id: ai-apply
+                failure_node_id: failed
                 nodes:
                   - id: ai-apply
                     title: Apply
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
@@ -281,6 +288,7 @@ class FlowYamlParserTest {
                 description: Minimal test flow
                 status: published
                 start_node_id: complete
+                failure_node_id: complete
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
                 nodes:

@@ -28,6 +28,9 @@ public class FlowModel {
     @JsonProperty("start_node_id")
     private String startNodeId;
 
+    @JsonProperty("failure_node_id")
+    private String failureNodeId;
+
     @JsonProperty("rule_refs")
     private List<String> ruleRefs;
 

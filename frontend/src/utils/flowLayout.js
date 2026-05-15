@@ -30,6 +30,12 @@ function buildEdgesFromSnapshot(nodes) {
     if (d.onSubmit) addEdge(node.id, d.onSubmit, 'on_submit', 'main');
     if (d.onApprove) addEdge(node.id, d.onApprove, 'on_approve', 'main');
     if (d.onRework?.transition) addEdge(node.id, d.onRework.transition, 'on_rework', 'rework');
+    if (Array.isArray(d.customHandlers)) {
+      d.customHandlers.forEach((handler) => {
+        if (!handler?.name || !handler?.transition) return;
+        addEdge(node.id, handler.transition, handler.name, 'custom');
+      });
+    }
   });
 
   return edges;

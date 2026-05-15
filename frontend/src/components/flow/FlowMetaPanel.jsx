@@ -28,7 +28,7 @@ const requiredLabel = (label) => `${label} *`;
 
 export function FlowMetaPanel({ editor }) {
   const {
-    flowMeta, updateFlowMeta, handleFlowIdChange, handleScopeChange, handleStartNodeChange,
+    flowMeta, updateFlowMeta, handleFlowIdChange, handleScopeChange, handleStartNodeChange, handleFailureNodeChange,
     isReadOnly, isCreateMode, versionOptions, nodes,
     ruleOptions, rulesCatalog,
     flowVersion, handleVersionSelect, isEditing,
@@ -198,6 +198,20 @@ export function FlowMetaPanel({ editor }) {
               onChange={handleStartNodeChange}
               options={nodes.map((node) => ({ value: node.id, label: node.id }))}
               title="Node where flow execution starts."
+            />
+          </div>
+        </div>
+        <div>
+          <Text className="muted">{requiredLabel('Failure node')}</Text>
+          <div className="field-control">
+            <Select
+              value={flowMeta.failureNodeId}
+              disabled={isReadOnly}
+              onChange={handleFailureNodeChange}
+              options={nodes
+                .filter((node) => (node.data?.nodeKind || node.data?.type) === 'terminal')
+                .map((node) => ({ value: node.id, label: node.id }))}
+              title="Terminal node used for implicit failure and give-up path."
             />
           </div>
         </div>

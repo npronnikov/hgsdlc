@@ -441,6 +441,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 description: AI node fails because required expected_mutation is not produced by stub
                 status: published
                 start_node_id: ai-start
+                failure_node_id: terminal-fail
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -449,6 +450,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                   - id: ai-start
                     title: AI Start
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
@@ -489,6 +491,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 description: Runtime terminal-only flow
                 status: published
                 start_node_id: complete
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -512,6 +515,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 description: Runtime contract flow
                 status: published
                 start_node_id: implement-change
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -571,6 +575,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 description: Runtime discard availability contract flow
                 status: published
                 start_node_id: review-change
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -626,6 +631,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 description: Runtime keep-mode contract when checkpoint is disabled
                 status: published
                 start_node_id: review-change
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -681,6 +687,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 description: Runtime human input rework contract flow
                 status: published
                 start_node_id: draft-questions
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true

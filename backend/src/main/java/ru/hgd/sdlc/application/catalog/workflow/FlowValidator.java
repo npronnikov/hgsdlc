@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 
 import java.util.*;
@@ -14,6 +15,7 @@ import java.util.*;
 @Component
 public class FlowValidator {
     private static final Set<String> SESSION_POLICY_VALUES = Set.of("new_session", "resume_previous_session");
+    private static final Set<String> AI_SYSTEM_HANDLERS = Set.of(TransitionName.ON_SUCCESS, TransitionName.ON_FAILURE);
 
     public List<String> validate(FlowModel flow) {
         List<String> errors = new ArrayList<>();
@@ -46,6 +48,16 @@ public class FlowValidator {
             errors.add("start_node_id is required");
         } else if (!nodesById.containsKey(flow.getStartNodeId())) {
             errors.add("start_node_id does not exist: " + flow.getStartNodeId());
+        }
+        if (flow.getFailureNodeId() == null || flow.getFailureNodeId().isBlank()) {
+            errors.add("failure_node_id is required");
+        } else if (!nodesById.containsKey(flow.getFailureNodeId())) {
+            errors.add("failure_node_id does not exist: " + flow.getFailureNodeId());
+        } else {
+            NodeModel failureNode = nodesById.get(flow.getFailureNodeId());
+            if (!NodeKind.TERMINAL.equals(normalizeNodeKind(failureNode))) {
+                errors.add("failure_node_id must reference a terminal node: " + flow.getFailureNodeId());
+            }
         }
 
         // Compute cyclic edges before per-node validation so we can check max_loop_count
@@ -128,17 +140,17 @@ public class FlowValidator {
     ) {
         String onSuccessTarget = node.getHandlerTransition(TransitionName.ON_SUCCESS);
         String onFailureTarget = node.getHandlerTransition(TransitionName.ON_FAILURE);
-
-        if (onSuccessTarget == null || onSuccessTarget.isBlank()) {
-            errors.add("Executor node requires on_success: " + node.getId());
-        } else {
-            assertTarget(node.getId(), TransitionName.ON_SUCCESS, onSuccessTarget, nodesById, errors);
+        if (onFailureTarget != null && !onFailureTarget.isBlank()) {
+            errors.add("Executor node forbids on_failure: " + node.getId());
         }
-
-        if (onFailureTarget == null || onFailureTarget.isBlank()) {
-            errors.add("Executor node requires on_failure: " + node.getId());
+        if (NodeKind.COMMAND.equals(nodeKind)) {
+            if (onSuccessTarget == null || onSuccessTarget.isBlank()) {
+                errors.add("Executor node requires on_success: " + node.getId());
+            } else {
+                assertTarget(node.getId(), TransitionName.ON_SUCCESS, onSuccessTarget, nodesById, errors);
+            }
         } else {
-            assertTarget(node.getId(), TransitionName.ON_FAILURE, onFailureTarget, nodesById, errors);
+            validateAiRouting(node, onSuccessTarget, nodesById, errors);
         }
 
         if (NodeKind.AI.equals(nodeKind)
@@ -164,10 +176,10 @@ public class FlowValidator {
                 errors.add("Handler transition is required for " + handlerName + " on node: " + node.getId());
                 continue;
             }
-            // on_success/on_failure already validated above
-            if (!TransitionName.ON_SUCCESS.equals(handlerName) && !TransitionName.ON_FAILURE.equals(handlerName)) {
-                assertTarget(node.getId(), handlerName, handler.getTransition(), nodesById, errors);
+            if (TransitionName.ON_FAILURE.equals(handlerName)) {
+                continue;
             }
+            assertTarget(node.getId(), handlerName, handler.getTransition(), nodesById, errors);
             // max_loop_count required for cyclic edges
             String edgeKey = node.getId() + "::" + handlerName;
             if (cyclicEdges.contains(edgeKey) && handler.getMaxLoopCount() == null) {
@@ -175,14 +187,48 @@ public class FlowValidator {
             }
             // session_policy validation for custom AI handlers
             if (NodeKind.AI.equals(nodeKind)
-                    && !TransitionName.ON_SUCCESS.equals(handlerName)
-                    && !TransitionName.ON_FAILURE.equals(handlerName)) {
+                    && !AI_SYSTEM_HANDLERS.contains(handlerName)) {
                 String sp = handler.getSessionPolicy();
                 if (sp != null && !SESSION_POLICY_VALUES.contains(sp)) {
                     errors.add("session_policy must be new_session or resume_previous_session for handler "
                             + handlerName + " on node: " + node.getId());
                 }
             }
+        }
+    }
+
+    private void validateAiRouting(
+            NodeModel node,
+            String onSuccessTarget,
+            Map<String, NodeModel> nodesById,
+            List<String> errors
+    ) {
+        String routingType = normalize(node.getRoutingType());
+        if (routingType == null || routingType.isBlank()) {
+            errors.add("AI node requires routing_type: " + node.getId());
+            return;
+        }
+        if (!Set.of(RoutingType.STATIC, RoutingType.DYNAMIC).contains(routingType)) {
+            errors.add("AI node routing_type must be static|dynamic: " + node.getId());
+            return;
+        }
+        if (RoutingType.STATIC.equals(routingType)) {
+            if (onSuccessTarget == null || onSuccessTarget.isBlank()) {
+                errors.add("AI static node requires on_success: " + node.getId());
+            } else {
+                assertTarget(node.getId(), TransitionName.ON_SUCCESS, onSuccessTarget, nodesById, errors);
+            }
+            return;
+        }
+        if (onSuccessTarget != null && !onSuccessTarget.isBlank()) {
+            errors.add("AI dynamic node forbids on_success: " + node.getId());
+        }
+        boolean hasCustomHandler = node.getHandlers().keySet().stream()
+                .anyMatch((handlerName) -> handlerName != null
+                        && handlerName.startsWith("on_")
+                        && !AI_SYSTEM_HANDLERS.contains(handlerName));
+        if (!hasCustomHandler) {
+            errors.add("AI dynamic node requires at least one custom on_* handler: " + node.getId());
         }
     }
 

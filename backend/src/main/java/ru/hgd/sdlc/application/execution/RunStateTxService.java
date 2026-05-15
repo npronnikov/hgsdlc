@@ -192,13 +192,37 @@ public class RunStateTxService {
             String targetNodeId,
             String transitionLabel
     ) {
+        return applyTransition(runId, nodeExecutionId, gateId, targetNodeId, transitionLabel, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity applyTransition(
+            UUID runId,
+            UUID nodeExecutionId,
+            UUID gateId,
+            String targetNodeId,
+            String transitionLabel,
+            Map<String, Object> payloadDetails
+    ) {
         RunEntity run = getRun(runId);
         if (run.getStatus() == RunStatus.CANCELLED) {
             return run;
         }
+        if (TransitionName.IMPLICIT_FAILURE.equals(transitionLabel)) {
+            String errorCode = payloadDetails == null ? null : asString(payloadDetails.get("error_code"));
+            String errorMessage = payloadDetails == null ? null : asString(payloadDetails.get("error_message"));
+            run.setErrorCode(errorCode);
+            run.setErrorMessage(errorMessage);
+        }
         run.setCurrentNodeId(targetNodeId);
         run.setStatus(RunStatus.RUNNING);
         runRepository.save(run);
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("transition", transitionLabel);
+        payload.put("target_node_id", targetNodeId);
+        if (payloadDetails != null) {
+            payload.putAll(payloadDetails);
+        }
         appendAuditInternal(
                 runId,
                 nodeExecutionId,
@@ -206,10 +230,7 @@ public class RunStateTxService {
                 "transition_applied",
                 ActorType.SYSTEM,
                 "runtime",
-                Map.of(
-                        "transition", transitionLabel,
-                        "target_node_id", targetNodeId
-                )
+                payload
         );
         return run;
     }
@@ -303,10 +324,10 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity giveUpRun(UUID runId, String onFailureNodeId, String failedNodeId, String actorId) {
+    public RunEntity giveUpRun(UUID runId, String failureNodeId, String failedNodeId, String actorId) {
         RunEntity run = getRun(runId);
         run.setStatus(RunStatus.RUNNING);
-        run.setCurrentNodeId(onFailureNodeId);
+        run.setCurrentNodeId(failureNodeId);
         run.setErrorCode(null);
         run.setErrorMessage(null);
         run.setFinishedAt(null);
@@ -318,7 +339,7 @@ public class RunStateTxService {
                 "run_give_up_requested",
                 ActorType.HUMAN,
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf("failed_node_id", failedNodeId, "on_failure_target", onFailureNodeId)
+                jsonPayloads.mapOf("failed_node_id", failedNodeId, "failure_target_node_id", failureNodeId)
         );
         appendAuditInternal(
                 runId,
@@ -327,7 +348,11 @@ public class RunStateTxService {
                 "transition_applied",
                 ActorType.HUMAN,
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf("transition", TransitionName.ON_FAILURE, "target_node_id", onFailureNodeId)
+                jsonPayloads.mapOf(
+                        "transition", TransitionName.IMPLICIT_FAILURE,
+                        "target_node_id", failureNodeId,
+                        "failed_node_id", failedNodeId
+                )
         );
         return run;
     }
@@ -412,5 +437,12 @@ public class RunStateTxService {
     private NodeExecutionEntity getNodeExecution(UUID runId, UUID executionId) {
         return nodeExecutionRepository.findByIdAndRunId(executionId, runId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + executionId));
+    }
+
+    private String asString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return String.valueOf(value);
     }
 }

@@ -11,6 +11,7 @@ import {
 export const EXECUTION_CONTEXT_TYPES = [
   { value: 'artifact_ref', label: 'Artifact' },
 ];
+const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
 
 export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
   const errors = [];
@@ -24,6 +25,17 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     errors.push('start_node_id is not set.');
   } else if (!uniqueIds.has(meta.startNodeId)) {
     errors.push(`start_node_id not found: ${meta.startNodeId}`);
+  }
+  if (!meta.failureNodeId) {
+    errors.push('failure_node_id is not set.');
+  } else if (!uniqueIds.has(meta.failureNodeId)) {
+    errors.push(`failure_node_id not found: ${meta.failureNodeId}`);
+  } else {
+    const failureNode = nodesById.get(meta.failureNodeId);
+    const failureKind = normalizeNodeKind(failureNode?.data || {});
+    if (failureKind !== 'terminal') {
+      errors.push(`failure_node_id must reference terminal node: ${meta.failureNodeId}`);
+    }
   }
   if (!meta.codingAgent) {
     errors.push('coding_agent is not set.');
@@ -59,6 +71,7 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
   nodes.forEach((node) => {
     const data = node.data || {};
     const kind = normalizeNodeKind(data);
+    const routingType = String(data.routingType || '').trim().toLowerCase();
     if (!kind) {
       errors.push(`type is not set: ${node.id}`);
     }
@@ -169,6 +182,7 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     }
 
     const transitions = [];
+    const customHandlers = Array.isArray(data.customHandlers) ? data.customHandlers : [];
     if (data.onSuccess) transitions.push(['on_success', data.onSuccess]);
     if (data.onFailure) transitions.push(['on_failure', data.onFailure]);
     if (data.onSubmit) transitions.push(['on_submit', data.onSubmit]);
@@ -176,6 +190,30 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     if (data.onRework?.transition) {
       transitions.push(['on_rework', data.onRework.transition]);
     }
+    customHandlers.forEach((handler) => {
+      const name = String(handler?.name || '').trim();
+      const transition = String(handler?.transition || '').trim();
+      if (!name.startsWith('on_')) {
+        errors.push(`AI custom handler name must start with on_: ${node.id}`);
+        return;
+      }
+      if (AI_DYNAMIC_RESERVED_HANDLERS.has(name)) {
+        errors.push(`AI dynamic node forbids system handler name in custom handlers: ${node.id} -> ${name}`);
+      }
+      if (transition) {
+        transitions.push([name, transition]);
+      }
+      const maxLoopCount = handler?.maxLoopCount;
+      if (maxLoopCount !== null && maxLoopCount !== undefined) {
+        if (!Number.isInteger(maxLoopCount) || maxLoopCount < 1) {
+          errors.push(`AI custom handler max_loop_count must be integer >= 1: ${node.id} -> ${name}`);
+        }
+      }
+      const sessionPolicy = String(handler?.sessionPolicy || '').trim();
+      if (sessionPolicy && !['new_session', 'resume_previous_session'].includes(sessionPolicy)) {
+        errors.push(`AI custom handler session_policy must be new_session|resume_previous_session: ${node.id} -> ${name}`);
+      }
+    });
     transitions.forEach(([label, target]) => {
       if (target && !uniqueIds.has(target)) {
         errors.push(`Invalid transition ${label} from ${node.id} -> ${target}`);
@@ -193,23 +231,39 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     }
 
     if (kind === 'ai' || kind === 'command') {
-      if (!data.onSuccess) {
+      if (data.onFailure) {
+        errors.push(`Executor node forbids on_failure: ${node.id}`);
+      }
+      if (kind === 'command' && !data.onSuccess) {
         errors.push(`Executor node requires on_success: ${node.id}`);
+      }
+      if (kind === 'ai') {
+        if (!routingType) {
+          errors.push(`AI node requires routing_type: ${node.id}`);
+        } else if (!['static', 'dynamic'].includes(routingType)) {
+          errors.push(`AI node routing_type must be static|dynamic: ${node.id}`);
+        } else if (routingType === 'static') {
+          if (!data.onSuccess) {
+            errors.push(`AI static node requires on_success: ${node.id}`);
+          }
+        } else if (routingType === 'dynamic') {
+          if (data.onSuccess) {
+            errors.push(`AI dynamic node forbids on_success: ${node.id}`);
+          }
+          const hasCustomDynamicHandler = customHandlers.some((handler) => {
+            const name = String(handler?.name || '').trim();
+            return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
+          });
+          if (!hasCustomDynamicHandler) {
+            errors.push(`AI dynamic node requires at least one custom on_* handler: ${node.id}`);
+          }
+        }
       }
       if (data.checkpointBeforeRun !== undefined && data.checkpointBeforeRun !== null && typeof data.checkpointBeforeRun !== 'boolean') {
         errors.push(`checkpoint_before_run must be boolean: ${node.id}`);
       }
-      if (kind === 'ai' && data.onRework?.transition && data.checkpointBeforeRun === true) {
-        errors.push(`AI node with review loop cannot use checkpoint_before_run=true: ${node.id}`);
-      }
-      if (kind === 'ai' && data.onRework?.transition && !data.onFailure) {
-        errors.push(`AI node with on_rework requires on_failure: ${node.id}`);
-      }
-      if (kind === 'ai' && data.onRework?.transition && !((data.onRework?.maxLoopCount ?? 0) > 0)) {
-        errors.push(`AI node with on_rework requires max_loop_count on handler: ${node.id}`);
-      }
-      if (kind === 'ai' && (data.onRework?.maxLoopCount ?? 0) > 0 && !data.onRework?.transition) {
-        errors.push(`AI node max_loop_count requires on_rework transition: ${node.id}`);
+      if (kind === 'ai' && routingType === 'dynamic' && data.checkpointBeforeRun === true) {
+        errors.push(`AI dynamic node cannot use checkpoint_before_run=true: ${node.id}`);
       }
     } else if (data.checkpointBeforeRun) {
       errors.push(`checkpoint_before_run is allowed only for ai/command: ${node.id}`);

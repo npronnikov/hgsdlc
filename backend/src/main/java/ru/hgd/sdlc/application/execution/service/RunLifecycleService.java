@@ -231,23 +231,11 @@ public class RunLifecycleService {
         }
         String actorId = identityPort.resolveActorId(user);
         if ("NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
-            NodeExecutionEntity failedAi = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndNodeKindAndStatusAndErrorCodeOrderByAttemptNoDesc(
-                            run.getId(),
-                            run.getCurrentNodeId(),
-                            NodeKind.AI,
-                            NodeExecutionStatus.FAILED,
-                            "NODE_VALIDATION_FAILED"
-                    )
+            NodeExecutionEntity failedAi = findLatestFailedAiValidationExecution(run.getId())
                     .orElseThrow(() -> new ConflictException("No failed AI validation execution found for retry"));
             runStateTxService.resetRunForValidationRetry(run.getId(), failedAi.getNodeId(), actorId, failedAi.getAttemptNo());
         } else if (RETRYABLE_AGENT_ERROR_CODES.contains(run.getErrorCode())) {
-            NodeExecutionEntity failedExecution = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                            run.getId(),
-                            run.getCurrentNodeId(),
-                            NodeExecutionStatus.FAILED
-                    )
+            NodeExecutionEntity failedExecution = findLatestFailedExecution(run.getId(), run.getErrorCode())
                     .orElseThrow(() -> new ConflictException("No failed execution found for retry"));
             runStateTxService.resetRunForAgentRetry(run.getId(), failedExecution.getNodeId(), actorId,
                     failedExecution.getAttemptNo(), run.getErrorCode());
@@ -263,9 +251,11 @@ public class RunLifecycleService {
         if (run.getStatus() != RunStatus.FAILED || !"NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
             throw new ConflictException("Give up is allowed only for failed AI node validation");
         }
-        String onFailureTarget = giveUpTransitionResolver.resolveOnFailureTarget(run);
+        String failureTarget = giveUpTransitionResolver.resolveFailureTarget(run);
+        NodeExecutionEntity failedAi = findLatestFailedAiValidationExecution(run.getId())
+                .orElseThrow(() -> new ConflictException("No failed AI validation execution found for give-up"));
         String actorId = identityPort.resolveActorId(user);
-        runStateTxService.giveUpRun(run.getId(), onFailureTarget, run.getCurrentNodeId(), actorId);
+        runStateTxService.giveUpRun(run.getId(), failureTarget, failedAi.getNodeId(), actorId);
         return getRunEntity(runId);
     }
 
@@ -296,5 +286,38 @@ public class RunLifecycleService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    private Optional<NodeExecutionEntity> findLatestFailedAiValidationExecution(UUID runId) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        for (int i = executions.size() - 1; i >= 0; i--) {
+            NodeExecutionEntity execution = executions.get(i);
+            if (execution.getStatus() != NodeExecutionStatus.FAILED) {
+                continue;
+            }
+            if (!NodeKind.AI.equals(execution.getNodeKind())) {
+                continue;
+            }
+            if (!"NODE_VALIDATION_FAILED".equals(execution.getErrorCode())) {
+                continue;
+            }
+            return Optional.of(execution);
+        }
+        return Optional.empty();
+    }
+
+    private Optional<NodeExecutionEntity> findLatestFailedExecution(UUID runId, String errorCode) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        for (int i = executions.size() - 1; i >= 0; i--) {
+            NodeExecutionEntity execution = executions.get(i);
+            if (execution.getStatus() != NodeExecutionStatus.FAILED) {
+                continue;
+            }
+            if (errorCode != null && !errorCode.equals(execution.getErrorCode())) {
+                continue;
+            }
+            return Optional.of(execution);
+        }
+        return Optional.empty();
     }
 }

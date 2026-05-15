@@ -88,12 +88,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         boolean hasFailureTransition = false;
         for (JsonNode event : events) {
             if ("transition_applied".equals(event.path("event_type").asText())
-                    && "on_failure".equals(event.path("payload").path("transition").asText())) {
+                    && "implicit_failure".equals(event.path("payload").path("transition").asText())) {
                 hasFailureTransition = true;
                 break;
             }
         }
-        Assertions.assertTrue(hasFailureTransition, "Expected on_failure transition in audit");
+        Assertions.assertTrue(hasFailureTransition, "Expected implicit_failure transition in audit");
     }
 
     @Test
@@ -125,12 +125,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 scheduledRetries++;
             }
             if ("transition_applied".equals(event.path("event_type").asText())
-                    && "on_failure".equals(event.path("payload").path("transition").asText())) {
+                    && "implicit_failure".equals(event.path("payload").path("transition").asText())) {
                 hasFailureTransition = true;
             }
         }
         Assertions.assertEquals(2, scheduledRetries, "Expected exactly 2 scheduled auto-retries");
-        Assertions.assertTrue(hasFailureTransition, "Expected on_failure transition after retries exhausted");
+        Assertions.assertTrue(hasFailureTransition, "Expected implicit_failure transition after retries exhausted");
     }
 
     @Test
@@ -194,12 +194,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         boolean hasFailureTransition = false;
         for (JsonNode event : events) {
             if ("transition_applied".equals(event.path("event_type").asText())
-                    && "on_failure".equals(event.path("payload").path("transition").asText())) {
+                    && "implicit_failure".equals(event.path("payload").path("transition").asText())) {
                 hasFailureTransition = true;
                 break;
             }
         }
-        Assertions.assertTrue(hasFailureTransition, "Expected on_failure transition for invalid command summary");
+        Assertions.assertTrue(hasFailureTransition, "Expected implicit_failure transition for invalid command summary");
     }
 
     @Test
@@ -430,12 +430,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 hasLoopExhausted = true;
             }
             if ("transition_applied".equals(event.path("event_type").asText())
-                    && "on_failure".equals(event.path("payload").path("transition").asText())) {
+                    && "implicit_failure".equals(event.path("payload").path("transition").asText())) {
                 hasOnFailureTransition = true;
             }
         }
         Assertions.assertTrue(hasLoopExhausted, "Expected ai_rework_loop_exhausted event");
-        Assertions.assertTrue(hasOnFailureTransition, "Expected on_failure transition after loop exhaustion");
+        Assertions.assertTrue(hasOnFailureTransition, "Expected implicit_failure transition after loop exhaustion");
     }
 
     @Test
@@ -527,10 +527,13 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         // Verify exactly one AI execution with attempt_no=1 failed
         List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> nodesBefore =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
-        Assertions.assertEquals(1, nodesBefore.size());
-        Assertions.assertEquals(1, nodesBefore.get(0).getAttemptNo());
-        Assertions.assertEquals("ai", nodesBefore.get(0).getNodeKind());
-        Assertions.assertEquals("failed", nodesBefore.get(0).getStatus().name().toLowerCase());
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> aiBefore = nodesBefore.stream()
+                .filter((exec) -> "ai-start".equals(exec.getNodeId()))
+                .toList();
+        Assertions.assertEquals(1, aiBefore.size());
+        Assertions.assertEquals(1, aiBefore.getFirst().getAttemptNo());
+        Assertions.assertEquals("ai", aiBefore.getFirst().getNodeKind());
+        Assertions.assertEquals("failed", aiBefore.getFirst().getStatus().name().toLowerCase());
 
         // Retry
         mockMvc.perform(post("/api/runs/{runId}/retry", runId)
@@ -546,11 +549,13 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         // Verify second attempt has attempt_no=2
         List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> nodesAfter =
                 nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
-        Assertions.assertEquals(2, nodesAfter.size());
-        Assertions.assertEquals(1, nodesAfter.get(0).getAttemptNo());
-        Assertions.assertEquals(2, nodesAfter.get(1).getAttemptNo());
-        Assertions.assertEquals("ai", nodesAfter.get(1).getNodeKind());
-        Assertions.assertEquals("ai-start", nodesAfter.get(1).getNodeId());
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> aiAfter = nodesAfter.stream()
+                .filter((exec) -> "ai-start".equals(exec.getNodeId()))
+                .toList();
+        Assertions.assertEquals(2, aiAfter.size());
+        Assertions.assertEquals(1, aiAfter.get(0).getAttemptNo());
+        Assertions.assertEquals(2, aiAfter.get(1).getAttemptNo());
+        Assertions.assertEquals("ai", aiAfter.get(1).getNodeKind());
 
         // Verify audit event run_retry_requested present
         MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
@@ -655,6 +660,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Runtime AI test flow
                 status: published
                 start_node_id: ai-start
+                failure_node_id: %s
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -663,6 +669,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                   - id: ai-start
                     title: AI Start
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
@@ -685,6 +692,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 """.formatted(
                 flowId,
                 flowId,
+                failureNode,
                 instruction,
                 successTerminal,
                 failureNode,
@@ -704,6 +712,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Runtime human input flow
                 status: published
                 start_node_id: draft-questions
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -769,6 +778,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Command emits step-summary without route
                 status: published
                 start_node_id: run-command
+                failure_node_id: terminal-fail
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -823,6 +833,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Runtime human approval flow
                 status: published
                 start_node_id: implement-change
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -881,6 +892,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Runtime human input rework flow
                 status: published
                 start_node_id: draft-questions
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -950,6 +962,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Runtime terminal-only flow
                 status: published
                 start_node_id: complete
+                failure_node_id: complete
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -973,6 +986,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: AI node fails because required expected_mutation is not produced by stub
                 status: published
                 start_node_id: ai-start
+                failure_node_id: terminal-fail
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -981,6 +995,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                   - id: ai-start
                     title: AI Start
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
@@ -1023,6 +1038,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Runtime AI critic loop flow
                 status: published
                 start_node_id: ai-write
+                failure_node_id: terminal-fail
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -1031,6 +1047,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                   - id: ai-write
                     title: AI Writer
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: true
                     execution_context: []
                     instruction: |
@@ -1046,6 +1063,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                   - id: ai-critic
                     title: AI Critic
                     type: ai
+                    routing_type: dynamic
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
@@ -1053,7 +1071,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     skill_refs: []
                     produced_artifacts: []
                     expected_mutations: []
-                    on_success:
+                    on_done:
                       transition: terminal-done
                     on_failure:
                       transition: terminal-fail
@@ -1086,6 +1104,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Validation failure is auto-retried before allow_retry fail-fast
                 status: published
                 start_node_id: ai-start
+                failure_node_id: terminal-fail
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -1094,6 +1113,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                   - id: ai-start
                     title: AI Start
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
@@ -1138,6 +1158,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: AI node retries on configured agent errors
                 status: published
                 start_node_id: ai-start
+                failure_node_id: terminal-fail
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -1146,6 +1167,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                   - id: ai-start
                     title: AI Start
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
@@ -1188,6 +1210,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 description: Validation failure must not trigger retry for non-matching on_errors
                 status: published
                 start_node_id: ai-start
+                failure_node_id: terminal-fail
                 rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
@@ -1196,6 +1219,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                   - id: ai-start
                     title: AI Start
                     type: ai
+                    routing_type: static
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |

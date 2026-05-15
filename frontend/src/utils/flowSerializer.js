@@ -3,12 +3,38 @@ import { parse as parseYaml } from 'yaml';
 import dagre from 'dagre';
 
 export const DEFAULT_REWORK = { transition: '', maxLoopCount: null };
+export const DEFAULT_AI_ROUTING_TYPE = 'static';
 
 function extractHandlerTransition(raw) {
   if (!raw) return '';
   if (typeof raw === 'string') return raw;
   if (typeof raw === 'object' && !Array.isArray(raw)) return raw.transition || '';
   return '';
+}
+
+function normalizeHandlerName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  return raw.startsWith('on_') ? raw : `on_${raw}`;
+}
+
+function extractCustomHandlers(node) {
+  const entries = [];
+  if (!node || typeof node !== 'object' || Array.isArray(node)) {
+    return entries;
+  }
+  Object.entries(node).forEach(([key, value]) => {
+    if (!key.startsWith('on_')) return;
+    if (['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework'].includes(key)) return;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+    entries.push({
+      name: normalizeHandlerName(key),
+      transition: value.transition || '',
+      maxLoopCount: Number.isInteger(value.max_loop_count) ? value.max_loop_count : null,
+      sessionPolicy: value.session_policy || '',
+    });
+  });
+  return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function buildEdges(nodes) {
@@ -47,6 +73,12 @@ export function buildEdges(nodes) {
     if (data.onRework && data.onRework.transition) {
       addEdge(node.id, data.onRework.transition, 'on_rework', 'rework');
     }
+    if (Array.isArray(data.customHandlers)) {
+      data.customHandlers.forEach((handler) => {
+        if (!handler?.name || !handler?.transition) return;
+        addEdge(node.id, handler.transition, handler.name, 'custom');
+      });
+    }
   });
 
   return edges;
@@ -82,6 +114,11 @@ export function toNodeData(node, isStart) {
         : (Array.isArray(rawRetryPolicy.onErrors) ? rawRetryPolicy.onErrors : []),
     }
     : null;
+  const rawRoutingType = (node.routing_type || node.routingType || '').toString().trim().toLowerCase();
+  const routingType = rawRoutingType === 'dynamic'
+    ? 'dynamic'
+    : (kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined);
+  const customHandlers = extractCustomHandlers(node);
   return {
     id: node.id || '',
     title: node.title || '',
@@ -103,6 +140,8 @@ export function toNodeData(node, isStart) {
     instruction: node.instruction || '',
     checkpointBeforeRun: node.checkpoint_before_run ?? node.checkpointBeforeRun ?? defaultCheckpointBeforeRun,
     retryPolicy,
+    routingType,
+    customHandlers,
     skillRefs: node.skill_refs || node.skillRefs || [],
     allowedRoles: node.allowed_roles || node.allowedRoles || [],
     responseSchema: node.response_schema ? JSON.stringify(node.response_schema, null, 2) : '',
