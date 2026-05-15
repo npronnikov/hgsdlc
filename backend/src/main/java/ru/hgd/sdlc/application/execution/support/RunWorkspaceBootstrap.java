@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -35,7 +36,8 @@ public class RunWorkspaceBootstrap {
     private final WorkspaceFs workspaceFs;
     private final WorkspacePort workspacePort;
     private final ProjectRepository projectRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final RunStateTxService runStateTxService;
+    private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -46,7 +48,8 @@ public class RunWorkspaceBootstrap {
             WorkspaceFs workspaceFs,
             WorkspacePort workspacePort,
             ProjectRepository projectRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            RunStateTxService runStateTxService,
+            AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
             RunWorkspacePaths runWorkspacePaths
@@ -56,7 +59,8 @@ public class RunWorkspaceBootstrap {
         this.workspaceFs = workspaceFs;
         this.workspacePort = workspacePort;
         this.projectRepository = projectRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.runStateTxService = runStateTxService;
+        this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
         this.runWorkspacePaths = runWorkspacePaths;
@@ -71,7 +75,7 @@ public class RunWorkspaceBootstrap {
         boolean checkoutCompleted = workspacePort.exists(projectRoot.resolve(".git"));
         if (!checkoutCompleted) {
             Project project = resolveProject(run.getProjectId());
-            runtimeStepTxService.appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), null, null, "checkout_started", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
                             "repo_url", redactRepoUrl(project.getRepoUrl()),
@@ -82,7 +86,7 @@ public class RunWorkspaceBootstrap {
             );
             try {
                 CommandResult checkoutResult = workBranchService.runGitCheckout(run, projectRoot);
-                runtimeStepTxService.appendAudit(
+                auditTxService.appendAudit(
                         run.getId(), null, null, "checkout_finished", ActorType.SYSTEM, "runtime",
                         jsonPayloads.mapOf(
                                 "project_root", projectRoot.toString(),
@@ -102,10 +106,10 @@ public class RunWorkspaceBootstrap {
                 if (ex.getDetails() != null && !ex.getDetails().isEmpty()) {
                     payload.putAll(ex.getDetails());
                 }
-                runtimeStepTxService.appendAudit(
+                auditTxService.appendAudit(
                         run.getId(), null, null, "checkout_failed", ActorType.SYSTEM, "runtime", payload
                 );
-                runtimeStepTxService.failRun(run.getId(), ex.getErrorCode(), ex.getMessage());
+                runStateTxService.failRun(run.getId(), ex.getErrorCode(), ex.getMessage());
                 throw ex;
             }
             ensureRuntimeMetadataIgnored(projectRoot);
@@ -118,7 +122,7 @@ public class RunWorkspaceBootstrap {
         writeContextManifest(runScopeRoot, run.getFeatureRequest(), parseContextManifestEntries(run.getContextFileManifestJson()));
         materializeAgentSettingsJson(run, projectRoot);
 
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
                 run.getId(), null, null, "workspace_prepared", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
                         "workspace_root", runWorkspaceRoot.toString(),
@@ -141,7 +145,7 @@ public class RunWorkspaceBootstrap {
         Path settingsJsonPath = agentConfigRoot.resolve("settings.json");
         workspaceFs.createDirectories(agentConfigRoot);
         workspaceFs.writeFile(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
                 run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())
         );

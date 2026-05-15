@@ -6,7 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -48,7 +49,8 @@ class RunLifecycleServiceTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ProjectRepository projectRepository;
     private WorkflowRepository flowVersionRepository;
-    private RuntimeStepTxService runtimeStepTxService;
+    private RunStateTxService runStateTxService;
+    private AuditTxService auditTxService;
     private RunStepService runStepService;
     private FlowYamlParser flowYamlParser;
     private SettingsService settingsService;
@@ -63,7 +65,8 @@ class RunLifecycleServiceTest {
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
         flowVersionRepository = Mockito.mock(WorkflowRepository.class);
-        runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        runStateTxService = Mockito.mock(RunStateTxService.class);
+        auditTxService = Mockito.mock(AuditTxService.class);
         runStepService = Mockito.mock(RunStepService.class);
         flowYamlParser = Mockito.mock(FlowYamlParser.class);
         settingsService = Mockito.mock(SettingsService.class);
@@ -75,7 +78,8 @@ class RunLifecycleServiceTest {
                 runRepository,
                 nodeExecutionRepository,
                 flowVersionRepository,
-                runtimeStepTxService,
+                runStateTxService,
+                auditTxService,
                 runStepService,
                 flowYamlParser,
                 new ObjectMapper(),
@@ -170,7 +174,7 @@ class RunLifecycleServiceTest {
     }
 
     @Test
-    void cancelRunDelegatesToRuntimeStepTxService() {
+    void cancelRunDelegatesToRunStateTxService() {
         UUID runId = UUID.randomUUID();
         User user = User.builder().id(UUID.randomUUID()).username("dev").build();
         RunEntity cancelled = RunEntity.builder()
@@ -179,12 +183,12 @@ class RunLifecycleServiceTest {
                 .build();
 
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
-        Mockito.when(runtimeStepTxService.cancelRun(runId, "dev")).thenReturn(cancelled);
+        Mockito.when(runStateTxService.cancelRun(runId, "dev")).thenReturn(cancelled);
 
         RunEntity result = service.cancelRun(runId, user);
 
         Assertions.assertEquals(RunStatus.CANCELLED, result.getStatus());
-        Mockito.verify(runtimeStepTxService).cancelRun(runId, "dev");
+        Mockito.verify(runStateTxService).cancelRun(runId, "dev");
     }
 
     @Test

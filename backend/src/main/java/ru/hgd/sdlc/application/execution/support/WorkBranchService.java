@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -28,7 +28,7 @@ public class WorkBranchService {
     private final WorkspacePort workspacePort;
     private final WorkspaceFs workspaceFs;
     private final ProjectRepository projectRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
 
     public WorkBranchService(
@@ -38,7 +38,7 @@ public class WorkBranchService {
             WorkspacePort workspacePort,
             WorkspaceFs workspaceFs,
             ProjectRepository projectRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             JsonPayloads jsonPayloads
     ) {
         this.gitCommandRunner = gitCommandRunner;
@@ -47,7 +47,7 @@ public class WorkBranchService {
         this.workspacePort = workspacePort;
         this.workspaceFs = workspaceFs;
         this.projectRepository = projectRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
     }
 
@@ -176,7 +176,7 @@ public class WorkBranchService {
                     List.of("git", "-C", projectRoot.toString(), "branch", "-D", run.getWorkBranch()),
                     "delete_existing_work_branch", stdoutPath, stderrPath
             );
-            runtimeStepTxService.appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), null, null, "work_branch_recreated", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
                             "work_branch", run.getWorkBranch(),
@@ -196,7 +196,7 @@ public class WorkBranchService {
                 List.of("git", "-C", projectRoot.toString(), "checkout", "-b", run.getWorkBranch(), run.getTargetBranch()),
                 "create_work_branch", stdoutPath, stderrPath
         );
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
                 run.getId(), null, null, "work_branch_prepared", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
                         "work_branch", run.getWorkBranch(),

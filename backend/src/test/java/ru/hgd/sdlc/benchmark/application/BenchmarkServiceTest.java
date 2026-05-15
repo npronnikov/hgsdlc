@@ -21,7 +21,7 @@ import ru.hgd.sdlc.domain.catalog.rule.RuleProvider;
 import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
@@ -42,7 +42,7 @@ class BenchmarkServiceTest {
         RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
@@ -56,7 +56,7 @@ class BenchmarkServiceTest {
                 ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
-                runtimeStepTxService,
+                runStateTxService,
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -117,7 +117,7 @@ class BenchmarkServiceTest {
         RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
@@ -131,7 +131,7 @@ class BenchmarkServiceTest {
                 ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
-                runtimeStepTxService,
+                runStateTxService,
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -201,7 +201,7 @@ class BenchmarkServiceTest {
         RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
@@ -215,7 +215,7 @@ class BenchmarkServiceTest {
                 ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
-                runtimeStepTxService,
+                runStateTxService,
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -307,7 +307,7 @@ class BenchmarkServiceTest {
         Assertions.assertEquals(sourceRunId, rerun.getSourceRunId());
         Mockito.verify(projectRepository).findById(sourceProjectId);
         Mockito.verify(projectRepository, Mockito.never()).findById(caseProjectId);
-        Mockito.verify(runtimeStepTxService, Mockito.times(2)).createRun(
+        Mockito.verify(runStateTxService, Mockito.times(2)).createRun(
                 Mockito.any(UUID.class),
                 Mockito.eq(sourceProjectId),
                 Mockito.anyString(),
@@ -340,7 +340,7 @@ class BenchmarkServiceTest {
         RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
@@ -354,7 +354,7 @@ class BenchmarkServiceTest {
                 ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
-                runtimeStepTxService,
+                runStateTxService,
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -408,7 +408,7 @@ class BenchmarkServiceTest {
         RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        RuntimeStepTxService runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
         GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
@@ -422,7 +422,7 @@ class BenchmarkServiceTest {
                 ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
-                runtimeStepTxService,
+                runStateTxService,
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,

@@ -10,13 +10,13 @@ public class ClaudeCodingAgentStrategy extends CodingAgentPort {
     public ClaudeCodingAgentStrategy(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
             SettingsService settingsService
     ) {
-        super(ruleRepository, skillRepository, runtimeStepTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
+        super(ruleRepository, skillRepository, auditTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
     }
     @Override
     public String codingAgent() {

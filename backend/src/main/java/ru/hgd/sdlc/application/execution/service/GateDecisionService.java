@@ -33,7 +33,10 @@ public class GateDecisionService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final GateTxService gateTxService;
+    private final NodeExecutionTxService nodeExecutionTxService;
+    private final RunStateTxService runStateTxService;
+    private final AuditTxService auditTxService;
     private final IdentityPort identityPort;
     private final JsonPayloads jsonPayloads;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -49,7 +52,10 @@ public class GateDecisionService {
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            GateTxService gateTxService,
+            NodeExecutionTxService nodeExecutionTxService,
+            RunStateTxService runStateTxService,
+            AuditTxService auditTxService,
             IdentityPort identityPort,
             JsonPayloads jsonPayloads,
             RunWorkspacePaths runWorkspacePaths,
@@ -64,7 +70,10 @@ public class GateDecisionService {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.gateTxService = gateTxService;
+        this.nodeExecutionTxService = nodeExecutionTxService;
+        this.runStateTxService = runStateTxService;
+        this.auditTxService = auditTxService;
         this.identityPort = identityPort;
         this.jsonPayloads = jsonPayloads;
         this.runWorkspacePaths = runWorkspacePaths;
@@ -152,7 +161,7 @@ public class GateDecisionService {
         }
         List<String> validationErrors = gateSubmissionValidator.validateHumanInputOutputs(run, gateExecution, allowedArtifacts, checksumBeforeEdit);
         if (!validationErrors.isEmpty()) {
-            runtimeStepTxService.markGateValidationFailed(
+            gateTxService.markGateValidationFailed(
                     run.getId(),
                     gate.getId(),
                     gate.getNodeExecutionId(),
@@ -162,7 +171,7 @@ public class GateDecisionService {
             throw new UnprocessableEntityException(validationErrors.getFirst());
         }
 
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
                 run.getId(),
                 gate.getNodeExecutionId(),
                 gate.getId(),
@@ -171,14 +180,14 @@ public class GateDecisionService {
                 identityPort.resolveActorId(user),
                 jsonPayloads.mapOf("comment", TextUtil.trimToNull(command.comment()))
         );
-        GateInstanceEntity updatedGate = runtimeStepTxService.submitGateInput(
+        GateInstanceEntity updatedGate = gateTxService.submitGateInput(
                 run.getId(),
                 gate.getId(),
                 gate.getNodeExecutionId(),
                 TextUtil.trimToNull(command.comment())
         );
         Map<String, Object> submitSummary = gateStepSummaryBuilder.buildGateSubmitStepSummary(node, gateExecution, TextUtil.trimToNull(command.comment()));
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(submitSummary));
+        nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(submitSummary));
         applyTransition(run, null, updatedGate, node.getHandlerTransition("on_submit"), "on_submit");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
@@ -206,7 +215,7 @@ public class GateDecisionService {
 
         NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
-        GateInstanceEntity updatedGate = runtimeStepTxService.approveGate(
+        GateInstanceEntity updatedGate = gateTxService.approveGate(
                 run.getId(),
                 gate.getId(),
                 gate.getNodeExecutionId(),
@@ -215,7 +224,7 @@ public class GateDecisionService {
                 command.reviewedArtifactVersionIds()
         );
         Map<String, Object> approveSummary = gateStepSummaryBuilder.buildGateApproveStepSummary(node, gateExecution, TextUtil.trimToNull(command.comment()));
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(approveSummary));
+        nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(approveSummary));
         applyTransition(run, null, updatedGate, node.getHandlerTransition("on_approve"), "on_approve");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
@@ -289,7 +298,7 @@ public class GateDecisionService {
         String reworkInstruction = TextUtil.trimToNull(command.instruction());
         NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new ValidationException("Gate execution not found: " + gate.getNodeExecutionId()));
-        GateInstanceEntity updatedGate = runtimeStepTxService.requestRework(
+        GateInstanceEntity updatedGate = gateTxService.requestRework(
                 run.getId(),
                 gate.getId(),
                 gate.getNodeExecutionId(),
@@ -304,7 +313,7 @@ public class GateDecisionService {
         Map<String, Object> reworkSummary = gateStepSummaryBuilder.buildGateReworkStepSummary(
                 node, gateExecution, keepChanges, sessionPolicyEffective.apiValue(),
                 reworkInstruction, TextUtil.trimToNull(command.comment()));
-        runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(reworkSummary));
+        nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), gate.getNodeExecutionId(), gate.getNodeId(), jsonPayloads.toJson(reworkSummary));
         applyTransition(run, null, updatedGate, transitionTarget, "on_rework");
         return new GateActionResult(updatedGate, getRunEntity(run.getId()));
     }
@@ -323,7 +332,7 @@ public class GateDecisionService {
         }
         FlowModel flowModel = parseFlowSnapshot(run);
         requireNode(flowModel, targetNodeId);
-        runtimeStepTxService.applyTransition(
+        runStateTxService.applyTransition(
                 run.getId(),
                 execution == null ? null : execution.getId(),
                 gate == null ? null : gate.getId(),

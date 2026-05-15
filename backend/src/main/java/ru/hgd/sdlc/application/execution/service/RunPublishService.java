@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -52,7 +52,7 @@ public class RunPublishService {
 
     private final ExecutionRunRepository runRepository;
     private final ProjectRepository projectRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final PublishPipelineTxService publishPipelineTxService;
     private final ProcessExecutionPort processExecutionPort;
     private final SettingsService settingsService;
     private final TaskExecutor taskExecutor;
@@ -65,7 +65,7 @@ public class RunPublishService {
     public RunPublishService(
             ExecutionRunRepository runRepository,
             ProjectRepository projectRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             SettingsService settingsService,
             TaskExecutor taskExecutor,
@@ -76,7 +76,7 @@ public class RunPublishService {
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.publishPipelineTxService = publishPipelineTxService;
         this.processExecutionPort = processExecutionPort;
         this.settingsService = settingsService;
         this.taskExecutor = taskExecutor;
@@ -105,7 +105,7 @@ public class RunPublishService {
         if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {
             throw new ConflictException("Retry publish is allowed only for PUBLISH_FAILED or WAITING_PUBLISH runs");
         }
-        runtimeStepTxService.resetPublishForRetry(runId, actorId);
+        publishPipelineTxService.resetPublishForRetry(runId, actorId);
         dispatchPublish(runId);
         return getRun(runId);
     }
@@ -131,12 +131,12 @@ public class RunPublishService {
             return;
         }
 
-        runtimeStepTxService.markPublishRunning(runId);
+        publishPipelineTxService.markPublishRunning(runId);
         try {
             run = getRun(runId);
             if (run.getPublishMode() == RunPublishMode.LOCAL && !isGitWorkspace(run)) {
-                runtimeStepTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
-                runtimeStepTxService.markPublishCompleted(runId);
+                publishPipelineTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
+                publishPipelineTxService.markPublishCompleted(runId);
                 return;
             }
             ensureOnWorkBranch(run);
@@ -144,14 +144,14 @@ public class RunPublishService {
 
             if (run.getPublishCommitSha() == null || run.getPublishCommitSha().isBlank()) {
                 String publishCommitSha = createFinalCommit(run);
-                runtimeStepTxService.markPublishCommitSucceeded(runId, publishCommitSha);
+                publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
             }
 
             if (run.getPublishMode() == RunPublishMode.PR || run.getPublishMode() == RunPublishMode.BRANCH) {
                 run = getRun(runId);
                 if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
                     pushWorkBranch(run);
-                    runtimeStepTxService.markPublishPushSucceeded(runId);
+                    publishPipelineTxService.markPublishPushSucceeded(runId);
                 }
             }
 
@@ -159,15 +159,15 @@ public class RunPublishService {
                 run = getRun(runId);
                 if (run.getPrStatus() != RunPublishStatus.SUCCEEDED) {
                     PrResult pr = createOrFindPullRequest(run);
-                    runtimeStepTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
+                    publishPipelineTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
                 }
             }
 
-            runtimeStepTxService.markPublishCompleted(runId);
+            publishPipelineTxService.markPublishCompleted(runId);
         } catch (PublishException ex) {
-            runtimeStepTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
+            publishPipelineTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
         } catch (Exception ex) {
-            runtimeStepTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
+            publishPipelineTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
             log.error("Publish failed for run {}", runId, ex);
         }
     }

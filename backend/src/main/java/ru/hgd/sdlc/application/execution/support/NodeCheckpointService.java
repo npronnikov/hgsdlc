@@ -1,7 +1,8 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
@@ -22,7 +23,8 @@ import java.util.Set;
 public class NodeCheckpointService {
 
     private final RunGitCommandRunner gitCommandRunner;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final NodeExecutionTxService nodeExecutionTxService;
+    private final AuditTxService auditTxService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
     private final ClockPort clockPort;
@@ -30,14 +32,16 @@ public class NodeCheckpointService {
 
     public NodeCheckpointService(
             RunGitCommandRunner gitCommandRunner,
-            RuntimeStepTxService runtimeStepTxService,
+            NodeExecutionTxService nodeExecutionTxService,
+            AuditTxService auditTxService,
             RunWorkspacePaths runWorkspacePaths,
             SettingsService settingsService,
             ClockPort clockPort,
             JsonPayloads jsonPayloads
     ) {
         this.gitCommandRunner = gitCommandRunner;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.nodeExecutionTxService = nodeExecutionTxService;
+        this.auditTxService = auditTxService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.settingsService = settingsService;
         this.clockPort = clockPort;
@@ -76,7 +80,7 @@ public class NodeCheckpointService {
 
         String checkpointSha = parseCheckpointSha(shaResult.stdout());
         if (checkpointSha == null) {
-            runtimeStepTxService.appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), execution.getId(), null,
                     "checkpoint_creation_failed", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
@@ -90,8 +94,8 @@ public class NodeCheckpointService {
                     false);
         }
 
-        runtimeStepTxService.markNodeExecutionCheckpoint(run.getId(), execution.getId(), checkpointSha, clockPort.now());
-        runtimeStepTxService.appendAudit(
+        nodeExecutionTxService.markNodeExecutionCheckpoint(run.getId(), execution.getId(), checkpointSha, clockPort.now());
+        auditTxService.appendAudit(
                 run.getId(), execution.getId(), null,
                 "checkpoint_created", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
@@ -136,7 +140,7 @@ public class NodeCheckpointService {
         try {
             return gitCommandRunner.runGitCommand(run.getId(), command, workingDirectory, stdoutPath, stderrPath);
         } catch (IOException ex) {
-            runtimeStepTxService.appendAudit(
+            auditTxService.appendAudit(
                     run.getId(),
                     execution == null ? null : execution.getId(),
                     null,

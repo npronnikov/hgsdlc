@@ -10,7 +10,8 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -48,7 +49,8 @@ public class RunLifecycleService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final WorkflowRepository flowVersionRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final RunStateTxService runStateTxService;
+    private final AuditTxService auditTxService;
     private final RunStepService runStepService;
     private final FlowYamlParser flowYamlParser;
     private final ObjectMapper objectMapper;
@@ -68,7 +70,8 @@ public class RunLifecycleService {
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             WorkflowRepository flowVersionRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            RunStateTxService runStateTxService,
+            AuditTxService auditTxService,
             RunStepService runStepService,
             FlowYamlParser flowYamlParser,
             ObjectMapper objectMapper,
@@ -87,7 +90,8 @@ public class RunLifecycleService {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.flowVersionRepository = flowVersionRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.runStateTxService = runStateTxService;
+        this.auditTxService = auditTxService;
         this.runStepService = runStepService;
         this.flowYamlParser = flowYamlParser;
         this.objectMapper = objectMapper;
@@ -163,7 +167,7 @@ public class RunLifecycleService {
         workspaceFs.createDirectories(runWorkspaceRoot);
 
         List<String> manifestEntries = List.of();
-        return runtimeStepTxService.createRun(
+        return runStateTxService.createRun(
                 runId,
                 project.getId(),
                 normalizedBranch,
@@ -192,7 +196,7 @@ public class RunLifecycleService {
     public void startRun(UUID runId) {
         RunEntity run = getRunEntity(runId);
         if (run.getStatus() == RunStatus.CREATED) {
-            run = runtimeStepTxService.markRunStarted(runId, clockPort.now());
+            run = runStateTxService.markRunStarted(runId, clockPort.now());
         }
         if (run.getStatus() == RunStatus.RUNNING) {
             runWorkspaceBootstrap.ensureWorkspacePrepared(run);
@@ -213,7 +217,7 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity cancelRun(UUID runId, User user) {
-        return runtimeStepTxService.cancelRun(runId, identityPort.resolveActorId(user));
+        return runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
     }
 
     private static final Set<String> RETRYABLE_AGENT_ERROR_CODES = Set.of(
@@ -237,7 +241,7 @@ public class RunLifecycleService {
                             "NODE_VALIDATION_FAILED"
                     )
                     .orElseThrow(() -> new ConflictException("No failed AI validation execution found for retry"));
-            runtimeStepTxService.resetRunForValidationRetry(run.getId(), failedAi.getNodeId(), actorId, failedAi.getAttemptNo());
+            runStateTxService.resetRunForValidationRetry(run.getId(), failedAi.getNodeId(), actorId, failedAi.getAttemptNo());
         } else if (RETRYABLE_AGENT_ERROR_CODES.contains(run.getErrorCode())) {
             NodeExecutionEntity failedExecution = nodeExecutionRepository
                     .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
@@ -246,7 +250,7 @@ public class RunLifecycleService {
                             NodeExecutionStatus.FAILED
                     )
                     .orElseThrow(() -> new ConflictException("No failed execution found for retry"));
-            runtimeStepTxService.resetRunForAgentRetry(run.getId(), failedExecution.getNodeId(), actorId,
+            runStateTxService.resetRunForAgentRetry(run.getId(), failedExecution.getNodeId(), actorId,
                     failedExecution.getAttemptNo(), run.getErrorCode());
         } else {
             throw new ConflictException("Retry is not supported for error code: " + run.getErrorCode());
@@ -276,7 +280,7 @@ public class RunLifecycleService {
             throw new ConflictException("on_failure target node not found in flow: " + onFailureTarget);
         }
         String actorId = identityPort.resolveActorId(user);
-        runtimeStepTxService.giveUpRun(run.getId(), onFailureTarget, run.getCurrentNodeId(), actorId);
+        runStateTxService.giveUpRun(run.getId(), onFailureTarget, run.getCurrentNodeId(), actorId);
         return getRunEntity(runId);
     }
 
@@ -286,7 +290,7 @@ public class RunLifecycleService {
                 List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
         );
         for (RunEntity run : activeRuns) {
-            runtimeStepTxService.appendAudit(run.getId(), null, null, "run_recovered", ActorType.SYSTEM, "runtime", Map.of());
+            auditTxService.appendAudit(run.getId(), null, null, "run_recovered", ActorType.SYSTEM, "runtime", Map.of());
             if (run.getStatus() == RunStatus.RUNNING) {
                 runTickSafely(run.getId());
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {

@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -21,20 +21,20 @@ public class GateCheckpointRollback {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
 
     public GateCheckpointRollback(
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             RunGitCommandRunner gitCommandRunner,
             RunWorkspacePaths runWorkspacePaths,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             JsonPayloads jsonPayloads
     ) {
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
     }
 
@@ -74,7 +74,7 @@ public class GateCheckpointRollback {
                     operationRoot.resolve("checkpoint_clean.stderr.log")
             );
         } catch (IOException ex) {
-            runtimeStepTxService.appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), null, gateId, "checkpoint_reset_failed",
                     ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
@@ -89,7 +89,7 @@ public class GateCheckpointRollback {
         }
 
         if (resetResult.exitCode() != 0) {
-            runtimeStepTxService.appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), null, gateId, "checkpoint_reset_failed",
                     ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
@@ -104,7 +104,7 @@ public class GateCheckpointRollback {
             );
         }
         if (cleanResult.exitCode() != 0) {
-            runtimeStepTxService.appendAudit(
+            auditTxService.appendAudit(
                     run.getId(), null, gateId, "checkpoint_reset_failed",
                     ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
@@ -120,7 +120,7 @@ public class GateCheckpointRollback {
             );
         }
 
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
                 run.getId(), null, gateId, "checkpoint_reset_applied",
                 ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(

@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -25,18 +25,18 @@ public class GateSubmissionValidator {
     private final WorkspacePort workspacePort;
     private final WorkspaceFs workspaceFs;
     private final ArtifactPathResolver artifactPathResolver;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final AuditTxService auditTxService;
 
     public GateSubmissionValidator(
             WorkspacePort workspacePort,
             WorkspaceFs workspaceFs,
             ArtifactPathResolver artifactPathResolver,
-            RuntimeStepTxService runtimeStepTxService
+            AuditTxService auditTxService
     ) {
         this.workspacePort = workspacePort;
         this.workspaceFs = workspaceFs;
         this.artifactPathResolver = artifactPathResolver;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.auditTxService = auditTxService;
     }
 
     public List<String> validateHumanInputOutputs(
@@ -106,7 +106,7 @@ public class GateSubmissionValidator {
             Integer explicitSizeBytes
     ) {
         long size = explicitSizeBytes == null ? workspaceFs.fileSize(path) : explicitSizeBytes.longValue();
-        runtimeStepTxService.recordArtifactVersion(
+        auditTxService.recordArtifactVersion(
                 run.getId(),
                 nodeId,
                 artifactKey,

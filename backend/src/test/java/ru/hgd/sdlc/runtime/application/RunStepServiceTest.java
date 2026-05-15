@@ -6,8 +6,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.GateTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -47,7 +51,11 @@ class RunStepServiceTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ExecutionArtifactVersionRepository artifactVersionRepository;
     private ExecutionAuditEventRepository auditEventRepository;
-    private RuntimeStepTxService runtimeStepTxService;
+    private RunStateTxService runStateTxService;
+    private NodeExecutionTxService nodeExecutionTxService;
+    private GateTxService gateTxService;
+    private PublishPipelineTxService publishPipelineTxService;
+    private AuditTxService auditTxService;
     private ExecutionTraceBuilder executionTraceBuilder;
     private SettingsService settingsService;
     private NodeExecutionRouter nodeExecutionRouter;
@@ -65,7 +73,11 @@ class RunStepServiceTest {
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
-        runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        runStateTxService = Mockito.mock(RunStateTxService.class);
+        nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
+        gateTxService = Mockito.mock(GateTxService.class);
+        publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        auditTxService = Mockito.mock(AuditTxService.class);
         executionTraceBuilder = Mockito.mock(ExecutionTraceBuilder.class);
         settingsService = Mockito.mock(SettingsService.class);
         nodeExecutionRouter = Mockito.mock(NodeExecutionRouter.class);
@@ -80,7 +92,11 @@ class RunStepServiceTest {
                 nodeExecutionRepository,
                 artifactVersionRepository,
                 auditEventRepository,
-                runtimeStepTxService,
+                runStateTxService,
+                nodeExecutionTxService,
+                gateTxService,
+                publishPipelineTxService,
+                auditTxService,
                 executionTraceBuilder,
                 new ObjectMapper(),
                 settingsService,
@@ -92,8 +108,7 @@ class RunStepServiceTest {
                 instructionTemplateRenderer,
                 stepContextResolver,
                 List.of(),
-                128,
-                16384
+                128
         );
         injectCollaborators(service);
     }
@@ -140,7 +155,7 @@ class RunStepServiceTest {
         Mockito.verify(nodeExecutionRouter, Mockito.never()).execute(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
-        Mockito.verify(runtimeStepTxService, Mockito.never()).failRun(
+        Mockito.verify(runStateTxService, Mockito.never()).failRun(
                 Mockito.any(), Mockito.any(), Mockito.any()
         );
     }
@@ -153,7 +168,7 @@ class RunStepServiceTest {
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRunWithFlow(runId, "step")));
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
                 .thenReturn(Optional.empty());
-        Mockito.when(runtimeStepTxService.createNodeExecution(
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
                 Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("command"), Mockito.anyInt()
         )).thenReturn(nodeExec);
         Mockito.when(nodeExecutionRouter.execute(
@@ -165,7 +180,7 @@ class RunStepServiceTest {
         Mockito.verify(nodeExecutionRouter, Mockito.times(1)).execute(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
-        Mockito.verify(runtimeStepTxService, Mockito.never()).failRun(
+        Mockito.verify(runStateTxService, Mockito.never()).failRun(
                 Mockito.any(), Mockito.any(), Mockito.any()
         );
     }
@@ -178,7 +193,7 @@ class RunStepServiceTest {
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRunWithFlow(runId, "step")));
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
                 .thenReturn(Optional.empty());
-        Mockito.when(runtimeStepTxService.createNodeExecution(
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
                 Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("command"), Mockito.anyInt()
         )).thenReturn(nodeExec);
         Mockito.when(nodeExecutionRouter.execute(
@@ -187,7 +202,7 @@ class RunStepServiceTest {
 
         service.processRunStep(runId);
 
-        Mockito.verify(runtimeStepTxService).failRun(runId, "RUNTIME_TICK_OVERFLOW", "Max tick iterations exceeded");
+        Mockito.verify(runStateTxService).failRun(runId, "RUNTIME_TICK_OVERFLOW", "Max tick iterations exceeded");
         Mockito.verify(nodeExecutionRouter, Mockito.times(128)).execute(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
@@ -197,11 +212,17 @@ class RunStepServiceTest {
     void customMaxIterationsLimitIsRespected() {
         RunStepService smallService = new RunStepService(
                 runRepository, nodeExecutionRepository, artifactVersionRepository,
-                auditEventRepository, runtimeStepTxService, executionTraceBuilder,
+                auditEventRepository,
+                runStateTxService,
+                nodeExecutionTxService,
+                gateTxService,
+                publishPipelineTxService,
+                auditTxService,
+                executionTraceBuilder,
                 new ObjectMapper(), settingsService, nodeExecutionRouter,
                 processExecutionPort, workspacePort, clockPort, runPublishService,
                 instructionTemplateRenderer, stepContextResolver,
-                List.of(), 3, 16384
+                List.of(), 3
         );
         injectCollaborators(smallService);
 
@@ -211,7 +232,7 @@ class RunStepServiceTest {
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRunWithFlow(runId, "step")));
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
                 .thenReturn(Optional.empty());
-        Mockito.when(runtimeStepTxService.createNodeExecution(
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
                 Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("command"), Mockito.anyInt()
         )).thenReturn(nodeExec);
         Mockito.when(nodeExecutionRouter.execute(
@@ -220,7 +241,7 @@ class RunStepServiceTest {
 
         smallService.processRunStep(runId);
 
-        Mockito.verify(runtimeStepTxService).failRun(runId, "RUNTIME_TICK_OVERFLOW", "Max tick iterations exceeded");
+        Mockito.verify(runStateTxService).failRun(runId, "RUNTIME_TICK_OVERFLOW", "Max tick iterations exceeded");
         Mockito.verify(nodeExecutionRouter, Mockito.times(3)).execute(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );

@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.execution.support;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
@@ -33,7 +33,7 @@ public class ArtifactMaterializer {
     private final WorkspaceFs workspaceFs;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final AuditTxService auditTxService;
     private final ClockPort clockPort;
 
     public ArtifactMaterializer(
@@ -41,14 +41,14 @@ public class ArtifactMaterializer {
             WorkspaceFs workspaceFs,
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             ClockPort clockPort
     ) {
         this.artifactPathResolver = artifactPathResolver;
         this.workspaceFs = workspaceFs;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspacePort = workspacePort;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.auditTxService = auditTxService;
         this.clockPort = clockPort;
     }
 
@@ -266,7 +266,7 @@ public class ArtifactMaterializer {
             ArtifactKind kind,
             Integer explicitSizeBytes) {
         long size = explicitSizeBytes == null ? workspaceFs.fileSize(path) : explicitSizeBytes.longValue();
-        runtimeStepTxService.recordArtifactVersion(
+        auditTxService.recordArtifactVersion(
                 run.getId(), nodeId, artifactKey, path.toString(), scope, kind,
                 workspaceFs.fileChecksumOrNull(path), size);
     }

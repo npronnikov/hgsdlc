@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
@@ -52,7 +52,7 @@ public class GatePayloadBuilder {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ObjectMapper objectMapper;
     private final GitReviewService gitReviewService;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final AuditTxService auditTxService;
 
     public GatePayloadBuilder(
             HumanInputArtifactResolver humanInputArtifactResolver,
@@ -65,7 +65,7 @@ public class GatePayloadBuilder {
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ObjectMapper objectMapper,
             GitReviewService gitReviewService,
-            RuntimeStepTxService runtimeStepTxService
+            AuditTxService auditTxService
     ) {
         this.humanInputArtifactResolver = humanInputArtifactResolver;
         this.artifactPathResolver = artifactPathResolver;
@@ -77,7 +77,7 @@ public class GatePayloadBuilder {
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.objectMapper = objectMapper;
         this.gitReviewService = gitReviewService;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.auditTxService = auditTxService;
     }
 
     public String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -149,7 +149,7 @@ public class GatePayloadBuilder {
             } else if (!workspacePort.exists(outputPath)) {
                 workspaceFs.writeFile(outputPath, new byte[0]);
             }
-            runtimeStepTxService.recordArtifactVersion(
+            auditTxService.recordArtifactVersion(
                     run.getId(),
                     execution.getNodeId(),
                     artifact.artifactKey(),

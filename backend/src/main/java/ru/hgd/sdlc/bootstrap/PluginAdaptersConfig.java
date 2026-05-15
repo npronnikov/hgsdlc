@@ -71,7 +71,7 @@ public class PluginAdaptersConfig {
     public CodingAgentPort claudeCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
@@ -80,7 +80,7 @@ public class PluginAdaptersConfig {
         return new ClaudeCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
@@ -92,7 +92,7 @@ public class PluginAdaptersConfig {
     public CodingAgentPort qwenCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
@@ -101,7 +101,7 @@ public class PluginAdaptersConfig {
         return new QwenCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
@@ -113,7 +113,7 @@ public class PluginAdaptersConfig {
     public CodingAgentPort gigacodeCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
@@ -122,7 +122,7 @@ public class PluginAdaptersConfig {
         return new GigacodeCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,

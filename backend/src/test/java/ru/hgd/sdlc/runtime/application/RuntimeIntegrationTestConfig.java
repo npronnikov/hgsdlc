@@ -34,7 +34,7 @@ public class RuntimeIntegrationTestConfig {
     public CodingAgentPort stubCodingAgentStrategy(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
@@ -43,7 +43,7 @@ public class RuntimeIntegrationTestConfig {
         return new StubCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
@@ -60,13 +60,13 @@ public class RuntimeIntegrationTestConfig {
         public StubCodingAgentStrategy(
                 RuleRepository ruleRepository,
                 SkillRepository skillRepository,
-                RuntimeStepTxService runtimeStepTxService,
+                AuditTxService auditTxService,
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
                 WorkspacePort workspacePort,
                 SettingsService settingsService
         ) {
-            super(ruleRepository, skillRepository, runtimeStepTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
+            super(ruleRepository, skillRepository, auditTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
         }
 
         @Override

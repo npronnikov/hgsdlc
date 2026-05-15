@@ -16,7 +16,7 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
@@ -67,7 +67,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
     private final RuleRepository ruleRepository;
     private final ExecutionRunRepository runtimeRunRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final RunStateTxService runStateTxService;
     private final RunLifecycleService runLifecycleService;
     private final GateDecisionService gateDecisionService;
     private final ExecutionCommandUseCase executionCommandUseCase;
@@ -83,7 +83,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
             RuleRepository ruleRepository,
             ExecutionRunRepository runtimeRunRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            RunStateTxService runStateTxService,
             RunLifecycleService runLifecycleService,
             GateDecisionService gateDecisionService,
             ExecutionCommandUseCase executionCommandUseCase,
@@ -98,7 +98,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         this.ruleRepository = ruleRepository;
         this.runtimeRunRepository = runtimeRunRepository;
         this.gateInstanceRepository = gateInstanceRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.runStateTxService = runStateTxService;
         this.runLifecycleService = runLifecycleService;
         this.gateDecisionService = gateDecisionService;
         this.executionCommandUseCase = executionCommandUseCase;
@@ -286,7 +286,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
 
         String targetBranch = project.getDefaultBranch() != null ? project.getDefaultBranch() : "main";
 
-        runtimeStepTxService.createRun(
+        runStateTxService.createRun(
                 runAId,
                 project.getId(),
                 targetBranch,
@@ -310,7 +310,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 false
         );
 
-        runtimeStepTxService.createRun(
+        runStateTxService.createRun(
                 runBId,
                 project.getId(),
                 targetBranch,

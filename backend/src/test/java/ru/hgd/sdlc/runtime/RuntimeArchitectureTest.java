@@ -138,7 +138,7 @@ class RuntimeArchitectureTest {
     }
 
     @Test
-    void writeSideServicesDependOnRuntimeStepTxService() {
+    void writeSideServicesDependOnSplitTxServices() {
         classes()
                 .that()
                 .haveSimpleName("RunLifecycleService")
@@ -148,7 +148,19 @@ class RuntimeArchitectureTest {
                 .haveSimpleName("GateDecisionService")
                 .should()
                 .dependOnClassesThat()
-                .haveSimpleName("RuntimeStepTxService")
+                .haveSimpleName("RunStateTxService")
+                .orShould()
+                .dependOnClassesThat()
+                .haveSimpleName("NodeExecutionTxService")
+                .orShould()
+                .dependOnClassesThat()
+                .haveSimpleName("GateTxService")
+                .orShould()
+                .dependOnClassesThat()
+                .haveSimpleName("PublishPipelineTxService")
+                .orShould()
+                .dependOnClassesThat()
+                .haveSimpleName("AuditTxService")
                 .check(RUNTIME_CLASSES);
     }
 }

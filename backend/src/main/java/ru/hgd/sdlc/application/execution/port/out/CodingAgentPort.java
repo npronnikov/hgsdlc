@@ -27,7 +27,7 @@ import java.util.*;
 public abstract class CodingAgentPort {
     private final RuleRepository ruleRepository;
     private final SkillRepository skillRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final AuditTxService auditTxService;
     private final AgentPromptBuilder agentPromptBuilder;
     private final CatalogContentResolver catalogContentResolver;
     private final WorkspacePort workspacePort;
@@ -76,7 +76,7 @@ public abstract class CodingAgentPort {
         if (!autoInitWithoutRules) {
             writeFileOrThrow(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
         }
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
             run.getId(),
             request.execution().getId(),
             null,
@@ -111,7 +111,7 @@ public abstract class CodingAgentPort {
                 }
             }
         }
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
             run.getId(),
             request.execution().getId(),
             null,
