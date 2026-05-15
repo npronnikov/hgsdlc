@@ -217,7 +217,7 @@ public class RunStepService {
             return false;
         }
 
-        String normalizedErrorCode = normalize(trimToNull(errorCode));
+        String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(errorCode));
         if (normalizedErrorCode.isBlank() || !retryPolicy.onErrors().contains(normalizedErrorCode)) {
             return false;
         }
@@ -232,7 +232,7 @@ public class RunStepService {
                     "node_auto_retry_exhausted",
                     ActorType.SYSTEM,
                     "runtime",
-                    mapOf(
+                    jsonPayloads.mapOf(
                             "node_id", node.getId(),
                             "error_code", errorCode,
                             "attempts", retryPolicy.attempts(),
@@ -249,7 +249,7 @@ public class RunStepService {
                 "node_auto_retry_scheduled",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf(
+                jsonPayloads.mapOf(
                         "node_id", node.getId(),
                         "error_code", errorCode,
                         "attempts", retryPolicy.attempts(),
@@ -266,7 +266,7 @@ public class RunStepService {
             if (candidate.getStatus() != NodeExecutionStatus.FAILED) {
                 break;
             }
-            String normalizedErrorCode = normalize(trimToNull(candidate.getErrorCode()));
+            String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(candidate.getErrorCode()));
             if (normalizedErrorCode.isBlank() || !retryableErrors.contains(normalizedErrorCode)) {
                 break;
             }
@@ -291,7 +291,7 @@ public class RunStepService {
         }
         Set<String> onErrors = new LinkedHashSet<>();
         for (JsonNode onErrorNode : onErrorsNode) {
-            String normalizedErrorCode = normalize(trimToNull(onErrorNode.asText(null)));
+            String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(onErrorNode.asText(null)));
             if (!normalizedErrorCode.isBlank()) {
                 onErrors.add(normalizedErrorCode);
             }
@@ -388,7 +388,7 @@ public class RunStepService {
                         "agent_session_resume_failed",
                         ActorType.SYSTEM,
                         "runtime",
-                        mapOf(
+                        jsonPayloads.mapOf(
                                 "session_id", agentSessionSelection.sessionId(),
                                 "node_execution_id", execution.getId(),
                                 "reason", ex.getMessage()
@@ -411,33 +411,33 @@ public class RunStepService {
                         "agent_session_resume_failed",
                         ActorType.SYSTEM,
                         "runtime",
-                        mapOf(
+                        jsonPayloads.mapOf(
                                 "session_id", agentSessionSelection.sessionId(),
                                 "node_execution_id", execution.getId(),
                                 "reason", "exit_code=" + agentResult.exitCode(),
-                                "stdout", truncate(agentResult.stdout(), 4000),
-                                "stderr", truncate(agentResult.stderr(), 4000)
+                                "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
+                                "stderr", TextUtil.truncate(agentResult.stderr(), 4000)
                         )
                 );
                 throw new NodeFailureException(
                         "AGENT_SESSION_RESUME_FAILED",
                         capitalize(strategy.codingAgent()) + " session resume failed with exit code " + agentResult.exitCode(),
                         false,
-                        mapOf(
+                        jsonPayloads.mapOf(
                                 "exit_code", agentResult.exitCode(),
                                 "session_id", agentSessionSelection.sessionId(),
-                                "stdout", truncate(agentResult.stdout(), 4000),
-                                "stderr", truncate(agentResult.stderr(), 4000))
+                                "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
+                                "stderr", TextUtil.truncate(agentResult.stderr(), 4000))
                 );
             }
             throw new NodeFailureException(
                     "AGENT_EXECUTION_FAILED",
                     capitalize(strategy.codingAgent()) + " execution failed with exit code " + agentResult.exitCode(),
                     false,
-                    mapOf(
+                    jsonPayloads.mapOf(
                             "exit_code", agentResult.exitCode(),
-                            "stdout", truncate(agentResult.stdout(), 4000),
-                            "stderr", truncate(agentResult.stderr(), 4000)));
+                            "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
+                            "stderr", TextUtil.truncate(agentResult.stderr(), 4000)));
         }
         validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
 
@@ -448,15 +448,15 @@ public class RunStepService {
                 "agent_invocation_finished",
                 ActorType.AGENT,
                 strategy.codingAgent(),
-                mapOf(
+                jsonPayloads.mapOf(
                         "node_id", node.getId(),
                         "prompt_checksum", agentInvocationContext.promptPackage().promptChecksum(),
                         "status", "ok",
                         "exit_code", agentResult.exitCode(),
                         "stdout_path", agentResult.stdoutPath(),
                         "stderr_path", agentResult.stderrPath(),
-                        "stdout", truncate(agentResult.stdout(), 12000),
-                        "stderr", truncate(agentResult.stderr(), 12000)));
+                        "stdout", TextUtil.truncate(agentResult.stdout(), 12000),
+                        "stderr", TextUtil.truncate(agentResult.stderr(), 12000)));
 
         String stepSummaryJson = extractStepSummary(run, execution, agentResult.stdout());
         if (stepSummaryJson == null) {
@@ -479,7 +479,7 @@ public class RunStepService {
             runtimeStepTxService.appendAudit(
                     run.getId(), execution.getId(), null,
                     "transition_not_found", ActorType.SYSTEM, "runtime",
-                    mapOf(
+                    jsonPayloads.mapOf(
                             "node_id", node.getId(),
                             "requested_route", handlerName,
                             "available_routes", availableRoutes
@@ -489,7 +489,7 @@ public class RunStepService {
                     "TRANSITION_NOT_FOUND",
                     "Requested route not declared in flow: " + handlerName + " on node " + node.getId(),
                     false,
-                    mapOf("requested_route", handlerName, "available_routes", availableRoutes)
+                    jsonPayloads.mapOf("requested_route", handlerName, "available_routes", availableRoutes)
             );
         }
         runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
@@ -502,7 +502,7 @@ public class RunStepService {
                 runtimeStepTxService.appendAudit(
                         run.getId(), execution.getId(), null,
                         "ai_rework_loop_exhausted", ActorType.SYSTEM, "runtime",
-                        mapOf(
+                        jsonPayloads.mapOf(
                                 "node_id", node.getId(),
                                 "handler", handlerName,
                                 "completed_count", completedCount,
@@ -518,7 +518,7 @@ public class RunStepService {
             runtimeStepTxService.appendAudit(
                     run.getId(), execution.getId(), null,
                     "ai_rework_requested", ActorType.SYSTEM, "runtime",
-                    mapOf(
+                    jsonPayloads.mapOf(
                             "node_id", node.getId(),
                             "handler", handlerName,
                             "transition", handler.getTransition()
@@ -559,7 +559,7 @@ public class RunStepService {
                 "command_invocation_started",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf("node_id", node.getId(), "execution_context", resolvedContext));
+                jsonPayloads.mapOf("node_id", node.getId(), "execution_context", resolvedContext));
 
         Map<String, String> beforeMutations = snapshotMutations(run, node.getExpectedMutations());
         Map<String, Map<String, String>> beforeGlobProduced = snapshotGlobProducedArtifacts(run, execution, node.getProducedArtifacts());
@@ -584,12 +584,12 @@ public class RunStepService {
                 "command_invocation_finished",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf(
+                jsonPayloads.mapOf(
                         "exit_code", commandResult.exitCode(),
                         "stdout_path", commandResult.stdoutPath(),
                         "stderr_path", commandResult.stderrPath(),
-                        "stdout", truncate(commandResult.stdout(), 12000),
-                        "stderr", truncate(commandResult.stderr(), 12000)));
+                        "stdout", TextUtil.truncate(commandResult.stdout(), 12000),
+                        "stderr", TextUtil.truncate(commandResult.stderr(), 12000)));
 
         String stepSummaryJson = extractStepSummary(run, execution, commandResult.stdout());
         if (stepSummaryJson != null) {
@@ -602,7 +602,7 @@ public class RunStepService {
                         "NODE_SUMMARY_VALIDATION_FAILED",
                         "step-summary route is required for command node: " + node.getId(),
                         false,
-                        mapOf(
+                        jsonPayloads.mapOf(
                                 "node_id", node.getId(),
                                 "attempt", execution.getAttemptNo(),
                                 "required_field", "route"
@@ -615,13 +615,13 @@ public class RunStepService {
                 runtimeStepTxService.appendAudit(
                         run.getId(), execution.getId(), null,
                         "transition_not_found", ActorType.SYSTEM, "runtime",
-                        mapOf("node_id", node.getId(), "requested_route", route, "available_routes", availableRoutes)
+                        jsonPayloads.mapOf("node_id", node.getId(), "requested_route", route, "available_routes", availableRoutes)
                 );
                 throw new NodeFailureException(
                         "TRANSITION_NOT_FOUND",
                         "Requested route not declared in flow: " + route + " on node " + node.getId(),
                         false,
-                        mapOf("requested_route", route, "available_routes", availableRoutes)
+                        jsonPayloads.mapOf("requested_route", route, "available_routes", availableRoutes)
                 );
             }
             runtimeStepTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
@@ -633,7 +633,7 @@ public class RunStepService {
                     runtimeStepTxService.appendAudit(
                             run.getId(), execution.getId(), null,
                             "rework_loop_exhausted", ActorType.SYSTEM, "runtime",
-                            mapOf(
+                            jsonPayloads.mapOf(
                                     "node_id", node.getId(),
                                     "handler", route,
                                     "completed_count", completedCount,
@@ -688,7 +688,7 @@ public class RunStepService {
                     "gate_auto_skipped",
                     ActorType.SYSTEM,
                     "runtime",
-                    mapOf(
+                    jsonPayloads.mapOf(
                             "node_id", node.getId(),
                             "gate_kind", gateKind.name().toLowerCase(Locale.ROOT),
                             "allowed_roles", node.getAllowedRoles() == null ? List.of() : node.getAllowedRoles()
@@ -731,8 +731,8 @@ public class RunStepService {
     }
 
     private CodingAgentPort resolveCodingAgentStrategy(FlowModel flowModel) {
-        String flowCodingAgent = normalize(trimToNull(flowModel.getCodingAgent()));
-        String runtimeCodingAgent = normalize(trimToNull(settingsService.getRuntimeCodingAgent()));
+        String flowCodingAgent = TextUtil.normalize(TextUtil.trimToNull(flowModel.getCodingAgent()));
+        String runtimeCodingAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
         if (!runtimeCodingAgent.equals(flowCodingAgent)) {
             throw new NodeFailureException(
                     "CODING_AGENT_MISMATCH",
@@ -790,7 +790,7 @@ public class RunStepService {
             }
             return command;
         }
-        String instruction = trimToNull(node.getInstruction());
+        String instruction = TextUtil.trimToNull(node.getInstruction());
         if (instruction == null) {
             return null;
         }
@@ -800,12 +800,12 @@ public class RunStepService {
     private CommandResult executeCommand(RunEntity run, NodeModel node, Path stdoutPath, Path stderrPath) {
         List<String> command = resolveCommandArgs(node);
         if (command == null) {
-            writeFile(stdoutPath, new byte[0]);
-            writeFile(stderrPath, new byte[0]);
+            workspaceFs.writeFile(stdoutPath, new byte[0]);
+            workspaceFs.writeFile(stderrPath, new byte[0]);
             return new CommandResult(0, "", "", stdoutPath.toString(), stderrPath.toString());
         }
-        String instruction = trimToNull(node.getInstruction());
-        Path workingDirectory = resolveProjectScopeRoot(resolveRunWorkspaceRoot(run));
+        String instruction = TextUtil.trimToNull(node.getInstruction());
+        Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
         try {
             CommandResult commandResult = runProcess(
                     run.getId(),
@@ -823,11 +823,11 @@ public class RunStepService {
                         "COMMAND_EXECUTION_FAILED",
                         "Command node failed with exit code " + exitCode,
                         false,
-                        mapOf(
+                        jsonPayloads.mapOf(
                                 "exit_code", exitCode,
-                                "stdout", truncate(commandResult.stdout(), 4000),
-                                "stderr", truncate(commandResult.stderr(), 4000),
-                                "instruction", truncate(instruction, 1000)));
+                                "stdout", TextUtil.truncate(commandResult.stdout(), 4000),
+                                "stderr", TextUtil.truncate(commandResult.stderr(), 4000),
+                                "instruction", TextUtil.truncate(instruction, 1000)));
             }
             return commandResult;
         } catch (ProcessExecutionPort.ProcessCancelledException ex) {
@@ -868,10 +868,6 @@ public class RunStepService {
         return workspacePort.readString(path, StandardCharsets.UTF_8);
     }
 
-    private String truncate(String value, int maxLength) {
-        return TextUtil.truncate(value, maxLength);
-    }
-
     private void materializeDeclaredArtifacts(
             RunEntity run,
             NodeModel node,
@@ -908,7 +904,7 @@ public class RunStepService {
             if (entry == null || entry.getType() == null || entry.getType().isBlank()) {
                 continue;
             }
-            String type = normalize(entry.getType());
+            String type = TextUtil.normalize(entry.getType());
             boolean required = Boolean.TRUE.equals(entry.getRequired());
             switch (type) {
                 case "user_request" -> resolved.add(Map.of("type", "user_request", "value", run.getFeatureRequest()));
@@ -1064,7 +1060,7 @@ public class RunStepService {
                 if (latestExec == null) continue;
                 if (!handlerName.equals(extractStepSummaryRoute(latestExec.getStepSummaryJson()))) continue;
 
-                String sessionPolicy = trimToNull(entry.getValue().getSessionPolicy());
+                String sessionPolicy = TextUtil.trimToNull(entry.getValue().getSessionPolicy());
                 if (sessionPolicy == null) sessionPolicy = "resume_previous_session";
                 return new ReworkContext(null, sessionPolicy);
             }
@@ -1087,7 +1083,7 @@ public class RunStepService {
                 : run.getAiSessionMode();
 
         if (runSessionMode == AiSessionMode.SHARED_RUN_SESSION) {
-            String runSessionId = trimToNull(run.getRunSessionId());
+            String runSessionId = TextUtil.trimToNull(run.getRunSessionId());
             if (runSessionId == null) {
                 throw new NodeFailureException(
                         "RUN_SESSION_NOT_INITIALIZED",
@@ -1106,7 +1102,7 @@ public class RunStepService {
             String previousSessionId = nodeExecutionRepository
                     .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(run.getId(), node.getId())
                     .map(NodeExecutionEntity::getAgentSessionId)
-                    .map(this::trimToNull)
+                    .map(TextUtil::trimToNull)
                     .orElse(null);
             if (previousSessionId == null) {
                 throw new NodeFailureException(
@@ -1173,22 +1169,6 @@ public class RunStepService {
                 .orElseThrow(() -> new ValidationException("Run not found: " + runId));
     }
 
-    private Path resolveRunWorkspaceRoot(String workspaceRoot, UUID runId) {
-        return runWorkspacePaths.resolveRunWorkspaceRoot(workspaceRoot, runId);
-    }
-
-    private Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspacePaths.resolveProjectScopeRoot(runWorkspaceRoot);
-    }
-
-    private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
-    }
-
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
-        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
-    }
-
     private Path resolveProjectRoot(RunEntity run) {
         return runWorkspacePaths.resolveProjectRoot(run);
     }
@@ -1230,14 +1210,6 @@ public class RunStepService {
         return workspaceFs.fileSize(path);
     }
 
-    private void writeFile(Path path, byte[] bytes) {
-        workspaceFs.writeFile(path, bytes);
-    }
-
-    private void createDirectories(Path path) {
-        workspaceFs.createDirectories(path);
-    }
-
     private ArtifactScope toArtifactScope(String scopeRaw) {
         return artifactPathResolver.toArtifactScope(scopeRaw);
     }
@@ -1269,9 +1241,9 @@ public class RunStepService {
     }
 
     private String normalizeNodeKind(NodeModel node) {
-        String kind = trimToNull(node.getNodeKind());
+        String kind = TextUtil.trimToNull(node.getNodeKind());
         if (kind == null) {
-            kind = trimToNull(node.getType());
+            kind = TextUtil.trimToNull(node.getType());
         }
         if (kind == null && node.getGateKind() != null) {
             kind = node.getGateKind();
@@ -1279,7 +1251,7 @@ public class RunStepService {
         if (kind == null) {
             return "";
         }
-        String normalized = normalize(kind);
+        String normalized = TextUtil.normalize(kind);
         if ("external_command".equals(normalized)) {
             return "command";
         }
@@ -1294,16 +1266,8 @@ public class RunStepService {
         return artifactPathResolver.artifactKeyForGlobMatch(relativePath);
     }
 
-    private Map<String, Object> mapOf(Object... keyValues) {
-        return jsonPayloads.mapOf(keyValues);
-    }
-
-    private String normalize(String value) {
-        return TextUtil.normalize(value);
-    }
-
     private String normalizeTransferMode(String value) {
-        String normalized = normalize(trimToNull(value));
+        String normalized = TextUtil.normalize(TextUtil.trimToNull(value));
         if ("by_value".equals(normalized)) {
             return "by_value";
         }
@@ -1329,19 +1293,11 @@ public class RunStepService {
     }
 
     private String capitalize(String value) {
-        String normalized = trimToNull(value);
+        String normalized = TextUtil.trimToNull(value);
         if (normalized == null) {
             return "Agent";
         }
         return Character.toUpperCase(normalized.charAt(0)) + normalized.substring(1);
-    }
-
-    private String trimToNull(String value) {
-        return TextUtil.trimToNull(value);
-    }
-
-    private String toJson(Object value) {
-        return jsonPayloads.toJson(value);
     }
 
     private record InlineArtifactContext(

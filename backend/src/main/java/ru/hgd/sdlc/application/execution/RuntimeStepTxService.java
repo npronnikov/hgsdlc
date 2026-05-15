@@ -112,7 +112,7 @@ public class RuntimeStepTxService {
                 "run_created",
                 ActorType.HUMAN,
                 createdBy,
-                mapOf(
+                jsonPayloads.mapOf(
                         "project_id", projectId,
                         "target_branch", targetBranch,
                         "flow_canonical_name", flowCanonicalName,
@@ -183,7 +183,7 @@ public class RuntimeStepTxService {
         }
 
         appendAuditInternal(runId, null, null, "run_cancelled", ActorType.HUMAN, actorId,
-                mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
+                jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
         return run;
     }
 
@@ -313,7 +313,7 @@ public class RuntimeStepTxService {
                 "node_execution_cancelled",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf("reason", trimToNull(reason))
+                jsonPayloads.mapOf("reason", TextUtil.trimToNull(reason))
         );
         return execution;
     }
@@ -356,7 +356,7 @@ public class RuntimeStepTxService {
                 "gate_opened",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf(
+                jsonPayloads.mapOf(
                         "gate_kind", gateKind.name().toLowerCase(Locale.ROOT),
                         "assignee_role", assigneeRole
                 )
@@ -377,7 +377,7 @@ public class RuntimeStepTxService {
         payload.put("comment", comment);
         payload.put("validation_errors", validationErrors);
         gate.setStatus(GateStatus.FAILED_VALIDATION);
-        gate.setPayloadJson(toJson(payload));
+        gate.setPayloadJson(jsonPayloads.toJson(payload));
         gateInstanceRepository.save(gate);
         appendAuditInternal(
                 runId,
@@ -401,7 +401,7 @@ public class RuntimeStepTxService {
         GateInstanceEntity gate = getGate(gateId);
         gate.setStatus(GateStatus.SUBMITTED);
         gate.setClosedAt(Instant.now());
-        gate.setPayloadJson(toJson(mapOf("comment", comment)));
+        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf("comment", comment)));
         gateInstanceRepository.save(gate);
         return gate;
     }
@@ -418,7 +418,7 @@ public class RuntimeStepTxService {
         GateInstanceEntity gate = getGate(gateId);
         gate.setStatus(GateStatus.APPROVED);
         gate.setClosedAt(Instant.now());
-        gate.setPayloadJson(toJson(mapOf(
+        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
                 "comment", comment,
                 "reviewed_artifact_version_ids", reviewedArtifactVersionIds == null ? List.of() : reviewedArtifactVersionIds
         )));
@@ -430,7 +430,7 @@ public class RuntimeStepTxService {
                 "gate_approved",
                 ActorType.HUMAN,
                 actorId,
-                mapOf(
+                jsonPayloads.mapOf(
                         "comment", comment,
                         "reviewed_artifact_version_ids", reviewedArtifactVersionIds == null ? List.of() : reviewedArtifactVersionIds
                 )
@@ -454,7 +454,7 @@ public class RuntimeStepTxService {
         GateInstanceEntity gate = getGate(gateId);
         gate.setStatus(GateStatus.REWORK_REQUESTED);
         gate.setClosedAt(Instant.now());
-        gate.setPayloadJson(toJson(mapOf(
+        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
                 "mode", mode,
                 "comment", comment,
                 "instruction", instruction,
@@ -470,7 +470,7 @@ public class RuntimeStepTxService {
                 "gate_rework_requested",
                 ActorType.HUMAN,
                 actorId,
-                mapOf(
+                jsonPayloads.mapOf(
                         "mode", mode,
                         "comment", comment,
                         "instruction", instruction,
@@ -499,7 +499,7 @@ public class RuntimeStepTxService {
                 "agent_session_selected",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf(
+                jsonPayloads.mapOf(
                         "node_execution_id", nodeExecutionId,
                         "session_mode", sessionMode == null ? null : sessionMode.apiValue(),
                         "session_id", sessionId
@@ -511,7 +511,7 @@ public class RuntimeStepTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity appendFeatureRequestClarification(UUID runId, UUID gateId, String clarification) {
         RunEntity run = getRun(runId);
-        String trimmedClarification = trimToNull(clarification);
+        String trimmedClarification = TextUtil.trimToNull(clarification);
         if (trimmedClarification == null) {
             return run;
         }
@@ -529,7 +529,7 @@ public class RuntimeStepTxService {
                 "feature_request_clarified",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf("clarification", trimmedClarification)
+                jsonPayloads.mapOf("clarification", trimmedClarification)
         );
         return run;
     }
@@ -647,7 +647,7 @@ public class RuntimeStepTxService {
                 "run_waiting_publish",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf(
+                jsonPayloads.mapOf(
                         "publish_mode", run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(Locale.ROOT),
                         "work_branch", run.getWorkBranch()
                 )
@@ -684,14 +684,14 @@ public class RuntimeStepTxService {
         run.setErrorMessage(null);
         runRepository.save(run);
         appendAuditInternal(runId, null, null, "publish_started", ActorType.SYSTEM, "runtime",
-                mapOf("publish_mode", run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(Locale.ROOT)));
+                jsonPayloads.mapOf("publish_mode", run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(Locale.ROOT)));
         return run;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishCommitSucceeded(UUID runId, String publishCommitSha) {
         RunEntity run = getRun(runId);
-        run.setPublishCommitSha(trimToNull(publishCommitSha));
+        run.setPublishCommitSha(TextUtil.trimToNull(publishCommitSha));
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(
@@ -701,7 +701,7 @@ public class RuntimeStepTxService {
                 "publish_commit_succeeded",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf("publish_commit_sha", trimToNull(publishCommitSha))
+                jsonPayloads.mapOf("publish_commit_sha", TextUtil.trimToNull(publishCommitSha))
         );
         return run;
     }
@@ -718,7 +718,7 @@ public class RuntimeStepTxService {
                 "publish_commit_skipped",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf("reason", trimToNull(reason))
+                jsonPayloads.mapOf("reason", TextUtil.trimToNull(reason))
         );
         return run;
     }
@@ -730,7 +730,7 @@ public class RuntimeStepTxService {
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(runId, null, null, "publish_push_succeeded", ActorType.SYSTEM, "runtime",
-                mapOf("work_branch", run.getWorkBranch()));
+                jsonPayloads.mapOf("work_branch", run.getWorkBranch()));
         return run;
     }
 
@@ -738,7 +738,7 @@ public class RuntimeStepTxService {
     public RunEntity markPublishPrSucceeded(UUID runId, String prUrl, Integer prNumber) {
         RunEntity run = getRun(runId);
         run.setPrStatus(RunPublishStatus.SUCCEEDED);
-        run.setPrUrl(trimToNull(prUrl));
+        run.setPrUrl(TextUtil.trimToNull(prUrl));
         run.setPrNumber(prNumber);
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
@@ -749,8 +749,8 @@ public class RuntimeStepTxService {
                 "publish_pr_succeeded",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf(
-                        "pr_url", trimToNull(prUrl),
+                jsonPayloads.mapOf(
+                        "pr_url", TextUtil.trimToNull(prUrl),
                         "pr_number", prNumber
                 )
         );
@@ -765,15 +765,15 @@ public class RuntimeStepTxService {
         }
         run.setStatus(RunStatus.PUBLISH_FAILED);
         run.setPublishStatus(RunPublishStatus.FAILED);
-        String normalizedStep = trimToNull(step);
+        String normalizedStep = TextUtil.trimToNull(step);
         if ("push".equals(normalizedStep)) {
             run.setPushStatus(RunPublishStatus.FAILED);
         } else if ("create_pr".equals(normalizedStep)) {
             run.setPrStatus(RunPublishStatus.FAILED);
         }
         run.setPublishErrorStep(normalizedStep);
-        run.setErrorCode(trimToNull(errorCode) == null ? "PUBLISH_FAILED" : trimToNull(errorCode));
-        run.setErrorMessage(trimToNull(errorMessage));
+        run.setErrorCode(TextUtil.trimToNull(errorCode) == null ? "PUBLISH_FAILED" : TextUtil.trimToNull(errorCode));
+        run.setErrorMessage(TextUtil.trimToNull(errorMessage));
         run.setFinishedAt(null);
         runRepository.save(run);
         appendAuditInternal(
@@ -783,7 +783,7 @@ public class RuntimeStepTxService {
                 "publish_failed",
                 ActorType.SYSTEM,
                 "runtime",
-                mapOf(
+                jsonPayloads.mapOf(
                         "step", normalizedStep,
                         "error_code", run.getErrorCode(),
                         "error_message", run.getErrorMessage()
@@ -835,8 +835,8 @@ public class RuntimeStepTxService {
                 null,
                 "run_retry_requested",
                 ActorType.HUMAN,
-                trimToNull(actorId) == null ? "runtime" : trimToNull(actorId),
-                mapOf(
+                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
+                jsonPayloads.mapOf(
                         "reason", "node_validation_failed",
                         "node_id", nodeId,
                         "previous_attempt_no", previousAttemptNo
@@ -860,8 +860,8 @@ public class RuntimeStepTxService {
                 null,
                 "run_retry_requested",
                 ActorType.HUMAN,
-                trimToNull(actorId) == null ? "runtime" : trimToNull(actorId),
-                mapOf(
+                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
+                jsonPayloads.mapOf(
                         "reason", errorCode.toLowerCase(),
                         "node_id", nodeId,
                         "previous_attempt_no", previousAttemptNo
@@ -884,8 +884,8 @@ public class RuntimeStepTxService {
                 null,
                 "run_give_up_requested",
                 ActorType.HUMAN,
-                trimToNull(actorId) == null ? "runtime" : trimToNull(actorId),
-                mapOf("failed_node_id", failedNodeId, "on_failure_target", onFailureNodeId)
+                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
+                jsonPayloads.mapOf("failed_node_id", failedNodeId, "on_failure_target", onFailureNodeId)
         );
         appendAuditInternal(
                 runId,
@@ -893,8 +893,8 @@ public class RuntimeStepTxService {
                 null,
                 "transition_applied",
                 ActorType.HUMAN,
-                trimToNull(actorId) == null ? "runtime" : trimToNull(actorId),
-                mapOf("transition", "on_failure", "target_node_id", onFailureNodeId)
+                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
+                jsonPayloads.mapOf("transition", "on_failure", "target_node_id", onFailureNodeId)
         );
         return run;
     }
@@ -925,8 +925,8 @@ public class RuntimeStepTxService {
                 null,
                 "publish_retry_requested",
                 ActorType.HUMAN,
-                trimToNull(actorId) == null ? "runtime" : trimToNull(actorId),
-                mapOf("failed_step", failedStep)
+                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
+                jsonPayloads.mapOf("failed_step", failedStep)
         );
         return run;
     }
@@ -1045,7 +1045,7 @@ public class RuntimeStepTxService {
                 .eventTime(Instant.now())
                 .actorType(actorType)
                 .actorId(actorId)
-                .payloadJson(payload == null ? null : toJson(payload))
+                .payloadJson(payload == null ? null : jsonPayloads.toJson(payload))
                 .build();
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
@@ -1062,23 +1062,8 @@ public class RuntimeStepTxService {
                 event.getActorId(),
                 event.getNodeExecutionId(),
                 event.getGateId(),
-                truncate(event.getPayloadJson(), 16000)
+                event.getPayloadJson() == null ? "{}" : TextUtil.truncate(event.getPayloadJson(), 16000)
         );
-    }
-
-    private String truncate(String value, int maxLength) {
-        if (value == null) {
-            return "{}";
-        }
-        return TextUtil.truncate(value, maxLength);
-    }
-
-    private String toJson(Object value) {
-        return jsonPayloads.toJson(value);
-    }
-
-    private Map<String, Object> mapOf(Object... keyValues) {
-        return jsonPayloads.mapOf(keyValues);
     }
 
     private RunEntity getRun(UUID runId) {
@@ -1096,7 +1081,4 @@ public class RuntimeStepTxService {
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
     }
 
-    private String trimToNull(String value) {
-        return TextUtil.trimToNull(value);
-    }
 }

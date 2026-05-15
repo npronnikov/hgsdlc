@@ -16,6 +16,7 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -63,8 +64,8 @@ public abstract class CodingAgentPort {
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
         Path stderrPath = nodeExecutionRoot.resolve("agent.stderr.log");
 
-        createDirectories(root);
-        createDirectories(skillsRoot);
+        createDirectoriesOrThrow(root);
+        createDirectoriesOrThrow(skillsRoot);
         ensureGitIgnoreContains(projectRoot, codingAgent().toUpperCase() + ".md");
         deleteDirectoryContents(skillsRoot);
 
@@ -73,7 +74,7 @@ public abstract class CodingAgentPort {
         boolean autoInitWithoutRules = shouldAutoInitWhenNoRule(flowModel, rules);
 
         if (!autoInitWithoutRules) {
-            writeFile(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
+            writeFileOrThrow(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
         }
         runtimeStepTxService.appendAudit(
             run.getId(),
@@ -82,7 +83,7 @@ public abstract class CodingAgentPort {
             "rules_materialized",
             ActorType.SYSTEM,
             "runtime",
-            mapOf(
+            Map.of(
                 "path", rulesPath.toString(),
                 "rule_refs", flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs(),
                 "materialization_mode", autoInitWithoutRules ? "agent_init" : "flow_rules"
@@ -91,11 +92,11 @@ public abstract class CodingAgentPort {
 
         for (SkillVersion skill : skills) {
             Path skillDir = skillsRoot.resolve(skill.getCanonicalName());
-            createDirectories(skillDir);
+            createDirectoriesOrThrow(skillDir);
             List<SkillFileEntity> files = skillRepository.findBySkillVersionIdOrderByPathAsc(skill.getId());
             if (files.isEmpty()) {
                 Path skillFile = skillDir.resolve("SKILL.md");
-                writeFile(skillFile, catalogContentResolver.resolveSkillMarkdown(skill).getBytes(StandardCharsets.UTF_8));
+                writeFileOrThrow(skillFile, catalogContentResolver.resolveSkillMarkdown(skill).getBytes(StandardCharsets.UTF_8));
                 continue;
             }
             for (SkillFileEntity file : files) {
@@ -103,8 +104,8 @@ public abstract class CodingAgentPort {
                 if (!filePath.startsWith(skillDir)) {
                     throw new CodingAgentException("SKILL_PACKAGE_PATH_INVALID", "Skill file path escapes package root: " + file.getPath());
                 }
-                createDirectories(filePath.getParent());
-                writeFile(filePath, file.getTextContent().getBytes(StandardCharsets.UTF_8));
+                createDirectoriesOrThrow(filePath.getParent());
+                writeFileOrThrow(filePath, file.getTextContent().getBytes(StandardCharsets.UTF_8));
                 if (file.isExecutable()) {
                     setExecutable(filePath);
                 }
@@ -117,7 +118,7 @@ public abstract class CodingAgentPort {
             "skills_materialized",
             ActorType.SYSTEM,
             "runtime",
-            mapOf(
+            Map.of(
                 "skills_root", skillsRoot.toString(),
                 "skill_refs", node.getSkillRefs() == null ? List.of() : node.getSkillRefs()
             )
@@ -132,7 +133,7 @@ public abstract class CodingAgentPort {
             request.workflowProgress(),
             request.reworkInstruction()
         );
-        writeFile(promptPath, promptPackage.prompt().getBytes(StandardCharsets.UTF_8));
+        writeFileOrThrow(promptPath, promptPackage.prompt().getBytes(StandardCharsets.UTF_8));
 
         String launchCommand = resolveLaunchCommand(
             promptPackage.prompt(),
@@ -161,7 +162,7 @@ public abstract class CodingAgentPort {
     }
 
     private List<RuleVersion> resolveFlowRules(FlowModel flowModel) throws CodingAgentException {
-        String codingAgent = normalize(flowModel.getCodingAgent());
+        String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
         List<String> refs = flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs();
         List<RuleVersion> rules = new ArrayList<>();
         for (String ref : refs) {
@@ -173,7 +174,7 @@ public abstract class CodingAgentPort {
                     "RULE_NOT_FOUND",
                     "Rule not found: " + ref
                 ));
-            if (!codingAgent.equals(normalize(rule.getCodingAgent().name()))) {
+            if (!codingAgent.equals(TextUtil.normalize(rule.getCodingAgent().name()))) {
                 throw new CodingAgentException(
                     "RULE_PROVIDER_MISMATCH",
                     "Rule provider must match flow coding_agent " + codingAgent + ": " + ref
@@ -185,7 +186,7 @@ public abstract class CodingAgentPort {
     }
 
     private List<SkillVersion> resolveNodeSkills(FlowModel flowModel, NodeModel node) throws CodingAgentException {
-        String codingAgent = normalize(flowModel.getCodingAgent());
+        String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
         List<String> refs = node.getSkillRefs() == null ? List.of() : node.getSkillRefs();
         List<SkillVersion> skills = new ArrayList<>();
         for (String ref : refs) {
@@ -197,7 +198,7 @@ public abstract class CodingAgentPort {
                     "SKILL_NOT_FOUND",
                     "Skill not found: " + ref
                 ));
-            if (!codingAgent.equals(normalize(skill.getCodingAgent().name()))) {
+            if (!codingAgent.equals(TextUtil.normalize(skill.getCodingAgent().name()))) {
                 throw new CodingAgentException(
                     "SKILL_PROVIDER_MISMATCH",
                     "Skill provider must match flow coding_agent " + codingAgent + ": " + ref
@@ -238,25 +239,7 @@ public abstract class CodingAgentPort {
         return refs.stream().noneMatch((ref) -> ref != null && !ref.isBlank());
     }
 
-    private String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
-    }
-
-    private Map<String, Object> mapOf(Object... keyValues) {
-        if (keyValues == null || keyValues.length % 2 != 0) {
-            throw new IllegalArgumentException("Invalid payload map");
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        for (int i = 0; i < keyValues.length; i += 2) {
-            map.put((String) keyValues[i], keyValues[i + 1]);
-        }
-        return map;
-    }
-
-    private void createDirectories(Path directory) throws CodingAgentException {
+    private void createDirectoriesOrThrow(Path directory) throws CodingAgentException {
         if (directory == null) {
             return;
         }
@@ -267,7 +250,7 @@ public abstract class CodingAgentPort {
         }
     }
 
-    private void writeFile(Path path, byte[] content) throws CodingAgentException {
+    private void writeFileOrThrow(Path path, byte[] content) throws CodingAgentException {
         try {
             if (path.getParent() != null) {
                 workspacePort.createDirectories(path.getParent());

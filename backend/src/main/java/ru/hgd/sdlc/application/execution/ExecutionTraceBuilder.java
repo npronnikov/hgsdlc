@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -71,18 +72,8 @@ public class ExecutionTraceBuilder {
                 "exit_code", agentResult.exitCode(),
                 "stdout_path", agentResult.stdoutPath(),
                 "stderr_path", agentResult.stderrPath(),
-                "stdout", truncate(agentResult.stdout(), 12000),
-                "stderr", truncate(agentResult.stderr(), 12000)
+                "stdout", TextUtil.truncate(agentResult.stdout(), 12000),
+                "stderr", TextUtil.truncate(agentResult.stderr(), 12000)
         );
-    }
-
-    private String truncate(String value, int maxLength) {
-        if (value == null) {
-            return null;
-        }
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength);
     }
 }

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.net.URI;
@@ -126,17 +127,7 @@ public class CatalogGitService {
         }
         if (process.exitValue() != 0) {
             throw new ValidationException("Command failed (" + process.exitValue() + "): " + String.join(" ", command)
-                    + ". Output: " + truncate(output, 2000));
+                    + ". Output: " + TextUtil.truncate(output, 2000));
         }
-    }
-
-    private String truncate(String value, int max) {
-        if (value == null) {
-            return "";
-        }
-        if (value.length() <= max) {
-            return value;
-        }
-        return value.substring(0, max) + "...";
     }
 }

@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.net.URI;
@@ -127,7 +128,7 @@ public class ScmApiClient {
                     .build();
             HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + truncate(response.body(), 1000));
+                throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + TextUtil.truncate(response.body(), 1000));
             }
             Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
             Object prUrl = parsed.get("html_url");
@@ -161,7 +162,7 @@ public class ScmApiClient {
         }
         HttpResponse<String> response = HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            log.warn("PR poll failed (HTTP {}): {}", response.statusCode(), truncate(response.body(), 500));
+            log.warn("PR poll failed (HTTP {}): {}", response.statusCode(), TextUtil.truncate(response.body(), 500));
             return null;
         }
         Map<?, ?> parsed = JSON.readValue(response.body(), Map.class);
@@ -197,13 +198,6 @@ public class ScmApiClient {
             log.warn("Cannot parse pr_url '{}': {}", prUrl, ex.getMessage());
             return null;
         }
-    }
-
-    private String truncate(String value, int max) {
-        if (value == null) {
-            return "";
-        }
-        return value.length() <= max ? value : value.substring(0, max);
     }
 
     public record RepoCoordinates(String owner, String repo) {}

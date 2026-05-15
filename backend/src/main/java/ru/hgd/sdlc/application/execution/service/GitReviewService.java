@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -38,6 +39,7 @@ public class GitReviewService {
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ObjectMapper objectMapper;
     private final SettingsService settingsService;
+    private final RunWorkspacePaths runWorkspacePaths;
     private final ProcessExecutionPort processExecutionPort;
     private final WorkspacePort workspacePort;
 
@@ -46,6 +48,7 @@ public class GitReviewService {
             ExecutionGateInstanceRepository gateInstanceRepository,
             ObjectMapper objectMapper,
             SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
             ProcessExecutionPort processExecutionPort,
             WorkspacePort workspacePort
     ) {
@@ -53,6 +56,7 @@ public class GitReviewService {
         this.gateInstanceRepository = gateInstanceRepository;
         this.objectMapper = objectMapper;
         this.settingsService = settingsService;
+        this.runWorkspacePaths = runWorkspacePaths;
         this.processExecutionPort = processExecutionPort;
         this.workspacePort = workspacePort;
     }
@@ -167,7 +171,7 @@ public class GitReviewService {
         Path projectRoot = resolveProjectRoot(run);
         List<String> expanded = new ArrayList<>();
         for (String raw : rawPaths) {
-            String path = trimToNull(raw);
+            String path = TextUtil.trimToNull(raw);
             if (path == null) {
                 continue;
             }
@@ -192,7 +196,9 @@ public class GitReviewService {
     }
 
     private CommandResult runGitQuery(RunEntity run, List<String> command) {
-        Path operationRoot = resolveRunScopeRoot(resolveRunWorkspaceRoot(run)).resolve(".runtime").resolve("gate-review");
+        Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("gate-review");
         String suffix = String.valueOf(System.nanoTime());
         Path stdoutPath = operationRoot.resolve("git-" + suffix + ".stdout.log");
         Path stderrPath = operationRoot.resolve("git-" + suffix + ".stderr.log");
@@ -345,7 +351,7 @@ public class GitReviewService {
     }
 
     private String sanitizeGitPath(String path) {
-        String value = trimToNull(path);
+        String value = TextUtil.trimToNull(path);
         if (value == null) {
             throw new ValidationException("path is required");
         }
@@ -408,32 +414,8 @@ public class GitReviewService {
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
 
-    private Path resolveRunWorkspaceRoot(String workspaceRoot, UUID runId) {
-        return Path.of(workspaceRoot).resolve(runId.toString()).toAbsolutePath().normalize();
-    }
-
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = TextUtil.trimToNull(run.getWorkspaceRoot());
-        if (storedRoot != null) {
-            return Path.of(storedRoot).toAbsolutePath().normalize();
-        }
-        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), run.getId());
-    }
-
     private Path resolveProjectRoot(RunEntity run) {
-        return resolveRunWorkspaceRoot(run);
-    }
-
-    private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
-    }
-
-    private void createDirectories(Path path) {
-        try {
-            workspacePort.createDirectories(path);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to create directories: " + path);
-        }
+        return runWorkspacePaths.resolveProjectRoot(run);
     }
 
     private String readFile(Path path) throws IOException {
@@ -441,10 +423,6 @@ public class GitReviewService {
             return "";
         }
         return workspacePort.readString(path, StandardCharsets.UTF_8);
-    }
-
-    private String trimToNull(String value) {
-        return TextUtil.trimToNull(value);
     }
 
     private record GitNumstat(

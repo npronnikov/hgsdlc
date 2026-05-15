@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -67,8 +68,8 @@ public class AgentPromptBuilder {
             String reworkInstruction
     ) {
         boolean startNode = isStartNode(flowModel, node);
-        String rework = trimToNull(reworkInstruction);
-        String instruction = trimToNull(node.getInstruction());
+        String rework = TextUtil.trimToNull(reworkInstruction);
+        String instruction = TextUtil.trimToNull(node.getInstruction());
         boolean taskIsRework = rework != null;
         String task = taskIsRework ? rework : instruction;
         String nodeInstructionContext = taskIsRework ? instruction : null;
@@ -211,7 +212,7 @@ public class AgentPromptBuilder {
     }
 
     private String buildStepSummaryPath(String stepId, int attemptNo) {
-        String normalizedStepId = trimToNull(stepId);
+        String normalizedStepId = TextUtil.trimToNull(stepId);
         if (normalizedStepId == null) {
             normalizedStepId = "node";
         }
@@ -280,7 +281,7 @@ public class AgentPromptBuilder {
         if (node.isMissingNode() || node.isNull()) {
             throw new IllegalStateException("Missing prompt text: " + jsonPointer);
         }
-        String value = trimToNull(node.asText());
+        String value = TextUtil.trimToNull(node.asText());
         if (value == null) {
             throw new IllegalStateException("Blank prompt text: " + jsonPointer);
         }
@@ -290,14 +291,14 @@ public class AgentPromptBuilder {
     private List<String> summarizePromptInputs(RunEntity run, List<Map<String, Object>> resolvedContext, PromptTexts texts) {
         List<String> inputs = new ArrayList<>();
         for (Map<String, Object> contextEntry : resolvedContext) {
-            String type = normalize(asString(contextEntry.get("type")));
+            String type = TextUtil.normalize(asString(contextEntry.get("type")));
             switch (type) {
                 case "artifact_ref" -> {
-                    String artifactKey = trimToNull(asString(contextEntry.get("artifact_key")));
-                    String path = normalizePromptInputPath(trimToNull(asString(contextEntry.get("path"))), run);
-                    String transferMode = normalize(asString(contextEntry.get("transfer_mode")));
+                    String artifactKey = TextUtil.trimToNull(asString(contextEntry.get("artifact_key")));
+                    String path = normalizePromptInputPath(TextUtil.trimToNull(asString(contextEntry.get("path"))), run);
+                    String transferMode = TextUtil.normalize(asString(contextEntry.get("transfer_mode")));
                     if ("by_value".equals(transferMode)) {
-                        String content = trimToNull(asString(contextEntry.get("content")));
+                        String content = TextUtil.trimToNull(asString(contextEntry.get("content")));
                         String sizeBytes = String.valueOf(asLong(contextEntry.get("size_bytes")));
                         long sizeTokensApprox = asLong(contextEntry.get("size_tokens_approx"));
                         if (sizeTokensApprox <= 0) {
@@ -336,7 +337,7 @@ public class AgentPromptBuilder {
             if (!inputPath.isAbsolute()) {
                 return normalized;
             }
-            String workspaceRootRaw = run == null ? null : trimToNull(run.getWorkspaceRoot());
+            String workspaceRootRaw = run == null ? null : TextUtil.trimToNull(run.getWorkspaceRoot());
             if (workspaceRootRaw != null) {
                 Path workspaceRoot = Path.of(workspaceRootRaw).toAbsolutePath().normalize();
                 Path absoluteInputPath = inputPath.toAbsolutePath().normalize();
@@ -368,8 +369,8 @@ public class AgentPromptBuilder {
             if (requirement == null || !Boolean.TRUE.equals(requirement.getRequired())) {
                 continue;
             }
-            String path = trimToNull(requirement.getPath());
-            if (path != null && !"project".equals(normalize(requirement.getScope()))) {
+            String path = TextUtil.trimToNull(requirement.getPath());
+            if (path != null && !"project".equals(TextUtil.normalize(requirement.getScope()))) {
                 outputFiles.add(runScopeArtifactPath(node, execution, path));
             }
         }
@@ -384,8 +385,8 @@ public class AgentPromptBuilder {
             if (artifact == null || !Boolean.TRUE.equals(artifact.getRequired())) {
                 continue;
             }
-            if ("project".equals(normalize(artifact.getScope()))) {
-                String path = trimToNull(artifact.getPath());
+            if ("project".equals(TextUtil.normalize(artifact.getScope()))) {
+                String path = TextUtil.trimToNull(artifact.getPath());
                 if (path != null) {
                     paths.add(path);
                 }
@@ -397,7 +398,7 @@ public class AgentPromptBuilder {
                 if (mutation == null || !Boolean.TRUE.equals(mutation.getRequired())) {
                     continue;
                 }
-                String path = trimToNull(mutation.getPath());
+                String path = TextUtil.trimToNull(mutation.getPath());
                 if (path != null) {
                     paths.add(path);
                 }
@@ -440,21 +441,6 @@ public class AgentPromptBuilder {
                 && node != null
                 && flowModel.getStartNodeId() != null
                 && flowModel.getStartNodeId().equals(node.getId());
-    }
-
-    private String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.trim().toLowerCase().replace('-', '_').replace(' ', '_');
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String asString(Object value) {

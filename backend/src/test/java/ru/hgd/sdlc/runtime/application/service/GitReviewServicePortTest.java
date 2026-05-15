@@ -14,6 +14,8 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -33,6 +35,7 @@ class GitReviewServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
@@ -41,6 +44,7 @@ class GitReviewServicePortTest {
                 gateInstanceRepository,
                 objectMapper,
                 settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
                 workspacePort
         );

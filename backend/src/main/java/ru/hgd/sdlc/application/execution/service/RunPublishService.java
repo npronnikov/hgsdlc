@@ -184,8 +184,8 @@ public class RunPublishService {
 
     private void configureLocalGitIdentity(RunEntity run) {
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = trimToNull(settings.localGitUsername());
-        String localEmail = trimToNull(settings.localGitEmail());
+        String localUser = TextUtil.trimToNull(settings.localGitUsername());
+        String localEmail = TextUtil.trimToNull(settings.localGitEmail());
         if (localUser == null || localEmail == null) {
             throw new PublishException(
                     "commit",
@@ -235,7 +235,7 @@ public class RunPublishService {
                 List.of("git", "-C", root.toString(), "rev-parse", "HEAD"),
                 "commit"
         );
-        String commitSha = trimToNull(sha.stdout());
+        String commitSha = TextUtil.trimToNull(sha.stdout());
         if (commitSha == null) {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
@@ -244,16 +244,16 @@ public class RunPublishService {
 
     private void pushWorkBranch(RunEntity run) {
         Project project = resolveProject(run.getProjectId());
-        String repoUrl = trimToNull(project.getRepoUrl());
+        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
         if (repoUrl == null) {
             throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Project repo_url is empty");
         }
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
         Path root = resolveProjectRoot(run);
         List<String> command = new ArrayList<>(List.of("git", "-C", root.toString()));
-        String token = trimToNull(settings.scmApiToken());
+        String token = TextUtil.trimToNull(settings.scmApiToken());
         if (isHttpRepoUrl(repoUrl) && token != null) {
-            String username = trimToNull(settings.gitUsername());
+            String username = TextUtil.trimToNull(settings.gitUsername());
             if (username == null) {
                 username = DEFAULT_PUSH_USER;
             }
@@ -270,15 +270,15 @@ public class RunPublishService {
     }
 
     private PrResult createOrFindPullRequest(RunEntity run) {
-        if (trimToNull(run.getPrUrl()) != null && run.getPrNumber() != null) {
+        if (TextUtil.trimToNull(run.getPrUrl()) != null && run.getPrNumber() != null) {
             return new PrResult(run.getPrUrl(), run.getPrNumber());
         }
         Project project = resolveProject(run.getProjectId());
-        String repoUrl = trimToNull(project.getRepoUrl());
+        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
         RepoCoordinates repo = parseRepoCoordinates(repoUrl);
 
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String token = trimToNull(settings.scmApiToken());
+        String token = TextUtil.trimToNull(settings.scmApiToken());
         if (token == null) {
             throw new PublishException(
                     "create_pr",
@@ -331,7 +331,7 @@ public class RunPublishService {
             throw new PublishException(
                     "create_pr",
                     "PR_CREATION_FAILED",
-                    "PR creation failed: HTTP " + response.statusCode() + " " + truncate(response.body(), 1000)
+                    "PR creation failed: HTTP " + response.statusCode() + " " + TextUtil.truncate(response.body(), 1000)
             );
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -460,7 +460,7 @@ public class RunPublishService {
                 step + " failed with exit code " + result.exitCode()
                         + "; stdout_log=" + result.stdoutPath()
                         + "; stderr_log=" + result.stderrPath()
-                        + "; stderr=" + truncate(result.stderr(), 2000)
+                        + "; stderr=" + TextUtil.truncate(result.stderr(), 2000)
         );
     }
 
@@ -488,7 +488,7 @@ public class RunPublishService {
     }
 
     private boolean isHttpRepoUrl(String repoUrl) {
-        String trimmedRepo = trimToNull(repoUrl);
+        String trimmedRepo = TextUtil.trimToNull(repoUrl);
         if (trimmedRepo == null) {
             return false;
         }
@@ -507,7 +507,7 @@ public class RunPublishService {
     }
 
     private String resolveScmProvider(SettingsService.RuntimeSettings settings) {
-        String raw = trimToNull(settings.scmProvider());
+        String raw = TextUtil.trimToNull(settings.scmProvider());
         if (raw == null) {
             return SCM_PROVIDER_GITHUB;
         }
@@ -519,7 +519,7 @@ public class RunPublishService {
     }
 
     private String resolveScmApiBaseUrl(SettingsService.RuntimeSettings settings, String provider) {
-        String value = trimToNull(settings.scmApiBaseUrl());
+        String value = TextUtil.trimToNull(settings.scmApiBaseUrl());
         if (value == null) {
             if (SCM_PROVIDER_GITHUB.equals(provider)) {
                 return DEFAULT_GITHUB_API_BASE_URL;
@@ -543,16 +543,16 @@ public class RunPublishService {
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
     }
 
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
+    private Path resolveProjectRoot(RunEntity run) {
         return runWorkspacePaths.resolveRunWorkspaceRoot(run);
     }
 
-    private Path resolveProjectRoot(RunEntity run) {
-        return resolveRunWorkspaceRoot(run);
-    }
-
     private Path resolvePublishOperationRoot(RunEntity run) {
-        return runWorkspacePaths.resolveRunScopeRoot(resolveRunWorkspaceRoot(run)).resolve(".runtime").resolve("publish").toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("publish")
+                .toAbsolutePath()
+                .normalize();
     }
 
     private boolean isGitWorkspace(RunEntity run) {
@@ -563,10 +563,6 @@ public class RunPublishService {
                 List.of("git", "-C", root.toString(), "rev-parse", "--is-inside-work-tree")
         );
         return result.exitCode() == 0;
-    }
-
-    private String trimToNull(String value) {
-        return TextUtil.trimToNull(value);
     }
 
     private String renderPublishCommitMessage(RunEntity run) {
@@ -597,13 +593,6 @@ public class RunPublishService {
         } catch (IOException exception) {
             throw new IllegalStateException(errorMessage, exception);
         }
-    }
-
-    private String truncate(String value, int maxLength) {
-        if (value == null) {
-            return "";
-        }
-        return TextUtil.truncate(value, maxLength);
     }
 
     private record RepoCoordinates(String owner, String repo) {}
