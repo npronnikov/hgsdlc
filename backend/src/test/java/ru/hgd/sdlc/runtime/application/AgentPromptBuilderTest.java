@@ -62,8 +62,7 @@ class AgentPromptBuilderTest {
                 node,
                 execution,
                 context,
-                List.of(),
-                null
+                List.of()
         );
 
         String prompt = promptPackage.prompt();
@@ -112,8 +111,7 @@ class AgentPromptBuilderTest {
                 node,
                 execution,
                 context,
-                List.of(),
-                null
+                List.of()
         );
 
         Assertions.assertTrue(promptPackage.prompt().contains(
