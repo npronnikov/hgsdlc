@@ -49,7 +49,7 @@
 
 **Retry и Give Up при ошибке AI:**
 - `retryRun()` — для `NODE_VALIDATION_FAILED`, `AGENT_EXECUTION_FAILED`, `AGENT_SESSION_RESUME_FAILED` переводит run обратно в `RUNNING` на той же ноде.
-- `giveUpRun()` — только для `NODE_VALIDATION_FAILED` с `allow_retry: true`; переводит в `on_failure` ноду.
+- `giveUpRun()` — для ошибок, где авто-повтор не применим или исчерпан; переводит в `on_failure` ноду.
 
 **Статусы RunEntity:**
 

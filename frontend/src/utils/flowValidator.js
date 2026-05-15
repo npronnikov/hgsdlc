@@ -247,15 +247,13 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
             errors.push(`AI static node requires on_success: ${node.id}`);
           }
         } else if (routingType === 'dynamic') {
-          if (data.onSuccess) {
-            errors.push(`AI dynamic node forbids on_success: ${node.id}`);
-          }
           const hasCustomDynamicHandler = customHandlers.some((handler) => {
             const name = String(handler?.name || '').trim();
             return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
           });
-          if (!hasCustomDynamicHandler) {
-            errors.push(`AI dynamic node requires at least one custom on_* handler: ${node.id}`);
+          const hasSystemDynamicHandler = !!data.onSuccess || !!data.onRework?.transition;
+          if (!hasCustomDynamicHandler && !hasSystemDynamicHandler) {
+            errors.push(`AI dynamic node requires at least one route handler (on_success, on_rework or custom on_*): ${node.id}`);
           }
         }
       }

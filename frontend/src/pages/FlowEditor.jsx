@@ -44,6 +44,7 @@ export default function FlowEditor() {
   const {
     flowMeta, nodes, edges, onNodesChange,
     showYaml, setShowYaml,
+    rawFlowYaml,
     selectedNode, selectedNodeId, setSelectedNodeId,
     isReadOnly, isEditing, setIsEditing,
     flowWrapperRef, flowInstance, setFlowInstance,
@@ -63,6 +64,7 @@ export default function FlowEditor() {
     addNode, removeNodeById,
     saveFlow, openPublishDialog, deleteCurrentDraft, confirmPublish,
     startDraftFromPublished,
+    beginEditDraft,
     importFlowYaml,
   } = editor;
 
@@ -83,9 +85,12 @@ export default function FlowEditor() {
 
   useEffect(() => {
     if (showYaml) {
-      setYamlEditorValue(editor.buildFlowYaml());
+      const viewYaml = isEditing
+        ? editor.buildFlowYaml()
+        : (rawFlowYaml || editor.buildFlowYaml());
+      setYamlEditorValue(viewYaml);
     }
-  }, [showYaml, nodes, flowMeta, flowVersionLabel]);
+  }, [showYaml, isEditing, rawFlowYaml]);
 
   const toggleCanvasFullscreen = async () => {
     try {
@@ -109,7 +114,7 @@ export default function FlowEditor() {
             {canManageCatalog && !isEditing && (
               currentStatus === 'draft' ? (
                 <>
-                  <Button type="default" onClick={() => setIsEditing(true)} disabled={!canEditCurrentDraft}>
+                  <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>
                     Edit
                   </Button>
                   <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
@@ -179,7 +184,6 @@ export default function FlowEditor() {
                     setShowYaml(false);
                     return;
                   }
-                  setYamlEditorValue(editor.buildFlowYaml());
                   setShowYaml(true);
                 }}
               >

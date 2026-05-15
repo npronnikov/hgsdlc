@@ -225,15 +225,13 @@ public class FlowValidator {
             }
             return;
         }
-        if (onSuccessTarget != null && !onSuccessTarget.isBlank()) {
-            errors.add("AI dynamic node forbids on_success: " + node.getId());
-        }
-        boolean hasCustomHandler = node.getHandlers().keySet().stream()
+        boolean hasRouteHandler = node.getHandlers().keySet().stream()
                 .anyMatch((handlerName) -> handlerName != null
                         && handlerName.startsWith("on_")
-                        && !AI_SYSTEM_HANDLERS.contains(handlerName));
-        if (!hasCustomHandler) {
-            errors.add("AI dynamic node requires at least one custom on_* handler: " + node.getId());
+                        && !TransitionName.ON_FAILURE.equals(handlerName));
+        if (!hasRouteHandler) {
+            errors.add("AI dynamic node requires at least one route handler (on_success, on_rework or custom on_*): "
+                    + node.getId());
         }
     }
 

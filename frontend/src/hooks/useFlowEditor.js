@@ -111,6 +111,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const [skillsCatalog, setSkillsCatalog] = useState([]);
   const [flowInstance, setFlowInstance] = useState(null);
   const flowWrapperRef = useRef(null);
+  const [rawFlowYaml, setRawFlowYaml] = useState('');
   const [pendingConnection, setPendingConnection] = useState(null);
   const [routeOptions, setRouteOptions] = useState([]);
   const [routeChoice, setRouteChoice] = useState(null);
@@ -338,10 +339,22 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     if (kind === 'ai') {
       const routingType = data.routingType || DEFAULT_AI_ROUTING_TYPE;
       if (routingType === 'dynamic') {
-        return (data.customHandlers || [])
+        const dynamicOptions = [];
+        if (data.onSuccess !== undefined) {
+          dynamicOptions.push({ value: 'on_success', label: 'on_success' });
+        }
+        if (data.onRework !== undefined) {
+          dynamicOptions.push({ value: 'on_rework', label: 'on_rework' });
+        }
+        const customOptions = (data.customHandlers || [])
           .map((handler) => String(handler?.name || '').trim())
           .filter((name) => name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name))
           .map((name) => ({ value: name, label: name }));
+        const deduped = new Map();
+        [...dynamicOptions, ...customOptions].forEach((option) => {
+          deduped.set(option.value, option);
+        });
+        return [...deduped.values()];
       }
       const options = [
         { value: 'on_success', label: 'on_success' },
@@ -563,6 +576,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     try {
       const data = await apiRequest(`/flows/${id}`);
       const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '');
+      setRawFlowYaml(data.flow_yaml || '');
       setFlowMeta((prev) => ({
         ...prev,
         flowId: data.flow_id || id,
@@ -602,11 +616,12 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     const selected = versionOptions.find((option) => option.value === value);
     const targetFlowId = selected?.flowId || flowMeta.flowId;
     if (!targetFlowId) {
-      return;
+      return false;
     }
     try {
       const data = await apiRequest(`/flows/${targetFlowId}/versions/${value}`);
       const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '');
+      setRawFlowYaml(data.flow_yaml || '');
       setFlowMeta((prev) => ({
         ...prev,
         flowId: data.flow_id || targetFlowId,
@@ -638,9 +653,31 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setNodes(parsedNodes);
       setSelectedNodeId(parsedNodes[0]?.id || null);
       setIsEditing(keepEditing);
+      return true;
     } catch (err) {
       message.error(err.message || 'Failed to load selected version');
+      return false;
     }
+  };
+
+  const beginEditDraft = async () => {
+    if (!canManageCatalog || currentStatus !== 'draft') {
+      return;
+    }
+    if (!canEditCurrentDraft) {
+      return;
+    }
+    const draftVersion = (flowVersion || '').trim();
+    const targetFlowId = flowMeta.flowId;
+    if (!targetFlowId || !draftVersion) {
+      setIsEditing(true);
+      return;
+    }
+    const refreshed = await handleVersionSelect(draftVersion, { keepEditing: true });
+    if (!refreshed) {
+      return;
+    }
+    setIsEditing(true);
   };
 
   const buildFlowYaml = () => {
@@ -797,6 +834,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         lines.push('    on_success:');
         lines.push(`      transition: ${data.onSuccess}`);
       }
+      if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && data.onSuccess) {
+        lines.push('    on_success:');
+        lines.push(`      transition: ${data.onSuccess}`);
+      }
       if (data.onSubmit) {
         lines.push('    on_submit:');
         lines.push(`      transition: ${data.onSubmit}`);
@@ -807,6 +848,15 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       }
       if (data.onRework?.transition
         && (nodeKind === 'human_approval' || nodeKind === 'human_input')) {
+        lines.push('    on_rework:');
+        lines.push(`      transition: ${data.onRework.transition}`);
+        if ((data.onRework.maxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
+        }
+      }
+      if (data.onRework?.transition
+        && nodeKind === 'ai'
+        && aiRoutingType === 'dynamic') {
         lines.push('    on_rework:');
         lines.push(`      transition: ${data.onRework.transition}`);
         if ((data.onRework.maxLoopCount ?? 0) > 0) {
@@ -940,6 +990,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setCurrentStatus(response.status || currentStatus);
       setBaseVersion(response.version || baseVersion);
       setResourceVersion(response.resource_version ?? effectiveVersion);
+      setRawFlowYaml(flowYaml);
       message.success(publish ? 'Publication requested' : 'Draft saved');
       if (response.flow_id || normalizedFlowId) {
         loadFlowVersions(response.flow_id || normalizedFlowId);
@@ -956,6 +1007,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setFlowMeta(emptyFlow);
       setNodes([]);
       setSelectedNodeId(null);
+      setRawFlowYaml('');
       setFlowVersion('0.1');
       setBaseVersion('0.1');
       setCurrentStatus('draft');
@@ -1159,6 +1211,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }));
     setNodes(importedNodes);
     setSelectedNodeId(importedNodes[0]?.id ?? null);
+    setRawFlowYaml(yamlString);
 
     message.success(`Imported ${importedNodes.length} nodes from YAML`);
     return true;
@@ -1167,6 +1220,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   return {
     // state
     flowMeta,
+    rawFlowYaml,
     nodes,
     setNodes,
     onNodesChange,
@@ -1224,6 +1278,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     draftForMajor,
     canEditCurrentDraft,
     canDeleteDraft,
+    beginEditDraft,
     // handlers
     updateSelectedNode,
     renameSelectedNodeId,

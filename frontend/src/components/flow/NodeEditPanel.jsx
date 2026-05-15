@@ -434,7 +434,6 @@ export function NodeEditPanel({ editor }) {
                     if (value === 'dynamic') {
                       updateSelectedNode({
                         routingType: 'dynamic',
-                        onSuccess: '',
                         checkpointBeforeRun: false,
                         customHandlers: Array.isArray(selectedNode.data.customHandlers)
                           ? selectedNode.data.customHandlers
@@ -877,7 +876,65 @@ export function NodeEditPanel({ editor }) {
                     </div>
                   )}
                   {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
-                    <Text type="secondary">Dynamic AI transitions are configured in the Dynamic handlers section.</Text>
+                    <>
+                      <div className="transition-block">
+                        <Text className="muted mono">on_success</Text>
+                        <div className="field-control">
+                          <Select
+                            value={selectedNode.data.onSuccess || undefined}
+                            disabled={isReadOnly}
+                            allowClear
+                            options={nodeIdOptions}
+                            placeholder="Select node"
+                            title="Transition node when route=on_success."
+                            onChange={(value) => updateSelectedNode({ onSuccess: value || '' })}
+                          />
+                        </div>
+                      </div>
+                      <div className="transition-block">
+                        <Text className="muted mono">on_rework</Text>
+                        <div className="field-control">
+                          <Select
+                            value={(selectedNode.data.onRework || DEFAULT_REWORK).transition || undefined}
+                            disabled={isReadOnly}
+                            allowClear
+                            options={nodeIdOptions}
+                            placeholder="Select node"
+                            title="Transition node when route=on_rework."
+                            onChange={(value) => {
+                              const current = selectedNode.data.onRework || DEFAULT_REWORK;
+                              updateSelectedNode({
+                                onRework: {
+                                  ...current,
+                                  transition: value || '',
+                                },
+                              });
+                            }}
+                          />
+                        </div>
+                        <div className="field-control" style={{ marginTop: 8 }}>
+                          <InputNumber
+                            min={1}
+                            precision={0}
+                            value={(selectedNode.data.onRework || DEFAULT_REWORK).maxLoopCount ?? null}
+                            disabled={isReadOnly}
+                            style={{ width: '100%' }}
+                            placeholder="max_loop_count (optional)"
+                            onChange={(value) => {
+                              const normalized = Number.isInteger(value) && value > 0 ? value : null;
+                              const current = selectedNode.data.onRework || DEFAULT_REWORK;
+                              updateSelectedNode({
+                                onRework: {
+                                  ...current,
+                                  maxLoopCount: normalized,
+                                },
+                              });
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <Text type="secondary">Additional dynamic routes can be configured in the Dynamic handlers section.</Text>
+                    </>
                   )}
                 </>
               )}
