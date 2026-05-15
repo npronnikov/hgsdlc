@@ -47,15 +47,9 @@ class PublicationServiceTest {
                 Mockito.mock(ScmApiClient.class),
                 Mockito.mock(SettingsService.class)
         );
-        SkillPublicationStrategy skillStrategy = new SkillPublicationStrategy(
-                publicationRepository,
-                skillRepository,
-                publicationPipeline
+        service = new PublicationService(
+                publicationRepository, skillRepository, ruleRepository, workflowRepository, publicationPipeline
         );
-        RulePublicationStrategy ruleStrategy = Mockito.mock(RulePublicationStrategy.class);
-        FlowPublicationStrategy flowStrategy = Mockito.mock(FlowPublicationStrategy.class);
-
-        service = new PublicationService(publicationRepository, skillStrategy, ruleStrategy, flowStrategy);
     }
 
     @Test

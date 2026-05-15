@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.settings;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Assertions;
@@ -15,7 +17,7 @@ class SettingsServiceTest {
         SettingsNormalizer normalizer = new SettingsNormalizer();
         AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
         SystemSettingStore systemSettingStore = new SystemSettingStore(repository, normalizer, agentTemplateLoader);
-        RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer);
+        RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer, agentTemplateLoader);
         return new SettingsService(systemSettingStore, runtimeSettingsAssembler);
     }
 
@@ -46,6 +48,8 @@ class SettingsServiceTest {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString()))
                 .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
         Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
                 .thenAnswer((invocation) -> {
                     SystemSetting setting = invocation.getArgument(0);
@@ -80,6 +84,8 @@ class SettingsServiceTest {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString()))
                 .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
         Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
                 .thenAnswer((invocation) -> {
                     SystemSetting setting = invocation.getArgument(0);
@@ -126,6 +132,8 @@ class SettingsServiceTest {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString()))
                 .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
         Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
                 .thenAnswer((invocation) -> {
                     SystemSetting setting = invocation.getArgument(0);

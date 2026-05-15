@@ -6,7 +6,11 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Component
 public class SystemSettingStore {
@@ -318,7 +322,25 @@ public class SystemSettingStore {
         return repository.save(setting);
     }
 
+    public Map<String, SystemSetting> loadAll() {
+        return repository.findAll().stream()
+                .collect(Collectors.toMap(SystemSetting::getSettingKey, s -> s));
+    }
+
     public SystemSetting latestOf(SystemSetting... settings) {
+        SystemSetting latest = null;
+        for (SystemSetting setting : settings) {
+            if (setting == null || setting.getUpdatedAt() == null) {
+                continue;
+            }
+            if (latest == null || setting.getUpdatedAt().isAfter(latest.getUpdatedAt())) {
+                latest = setting;
+            }
+        }
+        return latest;
+    }
+
+    public SystemSetting latestOf(Collection<SystemSetting> settings) {
         SystemSetting latest = null;
         for (SystemSetting setting : settings) {
             if (setting == null || setting.getUpdatedAt() == null) {
