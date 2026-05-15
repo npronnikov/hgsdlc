@@ -218,10 +218,10 @@ public class FlowValidator {
             } else {
                 assertTarget(node.getId(), TransitionName.ON_SUCCESS, onSuccessTarget, nodesById, errors);
             }
-            boolean hasExtraHandler = node.getHandlers().keySet().stream()
-                    .anyMatch(h -> h != null && !AI_SYSTEM_HANDLERS.contains(h));
-            if (hasExtraHandler) {
-                errors.add("AI static node allows only on_success handler: " + node.getId());
+            boolean hasOnlyOnSuccessHandler = node.getHandlers().size() == 1
+                    && node.getHandlers().containsKey(TransitionName.ON_SUCCESS);
+            if (!hasOnlyOnSuccessHandler) {
+                errors.add("AI static node must contain exactly one handler on_success: " + node.getId());
             }
             return;
         }

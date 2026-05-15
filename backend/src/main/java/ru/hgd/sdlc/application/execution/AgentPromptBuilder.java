@@ -64,15 +64,11 @@ public class AgentPromptBuilder {
             NodeModel node,
             NodeExecutionEntity execution,
             List<Map<String, Object>> resolvedContext,
-            List<WorkflowProgressEntry> workflowProgress,
-            String reworkInstruction
+            List<WorkflowProgressEntry> workflowProgress
     ) {
         boolean startNode = isStartNode(flowModel, node);
-        String rework = TextUtil.trimToNull(reworkInstruction);
         String instruction = TextUtil.trimToNull(node.getInstruction());
-        boolean taskIsRework = rework != null;
-        String task = taskIsRework ? rework : instruction;
-        String nodeInstructionContext = taskIsRework ? instruction : null;
+        String task = instruction;
 
         PromptTexts texts = resolvePromptTexts();
         List<String> inputs = summarizePromptInputs(run, resolvedContext, texts);
@@ -84,8 +80,6 @@ public class AgentPromptBuilder {
         AgentInput agentInput = new AgentInput(
                 startNode,
                 task,
-                taskIsRework,
-                nodeInstructionContext,
                 inputs,
                 outputFiles,
                 projectChangePaths,
@@ -103,7 +97,7 @@ public class AgentPromptBuilder {
         String rendered = promptTemplate
                 .replace(SYSTEM_INTRO_SECTION_TOKEN,      buildSystemIntroSection(texts))
                 .replace(WORKFLOW_PROGRESS_SECTION_TOKEN, buildWorkflowProgressSection(a.workflowProgress(), a.stepId(), a.attemptNo(), texts))
-                .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), a.taskIsRework(), a.nodeInstructionContext(), texts))
+                .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), texts))
                 .replace(INPUTS_SECTION_TOKEN,            buildInputsSection(a.inputs(), texts))
                 .replace(EXPECTED_OUTPUTS_SECTION_TOKEN,  buildExpectedOutputsSection(a.outputFiles(), a.projectChangePaths(), a.hasProjectChanges(), texts))
                 .replace(STRUCTURED_OUTPUT_SECTION_TOKEN, buildStructuredOutputSection(a.stepId(), a.attemptNo(), texts))
@@ -139,26 +133,13 @@ public class AgentPromptBuilder {
         return sb.toString();
     }
 
-    private String buildTaskSection(String task, boolean taskIsRework, String nodeInstructionContext, PromptTexts texts) {
-        if (task == null && nodeInstructionContext == null) {
+    private String buildTaskSection(String task, PromptTexts texts) {
+        if (task == null) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        if (taskIsRework) {
-            sb.append(texts.reworkTaskHeader()).append("\n");
-            if (task != null) {
-                sb.append(task).append("\n");
-            }
-            if (nodeInstructionContext != null) {
-                sb.append("\n").append(texts.nodeInstructionContextHeader()).append("\n");
-                sb.append(nodeInstructionContext).append("\n");
-            }
-        } else {
-            sb.append(texts.taskHeader()).append("\n");
-            if (task != null) {
-                sb.append(task).append("\n");
-            }
-        }
+        sb.append(texts.taskHeader()).append("\n");
+        sb.append(task).append("\n");
         sb.append("\n");
         return sb.toString();
     }
@@ -463,8 +444,6 @@ public class AgentPromptBuilder {
     public record AgentInput(
             boolean startNode,
             String task,
-            boolean taskIsRework,
-            String nodeInstructionContext,
             List<String> inputs,
             List<String> outputFiles,
             List<String> projectChangePaths,

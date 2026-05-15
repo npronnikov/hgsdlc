@@ -123,8 +123,7 @@ public class AiNodeExecutionService {
                     runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
                     workflowProgress,
                     agentSessionSelection.commandMode(),
-                    agentSessionSelection.sessionId(),
-                    reworkContext != null ? reworkContext.reworkInstruction() : null));
+                    agentSessionSelection.sessionId()));
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }
@@ -411,13 +410,10 @@ public class AiNodeExecutionService {
                 continue;
             }
 
-            String reworkInstruction = nodeExecutionSupportService.extractStringFromJson(
-                    latestGateExec.getStepSummaryJson(),
-                    "rework_instruction");
             String sessionPolicy = nodeExecutionSupportService.extractStringFromJson(
                     latestGateExec.getStepSummaryJson(),
                     "session_policy");
-            return new ReworkContext(reworkInstruction, sessionPolicy);
+            return new ReworkContext(sessionPolicy);
         }
 
         for (NodeModel flowNode : flowModel.getNodes()) {
@@ -452,7 +448,7 @@ public class AiNodeExecutionService {
                 if (sessionPolicy == null) {
                     sessionPolicy = "resume_previous_session";
                 }
-                return new ReworkContext(null, sessionPolicy);
+                return new ReworkContext(sessionPolicy);
             }
         }
 
@@ -650,8 +646,5 @@ public class AiNodeExecutionService {
             String sessionId
     ) {}
 
-    private record ReworkContext(
-            String reworkInstruction,
-            String sessionPolicy
-    ) {}
+    private record ReworkContext(String sessionPolicy) {}
 }

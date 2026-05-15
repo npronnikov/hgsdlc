@@ -105,14 +105,10 @@ public class RuntimeIntegrationTestConfig {
                 boolean startNode = request.flowModel() != null
                         && request.flowModel().getStartNodeId() != null
                         && request.flowModel().getStartNodeId().equals(request.node().getId());
-                String rework = request.reworkInstruction();
-                boolean taskIsRework = rework != null && !rework.isBlank();
-                String task = taskIsRework ? rework : request.node().getInstruction();
+                String task = request.node().getInstruction();
                 AgentPromptBuilder.AgentInput agentInput = new AgentPromptBuilder.AgentInput(
                         startNode,
                         task,
-                        taskIsRework,
-                        taskIsRework ? request.node().getInstruction() : null,
                         summarizeInputs(request.resolvedContext()),
                         List.of(),
                         List.of(),

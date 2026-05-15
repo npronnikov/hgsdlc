@@ -727,7 +727,38 @@ class FlowValidatorTest {
                 .nodes(List.of(ai, done))
                 .build();
         List<String> errors = validator.validate(flow);
-        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI static node allows only on_success handler")));
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI static node must contain exactly one handler on_success")));
+    }
+
+    @Test
+    void aiStaticForbidsOnFailureHandler() {
+        Map<String, HandlerConfig> handlers = new LinkedHashMap<>();
+        handlers.put("on_success", hc("done"));
+        handlers.put("on_failure", hc("done"));
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .handlers(handlers)
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("done")
+                .nodes(List.of(ai, done))
+                .build();
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI static node must contain exactly one handler on_success")));
     }
 
     @Test
