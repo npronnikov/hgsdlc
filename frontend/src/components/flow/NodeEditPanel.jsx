@@ -61,6 +61,7 @@ export function NodeEditPanel({ editor }) {
   const {
     selectedNode, selectedNodeKind, showExecutionContextEditor,
     nodeIdDraft, setNodeIdDraft, canEditNodeId,
+    nodes,
     isReadOnly, nodeIdOptions, skillOptions, skillsCatalog,
     monacoTheme,
     flowVersion, versionOptions, handleVersionSelect, isEditing, flowMeta,
@@ -110,6 +111,14 @@ export function NodeEditPanel({ editor }) {
         { name: candidate, transition: '', maxLoopCount: null, sessionPolicy: '' },
       ],
     });
+  };
+  const isAiTargetNode = (nodeId) => {
+    if (!nodeId) {
+      return false;
+    }
+    const targetNode = Array.isArray(nodes) ? nodes.find((node) => node?.id === nodeId) : null;
+    const targetKind = targetNode?.data?.nodeKind || targetNode?.data?.type;
+    return targetKind === 'ai';
   };
 
   useEffect(() => {
@@ -502,14 +511,16 @@ export function NodeEditPanel({ editor }) {
                               upsertAiCustomHandler(index, { maxLoopCount: normalized });
                             }}
                           />
-                          <Select
-                            value={handler?.sessionPolicy || undefined}
-                            disabled={isReadOnly}
-                            allowClear
-                            options={SESSION_POLICY_OPTIONS}
-                            placeholder="session_policy (optional)"
-                            onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
-                          />
+                          {isAiTargetNode(handler?.transition) && (
+                            <Select
+                              value={handler?.sessionPolicy || undefined}
+                              disabled={isReadOnly}
+                              allowClear
+                              options={SESSION_POLICY_OPTIONS}
+                              placeholder="session_policy (optional)"
+                              onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
+                            />
+                          )}
                         </div>
                       </div>
                     );
