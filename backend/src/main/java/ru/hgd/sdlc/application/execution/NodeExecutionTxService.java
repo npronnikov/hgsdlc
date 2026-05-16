@@ -55,7 +55,6 @@ public class NodeExecutionTxService {
                 .attemptNo(attemptNo)
                 .status(NodeExecutionStatus.RUNNING)
                 .startedAt(Instant.now())
-                .checkpointEnabled(false)
                 .build();
         nodeExecutionRepository.save(execution);
         appendAuditInternal(
@@ -71,16 +70,15 @@ public class NodeExecutionTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public NodeExecutionEntity markNodeExecutionCheckpoint(
+    public NodeExecutionEntity markNodeExecutionPreAttempt(
             UUID runId,
             UUID executionId,
-            String checkpointCommitSha,
-            Instant checkpointCreatedAt
+            String preAttemptSha,
+            Instant preAttemptCreatedAt
     ) {
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        execution.setCheckpointEnabled(true);
-        execution.setCheckpointCommitSha(checkpointCommitSha);
-        execution.setCheckpointCreatedAt(checkpointCreatedAt);
+        execution.setPreAttemptSha(preAttemptSha);
+        execution.setPreAttemptCreatedAt(preAttemptCreatedAt);
         return nodeExecutionRepository.save(execution);
     }
 

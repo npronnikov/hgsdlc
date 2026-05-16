@@ -42,6 +42,16 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
         return repository.findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(runId, nodeId);
     }
     @Override
+    public Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
+    ) {
+        return repository.findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+                runId, nodeId, status
+        );
+    }
+    @Override
     public boolean existsByRunIdAndAgentSessionId(UUID runId, String agentSessionId) {
         return repository.existsByRunIdAndAgentSessionId(runId, agentSessionId);
     }

@@ -301,7 +301,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const isInput = gate?.gate_kind === 'human_input';
   const isApproval = gate?.gate_kind === 'human_approval';
   const canUseRework = isInput || isApproval;
-  const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
   const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
   const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
   const runAiSessionMode = run?.ai_session_mode || null;
@@ -1410,7 +1409,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   <Switch
                     checked={keepChanges}
                     onChange={handleKeepChangesToggle}
-                    disabled={!keepChangesSelectable || submitting !== null}
+                    disabled={submitting !== null}
                     checkedChildren="Keep"
                     unCheckedChildren="Discard"
                     style={{ width: 'fit-content' }}

@@ -15,7 +15,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
-import ru.hgd.sdlc.application.execution.support.GateCheckpointRollback;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
@@ -29,6 +28,7 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
@@ -51,10 +51,10 @@ public class GateDecisionService {
     private final IdentityPort identityPort;
     private final JsonPayloads jsonPayloads;
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
-    private final GateCheckpointRollback gateCheckpointRollback;
     private final GateSubmissionValidator gateSubmissionValidator;
     private final GateDecisionPolicyService gateDecisionPolicyService;
     private final GateTransitionService gateTransitionService;
+    private final RevisitOrchestrationService revisitOrchestrationService;
 
     public GateDecisionService(
             ExecutionRunRepository runRepository,
@@ -66,10 +66,10 @@ public class GateDecisionService {
             IdentityPort identityPort,
             JsonPayloads jsonPayloads,
             GateStepSummaryBuilder gateStepSummaryBuilder,
-            GateCheckpointRollback gateCheckpointRollback,
             GateSubmissionValidator gateSubmissionValidator,
             GateDecisionPolicyService gateDecisionPolicyService,
-            GateTransitionService gateTransitionService
+            GateTransitionService gateTransitionService,
+            RevisitOrchestrationService revisitOrchestrationService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -80,10 +80,10 @@ public class GateDecisionService {
         this.identityPort = identityPort;
         this.jsonPayloads = jsonPayloads;
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
-        this.gateCheckpointRollback = gateCheckpointRollback;
         this.gateSubmissionValidator = gateSubmissionValidator;
         this.gateDecisionPolicyService = gateDecisionPolicyService;
         this.gateTransitionService = gateTransitionService;
+        this.revisitOrchestrationService = revisitOrchestrationService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -144,9 +144,6 @@ public class GateDecisionService {
         }
         GateDecisionPolicyService.ReworkPlan reworkPlan = gateDecisionPolicyService.resolveReworkPlan(
                 ctx.run(), ctx.flowModel(), transitionTarget, command);
-        if (!reworkPlan.keepChanges()) {
-            gateCheckpointRollback.rollback(ctx.run(), transitionTarget, ctx.gate().getId());
-        }
 
         String reworkInstruction = TextUtil.trimToNull(command.instruction());
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
@@ -158,7 +155,22 @@ public class GateDecisionService {
         var summary = gateStepSummaryBuilder.buildGateReworkStepSummary(ctx.node(), gateExecution,
                 reworkPlan.keepChanges(), reworkPlan.sessionPolicyEffective().apiValue(),
                 reworkInstruction, TextUtil.trimToNull(command.comment()));
-        return finalizeGateDecision(ctx, updatedGate, summary, transitionTarget, TransitionName.ON_REWORK);
+        nodeExecutionTxService.markNodeExecutionSucceeded(
+                ctx.run().getId(), ctx.gate().getNodeExecutionId(), ctx.gate().getNodeId(),
+                jsonPayloads.toJson(summary)
+        );
+        RevisitDecision decision = new RevisitDecision(
+                ctx.gate().getNodeId(),
+                TransitionName.ON_REWORK,
+                transitionTarget,
+                reworkPlan.keepChanges(),
+                reworkPlan.sessionPolicyEffective(),
+                reworkInstruction,
+                TextUtil.trimToNull(command.comment()),
+                false
+        );
+        revisitOrchestrationService.revisit(ctx.run(), ctx.gate().getNodeExecutionId(), ctx.gate().getId(), decision);
+        return new GateActionResult(updatedGate, getRunEntity(ctx.run().getId()));
     }
 
     // --- template helpers ---

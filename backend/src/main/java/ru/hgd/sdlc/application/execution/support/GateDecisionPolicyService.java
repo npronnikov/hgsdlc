@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -100,17 +101,13 @@ public class GateDecisionPolicyService {
             throw new ValidationException("keep_changes is required for rework");
         }
 
-        boolean checkpointConfigured = isCheckpointEnabledForReworkTarget(flowModel, transitionTarget);
-        boolean requestedKeepChanges = Boolean.TRUE.equals(command.keepChanges());
-        boolean keepChanges = checkpointConfigured ? requestedKeepChanges : true;
+        boolean keepChanges = Boolean.TRUE.equals(command.keepChanges());
         String effectiveMode = keepChanges ? "keep" : "discard";
 
         String sessionPolicyRaw = TextUtil.trimToNull(command.sessionPolicy());
         ReworkSessionPolicy sessionPolicyEffective;
         boolean sharedSessionMode = run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION;
-        if (!keepChanges) {
-            sessionPolicyEffective = ReworkSessionPolicy.NEW_SESSION;
-        } else if (sharedSessionMode) {
+        if (sharedSessionMode) {
             if (sessionPolicyRaw != null) {
                 ReworkSessionPolicy requested = parseSessionPolicy(sessionPolicyRaw);
                 if (requested != ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
@@ -122,7 +119,7 @@ public class GateDecisionPolicyService {
             sessionPolicyEffective = ReworkSessionPolicy.RESUME_PREVIOUS_SESSION;
         } else {
             if (sessionPolicyRaw == null) {
-                throw new ValidationException("session_policy is required when keep_changes=true");
+                throw new ValidationException("session_policy is required");
             }
             sessionPolicyEffective = parseSessionPolicy(sessionPolicyRaw);
             if (sessionPolicyEffective == ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
@@ -206,15 +203,6 @@ public class GateDecisionPolicyService {
         }
     }
 
-    private boolean isCheckpointEnabledForReworkTarget(FlowModel flowModel, String targetNodeId) {
-        if (targetNodeId == null || targetNodeId.isBlank()) {
-            return false;
-        }
-        NodeModel targetNode = requireNode(flowModel, targetNodeId);
-        String targetKind = normalizeNodeKind(targetNode);
-        return Set.of(NodeKind.AI, NodeKind.COMMAND).contains(targetKind) && Boolean.TRUE.equals(targetNode.getCheckpointBeforeRun());
-    }
-
     private void ensureResumeSessionExists(RunEntity run, FlowModel flowModel, String transitionTargetNodeId) {
         NodeModel transitionTarget = requireNode(flowModel, transitionTargetNodeId);
         if (!NodeKind.AI.equals(normalizeNodeKind(transitionTarget))) {
@@ -223,7 +211,11 @@ public class GateDecisionPolicyService {
             );
         }
         boolean sessionExists = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(run.getId(), transitionTargetNodeId)
+                .findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+                        run.getId(),
+                        transitionTargetNodeId,
+                        NodeExecutionStatus.SUCCEEDED
+                )
                 .map(nodeExecution -> TextUtil.trimToNull(nodeExecution.getAgentSessionId()))
                 .isPresent();
         if (!sessionExists) {

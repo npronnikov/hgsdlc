@@ -1,27 +1,21 @@
 package ru.hgd.sdlc.application.execution.support;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
-import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
-import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -39,10 +33,6 @@ import java.util.Map;
 public class GatePayloadBuilder {
 
     private static final Logger log = LoggerFactory.getLogger(GatePayloadBuilder.class);
-    private static final String REWORK_REASON_TARGET_MISSING = "rework_target_missing";
-    private static final String REWORK_REASON_TARGET_KIND_UNSUPPORTED = "rework_target_kind_unsupported";
-    private static final String REWORK_REASON_TARGET_CHECKPOINT_DISABLED = "rework_target_checkpoint_disabled";
-    private static final String REWORK_REASON_TARGET_CHECKPOINT_NOT_FOUND = "target_checkpoint_not_found";
 
     private final HumanInputArtifactResolver humanInputArtifactResolver;
     private final ArtifactPathResolver artifactPathResolver;
@@ -51,8 +41,6 @@ public class GatePayloadBuilder {
     private final RunWorkspacePaths runWorkspacePaths;
     private final JsonPayloads jsonPayloads;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
-    private final ExecutionNodeExecutionRepository nodeExecutionRepository;
-    private final ObjectMapper objectMapper;
     private final GitReviewService gitReviewService;
     private final AuditTxService auditTxService;
 
@@ -64,8 +52,6 @@ public class GatePayloadBuilder {
             RunWorkspacePaths runWorkspacePaths,
             JsonPayloads jsonPayloads,
             ExecutionArtifactVersionRepository artifactVersionRepository,
-            ExecutionNodeExecutionRepository nodeExecutionRepository,
-            ObjectMapper objectMapper,
             GitReviewService gitReviewService,
             AuditTxService auditTxService
     ) {
@@ -76,8 +62,6 @@ public class GatePayloadBuilder {
         this.runWorkspacePaths = runWorkspacePaths;
         this.jsonPayloads = jsonPayloads;
         this.artifactVersionRepository = artifactVersionRepository;
-        this.nodeExecutionRepository = nodeExecutionRepository;
-        this.objectMapper = objectMapper;
         this.gitReviewService = gitReviewService;
         this.auditTxService = auditTxService;
     }
@@ -86,14 +70,10 @@ public class GatePayloadBuilder {
         Map<String, Object> payload = new LinkedHashMap<>();
         String nodeKind = normalizeNodeKind(node);
         if (NodeKind.HUMAN_APPROVAL.equals(nodeKind) || NodeKind.HUMAN_INPUT.equals(nodeKind)) {
-            ReworkDiscardAvailability reworkAvailability = resolveReworkDiscardAvailability(run, node);
-            payload.put("rework_mode", reworkAvailability.mode());
-            payload.put("rework_keep_changes", reworkAvailability.keepChanges());
-            payload.put("rework_keep_changes_selectable", reworkAvailability.keepChangesSelectable());
-            payload.put("rework_discard_available", reworkAvailability.discardAvailable());
-            if (reworkAvailability.unavailableReason() != null) {
-                payload.put("rework_discard_unavailable_reason", reworkAvailability.unavailableReason());
-            }
+            payload.put("rework_mode", "keep");
+            payload.put("rework_keep_changes", true);
+            payload.put("rework_keep_changes_selectable", true);
+            payload.put("rework_discard_available", true);
         }
         appendGitSummaryPayload(run, payload, nodeKind);
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
@@ -178,38 +158,6 @@ public class GatePayloadBuilder {
                 "added_lines", addedLines,
                 "removed_lines", removedLines,
                 "status_label", NodeKind.HUMAN_INPUT.equals(nodeKind) ? "Awaiting input" : "Ready for review"));
-    }
-
-    private ReworkDiscardAvailability resolveReworkDiscardAvailability(RunEntity run, NodeModel approvalNode) {
-        String targetNodeId = approvalNode == null ? null
-                : TextUtil.trimToNull(approvalNode.getHandlerTransition(TransitionName.ON_REWORK));
-        if (targetNodeId == null) {
-            return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
-        }
-        FlowModel flowModel = parseFlowSnapshot(run);
-        NodeModel targetNode = flowModel.getNodes().stream()
-                .filter(candidate -> targetNodeId.equals(candidate.getId()))
-                .findFirst()
-                .orElse(null);
-        if (targetNode == null) {
-            return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_MISSING);
-        }
-        String targetKind = normalizeNodeKind(targetNode);
-        if (!NodeKind.AI.equals(targetKind) && !NodeKind.COMMAND.equals(targetKind)) {
-            return new ReworkDiscardAvailability("discard", false, false, false, REWORK_REASON_TARGET_KIND_UNSUPPORTED);
-        }
-        if (!Boolean.TRUE.equals(targetNode.getCheckpointBeforeRun())) {
-            return new ReworkDiscardAvailability("keep", true, false, false, REWORK_REASON_TARGET_CHECKPOINT_DISABLED);
-        }
-        NodeExecutionEntity targetExecution = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), targetNodeId)
-                .orElse(null);
-        String checkpointCommitSha = targetExecution == null ? null
-                : TextUtil.trimToNull(targetExecution.getCheckpointCommitSha());
-        if (targetExecution == null || !targetExecution.isCheckpointEnabled() || checkpointCommitSha == null) {
-            return new ReworkDiscardAvailability("keep", true, true, false, REWORK_REASON_TARGET_CHECKPOINT_NOT_FOUND);
-        }
-        return new ReworkDiscardAvailability("keep", true, true, true, null);
     }
 
     private List<Map<String, Object>> resolveGateContextArtifacts(RunEntity run, NodeModel node) {
@@ -306,19 +254,4 @@ public class GatePayloadBuilder {
         return normalized;
     }
 
-    private FlowModel parseFlowSnapshot(RunEntity run) {
-        try {
-            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
-        } catch (JsonProcessingException ex) {
-            throw new ValidationException("Invalid run flow_snapshot_json");
-        }
-    }
-
-    private record ReworkDiscardAvailability(
-            String mode,
-            boolean keepChanges,
-            boolean keepChangesSelectable,
-            boolean discardAvailable,
-            String unavailableReason) {
-    }
 }

@@ -1,0 +1,137 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.GateTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.util.UUID;
+
+@Service
+public class RevisitOrchestrationService {
+
+    private final ObjectMapper objectMapper;
+    private final RevisitWorkspaceService revisitWorkspaceService;
+    private final RunStateTxService runStateTxService;
+    private final AuditTxService auditTxService;
+    private final GateTxService gateTxService;
+    private final JsonPayloads jsonPayloads;
+
+    public RevisitOrchestrationService(
+            ObjectMapper objectMapper,
+            RevisitWorkspaceService revisitWorkspaceService,
+            RunStateTxService runStateTxService,
+            AuditTxService auditTxService,
+            GateTxService gateTxService,
+            JsonPayloads jsonPayloads
+    ) {
+        this.objectMapper = objectMapper;
+        this.revisitWorkspaceService = revisitWorkspaceService;
+        this.runStateTxService = runStateTxService;
+        this.auditTxService = auditTxService;
+        this.gateTxService = gateTxService;
+        this.jsonPayloads = jsonPayloads;
+    }
+
+    public void revisit(RunEntity run, UUID nodeExecutionId, UUID gateId, RevisitDecision decision) {
+        String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
+        if (targetNodeId == null) {
+            throw new ValidationException("target_node_id is required for revisit");
+        }
+        NodeModel targetNode = requireTargetNode(run, targetNodeId);
+        String targetNodeKind = normalizeNodeKind(targetNode);
+        if (!NodeKind.AI.equals(targetNodeKind) && !NodeKind.COMMAND.equals(targetNodeKind)) {
+            throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
+        }
+
+        String preAttemptSha = revisitWorkspaceService.apply(run, targetNodeId, decision.keepChanges());
+        if (decision.appendToFeatureRequest()) {
+            gateTxService.appendFeatureRequestClarification(run.getId(), decision.reworkInstruction());
+        }
+
+        runStateTxService.applyTransition(
+                run.getId(),
+                nodeExecutionId,
+                gateId,
+                targetNodeId,
+                decision.sourceRoute(),
+                jsonPayloads.mapOf(
+                        "source_node_id", decision.sourceNodeId(),
+                        "source_route", decision.sourceRoute(),
+                        "target_node_id", targetNodeId,
+                        "keep_changes", decision.keepChanges(),
+                        "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
+                        "rework_instruction", decision.reworkInstruction(),
+                        "comment", decision.comment(),
+                        "pre_attempt_sha", preAttemptSha,
+                        "append_to_feature_request", decision.appendToFeatureRequest()
+                )
+        );
+        auditTxService.appendAudit(
+                run.getId(),
+                nodeExecutionId,
+                gateId,
+                "revisit_requested",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "source_node_id", decision.sourceNodeId(),
+                        "source_route", decision.sourceRoute(),
+                        "target_node_id", targetNodeId,
+                        "target_node_kind", targetNodeKind,
+                        "keep_changes", decision.keepChanges(),
+                        "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
+                        "rework_instruction", decision.reworkInstruction(),
+                        "comment", decision.comment(),
+                        "pre_attempt_sha", preAttemptSha,
+                        "append_to_feature_request", decision.appendToFeatureRequest()
+                )
+        );
+    }
+
+    private NodeModel requireTargetNode(RunEntity run, String nodeId) {
+        FlowModel flowModel;
+        try {
+            flowModel = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Invalid run flow_snapshot_json");
+        }
+        if (flowModel.getNodes() == null || flowModel.getNodes().isEmpty()) {
+            throw new ValidationException("Flow nodes are empty");
+        }
+        return flowModel.getNodes().stream()
+                .filter(candidate -> nodeId.equals(candidate.getId()))
+                .findFirst()
+                .orElseThrow(() -> new ValidationException("Node not found in flow: " + nodeId));
+    }
+
+    private String normalizeNodeKind(NodeModel node) {
+        String kind = TextUtil.trimToNull(node.getNodeKind());
+        if (kind == null) {
+            kind = TextUtil.trimToNull(node.getType());
+        }
+        if (kind == null && node.getGateKind() != null) {
+            kind = node.getGateKind();
+        }
+        if (kind == null) {
+            return "";
+        }
+        String normalized = TextUtil.normalize(kind);
+        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
+            return NodeKind.COMMAND;
+        }
+        return normalized;
+    }
+}

@@ -264,6 +264,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 "comment", "Need rework",
                 "instruction", "Regenerate questions with clearer structure",
                 "keep_changes", false,
+                "session_policy", "new_session",
                 "reviewed_artifact_version_ids", List.of()
         ));
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", firstGate.getId())
@@ -302,22 +303,22 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 .andReturn();
         JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasGateReworkRequested = false;
-        boolean hasCheckpointReset = false;
+        boolean hasRevisitRequested = false;
         boolean hasGateSubmit = false;
         for (JsonNode event : events) {
             String eventType = event.path("event_type").asText();
             if ("gate_rework_requested".equals(eventType)) {
                 hasGateReworkRequested = true;
             }
-            if ("checkpoint_reset_applied".equals(eventType)) {
-                hasCheckpointReset = true;
+            if ("revisit_requested".equals(eventType)) {
+                hasRevisitRequested = true;
             }
             if ("gate_input_submitted".equals(eventType)) {
                 hasGateSubmit = true;
             }
         }
         Assertions.assertTrue(hasGateReworkRequested, "Expected gate_rework_requested event");
-        Assertions.assertTrue(hasCheckpointReset, "Expected checkpoint_reset_applied event");
+        Assertions.assertTrue(hasRevisitRequested, "Expected revisit_requested event");
         Assertions.assertTrue(hasGateSubmit, "Expected gate_input_submitted event");
     }
 

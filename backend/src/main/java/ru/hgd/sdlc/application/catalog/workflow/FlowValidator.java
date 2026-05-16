@@ -99,10 +99,6 @@ public class FlowValidator {
             errors.add("Unsupported node type: " + node.getId());
             return;
         }
-        if (Boolean.TRUE.equals(node.getCheckpointBeforeRun()) && !Set.of(NodeKind.AI, NodeKind.COMMAND).contains(nodeKind)) {
-            errors.add("checkpoint_before_run is only allowed for ai/command nodes: " + node.getId());
-        }
-
         validateExecutionContext(node, nodeKind, nodesById, errors);
         validateDeclaredOutputs(node, nodeKind, errors);
 
@@ -185,6 +181,9 @@ public class FlowValidator {
             if (cyclicEdges.contains(edgeKey) && handler.getMaxLoopCount() == null) {
                 errors.add("max_loop_count is required for cyclic transition " + handlerName + " on node: " + node.getId());
             }
+            if (TransitionName.ON_REWORK.equals(handlerName)) {
+                validateReworkHandler(node, nodeKind, handler, errors);
+            }
             // session_policy validation for custom AI handlers
             if (NodeKind.AI.equals(nodeKind)
                     && !AI_SYSTEM_HANDLERS.contains(handlerName)) {
@@ -225,13 +224,33 @@ public class FlowValidator {
             }
             return;
         }
-        boolean hasRouteHandler = node.getHandlers().keySet().stream()
-                .anyMatch((handlerName) -> handlerName != null
-                        && handlerName.startsWith("on_")
-                        && !TransitionName.ON_FAILURE.equals(handlerName));
+        boolean hasRouteHandler = node.getHandlers().entrySet().stream()
+                .anyMatch((entry) -> entry.getValue() != null
+                        && entry.getValue().getTransition() != null
+                        && !TransitionName.ON_FAILURE.equals(entry.getKey()));
         if (!hasRouteHandler) {
             errors.add("AI dynamic node requires at least one route handler (on_success, on_rework or custom on_*): "
                     + node.getId());
+        }
+    }
+
+    private void validateReworkHandler(NodeModel node, String nodeKind, HandlerConfig handler, List<String> errors) {
+        if (!NodeKind.AI.equals(nodeKind) && !NodeKind.COMMAND.equals(nodeKind)
+                && !NodeKind.HUMAN_INPUT.equals(nodeKind) && !NodeKind.HUMAN_APPROVAL.equals(nodeKind)) {
+            errors.add("on_rework is allowed only for ai, command and human gate nodes: " + node.getId());
+            return;
+        }
+        if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)) {
+            if (handler.getKeepChanges() == null) {
+                errors.add("keep_changes is required for on_rework handler on node: " + node.getId());
+            }
+            String sessionPolicy = handler.getSessionPolicy();
+            if (sessionPolicy == null || sessionPolicy.isBlank()) {
+                errors.add("session_policy is required for on_rework handler on node: " + node.getId());
+            } else if (!SESSION_POLICY_VALUES.contains(sessionPolicy)) {
+                errors.add("session_policy must be new_session or resume_previous_session for handler on_rework on node: "
+                        + node.getId());
+            }
         }
     }
 

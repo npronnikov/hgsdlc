@@ -1,27 +1,24 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 @Component
-public class NodeCheckpointService {
+public class CheckpointService {
 
     private final RunGitCommandRunner gitCommandRunner;
     private final NodeExecutionTxService nodeExecutionTxService;
@@ -31,7 +28,7 @@ public class NodeCheckpointService {
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
 
-    public NodeCheckpointService(
+    public CheckpointService(
             RunGitCommandRunner gitCommandRunner,
             NodeExecutionTxService nodeExecutionTxService,
             AuditTxService auditTxService,
@@ -49,22 +46,20 @@ public class NodeCheckpointService {
         this.jsonPayloads = jsonPayloads;
     }
 
-    public void createCheckpointBeforeExecution(
-            RunEntity run,
-            NodeModel node,
-            NodeExecutionEntity execution,
-            String nodeKind) {
-        if (!Boolean.TRUE.equals(node.getCheckpointBeforeRun())) {
-            return;
-        }
-        if (!Set.of(NodeKind.AI, NodeKind.COMMAND).contains(nodeKind)) {
+    public void takePreAttemptCheckpoint(RunEntity run, NodeExecutionEntity execution) {
+        String nodeKind = TextUtil.normalize(TextUtil.trimToNull(execution.getNodeKind()));
+        if (!"ai".equals(nodeKind) && !"command".equals(nodeKind)) {
             return;
         }
 
         Path operationRoot = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
         Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
-        String checkpointCommitMessage = "checkpoint:" + node.getId() + ":" + execution.getId();
+        ensureGitRepository(run, execution, workingDirectory, operationRoot);
         configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
+        String checkpointCommitMessage = "checkpoint:pre:"
+                + run.getId() + ":"
+                + execution.getNodeId() + ":attempt-"
+                + execution.getAttemptNo();
 
         CommandResult addResult = runGitCommand(run, execution, "checkpoint_add",
                 List.of("git", "add", "-A"), workingDirectory, operationRoot);
@@ -95,14 +90,42 @@ public class NodeCheckpointService {
                     false);
         }
 
-        nodeExecutionTxService.markNodeExecutionCheckpoint(run.getId(), execution.getId(), checkpointSha, clockPort.now());
+        nodeExecutionTxService.markNodeExecutionPreAttempt(run.getId(), execution.getId(), checkpointSha, clockPort.now());
         auditTxService.appendAudit(
                 run.getId(), execution.getId(), null,
                 "checkpoint_created", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
-                        "checkpoint_commit_sha", checkpointSha,
+                        "pre_attempt_sha", checkpointSha,
                         "stdout", TextUtil.truncate(commitResult.stdout(), 4000),
                         "stderr", TextUtil.truncate(commitResult.stderr(), 4000)));
+    }
+
+    private void ensureGitRepository(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            Path workingDirectory,
+            Path operationRoot
+    ) {
+        CommandResult checkResult = runGitCommand(
+                run,
+                execution,
+                "checkpoint_git_repo_check",
+                List.of("git", "rev-parse", "--is-inside-work-tree"),
+                workingDirectory,
+                operationRoot
+        );
+        if (checkResult.exitCode() == 0) {
+            return;
+        }
+        CommandResult initResult = runGitCommand(
+                run,
+                execution,
+                "checkpoint_git_init",
+                List.of("git", "init"),
+                workingDirectory,
+                operationRoot
+        );
+        ensureGitCommandSuccess("git init", initResult);
     }
 
     private void configureCheckpointGitIdentity(

@@ -24,6 +24,8 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
@@ -57,6 +59,7 @@ public class AiNodeExecutionService {
     private final ExecutionRunRepository runRepository;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
+    private final RevisitOrchestrationService revisitOrchestrationService;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
 
     public AiNodeExecutionService(
@@ -73,6 +76,7 @@ public class AiNodeExecutionService {
             ExecutionRunRepository runRepository,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
+            RevisitOrchestrationService revisitOrchestrationService,
             List<CodingAgentPort> codingAgentStrategies
     ) {
         this.instructionTemplateRenderer = instructionTemplateRenderer;
@@ -88,6 +92,7 @@ public class AiNodeExecutionService {
         this.runRepository = runRepository;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
+        this.revisitOrchestrationService = revisitOrchestrationService;
         this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
                 : codingAgentStrategies)
                 .stream()
@@ -364,9 +369,28 @@ public class AiNodeExecutionService {
                     jsonPayloads.mapOf(
                             "node_id", node.getId(),
                             "handler", handlerName,
-                            "transition", handler.getTransition()
+                        "transition", handler.getTransition()
                     )
             );
+        }
+        boolean revisitRoute = TransitionName.ON_REWORK.equals(handlerName)
+                || handler.getKeepChanges() != null
+                || handler.getSessionPolicy() != null
+                || Boolean.TRUE.equals(handler.getAppendToFeatureRequest());
+        if (revisitRoute) {
+            ReworkSessionPolicy sessionPolicy = resolveReworkSessionPolicy(handler, node.getId(), handlerName);
+            RevisitDecision decision = new RevisitDecision(
+                    node.getId(),
+                    handlerName,
+                    handler.getTransition(),
+                    !Boolean.FALSE.equals(handler.getKeepChanges()),
+                    sessionPolicy,
+                    nodeExecutionSupportService.extractStringFromJson(stepSummaryJson, "rework_instruction"),
+                    null,
+                    Boolean.TRUE.equals(handler.getAppendToFeatureRequest())
+            );
+            revisitOrchestrationService.revisit(run, execution.getId(), null, decision);
+            return true;
         }
         stepService.applyTransition(run, execution, null, handler.getTransition(), handlerName);
         return true;
@@ -482,7 +506,11 @@ public class AiNodeExecutionService {
 
         if (reworkContext != null && "resume_previous_session".equals(reworkContext.sessionPolicy())) {
             String previousSessionId = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(run.getId(), node.getId())
+                    .findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+                            run.getId(),
+                            node.getId(),
+                            NodeExecutionStatus.SUCCEEDED
+                    )
                     .map(NodeExecutionEntity::getAgentSessionId)
                     .map(TextUtil::trimToNull)
                     .orElse(null);
@@ -638,6 +666,22 @@ public class AiNodeExecutionService {
             return "Agent";
         }
         return Character.toUpperCase(normalized.charAt(0)) + normalized.substring(1);
+    }
+
+    private ReworkSessionPolicy resolveReworkSessionPolicy(HandlerConfig handler, String nodeId, String handlerName) {
+        String rawPolicy = TextUtil.trimToNull(handler.getSessionPolicy());
+        if (rawPolicy == null) {
+            return ReworkSessionPolicy.RESUME_PREVIOUS_SESSION;
+        }
+        try {
+            return ReworkSessionPolicy.fromApiValue(rawPolicy);
+        } catch (IllegalArgumentException ex) {
+            throw new RunStepService.NodeFailureException(
+                    "TRANSITION_NOT_FOUND",
+                    "Invalid session_policy for handler " + handlerName + " on node " + nodeId + ": " + rawPolicy,
+                    false
+            );
+        }
     }
 
     private record AgentSessionSelection(

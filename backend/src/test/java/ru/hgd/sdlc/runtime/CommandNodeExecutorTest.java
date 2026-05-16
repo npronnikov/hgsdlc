@@ -32,7 +32,6 @@ class CommandNodeExecutorTest {
                 .id("cmd-node")
                 .title("Run Command")
                 .nodeKind("command")
-                .checkpointBeforeRun(false)
                 .instruction("echo hello")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()

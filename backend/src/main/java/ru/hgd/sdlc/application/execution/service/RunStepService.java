@@ -14,14 +14,16 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.NodeCheckpointService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
@@ -49,7 +51,8 @@ public class RunStepService {
     private final ObjectMapper objectMapper;
     private final NodeExecutionRouter nodeExecutionRouter;
     private final JsonPayloads jsonPayloads;
-    private final NodeCheckpointService nodeCheckpointService;
+    private final CheckpointService checkpointService;
+    private final RevisitOrchestrationService revisitOrchestrationService;
     private final RunGateOrchestrationService runGateOrchestrationService;
     private final AiNodeExecutionService aiNodeExecutionService;
     private final CommandNodeExecutionService commandNodeExecutionService;
@@ -64,7 +67,8 @@ public class RunStepService {
             ObjectMapper objectMapper,
             NodeExecutionRouter nodeExecutionRouter,
             JsonPayloads jsonPayloads,
-            NodeCheckpointService nodeCheckpointService,
+            CheckpointService checkpointService,
+            RevisitOrchestrationService revisitOrchestrationService,
             RunGateOrchestrationService runGateOrchestrationService,
             AiNodeExecutionService aiNodeExecutionService,
             CommandNodeExecutionService commandNodeExecutionService,
@@ -78,7 +82,8 @@ public class RunStepService {
         this.objectMapper = objectMapper;
         this.nodeExecutionRouter = nodeExecutionRouter;
         this.jsonPayloads = jsonPayloads;
-        this.nodeCheckpointService = nodeCheckpointService;
+        this.checkpointService = checkpointService;
+        this.revisitOrchestrationService = revisitOrchestrationService;
         this.runGateOrchestrationService = runGateOrchestrationService;
         this.aiNodeExecutionService = aiNodeExecutionService;
         this.commandNodeExecutionService = commandNodeExecutionService;
@@ -119,7 +124,7 @@ public class RunStepService {
         NodeExecutionEntity execution = createNodeExecution(run, node, nodeKind);
 
         try {
-            createCheckpointBeforeExecution(run, node, execution, nodeKind);
+            createCheckpointBeforeExecution(run, execution);
             return nodeExecutionRouter.execute(this, run, node, execution, nodeKind);
         } catch (NodeFailureException ex) {
             nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
@@ -192,6 +197,17 @@ public class RunStepService {
                         "used_retries", usedRetries,
                         "retry_no", retryNo
                 ));
+        RevisitDecision retryDecision = new RevisitDecision(
+                node.getId(),
+                "retry",
+                node.getId(),
+                false,
+                ReworkSessionPolicy.RESUME_PREVIOUS_SESSION,
+                null,
+                null,
+                false
+        );
+        revisitOrchestrationService.revisit(run, execution.getId(), null, retryDecision);
         return true;
     }
 
@@ -331,12 +347,8 @@ public class RunStepService {
         return nodeExecutionTxService.createNodeExecution(run.getId(), node.getId(), nodeKind, attempt);
     }
 
-    private void createCheckpointBeforeExecution(
-            RunEntity run,
-            NodeModel node,
-            NodeExecutionEntity execution,
-            String nodeKind) {
-        nodeCheckpointService.createCheckpointBeforeExecution(run, node, execution, nodeKind);
+    private void createCheckpointBeforeExecution(RunEntity run, NodeExecutionEntity execution) {
+        checkpointService.takePreAttemptCheckpoint(run, execution);
     }
 
     FlowModel parseFlowSnapshot(RunEntity run) {

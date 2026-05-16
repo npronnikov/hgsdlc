@@ -23,6 +23,10 @@ public final class RuntimeSnapshotAssertions {
             "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z"
     );
     private static final Pattern HEX_PATTERN = Pattern.compile("(?i)\\b[0-9a-f]{7,40}\\b");
+    private static final Pattern GIT_COMMIT_HEADER_HASH_PATTERN = Pattern.compile(
+            "(\\[[^\\]\\n]*\\s)([0-9a-f]{7,40})(\\])",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private RuntimeSnapshotAssertions() {
     }
@@ -107,6 +111,7 @@ public final class RuntimeSnapshotAssertions {
 
         result = UUID_PATTERN.matcher(result).replaceAll("<uuid>");
         result = INSTANT_PATTERN.matcher(result).replaceAll("<instant>");
+        result = GIT_COMMIT_HEADER_HASH_PATTERN.matcher(result).replaceAll("$1<hex>$3");
 
         if (fieldName != null && fieldName.toLowerCase().contains("checksum")) {
             return "<checksum>";

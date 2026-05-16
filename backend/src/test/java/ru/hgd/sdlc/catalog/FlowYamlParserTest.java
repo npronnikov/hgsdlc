@@ -88,8 +88,7 @@ class FlowYamlParserTest {
     }
 
     @Test
-    void missingRequiredCommandNodeFieldThrowsValidationException() {
-        // command node missing checkpoint_before_run
+    void commandNodeWithoutCheckpointBeforeRunParses() {
         String yaml = """
                 id: test
                 version: "1.0"
@@ -102,7 +101,8 @@ class FlowYamlParserTest {
                     title: Step
                     type: command
                     execution_context: []
-                    on_success: done
+                    on_success:
+                      transition: done
                   - id: done
                     title: Terminal
                     type: terminal
@@ -110,7 +110,8 @@ class FlowYamlParserTest {
                     produced_artifacts: []
                     expected_mutations: []
                 """;
-        Assertions.assertThrows(ValidationException.class, () -> parser.parse(yaml));
+        FlowModel model = parser.parse(yaml);
+        Assertions.assertNotNull(model);
     }
 
     @Test
@@ -163,7 +164,6 @@ class FlowYamlParserTest {
                   - id: run-cmd
                     title: Run Command
                     type: command
-                    checkpoint_before_run: false
                     execution_context: []
                     instruction: echo hello
                     produced_artifacts: []
@@ -184,7 +184,6 @@ class FlowYamlParserTest {
 
         Assertions.assertEquals(2, model.getNodes().size());
         Assertions.assertEquals("command", model.getNodes().get(0).getType());
-        Assertions.assertFalse(model.getNodes().get(0).getCheckpointBeforeRun());
     }
 
     @Test
@@ -249,7 +248,6 @@ class FlowYamlParserTest {
                     title: Apply
                     type: ai
                     routing_type: static
-                    checkpoint_before_run: false
                     execution_context: []
                     instruction: |
                       <#if step.ai_review.verdict == "rework">

@@ -221,7 +221,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "Discard changes",
                 "Rework required",
                 false,
-                null,
+                "new_session",
                 List.of()
         );
         gateDecisionService.requestRework(gate.getId(), command, flowConfigurator);
@@ -323,7 +323,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "Discard changes",
                 "Regenerate questions from checkpoint",
                 false,
-                null,
+                "new_session",
                 List.of()
         );
         gateDecisionService.requestRework(gate.getId(), command, flowConfigurator);
@@ -337,7 +337,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void requestReworkDiscardIgnoresInvalidSessionPolicy() throws Exception {
+    void requestReworkDiscardRejectsInvalidSessionPolicy() throws Exception {
         var flow = createPublishedFlow(
                 "gate-rework-discard-ignore-policy",
                 humanApprovalFlowYaml("gate-rework-discard-ignore-policy", "MARKER"),
@@ -357,13 +357,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 List.of()
         );
 
-        gateDecisionService.requestRework(gate.getId(), command, flowConfigurator);
-
-        GateInstanceEntity updatedGate = gateInstanceRepository.findById(gate.getId())
-                .orElseThrow(() -> new IllegalStateException("Gate not found after rework"));
-        JsonNode payload = objectMapper.readTree(updatedGate.getPayloadJson());
-        Assertions.assertEquals("invalid_policy_value", payload.path("session_policy_requested").asText());
-        Assertions.assertEquals("new_session", payload.path("session_policy_effective").asText());
+        Assertions.assertThrows(
+                ValidationException.class,
+                () -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator)
+        );
     }
 
     @Test

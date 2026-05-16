@@ -20,7 +20,6 @@ nodes:
     title: Генерация уточняющих вопросов
     type: ai
     routing_type: static
-    checkpoint_before_run: false
     execution_context: []
     instruction: |
       <#if (run.feature_request)?? && run.feature_request?has_content>
@@ -78,7 +77,6 @@ nodes:
     title: Построение плана имплементации
     type: ai
     routing_type: static
-    checkpoint_before_run: false
     execution_context:
       - type: artifact_ref
         node_id: human-answer-questions
@@ -135,7 +133,6 @@ nodes:
     title: Реализация по плану
     type: ai
     routing_type: static
-    checkpoint_before_run: true
     execution_context:
       - type: artifact_ref
         node_id: ai-implementation-plan
@@ -172,7 +169,6 @@ nodes:
     title: Ревью кода
     type: ai
     routing_type: dynamic
-    checkpoint_before_run: false
     execution_context:
       - type: artifact_ref
         node_id: ai-implementation-plan
@@ -222,6 +218,8 @@ nodes:
       transition: approve-final-code
     on_rework:
       transition: ai-develop
+      keep_changes: true
+      session_policy: resume_previous_session
       max_loop_count: 3
     retry_policy:
       attempts: 3

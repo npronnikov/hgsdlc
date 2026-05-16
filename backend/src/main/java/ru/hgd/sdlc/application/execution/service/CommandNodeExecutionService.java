@@ -14,6 +14,8 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
@@ -38,6 +40,7 @@ public class CommandNodeExecutionService {
     private final SettingsService settingsService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspaceFs workspaceFs;
+    private final RevisitOrchestrationService revisitOrchestrationService;
 
     public CommandNodeExecutionService(
             NodeExecutionSupportService nodeExecutionSupportService,
@@ -47,7 +50,8 @@ public class CommandNodeExecutionService {
             ProcessExecutionPort processExecutionPort,
             SettingsService settingsService,
             RunWorkspacePaths runWorkspacePaths,
-            WorkspaceFs workspaceFs
+            WorkspaceFs workspaceFs,
+            RevisitOrchestrationService revisitOrchestrationService
     ) {
         this.nodeExecutionSupportService = nodeExecutionSupportService;
         this.auditTxService = auditTxService;
@@ -57,6 +61,7 @@ public class CommandNodeExecutionService {
         this.settingsService = settingsService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspaceFs = workspaceFs;
+        this.revisitOrchestrationService = revisitOrchestrationService;
     }
 
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -168,6 +173,24 @@ public class CommandNodeExecutionService {
                     );
                 }
             }
+            boolean revisitRoute = TransitionName.ON_REWORK.equals(route)
+                    || handler.getKeepChanges() != null
+                    || handler.getSessionPolicy() != null
+                    || Boolean.TRUE.equals(handler.getAppendToFeatureRequest());
+            if (revisitRoute) {
+                RevisitDecision decision = new RevisitDecision(
+                        node.getId(),
+                        route,
+                        handler.getTransition(),
+                        !Boolean.FALSE.equals(handler.getKeepChanges()),
+                        resolveReworkSessionPolicy(handler, node.getId(), route),
+                        nodeExecutionSupportService.extractStringFromJson(stepSummaryJson, "rework_instruction"),
+                        null,
+                        Boolean.TRUE.equals(handler.getAppendToFeatureRequest())
+                );
+                revisitOrchestrationService.revisit(run, execution.getId(), null, decision);
+                return true;
+            }
             stepService.applyTransition(run, execution, null, handler.getTransition(), route);
             return true;
         }
@@ -262,6 +285,22 @@ public class CommandNodeExecutionService {
     private static class RunCancelledException extends RuntimeException {
         private RunCancelledException(String message) {
             super(message);
+        }
+    }
+
+    private ReworkSessionPolicy resolveReworkSessionPolicy(HandlerConfig handler, String nodeId, String handlerName) {
+        String rawPolicy = TextUtil.trimToNull(handler.getSessionPolicy());
+        if (rawPolicy == null) {
+            return ReworkSessionPolicy.RESUME_PREVIOUS_SESSION;
+        }
+        try {
+            return ReworkSessionPolicy.fromApiValue(rawPolicy);
+        } catch (IllegalArgumentException ex) {
+            throw new RunStepService.NodeFailureException(
+                    "TRANSITION_NOT_FOUND",
+                    "Invalid session_policy for handler " + handlerName + " on node " + nodeId + ": " + rawPolicy,
+                    false
+            );
         }
     }
 }

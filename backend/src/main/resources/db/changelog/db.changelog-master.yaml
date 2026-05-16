@@ -93,3 +93,5 @@ databaseChangeLog:
       file: db/changelog/051-benchmark-rerun.sql
   - include:
       file: db/changelog/052-remove-pending-rework-fields.sql
+  - include:
+      file: db/changelog/053-revisit-checkpoint-fields.sql

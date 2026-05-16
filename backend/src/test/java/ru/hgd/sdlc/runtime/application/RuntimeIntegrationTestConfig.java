@@ -113,6 +113,7 @@ public class RuntimeIntegrationTestConfig {
                         List.of(),
                         List.of(),
                         false,
+                        false,
                         request.workflowProgress() == null ? List.of() : request.workflowProgress(),
                         request.node().getSkillRefs() == null ? List.of() : request.node().getSkillRefs(),
                         request.node().getId(),

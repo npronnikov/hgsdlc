@@ -22,6 +22,11 @@ public interface ExecutionNodeExecutionRepository {
             UUID runId,
             String nodeId
     );
+    Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
+    );
 
     boolean existsByRunIdAndAgentSessionId(UUID runId, String agentSessionId);
 

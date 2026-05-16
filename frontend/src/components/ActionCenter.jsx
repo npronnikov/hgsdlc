@@ -36,7 +36,6 @@ function ApprovalForm({ gate, onComplete }) {
   const [instruction, setInstruction] = useState('');
   const [activeAction, setActiveAction] = useState(null);
   const [keepChanges, setKeepChanges] = useState(gate?.payload?.rework_keep_changes !== false);
-  const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
   const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
   const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
   const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
@@ -158,7 +157,7 @@ function ApprovalForm({ gate, onComplete }) {
               }
               setKeepChanges(checked);
             }}
-            disabled={!keepChangesSelectable || activeAction !== null}
+            disabled={activeAction !== null}
             checkedChildren="Keep"
             unCheckedChildren="Discard"
           />

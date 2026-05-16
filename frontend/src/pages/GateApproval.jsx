@@ -33,7 +33,6 @@ export default function GateApproval() {
   const [instruction, setInstruction] = useState('');
   const [keepChanges, setKeepChanges] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
   const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
   const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
   const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
@@ -195,7 +194,7 @@ export default function GateApproval() {
                   }
                   setKeepChanges(checked);
                 }}
-                disabled={!keepChangesSelectable || submitting}
+                disabled={submitting}
                 checkedChildren="Keep"
                 unCheckedChildren="Discard"
               />

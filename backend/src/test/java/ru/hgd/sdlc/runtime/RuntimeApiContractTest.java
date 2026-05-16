@@ -224,12 +224,11 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.current_gate.payload.rework_mode").value("keep"))
                 .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes").value(true))
                 .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes_selectable").value(true))
-                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(false))
-                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_unavailable_reason").value("target_checkpoint_not_found"));
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(true));
     }
 
     @Test
-    void reworkUsesKeepModeWhenCheckpointIsDisabledOnTargetNode() throws Exception {
+    void reworkDiscardFailsWhenReworkTargetHasNoPreviousAttempt() throws Exception {
         var flow = createPublishedFlow(
                 "checkpoint-disabled-flow",
                 checkpointDisabledFlowYaml("checkpoint-disabled-flow"),
@@ -245,9 +244,8 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.current_gate.gate_kind").value("human_approval"))
                 .andExpect(jsonPath("$.data.current_gate.payload.rework_mode").value("keep"))
                 .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes").value(true))
-                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes_selectable").value(false))
-                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(false))
-                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_unavailable_reason").value("rework_target_checkpoint_disabled"))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_keep_changes_selectable").value(true))
+                .andExpect(jsonPath("$.data.current_gate.payload.rework_discard_available").value(true))
                 .andReturn();
         JsonNode runJson = parseJson(readBody(runResult)).path("data");
         JsonNode currentGate = runJson.path("current_gate");
@@ -264,8 +262,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.transition").value("on_rework"));
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -296,6 +293,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "comment", "Need regenerated questions",
                 "instruction", "Regenerate and expand questionnaire",
                 "keep_changes", false,
+                "session_policy", "new_session",
                 "reviewed_artifact_version_ids", List.of()
         ));
         mockMvc.perform(post("/api/gates/{gateId}/request-rework", currentGate.path("gate_id").asText())

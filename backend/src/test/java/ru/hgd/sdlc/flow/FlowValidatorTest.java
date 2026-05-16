@@ -472,7 +472,6 @@ class FlowValidatorTest {
                 .type("command")
                 .executionContext(List.of())
                 .instruction("echo ok")
-                .checkpointBeforeRun(true)
                 .handlers(executorHandlers)
                 .build();
         Map<String, HandlerConfig> approvalHandlers = new LinkedHashMap<>();
@@ -557,7 +556,12 @@ class FlowValidatorTest {
                 .handlers(aiHandlers("critic"))
                 .build();
         Map<String, HandlerConfig> criticHandlers = new LinkedHashMap<>();
-        criticHandlers.put("on_rework", hc("writer", 3));  // cyclic, has max_loop_count
+        criticHandlers.put("on_rework", HandlerConfig.builder()
+                .transition("writer")
+                .maxLoopCount(3)
+                .keepChanges(true)
+                .sessionPolicy("resume_previous_session")
+                .build());  // cyclic, has max_loop_count
         criticHandlers.put("on_approve", hc("end"));
         NodeModel critic = NodeModel.builder()
                 .id("critic")
@@ -762,10 +766,14 @@ class FlowValidatorTest {
     }
 
     @Test
-    void aiDynamicForbidsOnSuccess() {
+    void aiDynamicAllowsOnSuccessWhenRouteHandlersExist() {
         Map<String, HandlerConfig> handlers = new LinkedHashMap<>();
         handlers.put("on_success", hc("done"));
-        handlers.put("on_rework", hc("done"));
+        handlers.put("on_rework", HandlerConfig.builder()
+                .transition("done")
+                .keepChanges(true)
+                .sessionPolicy("new_session")
+                .build());
         NodeModel ai = NodeModel.builder()
                 .id("ai")
                 .type("ai")
@@ -789,7 +797,7 @@ class FlowValidatorTest {
                 .nodes(List.of(ai, done))
                 .build();
         List<String> errors = validator.validate(flow);
-        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI dynamic node forbids on_success")));
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
     }
 
     @Test
@@ -817,7 +825,7 @@ class FlowValidatorTest {
                 .nodes(List.of(ai, done))
                 .build();
         List<String> errors = validator.validate(flow);
-        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI dynamic node requires at least one custom on_* handler")));
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("AI dynamic node requires at least one route handler")));
     }
 
     private FlowModel aiFlowWithRetryPolicy(ObjectNode retryPolicy) {

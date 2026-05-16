@@ -13,10 +13,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.NodeExecutionRouter;
+import ru.hgd.sdlc.application.execution.service.RevisitOrchestrationService;
 import ru.hgd.sdlc.application.execution.service.RunGateOrchestrationService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.NodeCheckpointService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -36,7 +37,8 @@ class RunStepServiceTest {
     private AuditTxService auditTxService;
     private NodeExecutionRouter nodeExecutionRouter;
     private JsonPayloads jsonPayloads;
-    private NodeCheckpointService nodeCheckpointService;
+    private CheckpointService checkpointService;
+    private RevisitOrchestrationService revisitOrchestrationService;
     private RunGateOrchestrationService runGateOrchestrationService;
     private AiNodeExecutionService aiNodeExecutionService;
     private CommandNodeExecutionService commandNodeExecutionService;
@@ -51,7 +53,8 @@ class RunStepServiceTest {
         auditTxService = Mockito.mock(AuditTxService.class);
         nodeExecutionRouter = Mockito.mock(NodeExecutionRouter.class);
         jsonPayloads = Mockito.mock(JsonPayloads.class);
-        nodeCheckpointService = Mockito.mock(NodeCheckpointService.class);
+        checkpointService = Mockito.mock(CheckpointService.class);
+        revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
         runGateOrchestrationService = Mockito.mock(RunGateOrchestrationService.class);
         aiNodeExecutionService = Mockito.mock(AiNodeExecutionService.class);
         commandNodeExecutionService = Mockito.mock(CommandNodeExecutionService.class);
@@ -64,7 +67,8 @@ class RunStepServiceTest {
                 new ObjectMapper(),
                 nodeExecutionRouter,
                 jsonPayloads,
-                nodeCheckpointService,
+                checkpointService,
+                revisitOrchestrationService,
                 runGateOrchestrationService,
                 aiNodeExecutionService,
                 commandNodeExecutionService,
@@ -166,7 +170,8 @@ class RunStepServiceTest {
                 new ObjectMapper(),
                 nodeExecutionRouter,
                 jsonPayloads,
-                nodeCheckpointService,
+                checkpointService,
+                revisitOrchestrationService,
                 runGateOrchestrationService,
                 aiNodeExecutionService,
                 commandNodeExecutionService,
@@ -265,7 +270,6 @@ class RunStepServiceTest {
                       "id": "%s",
                       "title": "Step",
                       "node_kind": "command",
-                      "checkpoint_before_run": false,
                       "execution_context": [],
                       "produced_artifacts": [],
                       "expected_mutations": []

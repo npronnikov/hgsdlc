@@ -22,7 +22,6 @@
       "nodes" : [ {
         "allowed_actions" : null,
         "allowed_roles" : null,
-        "checkpoint_before_run" : false,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,
@@ -42,6 +41,8 @@
         "max_failure_transitions" : null,
         "node_kind" : null,
         "on_success" : {
+          "append_to_feature_request" : null,
+          "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
           "transition" : "review-change"
@@ -65,7 +66,6 @@
       }, {
         "allowed_actions" : null,
         "allowed_roles" : [ "FLOW_CONFIGURATOR" ],
-        "checkpoint_before_run" : null,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,
@@ -80,11 +80,15 @@
         "max_failure_transitions" : null,
         "node_kind" : null,
         "on_approve" : {
+          "append_to_feature_request" : null,
+          "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
           "transition" : "complete"
         },
         "on_rework" : {
+          "append_to_feature_request" : null,
+          "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
           "transition" : "implement-change"
@@ -103,7 +107,6 @@
       }, {
         "allowed_actions" : null,
         "allowed_roles" : null,
-        "checkpoint_before_run" : null,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,

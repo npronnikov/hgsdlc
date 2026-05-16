@@ -89,9 +89,6 @@ public class NodeModel {
 
     private Boolean idempotent;
 
-    @JsonProperty("checkpoint_before_run")
-    private Boolean checkpointBeforeRun;
-
     // Handlers: on_success, on_failure, on_submit, on_approve, on_rework, and custom on_* entries.
     // Stored as a map keyed by handler name; serialized/deserialized via @JsonAnySetter/@JsonAnyGetter.
     @JsonIgnore
@@ -101,7 +98,7 @@ public class NodeModel {
 
     @JsonAnySetter
     public void setHandlerProperty(String key, Object value) {
-        if (key == null || !key.startsWith("on_")) {
+        if (key == null) {
             return;
         }
         if (this.handlers == null) {
@@ -137,7 +134,9 @@ public class NodeModel {
             Object mlc = map.get("max_loop_count");
             Integer maxLoopCount = mlc instanceof Number n ? n.intValue() : null;
             String sessionPolicy = map.get("session_policy") instanceof String s ? s : null;
-            return new HandlerConfig(transition, maxLoopCount, sessionPolicy);
+            Boolean keepChanges = map.get("keep_changes") instanceof Boolean b ? b : null;
+            Boolean appendToFeatureRequest = map.get("append_to_feature_request") instanceof Boolean b ? b : null;
+            return new HandlerConfig(transition, maxLoopCount, sessionPolicy, keepChanges, appendToFeatureRequest);
         }
         return null;
     }

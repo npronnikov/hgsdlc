@@ -18,4 +18,10 @@ public class HandlerConfig {
 
     @JsonProperty("session_policy")
     private String sessionPolicy;
+
+    @JsonProperty("keep_changes")
+    private Boolean keepChanges;
+
+    @JsonProperty("append_to_feature_request")
+    private Boolean appendToFeatureRequest;
 }
