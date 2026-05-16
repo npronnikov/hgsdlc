@@ -128,17 +128,25 @@ Flow — это не просто «список шагов». Это спосо
 - checkpoint_before_run — сделать git-коммит до запуска
 
 Переходы:
-- on_success → следующая нода при успехе
-- on_failure → нода при ошибке агента (обязателен)
-- on_rework  → нода для автоматической доработки (AI critic loop)
-  - next_node              — куда вернуться после rework-вердикта критика
-  - max_rework_iterations  — максимум итераций; при исчерпании идёт on_failure
+- routing_type=static:
+  - on_success → переход при успехе (единственный handler)
+- routing_type=dynamic:
+  - route в step-summary.json обязателен
+  - route должен совпасть с объявленным on_* handler
+- on_rework для ai/command:
+  - transition                   — целевая нода для revisit
+  - keep_changes                 — сохранить изменения или откатить
+  - session_policy               — new_session | resume_previous_session
+  - append_to_feature_request    — добавить rework_instruction в feature_request (опционально)
+  - max_loop_count               — лимит циклов (обязателен для циклических переходов)
 
 Авто-retry при транзиентных ошибках (опционально):
 - retry_policy:
     attempts   — число дополнительных попыток после первого фейла
     on_errors  — коды ошибок для авто-retry (AGENT_EXECUTION_FAILED,
                  AGENT_SESSION_RESUME_FAILED, NODE_VALIDATION_FAILED)
+
+Важно: `on_failure` для `ai`/`command` не используется. При ошибке runtime переходит в `failure_node_id` (implicit failure transition).
 ```
 
 **`human_approval`** — точка ревью. Останавливает run, оператор видит git-diff, артефакты, лог. Решает: принять или отправить на доработку.
@@ -146,9 +154,7 @@ Flow — это не просто «список шагов». Это спосо
 ```
 Что задаётся:
 - on_approve → нода при одобрении
-- on_rework  → нода для повторного выполнения
-  - next_node     — какую ноду запустить заново
-  - keep_changes  — оставить изменения агента (true) или откатить (false)
+- on_rework  → нода для повторного выполнения (через `transition`)
 ```
 
 **`human_input`** — точка ввода данных оператором. Агент создаёт файл (например, список вопросов), оператор его редактирует и отправляет.
@@ -167,7 +173,7 @@ Flow — это не просто «список шагов». Это спосо
 - on_success  → нода при успехе (ошибка → run FAILED)
 ```
 
-**`terminal`** — завершение flow. Если пришли через ветку `on_failure` — run помечается как FAILED. Иначе — run публикует результаты (commit или PR) и завершается COMPLETED.
+**`terminal`** — завершение flow. При обычном завершении run публикует результаты (commit или PR) и завершается COMPLETED. При ошибках executor-нод runtime идёт в `failure_node_id` (это terminal), и run завершается FAILED.
 
 ### Как данные передаются между нодами — артефакты
 
@@ -198,6 +204,7 @@ version: "1.0"
 canonical_name: implement-and-review@1.0
 title: Реализация с ревью
 start_node_id: implement
+failure_node_id: failed
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
 rule_refs:
@@ -208,6 +215,7 @@ nodes:
   - id: implement
     title: Реализация
     type: ai
+    routing_type: static
     checkpoint_before_run: true  # git commit перед агентом → можно откатить
     instruction: |
       Реализуй функцию согласно запросу пользователя.
@@ -219,19 +227,23 @@ nodes:
       - path: src/Foo.java
         scope: project
         required: true           # ошибка если файл не создан
-    on_success: review
-    on_failure: done
+    on_success:
+      transition: review
 
   - id: review
     title: Ревью результата
     type: human_approval
-    on_approve: done
+    on_approve:
+      transition: done
     on_rework:
-      next_node: implement       # повторить ноду implement
-      keep_changes: false        # откатить workspace к checkpoint
+      transition: implement       # повторить ноду implement
 
   - id: done
     title: Завершение
+    type: terminal
+
+  - id: failed
+    title: Ошибка
     type: terminal
 ```
 
@@ -240,18 +252,20 @@ nodes:
 | Событие | Результат |
 |---------|-----------|
 | AI-нода — успех | → `on_success` |
-| AI-нода — ошибка | → `on_failure` (если задан), иначе run FAILED |
+| AI static — есть `route` в step-summary | route игнорируется, выполняется `on_success` |
+| AI dynamic — нет `route` в step-summary | ошибка выполнения, переход в `failure_node_id` |
+| AI-нода — ошибка | implicit failure transition → `failure_node_id` |
 | Command — успех | → `on_success` |
-| Command — ошибка | run FAILED |
+| Command — ошибка | implicit failure transition → `failure_node_id` |
 | Human input — валидные данные | → `on_submit` |
 | Human input — невалидные данные | gate остаётся открытым |
 | Human approval — approve | → `on_approve` |
 | Human approval — rework (keep) | → `on_rework`, workspace не меняется |
 | Human approval — rework (discard) | `git reset --hard` + `git clean -fd`, → `on_rework` |
-| AI-нода — verdict=rework (critic loop) | `rework_instruction` → `pending_rework_instruction`, → `on_rework.next_node` без отката checkpoint |
-| AI-нода — лимит `max_rework_iterations` исчерпан | → `on_failure` |
+| AI/Command dynamic — route=`on_rework` | `rework_instruction` сохраняется, выполняется revisit по `on_rework.transition` |
+| AI/Command dynamic — превышен `max_loop_count` | переход в `failure_node_id` |
 | Terminal через success-ветку | run → WAITING\_PUBLISH → COMPLETED |
-| Terminal через failure-ветку | run FAILED |
+| Terminal через `failure_node_id` | run FAILED |
 
 ---
 
@@ -331,6 +345,7 @@ status: published                # draft | published
 
 # ── СТАРТОВАЯ НОДА ───────────────────────────────────────────────
 start_node_id: first-step
+failure_node_id: failed-terminal   # terminal-нода для implicit failure transition
 
 # ── ГЛОБАЛЬНЫЕ ПРАВИЛА ───────────────────────────────────────────
 rule_refs:                       # Применяются ко всем AI-нодам
@@ -345,9 +360,9 @@ nodes:
   - id: first-step
     title: Первый шаг
     type: ai                     # ai | human_approval | human_input | terminal | command
+    routing_type: static         # ai: static | dynamic
 
     execution_context:
-      - type: user_request       # Запрос пользователя → секция Task в промпте
       - type: artifact_ref       # Файл из workspace или другой ноды
         scope: project           # project (workspace root) | run (output другой ноды)
         path: docs/spec.md
@@ -373,9 +388,24 @@ nodes:
 
     checkpoint_before_run: true  # Только для ai: git commit перед запуском
 
-    on_success: next-step        # Переходы (набор зависит от типа ноды)
-    on_failure: done
+    on_success:
+      transition: next-step      # Переходы задаются только объектом
+
+    # Для ai/command dynamic handlers доступны атрибуты:
+    on_rework:
+      transition: first-step
+      max_loop_count: 3
+      keep_changes: true
+      session_policy: resume_previous_session
+      append_to_feature_request: false
 ```
+
+Атрибуты dynamic routing (полный перечень для handler):
+- `transition` — целевая нода (обязательно)
+- `max_loop_count` — лимит циклов (обязательно для циклических переходов)
+- `keep_changes` — для `on_rework` у `ai/command` (обязательно)
+- `session_policy` — `new_session` или `resume_previous_session` (для `on_rework` у `ai/command` обязательно)
+- `append_to_feature_request` — добавлять `rework_instruction` в `feature_request` (опционально)
 
 ---
 
@@ -704,9 +734,8 @@ tick(runId):
 │                                                        │
 │ [STRUCTURED OUTPUT]  — всегда перед footer             │
 │ Сохрани итог шага в JSON:      ← structured_output    │
-│ { step_id, attempt, status, verdict,                   │
-│   actions, output_files, project_changes,              │
-│   issues, rework_instruction }                         │
+│ { step_id, attempt, status, actions,                   │
+│   route (для dynamic routing), rework_instruction }    │
 │                                                        │
 │ [FOOTER]  — всегда                                     │
 │ Используй правила репозитория и навыки.                │
@@ -804,7 +833,7 @@ POST /gates/{gateId}/rework
           → попадает в секцию Clarification (отдельно от Task)
 
   → run.status = RUNNING
-  → run.currentNodeId = on_rework.next_node
+  → run.currentNodeId = on_rework.transition
   → tick()
 ```
 
