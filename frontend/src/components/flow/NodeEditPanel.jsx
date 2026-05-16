@@ -420,121 +420,6 @@ export function NodeEditPanel({ editor }) {
                 />
               </div>
             </div>
-            <div>
-              <Text className="muted">Routing type</Text>
-              <div className="field-control">
-                <Select
-                  value={aiRoutingType}
-                  disabled={isReadOnly}
-                  options={[
-                    { value: 'static', label: 'static' },
-                    { value: 'dynamic', label: 'dynamic' },
-                  ]}
-                  onChange={(value) => {
-                    if (value === 'dynamic') {
-                      updateSelectedNode({
-                        routingType: 'dynamic',
-                        checkpointBeforeRun: false,
-                        customHandlers: Array.isArray(selectedNode.data.customHandlers)
-                          ? selectedNode.data.customHandlers
-                          : [],
-                      });
-                      return;
-                    }
-                    updateSelectedNode({
-                      routingType: 'static',
-                      onSuccess: selectedNode.data.onSuccess || '',
-                    });
-                  }}
-                />
-              </div>
-            </div>
-            {aiRoutingType === 'dynamic' && (
-              <div>
-                <Text className="muted">Dynamic handlers</Text>
-                <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-                  Add custom `on_*` handlers used by route from step-summary.
-                </Text>
-                <div className="context-list">
-                  {dynamicAiHandlers.map((handler, index) => {
-                    const normalizedName = normalizeCustomHandlerName(handler?.name);
-                    const isReserved = AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
-                    return (
-                      <div key={`custom-handler-${index}`} className="context-row">
-                        <div className="context-row-header">
-                          <Text className="muted">Handler #{index + 1}</Text>
-                          <Button
-                            size="small"
-                            type="default"
-                            danger
-                            className="artifact-delete-btn"
-                            icon={<DeleteOutlined />}
-                            disabled={isReadOnly}
-                            onClick={() => removeSelectedNodeListItem('customHandlers', index)}
-                          />
-                        </div>
-                        <div className="context-row-fields">
-                          <Input
-                            value={handler?.name || ''}
-                            disabled={isReadOnly}
-                            placeholder="on_rework"
-                            title="Custom route name, e.g. on_rework"
-                            status={isReserved ? 'error' : ''}
-                            onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
-                            onBlur={(event) => {
-                              const value = normalizeCustomHandlerName(event.target.value);
-                              upsertAiCustomHandler(index, { name: value });
-                            }}
-                          />
-                          {isReserved && (
-                            <Text type="danger">System handler name is not allowed for dynamic routes.</Text>
-                          )}
-                          <Select
-                            value={handler?.transition || undefined}
-                            disabled={isReadOnly}
-                            allowClear
-                            options={nodeIdOptions}
-                            placeholder="Select transition target"
-                            onChange={(value) => upsertAiCustomHandler(index, { transition: value || '' })}
-                          />
-                          <InputNumber
-                            min={1}
-                            step={1}
-                            precision={0}
-                            value={handler?.maxLoopCount ?? null}
-                            disabled={isReadOnly}
-                            style={{ width: '100%' }}
-                            placeholder="max_loop_count (optional)"
-                            onChange={(value) => {
-                              const normalized = Number.isInteger(value) && value > 0 ? value : null;
-                              upsertAiCustomHandler(index, { maxLoopCount: normalized });
-                            }}
-                          />
-                          {isAiTargetNode(handler?.transition) && (
-                            <Select
-                              value={handler?.sessionPolicy || undefined}
-                              disabled={isReadOnly}
-                              allowClear
-                              options={SESSION_POLICY_OPTIONS}
-                              placeholder="session_policy (optional)"
-                              onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <Button
-                    type="default"
-                    icon={<PlusOutlined />}
-                    disabled={isReadOnly}
-                    onClick={addAiCustomHandler}
-                  >
-                    Add handler
-                  </Button>
-                </div>
-              </div>
-            )}
             {SHOW_AI_RESPONSE_SCHEMA_EDITOR && (
               <div>
                 <Text className="muted">Response schema (optional, JSON)</Text>
@@ -852,6 +737,127 @@ export function NodeEditPanel({ editor }) {
                 </>
               )}
             </div>
+
+            {selectedNodeKind === 'ai' && (
+              <>
+                <Divider />
+                <div>
+                  <Text className="muted">Routing type</Text>
+                  <div className="field-control">
+                    <Select
+                      value={aiRoutingType}
+                      disabled={isReadOnly}
+                      options={[
+                        { value: 'static', label: 'static' },
+                        { value: 'dynamic', label: 'dynamic' },
+                      ]}
+                      onChange={(value) => {
+                        if (value === 'dynamic') {
+                          updateSelectedNode({
+                            routingType: 'dynamic',
+                            checkpointBeforeRun: false,
+                            customHandlers: Array.isArray(selectedNode.data.customHandlers)
+                              ? selectedNode.data.customHandlers
+                              : [],
+                          });
+                          return;
+                        }
+                        updateSelectedNode({
+                          routingType: 'static',
+                          onSuccess: selectedNode.data.onSuccess || '',
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+                {aiRoutingType === 'dynamic' && (
+                  <div>
+                    <Text className="muted">Dynamic handlers</Text>
+                    <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
+                      Add custom `on_*` handlers used by route from step-summary.
+                    </Text>
+                    <div className="context-list">
+                      {dynamicAiHandlers.map((handler, index) => {
+                        const normalizedName = normalizeCustomHandlerName(handler?.name);
+                        const isReserved = AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
+                        return (
+                          <div key={`custom-handler-${index}`} className="context-row">
+                            <div className="context-row-header">
+                              <Text className="muted">Handler #{index + 1}</Text>
+                              <Button
+                                size="small"
+                                type="default"
+                                danger
+                                className="artifact-delete-btn"
+                                icon={<DeleteOutlined />}
+                                disabled={isReadOnly}
+                                onClick={() => removeSelectedNodeListItem('customHandlers', index)}
+                              />
+                            </div>
+                            <div className="context-row-fields">
+                              <Input
+                                value={handler?.name || ''}
+                                disabled={isReadOnly}
+                                placeholder="on_rework"
+                                title="Custom route name, e.g. on_rework"
+                                status={isReserved ? 'error' : ''}
+                                onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
+                                onBlur={(event) => {
+                                  const value = normalizeCustomHandlerName(event.target.value);
+                                  upsertAiCustomHandler(index, { name: value });
+                                }}
+                              />
+                              {isReserved && (
+                                <Text type="danger">System handler name is not allowed for dynamic routes.</Text>
+                              )}
+                              <Select
+                                value={handler?.transition || undefined}
+                                disabled={isReadOnly}
+                                allowClear
+                                options={nodeIdOptions}
+                                placeholder="Select transition target"
+                                onChange={(value) => upsertAiCustomHandler(index, { transition: value || '' })}
+                              />
+                              <InputNumber
+                                min={1}
+                                step={1}
+                                precision={0}
+                                value={handler?.maxLoopCount ?? null}
+                                disabled={isReadOnly}
+                                style={{ width: '100%' }}
+                                placeholder="max_loop_count (optional)"
+                                onChange={(value) => {
+                                  const normalized = Number.isInteger(value) && value > 0 ? value : null;
+                                  upsertAiCustomHandler(index, { maxLoopCount: normalized });
+                                }}
+                              />
+                              {isAiTargetNode(handler?.transition) && (
+                                <Select
+                                  value={handler?.sessionPolicy || undefined}
+                                  disabled={isReadOnly}
+                                  allowClear
+                                  options={SESSION_POLICY_OPTIONS}
+                                  placeholder="session_policy (optional)"
+                                  onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
+                                />
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <Button
+                        type="default"
+                        icon={<PlusOutlined />}
+                        disabled={isReadOnly}
+                        onClick={addAiCustomHandler}
+                      >
+                        Add handler
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
 
             <Divider />
 
