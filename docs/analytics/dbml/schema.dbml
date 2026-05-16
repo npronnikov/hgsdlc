@@ -1,5 +1,5 @@
 // HGSDLC — Human Guided SDLC
-// Схема базы данных. Сгенерировано по миграциям 001–048 и JPA-сущностям.
+// Схема базы данных. Сгенерировано по миграциям 001–052 и JPA-сущностям.
 
 // ─────────────────────────────────────────────
 // ГРУППА: Аутентификация и пользователи
@@ -222,13 +222,11 @@ Table runs {
   status varchar(32) [not null, note: 'PENDING | RUNNING | WAITING_GATE | WAITING_PUBLISH | COMPLETED | FAILED | CANCELLED | PUBLISH_FAILED']
   current_node_id varchar(255) [not null, note: 'ID текущей активной ноды']
   feature_request text [not null, note: 'Текстовое задание от пользователя']
-  pending_rework_instruction text [note: 'Инструкция для доработки после gate rejection']
   context_root_dir varchar(1024)
   context_file_manifest_json text [note: 'JSON-манифест файлов контекста']
   workspace_root varchar(2048) [note: 'Абсолютный путь к рабочей директории агента']
   ai_session_mode varchar(64) [not null, default: 'isolated_attempt_sessions', note: 'isolated_attempt_sessions | persistent_run_session']
   run_session_id varchar(255) [note: 'ID персистентной AI-сессии (при ai_session_mode=persistent_run_session)']
-  pending_rework_session_policy varchar(64) [note: 'Политика сессии при доработке: reuse | new']
   publish_mode varchar(16) [not null, default: 'LOCAL', note: 'LOCAL | PR — как публиковать результат']
   work_branch varchar(255) [not null, note: 'Рабочая ветка агента']
   pr_commit_strategy varchar(32) [note: 'SQUASH | MERGE — стратегия merge PR']
@@ -239,6 +237,7 @@ Table runs {
   publish_commit_sha varchar(64)
   pr_url varchar(1024)
   pr_number integer
+  debug_mode boolean [not null, default: false, note: 'Режим отладки — видимость в FlowDebugger']
   skip_gates boolean [not null, default: false, note: 'Пропускать все gate-ноды автоматически']
   error_code varchar(128)
   error_message text
@@ -428,6 +427,7 @@ Table benchmark_runs {
   coding_agent varchar(64) [not null, note: 'Агент, выполнявший тест (claude, qwen, cursor …)']
   run_a_id uuid [note: 'ID runs-записи для варианта A']
   run_b_id uuid [note: 'ID runs-записи для варианта B']
+  source_run_id uuid [note: 'ID runs-записи, из которой создан rerun (для повторного запуска)']
   status varchar(32) [not null, default: 'RUNNING', note: 'RUNNING | COMPLETED | FAILED']
   human_verdict varchar(32) [note: 'A_BETTER | B_BETTER | TIE | UNDECIDED — решение оператора']
   review_comment text [note: 'Общий комментарий рецензента к A/B результату']

@@ -165,7 +165,7 @@ Backend построен по **многоуровневой (layered) архи�
 
 | Класс | Роль |
 |---|---|
-| `RunEntity` | JPA `runs`; содержит `@Version`; хранит flow_snapshot_json |
+| `RunEntity` | JPA `runs`; содержит `@Version`; хранит flow_snapshot_json; поля `debugMode`, `skipGates` |
 | `NodeExecutionEntity` | JPA `node_executions`; атрибуты attempt, checkpoint, session |
 | `GateInstanceEntity` | JPA `gate_instances`; статус гейта, assignee role |
 | `GateChatMessageEntity` | JPA `gate_chat_messages`; история сообщений в гейте |

@@ -194,6 +194,7 @@ erDiagram
         text feature_request
         varchar publish_mode
         varchar publish_status
+        boolean debug_mode
         boolean skip_gates
         timestamptz created_at
     }
@@ -281,6 +282,7 @@ erDiagram
         varchar coding_agent
         uuid run_a_id
         uuid run_b_id
+        uuid source_run_id
         varchar status
         varchar human_verdict
     }

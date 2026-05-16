@@ -268,7 +268,7 @@ sequenceDiagram
 1. `GateDecisionService.requestRework()`:
    - Определяет целевую ноду (`on_rework.next_node`).
    - Если `keep_changes = false` — `rollbackWorkspaceToCheckpoint()` → `git reset --hard <sha>; git clean -fd`.
-   - Записывает `pendingReworkInstruction` и `pendingReworkSessionPolicy` в run.
+   - Записывает rework-инструкцию и session-политику в `GateInstanceEntity` (payload).
    - `markNodeExecutionSucceeded()` → `applyTransition(on_rework)`.
 
 ### Диаграмма: Human Approval
@@ -419,7 +419,7 @@ sequenceDiagram
 | `NEW_SESSION` | новый session_id для агента |
 | `RESUME_PREVIOUS_SESSION` | повторно использует предыдущий session_id ноды |
 
-Политика хранится в `run.pendingReworkSessionPolicy` и потребляется (`consumePendingReworkSessionPolicy()`) в начале следующего вызова AI.
+Политика передаётся через payload гейта и потребляется в начале следующего вызова AI-ноды.
 
 ### Диаграмма: жизненный цикл гейта
 

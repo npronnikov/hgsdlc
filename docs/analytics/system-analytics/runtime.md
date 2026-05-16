@@ -99,10 +99,15 @@ CREATED → RUNNING → (цикл по нодам) → WAITING_GATE → RUNNING 
 
 При рестарте приложения `RuntimeRecoveryInitializer` находит все Run в активных статусах (RUNNING, WAITING_GATE) и вызывает `recoverActiveRuns()`, предотвращая "зависшие" задачи.
 
+## Debug Mode
+
+Run можно запустить с флагом `debug_mode=true`. Такие Run отображаются в специальной странице `FlowDebugger` (`/flow-debug`), которая позволяет наблюдать выполнение в режиме реального времени: граф нод, timeline, информационные вкладки. Debug-раны индексируются отдельно (`idx_runs_flow_debug_created_at`) для быстрой фильтрации по флоу.
+
 ## Бизнес-правила
 
 - Run нельзя запустить если `coding_agent` Flow не совпадает с `runtime.coding_agent` в настройках
 - `skip_gates=true` на Run позволяет пропустить все гейты (кроме тех с ролью PRODUCT_OWNER) — используется в Benchmark
+- `debug_mode=true` помечает Run как отладочный — видимость в FlowDebugger
 - Каждый цикл выполнения ограничен 128 итерациями — при превышении Run падает с `RUNTIME_TICK_OVERFLOW`
 - Checkpoint создаётся только для нод с `checkpoint_before_run=true` и только типов ai/command
 - Retry возможен только при ошибках `AGENT_EXECUTION_FAILED` и `AGENT_SESSION_RESUME_FAILED`
