@@ -581,16 +581,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         return null;
     }
 
-    private SkillVersion findPublishedForMajor(List<SkillVersion> published, int major) {
-        for (SkillVersion version : published) {
-            int[] parsed = parseVersionSafe(version.getVersion());
-            if (parsed != null && parsed[0] == major) {
-                return version;
-            }
-        }
-        return null;
-    }
-
     private Integer findMaxPublishedMajor(List<SkillVersion> published) {
         Integer maxMajor = null;
         for (SkillVersion version : published) {

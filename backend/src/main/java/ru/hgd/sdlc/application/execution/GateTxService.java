@@ -218,32 +218,6 @@ public class GateTxService {
         return gate;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity appendFeatureRequestClarification(UUID runId, UUID gateId, String clarification) {
-        RunEntity run = getRun(runId);
-        String trimmedClarification = TextUtil.trimToNull(clarification);
-        if (trimmedClarification == null) {
-            return run;
-        }
-        String currentFeatureRequest = run.getFeatureRequest();
-        if (currentFeatureRequest == null || currentFeatureRequest.isBlank()) {
-            run.setFeatureRequest(trimmedClarification);
-        } else {
-            run.setFeatureRequest(currentFeatureRequest + "\n" + trimmedClarification);
-        }
-        runRepository.save(run);
-        appendAuditInternal(
-                runId,
-                null,
-                gateId,
-                "feature_request_clarified",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf("clarification", trimmedClarification)
-        );
-        return run;
-    }
-
     private AuditEventEntity appendAuditInternal(
             UUID runId,
             UUID nodeExecutionId,

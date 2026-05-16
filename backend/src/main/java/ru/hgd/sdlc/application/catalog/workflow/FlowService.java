@@ -613,16 +613,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         return null;
     }
 
-    private FlowVersion findPublishedForMajor(List<FlowVersion> published, int major) {
-        for (FlowVersion version : published) {
-            int[] parsed = parseVersionSafe(version.getVersion());
-            if (parsed != null && parsed[0] == major) {
-                return version;
-            }
-        }
-        return null;
-    }
-
     private Integer findMaxPublishedMajor(List<FlowVersion> published) {
         Integer maxMajor = null;
         for (FlowVersion version : published) {

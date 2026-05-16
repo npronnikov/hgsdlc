@@ -288,15 +288,6 @@ public class GatePayloadBuilder {
         }
     }
 
-    private Map<String, Object> byRefArtifactContext(Path path, String artifactKey, String sourceNodeId) {
-        return Map.of(
-                "type", "artifact_ref",
-                "artifact_key", artifactKey,
-                "path", path.toString(),
-                "source_node_id", sourceNodeId,
-                "transfer_mode", "by_ref");
-    }
-
     private String normalizeNodeKind(NodeModel node) {
         String kind = TextUtil.trimToNull(node.getNodeKind());
         if (kind == null) {

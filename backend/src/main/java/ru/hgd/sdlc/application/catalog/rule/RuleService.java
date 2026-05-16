@@ -413,16 +413,6 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         return null;
     }
 
-    private RuleVersion findPublishedForMajor(List<RuleVersion> published, int major) {
-        for (RuleVersion version : published) {
-            int[] parsed = parseVersionSafe(version.getVersion());
-            if (parsed != null && parsed[0] == major) {
-                return version;
-            }
-        }
-        return null;
-    }
-
     private Integer findMaxPublishedMajor(List<RuleVersion> published) {
         Integer maxMajor = null;
         for (RuleVersion version : published) {

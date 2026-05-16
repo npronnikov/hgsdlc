@@ -112,10 +112,6 @@ public class RuntimeCommandService implements
         return runPublishService.retryPublish(runId, user == null ? "system" : user.getUsername());
     }
 
-    public void dispatchPublishRun(UUID runId) {
-        runPublishService.dispatchPublish(runId);
-    }
-
     public void dispatchStartRun(UUID runId) {
         taskExecutor.execute(() -> {
             try {
