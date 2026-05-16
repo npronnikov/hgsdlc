@@ -53,6 +53,21 @@ public class RevisitOrchestrationService {
         }
 
         String preAttemptSha = revisitWorkspaceService.apply(run, targetNodeId, decision.keepChanges());
+        if (!decision.keepChanges() && preAttemptSha != null) {
+            auditTxService.appendAudit(
+                    run.getId(),
+                    nodeExecutionId,
+                    gateId,
+                    "workspace_rollback_applied",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    jsonPayloads.mapOf(
+                            "target_node_id", targetNodeId,
+                            "target_node_kind", targetNodeKind,
+                            "pre_attempt_sha", preAttemptSha
+                    )
+            );
+        }
 
         runStateTxService.applyTransition(
                 run.getId(),

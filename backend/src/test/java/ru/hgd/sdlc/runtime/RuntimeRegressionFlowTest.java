@@ -304,6 +304,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         JsonNode events = parseJson(readBody(auditResult)).path("data");
         boolean hasGateReworkRequested = false;
         boolean hasRevisitRequested = false;
+        boolean hasWorkspaceRollbackApplied = false;
         boolean hasGateSubmit = false;
         for (JsonNode event : events) {
             String eventType = event.path("event_type").asText();
@@ -313,12 +314,16 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
             if ("revisit_requested".equals(eventType)) {
                 hasRevisitRequested = true;
             }
+            if ("workspace_rollback_applied".equals(eventType)) {
+                hasWorkspaceRollbackApplied = true;
+            }
             if ("gate_input_submitted".equals(eventType)) {
                 hasGateSubmit = true;
             }
         }
         Assertions.assertTrue(hasGateReworkRequested, "Expected gate_rework_requested event");
         Assertions.assertTrue(hasRevisitRequested, "Expected revisit_requested event");
+        Assertions.assertTrue(hasWorkspaceRollbackApplied, "Expected workspace_rollback_applied event");
         Assertions.assertTrue(hasGateSubmit, "Expected gate_input_submitted event");
     }
 

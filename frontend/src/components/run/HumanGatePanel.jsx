@@ -231,7 +231,7 @@ function resolveDiscardUnavailableReason(reasonCode) {
 
 function resolveReworkDiscardBlockedReason(reasonCode, blockedByRequests) {
   if (blockedByRequests) {
-    return 'Rollback before rework is unavailable while Rework requests are present. Keep changes so the agent can apply requested edits.';
+    return 'Rollback is disabled because there are pending rework requests. Select "Keep changes" and run rework to apply the requested edits.';
   }
   return resolveDiscardUnavailableReason(reasonCode);
 }
