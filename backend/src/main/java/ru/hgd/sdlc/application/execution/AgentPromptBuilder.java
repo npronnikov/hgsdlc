@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -84,6 +85,7 @@ public class AgentPromptBuilder {
                 outputFiles,
                 projectChangePaths,
                 hasProjectChanges,
+                isDynamicRouting(node),
                 workflowProgress == null ? List.of() : workflowProgress,
                 summarizeNodeSkills(node),
                 node.getId(),
@@ -100,7 +102,8 @@ public class AgentPromptBuilder {
                 .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), texts))
                 .replace(INPUTS_SECTION_TOKEN,            buildInputsSection(a.inputs(), texts))
                 .replace(EXPECTED_OUTPUTS_SECTION_TOKEN,  buildExpectedOutputsSection(a.outputFiles(), a.projectChangePaths(), a.hasProjectChanges(), texts))
-                .replace(STRUCTURED_OUTPUT_SECTION_TOKEN, buildStructuredOutputSection(a.stepId(), a.attemptNo(), texts))
+                .replace(STRUCTURED_OUTPUT_SECTION_TOKEN, buildStructuredOutputSection(
+                        a.stepId(), a.attemptNo(), a.dynamicRouting(), texts))
                 .replace(FOOTER_SECTION_TOKEN,            buildFooterSection(a.skills(), texts));
         return normalizePrompt(rendered);
     }
@@ -137,9 +140,13 @@ public class AgentPromptBuilder {
         if (task == null) {
             return "";
         }
+        String normalizedTask = normalizeTaskInstruction(task);
+        if (normalizedTask == null) {
+            return "";
+        }
         StringBuilder sb = new StringBuilder();
         sb.append(texts.taskHeader()).append("\n");
-        sb.append(task).append("\n");
+        sb.append(normalizedTask).append("\n");
         sb.append("\n");
         return sb.toString();
     }
@@ -184,11 +191,15 @@ public class AgentPromptBuilder {
         return sb.toString();
     }
 
-    private String buildStructuredOutputSection(String stepId, int attemptNo, PromptTexts texts) {
+    private String buildStructuredOutputSection(String stepId, int attemptNo, boolean dynamicRouting, PromptTexts texts) {
+        String routeJsonLine = dynamicRouting
+                ? ",\n  \"route\": \"user_defined_route\""
+                : "";
         return texts.structuredOutput()
                 .replace("{step_id}", stepId != null ? stepId : "")
                 .replace("{attempt_no}", String.valueOf(attemptNo))
                 .replace("{step_summary_path}", buildStepSummaryPath(stepId, attemptNo))
+                .replace("{route_json_line}", routeJsonLine)
                 .stripTrailing() + "\n\n";
     }
 
@@ -205,7 +216,6 @@ public class AgentPromptBuilder {
         if (skills == null || skills.isEmpty()) {
             sb.append(texts.footerNoSkills()).append("\n");
         } else {
-            sb.append(texts.footer()).append("\n");
             sb.append(texts.skillsListHeader()).append("\n");
             for (String skill : skills) {
                 sb.append("- ").append(skill).append("\n");
@@ -237,8 +247,6 @@ public class AgentPromptBuilder {
                     text(root, "/sections/workflow_progress_header"),
                     text(root, "/sections/workflow_progress_step"),
                     text(root, "/sections/task_header"),
-                    text(root, "/sections/rework_task_header"),
-                    text(root, "/sections/node_instruction_context_header"),
                     text(root, "/sections/system_rules_begin"),
                     text(root, "/sections/system_rules_end"),
                     text(root, "/sections/inputs_header"),
@@ -424,6 +432,32 @@ public class AgentPromptBuilder {
                 && flowModel.getStartNodeId().equals(node.getId());
     }
 
+    private boolean isDynamicRouting(NodeModel node) {
+        if (node == null) {
+            return false;
+        }
+        String routingType = TextUtil.normalize(TextUtil.trimToNull(node.getRoutingType()));
+        return RoutingType.DYNAMIC.equals(routingType);
+    }
+
+    private String normalizeTaskInstruction(String task) {
+        if (task == null) {
+            return null;
+        }
+        List<String> filtered = task.lines()
+                .filter((line) -> {
+                    String trimmed = line == null ? null : line.trim();
+                    if (trimmed == null || trimmed.isEmpty()) {
+                        return true;
+                    }
+                    return !"Строго следуй подключенному skill.".equals(trimmed)
+                            && !"Strictly follow the attached skill.".equals(trimmed);
+                })
+                .toList();
+        String normalized = String.join("\n", filtered).trim();
+        return normalized.isEmpty() ? null : normalized;
+    }
+
     private String asString(Object value) {
         return value instanceof String stringValue ? stringValue : null;
     }
@@ -448,6 +482,7 @@ public class AgentPromptBuilder {
             List<String> outputFiles,
             List<String> projectChangePaths,
             boolean hasProjectChanges,
+            boolean dynamicRouting,
             List<WorkflowProgressEntry> workflowProgress,
             List<String> skills,
             String stepId,
@@ -461,8 +496,6 @@ public class AgentPromptBuilder {
             String workflowProgressHeader,
             String workflowProgressStep,
             String taskHeader,
-            String reworkTaskHeader,
-            String nodeInstructionContextHeader,
             String systemRulesBegin,
             String systemRulesEnd,
             String inputsHeader,
