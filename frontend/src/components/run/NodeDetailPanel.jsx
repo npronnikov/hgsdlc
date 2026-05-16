@@ -277,7 +277,9 @@ export default function NodeDetailPanel({
     : [];
   const status = nodeExecution?.status;
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
-  const isAiNode = String(nodeKind || '').toLowerCase() === 'ai';
+  const normalizedNodeKind = String(nodeKind || '').toLowerCase();
+  const isAiNode = normalizedNodeKind === 'ai';
+  const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
 
   useEffect(() => {
     let cancelled = false;
@@ -864,7 +866,7 @@ export default function NodeDetailPanel({
   const detailTabItems = [
     { key: 'config', label: 'Node Instruction', children: configTab },
     { key: 'prompt', label: 'Prompt', children: promptTab },
-    ...(isAiNode ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
+    ...((isAiNode || isHumanGateNode) ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
     { key: 'log', label: 'Log', children: logTab },
     { key: 'info', label: 'Info', children: infoTab },
     { key: 'audit', label: 'Audit', children: auditTab },
