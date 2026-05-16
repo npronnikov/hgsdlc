@@ -375,8 +375,7 @@ public class AiNodeExecutionService {
         }
         boolean revisitRoute = TransitionName.ON_REWORK.equals(handlerName)
                 || handler.getKeepChanges() != null
-                || handler.getSessionPolicy() != null
-                || Boolean.TRUE.equals(handler.getAppendToFeatureRequest());
+                || handler.getSessionPolicy() != null;
         if (revisitRoute) {
             ReworkSessionPolicy sessionPolicy = resolveReworkSessionPolicy(handler, node.getId(), handlerName);
             RevisitDecision decision = new RevisitDecision(
@@ -386,8 +385,7 @@ public class AiNodeExecutionService {
                     !Boolean.FALSE.equals(handler.getKeepChanges()),
                     sessionPolicy,
                     nodeExecutionSupportService.extractStringFromJson(stepSummaryJson, "rework_instruction"),
-                    null,
-                    Boolean.TRUE.equals(handler.getAppendToFeatureRequest())
+                    null
             );
             revisitOrchestrationService.revisit(run, execution.getId(), null, decision);
             return true;

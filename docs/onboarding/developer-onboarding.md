@@ -137,7 +137,6 @@ Flow — это не просто «список шагов». Это спосо
   - transition                   — целевая нода для revisit
   - keep_changes                 — сохранить изменения или откатить
   - session_policy               — new_session | resume_previous_session
-  - append_to_feature_request    — добавить rework_instruction в feature_request (опционально)
   - max_loop_count               — лимит циклов (обязателен для циклических переходов)
 
 Авто-retry при транзиентных ошибках (опционально):
@@ -397,7 +396,6 @@ nodes:
       max_loop_count: 3
       keep_changes: true
       session_policy: resume_previous_session
-      append_to_feature_request: false
 ```
 
 Атрибуты dynamic routing (полный перечень для handler):
@@ -405,7 +403,6 @@ nodes:
 - `max_loop_count` — лимит циклов (обязательно для циклических переходов)
 - `keep_changes` — для `on_rework` у `ai/command` (обязательно)
 - `session_policy` — `new_session` или `resume_previous_session` (для `on_rework` у `ai/command` обязательно)
-- `append_to_feature_request` — добавлять `rework_instruction` в `feature_request` (опционально)
 
 ---
 

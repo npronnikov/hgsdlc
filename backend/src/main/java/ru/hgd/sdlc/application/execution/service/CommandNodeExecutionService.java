@@ -175,8 +175,7 @@ public class CommandNodeExecutionService {
             }
             boolean revisitRoute = TransitionName.ON_REWORK.equals(route)
                     || handler.getKeepChanges() != null
-                    || handler.getSessionPolicy() != null
-                    || Boolean.TRUE.equals(handler.getAppendToFeatureRequest());
+                    || handler.getSessionPolicy() != null;
             if (revisitRoute) {
                 RevisitDecision decision = new RevisitDecision(
                         node.getId(),
@@ -185,8 +184,7 @@ public class CommandNodeExecutionService {
                         !Boolean.FALSE.equals(handler.getKeepChanges()),
                         resolveReworkSessionPolicy(handler, node.getId(), route),
                         nodeExecutionSupportService.extractStringFromJson(stepSummaryJson, "rework_instruction"),
-                        null,
-                        Boolean.TRUE.equals(handler.getAppendToFeatureRequest())
+                        null
                 );
                 revisitOrchestrationService.revisit(run, execution.getId(), null, decision);
                 return true;

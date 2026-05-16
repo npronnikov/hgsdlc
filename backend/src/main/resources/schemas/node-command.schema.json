@@ -49,8 +49,7 @@
           "type": "string",
           "enum": ["new_session", "resume_previous_session"]
         },
-        "keep_changes": { "type": "boolean" },
-        "append_to_feature_request": { "type": "boolean" }
+        "keep_changes": { "type": "boolean" }
       },
       "additionalProperties": false
     },

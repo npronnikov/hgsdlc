@@ -166,8 +166,7 @@ public class GateDecisionService {
                 reworkPlan.keepChanges(),
                 reworkPlan.sessionPolicyEffective(),
                 reworkInstruction,
-                TextUtil.trimToNull(command.comment()),
-                false
+                TextUtil.trimToNull(command.comment())
         );
         revisitOrchestrationService.revisit(ctx.run(), ctx.gate().getNodeExecutionId(), ctx.gate().getId(), decision);
         return new GateActionResult(updatedGate, getRunEntity(ctx.run().getId()));

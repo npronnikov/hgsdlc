@@ -222,8 +222,8 @@ RunStepService.executeCurrentNode
 | [GatePayloadBuilder.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GatePayloadBuilder.java) | `discard_available` всегда `true`; удалить константы `REWORK_REASON_TARGET_CHECKPOINT_*` |
 | [GateStepSummaryBuilder.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateStepSummaryBuilder.java) | добавить `keep_changes` в step_summary рядом с `session_policy` |
 | [AiNodeExecutionService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java) | dynamic routing `on_rework` → строит `RevisitDecision` из `HandlerConfig`, вызывает `RevisitOrchestrationService`; `selectAgentSession` фильтр по `status=SUCCEEDED` |
-| [GateTxService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateTxService.java) | `appendFeatureRequestClarification` вызывается из `RevisitOrchestrationService` при `appendToFeatureRequest=true` |
-| [HandlerConfig.java](backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/result/HandlerConfig.java) | добавить `@JsonProperty("keep_changes") Boolean keepChanges`, `@JsonProperty("append_to_feature_request") Boolean appendToFeatureRequest` |
+| [GateTxService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateTxService.java) | переиспользуется для gate-аудита и транзакций |
+| [HandlerConfig.java](backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/result/HandlerConfig.java) | добавить `@JsonProperty("keep_changes") Boolean keepChanges` |
 | [NodeModel.java](backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/result/NodeModel.java) | удалить `checkpointBeforeRun` |
 | [FlowValidator.java](backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/FlowValidator.java) | удалить проверку `checkpoint_before_run`; добавить валидацию `keep_changes` в `on_rework` handler |
 
@@ -264,9 +264,9 @@ RunStepService.executeCurrentNode
 12. `GateDecisionPolicyService` — убрать downgrade-ы.
 13. `GatePayloadBuilder` — `discard_available` всегда `true`.
 14. `GateStepSummaryBuilder` — добавить `keep_changes`.
-15. `HandlerConfig` — добавить `keep_changes`, `append_to_feature_request`.
+15. `HandlerConfig` — добавить `keep_changes`.
 16. `NodeModel` + `FlowValidator` — удалить `checkpoint_before_run`.
-17. `GateTxService.appendFeatureRequestClarification` — вызов из `RevisitOrchestrationService`.
+17. `GateTxService` — без auto-append в `feature_request`.
 18. `GateCheckpointRollback` — удалить.
 19. FLOW.yaml — убрать `checkpoint_before_run`, добавить `keep_changes`.
 20. Тесты.

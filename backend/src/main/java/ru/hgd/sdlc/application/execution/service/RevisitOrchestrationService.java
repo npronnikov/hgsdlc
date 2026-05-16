@@ -6,7 +6,6 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
@@ -26,7 +25,6 @@ public class RevisitOrchestrationService {
     private final RevisitWorkspaceService revisitWorkspaceService;
     private final RunStateTxService runStateTxService;
     private final AuditTxService auditTxService;
-    private final GateTxService gateTxService;
     private final JsonPayloads jsonPayloads;
 
     public RevisitOrchestrationService(
@@ -34,14 +32,12 @@ public class RevisitOrchestrationService {
             RevisitWorkspaceService revisitWorkspaceService,
             RunStateTxService runStateTxService,
             AuditTxService auditTxService,
-            GateTxService gateTxService,
             JsonPayloads jsonPayloads
     ) {
         this.objectMapper = objectMapper;
         this.revisitWorkspaceService = revisitWorkspaceService;
         this.runStateTxService = runStateTxService;
         this.auditTxService = auditTxService;
-        this.gateTxService = gateTxService;
         this.jsonPayloads = jsonPayloads;
     }
 
@@ -57,9 +53,6 @@ public class RevisitOrchestrationService {
         }
 
         String preAttemptSha = revisitWorkspaceService.apply(run, targetNodeId, decision.keepChanges());
-        if (decision.appendToFeatureRequest()) {
-            gateTxService.appendFeatureRequestClarification(run.getId(), decision.reworkInstruction());
-        }
 
         runStateTxService.applyTransition(
                 run.getId(),
@@ -75,8 +68,7 @@ public class RevisitOrchestrationService {
                         "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
                         "rework_instruction", decision.reworkInstruction(),
                         "comment", decision.comment(),
-                        "pre_attempt_sha", preAttemptSha,
-                        "append_to_feature_request", decision.appendToFeatureRequest()
+                        "pre_attempt_sha", preAttemptSha
                 )
         );
         auditTxService.appendAudit(
@@ -95,8 +87,7 @@ public class RevisitOrchestrationService {
                         "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
                         "rework_instruction", decision.reworkInstruction(),
                         "comment", decision.comment(),
-                        "pre_attempt_sha", preAttemptSha,
-                        "append_to_feature_request", decision.appendToFeatureRequest()
+                        "pre_attempt_sha", preAttemptSha
                 )
         );
     }

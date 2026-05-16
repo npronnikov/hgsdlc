@@ -226,7 +226,6 @@ AI-нода может иметь произвольные `on_*`-handlers (дл
     max_loop_count: 3
     keep_changes: true
     session_policy: resume_previous_session
-    append_to_feature_request: false
 ```
 
 Правила выбора handler:
@@ -242,7 +241,6 @@ on_rework:
   max_loop_count: 3                           # обязателен для циклического перехода
   keep_changes: true                          # обязательно для ai/command on_rework
   session_policy: resume_previous_session     # обязательно для ai/command on_rework
-  append_to_feature_request: false            # опционально
 ```
 
 Допустимые значения `session_policy`:

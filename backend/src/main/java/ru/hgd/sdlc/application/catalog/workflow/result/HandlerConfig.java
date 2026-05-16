@@ -21,7 +21,4 @@ public class HandlerConfig {
 
     @JsonProperty("keep_changes")
     private Boolean keepChanges;
-
-    @JsonProperty("append_to_feature_request")
-    private Boolean appendToFeatureRequest;
 }

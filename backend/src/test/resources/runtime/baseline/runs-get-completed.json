@@ -41,7 +41,6 @@
         "max_failure_transitions" : null,
         "node_kind" : null,
         "on_success" : {
-          "append_to_feature_request" : null,
           "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
@@ -80,14 +79,12 @@
         "max_failure_transitions" : null,
         "node_kind" : null,
         "on_approve" : {
-          "append_to_feature_request" : null,
           "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
           "transition" : "complete"
         },
         "on_rework" : {
-          "append_to_feature_request" : null,
           "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,

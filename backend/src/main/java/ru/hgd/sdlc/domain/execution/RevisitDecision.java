@@ -7,7 +7,6 @@ public record RevisitDecision(
         boolean keepChanges,
         ReworkSessionPolicy sessionPolicy,
         String reworkInstruction,
-        String comment,
-        boolean appendToFeatureRequest
+        String comment
 ) {
 }

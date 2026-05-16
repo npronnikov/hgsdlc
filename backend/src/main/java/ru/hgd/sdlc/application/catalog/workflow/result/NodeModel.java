@@ -135,8 +135,7 @@ public class NodeModel {
             Integer maxLoopCount = mlc instanceof Number n ? n.intValue() : null;
             String sessionPolicy = map.get("session_policy") instanceof String s ? s : null;
             Boolean keepChanges = map.get("keep_changes") instanceof Boolean b ? b : null;
-            Boolean appendToFeatureRequest = map.get("append_to_feature_request") instanceof Boolean b ? b : null;
-            return new HandlerConfig(transition, maxLoopCount, sessionPolicy, keepChanges, appendToFeatureRequest);
+            return new HandlerConfig(transition, maxLoopCount, sessionPolicy, keepChanges);
         }
         return null;
     }

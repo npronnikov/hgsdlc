@@ -204,8 +204,7 @@ public class RunStepService {
                 false,
                 ReworkSessionPolicy.RESUME_PREVIOUS_SESSION,
                 null,
-                null,
-                false
+                null
         );
         revisitOrchestrationService.revisit(run, execution.getId(), null, retryDecision);
         return true;
