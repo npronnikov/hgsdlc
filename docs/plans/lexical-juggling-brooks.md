@@ -1,304 +1,283 @@
-# Чекпоинты и сессии кодинг-агента: единый механизм revisit
+# План реализации: External Run Launch + API Keys (после рефакторинга)
 
 ## Цель
+- Дать внешний API для запуска ранa.
+- Доступ к внешнему API только по API-ключам (не по user-сессии).
+- Для каждого ключа обязательно задавать список разрешённых флоу (множественный выбор).
+- Для внешнего запуска обязателен заголовок `Idempotency-Key`.
+- Встроить управление ключами в раздел `Settings -> API Keys`.
 
-Привести в порядок три связанных механизма:
+## Текущий baseline (актуально после рефакторинга)
+- Runtime launch уже реализован в `POST /api/runs` через:
+  - `RuntimeController`
+  - `RuntimeCommandService`
+  - `RunLifecycleService`
+  - `RunStateTxService`
+- Идемпотентность уже есть через `@Idempotent` + `IdempotencyInterceptor` (заголовок `Idempotency-Key`).
+- Auth сейчас сессионный (`Bearer`) через `TokenAuthFilter` и таблицу `sessions`.
+- В UI раздел `API Keys` уже есть в навигации `Settings`, но пока заглушка.
 
-1. **Чекпоинты** — git-снэпшот перед каждой AI/COMMAND нодой, чтобы откат всегда был возможен независимо от конфигурации YAML.
-2. **Revisit** — унифицированный пайплайн возврата к ноде для всех трёх источников: human gate, AI dynamic routing, retry-policy.
-3. **Сессии агента** — корректная передача `session_policy` и `keep_changes` через все три пути.
-
----
-
-## Проблемы в текущем коде
-
-| Проблема | Где |
-|---|---|
-| Чекпоинт создаётся только при `checkpoint_before_run: true` в YAML — без него `GateCheckpointRollback` бросает `CHECKPOINT_NOT_FOUND_FOR_REWORK`, а `GateDecisionPolicyService` принудительно форсит `keepChanges=true` | `NodeCheckpointService`, `GateDecisionPolicyService`, `GateCheckpointRollback` |
-| AI dynamic routing `on_rework` handler не имеет поля `keep_changes` в YAML и не делает git rollback | `HandlerConfig`, `AiNodeExecutionService` |
-| При retry-policy нода НЕ откатывает workspace перед следующим attempt'ом | `RunStepService` |
-| `session_policy` и `keep_changes` передаются непоследовательно: в gate есть, в AI handler — нет `keep_changes` | `HandlerConfig`, `GateStepSummaryBuilder` |
-
----
-
-## Решения
-
-### 1. Чекпоинт — инвариант
-
-Перед каждым dispatch AI или COMMAND ноды:
-
-```
-git add -A && git commit --allow-empty -m "checkpoint:pre:<runId>:<nodeId>:attempt-<N>"
-pre_attempt_sha = git rev-parse HEAD  →  NodeExecutionEntity.preAttemptSha
-```
-
-**Зачем pre-run, а не post-run:** human gate открывается после работы ноды. `pre_attempt_sha` нужен как reference point уже в момент, когда человек смотрит изменения — UI строит `git diff pre_attempt_sha HEAD`. Если коммитить после, этот reference point появится слишком поздно.
-
-**Нода B видит работу A:** pre-run checkpoint для B делает `git add -A`, который захватывает незакоммиченные изменения A. Конфликта нет.
-
-**`.hgsdlc/`** — уже в `.gitignore`, трогать не надо. `git reset --hard` эту папку не затрагивает: attempt-1 остаётся на диске даже после retry-отката.
-
-Поле `checkpoint_before_run` удаляется из YAML-схемы и БД. Старые snapshots его игнорируют (`@JsonIgnoreProperties(ignoreUnknown = true)` уже стоит на `NodeModel`).
-
-### 2. Единый revisit-пайплайн
-
-Новый `RevisitOrchestrationService` содержит логику, которая сейчас рассыпана по `GateDecisionService.requestRework`, `GateCheckpointRollback`, `GateTxService` и отсутствует в AI/COMMAND dynamic routing.
-
-```java
-record RevisitDecision(
-    String sourceNodeId,
-    String sourceRoute,       // имя обработчика (у gate всегда "on_rework")
-    String targetNodeId,
-    boolean keepChanges,
-    ReworkSessionPolicy sessionPolicy,
-    String reworkInstruction,
-    String comment
-) {}
-```
-
-`RevisitOrchestrationService.revisit(Run run, RevisitDecision decision)`:
-
-1. Валидировать `targetNodeId` — AI или COMMAND нода в `flowSnapshot`.
-2. `RevisitWorkspaceService.apply(run, target, keepChanges)`:
-   - `true` → no-op
-   - `false` → `git reset --hard target.lastAttempt.preAttemptSha && git clean -fd`
-3. `RunStateTxService.applyTransition(run, targetNodeId)`.
-4. Audit `revisit_requested` — включить все поля `RevisitDecision`: `sourceNodeId`, `sourceRoute`, `targetNodeId`, `keepChanges`, `sessionPolicy`, `reworkInstruction`, `comment`.
-
-Step-summary **не трогается внутри `RevisitOrchestrationService`** — каждый источник управляет им самостоятельно до вызова revisit (см. ниже).
+## Ключевые решения
+1. Внешний endpoint отдельный: `POST /api/external/v1/runs/launch`, а не переиспользование `/api/runs` напрямую.
+2. API key хранится как hash + prefix; plaintext показывается только один раз при создании.
+3. Разрешения ключа по флоу задаются обязательно и множественно: минимум 1 flow.
+4. Разрешение хранится по `flow_id` (не по `canonical_name`), чтобы ключ не ломался при выпуске новых версий флоу.
+5. Для запуска проверяем:
+  - ключ активен и не протух;
+  - `flow_id` из запрошенного `flow_canonical_name` входит в allowlist ключа.
+6. `Idempotency-Key` обязателен для внешнего launch так же, как для внутреннего create run.
 
 ---
 
-### Алгоритм по типу источника revisit
+## Шаг 1. Схема БД для API-ключей и allowlist флоу
+**Сложность:** high
 
-#### Gate (human_approval / human_input)
+**Файлы:**
+- `backend/src/main/resources/db/changelog/053-api-keys.sql` (новый)
+- `backend/src/main/resources/db/changelog/db.changelog-master.yaml`
 
-`GateDecisionService.requestRework` получает `ReworkGateCommand`. Поток:
+**Что делаем:**
+- Таблица `api_keys`:
+  - `id UUID PK`
+  - `name VARCHAR(...)`
+  - `key_prefix VARCHAR(...) UNIQUE`
+  - `key_hash VARCHAR(...)`
+  - `expires_at TIMESTAMPTZ NOT NULL`
+  - `revoked_at TIMESTAMPTZ NULL`
+  - `last_used_at TIMESTAMPTZ NULL`
+  - `created_at TIMESTAMPTZ NOT NULL`
+  - `created_by VARCHAR(...) NOT NULL`
+- Таблица связки `api_key_allowed_flows`:
+  - `api_key_id UUID FK -> api_keys.id ON DELETE CASCADE`
+  - `flow_id VARCHAR(...) NOT NULL`
+  - `PRIMARY KEY (api_key_id, flow_id)`
 
-1. `GateStepSummaryBuilder` записывает step-summary gate-execution **целиком** (до вызова revisit):
-   ```json
-   {
-     "route": "on_rework",
-     "decision": "rework",
-     "keep_changes": true,
-     "session_policy": "resume_previous_session",
-     "rework_instruction": "...",
-     "comment": "...",
-     "actions": ["user_requested_rework"]
-   }
-   ```
-   `route` у гейта всегда `"on_rework"` — фиксированная семантика human gate.
-
-2. `GateDecisionService` строит `RevisitDecision` из полей step-summary (они уже записаны) и вызывает `RevisitOrchestrationService.revisit(...)`.
-
----
-
-#### AI нода (dynamic routing)
-
-Агент завершил работу и записал `step-summary.json` — этот файл **не изменяется**:
-```json
-{
-  "route": "<произвольное имя — задаёт пользователь в FLOW.yaml>",
-  "rework_instruction": "...",
-  "actions": [...]
-}
-```
-
-`AiNodeExecutionService` по `route` из step-summary находит `HandlerConfig` в FLOW.yaml. Если handler задаёт `transition` на другую ноду — строит `RevisitDecision` из `HandlerConfig` + step-summary и вызывает `RevisitOrchestrationService.revisit(...)`.
-
-```java
-RevisitDecision.of(
-    sourceNodeId    = currentNodeId,
-    sourceRoute     = stepSummary.route,          // имя обработчика как есть
-    targetNodeId    = handlerConfig.transition,
-    keepChanges     = handlerConfig.keepChanges,  // из FLOW.yaml
-    sessionPolicy   = handlerConfig.sessionPolicy,// из FLOW.yaml
-    reworkInstruction = stepSummary.reworkInstruction,
-    comment         = null
-)
-```
+**Критерии приемки:**
+- Liquibase проходит.
+- Индексы на `key_prefix`, `expires_at`, `revoked_at` добавлены.
 
 ---
 
-#### COMMAND нода (dynamic routing)
+## Шаг 2. Domain + persistence слой API keys
+**Сложность:** high
 
-Аналогично AI ноде. `CommandNodeExecutionService` читает step-summary (написан командой), находит `HandlerConfig` по `route`, строит `RevisitDecision` из тех же источников. Step-summary не изменяется.
+**Файлы:**
+- `backend/src/main/java/ru/hgd/sdlc/domain/auth/ApiKeyEntity.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/domain/auth/ApiKeyAllowedFlowEntity.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/adapters/persistence/auth/ApiKeyJpaRepository.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/adapters/persistence/auth/ApiKeyAllowedFlowJpaRepository.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/bootstrap/PersistenceAdaptersConfig.java`
 
----
+**Что делаем:**
+- Добавляем JPA-сущности и репозитории.
+- Добавляем query-методы:
+  - поиск ключа по `keyPrefix`;
+  - список ключей;
+  - чтение allowlist флоу по ключу.
 
-#### Retry (любая нода, ошибка из `on_errors`)
-
-`RunStepService` строит `RevisitDecision` автоматически:
-- `keepChanges = false`
-- `sessionPolicy = RESUME_PREVIOUS_SESSION`
-- `sourceRoute = "retry"`
-- `reworkInstruction = null`
-
-Step-summary не задействован.
-
----
-
-### 3. keep_changes и session_policy — откуда берутся
-
-| Источник | session_policy | keep_changes |
-|---|---|---|
-| Human gate | из `ReworkGateCommand` → step-summary → `RevisitDecision` | то же |
-| AI dynamic routing | из `HandlerConfig` в FLOW.yaml | из `HandlerConfig` (**добавить поле**) |
-| COMMAND dynamic routing | из `HandlerConfig` в FLOW.yaml | из `HandlerConfig` (**добавить поле**) |
-| Retry | всегда `RESUME_PREVIOUS_SESSION` | всегда `false` |
-
-Пример `HandlerConfig` в FLOW.yaml после изменений:
-```yaml
-needs_revision:                        # имя произвольное
-  transition: ai-develop
-  session_policy: resume_previous_session
-  keep_changes: true
-  max_loop_count: 3
-```
+**Критерии приемки:**
+- `./gradlew compileJava compileTestJava` проходит.
 
 ---
 
-## Диаграмма выполнения
+## Шаг 3. Application-сервис API keys (create/list/revoke/authenticate)
+**Сложность:** high
 
-```
-RunStepService.executeCurrentNode
-  ├── createNodeExecution(nodeId, attempt = max+1)
-  ├── CheckpointService.takePreAttemptCheckpoint(run, nodeExecution)
-  │     git add -A && git commit --allow-empty "checkpoint:pre:..."
-  │     preAttemptSha = git rev-parse HEAD → nodeExecution
-  ├── dispatch AI/COMMAND node
-  │     AiNodeExecutionService.execute
-  │       ├── resolveReworkContext → session_policy из step[sourceNode]
-  │       ├── selectAgentSession   → SUCCEEDED-фильтр
-  │       ├── assignAgentSession
-  │       └── invokeStrategy (agent работает)
-  │
-  ├── [успех] markNodeExecutionSucceeded → gate / next node
-  │
-  └── [ошибка в on_errors] retry-policy
-        RevisitOrchestrationService.revisit(keepChanges=false, RESUME_PREVIOUS_SESSION)
-          → git reset --hard preAttemptSha
-          → новый attempt
+**Файлы:**
+- `backend/src/main/java/ru/hgd/sdlc/application/auth/ApiKeyService.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/application/auth/port/in/ApiKeyCommandUseCase.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/application/auth/port/in/ApiKeyQueryUseCase.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/application/auth/port/out/ApiKeyRepository.java` (новый adapter port)
 
-[Human gate: пользователь выбирает keepChanges + sessionPolicy]
-  GateDecisionService.requestRework
-    → RevisitOrchestrationService.revisit(decision)
+**Что делаем:**
+- `createApiKey(name, expiresAt, flowIds, actor)`:
+  - валидация `flowIds` обязательна (`size >= 1`);
+  - валидация существования `flow_id` среди доступных флоу каталога;
+  - генерация секрета, сохранение только hash/prefix;
+  - возврат plaintext только в этом ответе.
+- `listApiKeys()`:
+  - возвращать метаданные + allowlist флоу, без секрета.
+- `revokeApiKey(id)`:
+  - проставлять `revoked_at`.
+- `authenticateApiKey(rawToken)`:
+  - разобрать prefix, загрузить запись, сверить hash, проверить `expires_at/revoked_at`.
 
-[AI dynamic routing: route=on_rework в step-summary]
-  AiNodeExecutionService (после получения summary)
-    → RevisitOrchestrationService.revisit(decision из HandlerConfig)
-```
+**Критерии приемки:**
+- Нельзя создать ключ без flow allowlist.
+- Нельзя создать ключ с несуществующим flow_id.
+- После revoke ключ не аутентифицируется.
 
 ---
 
-## Файлы
+## Шаг 4. Security: фильтр API key и principal интеграции
+**Сложность:** high
 
-### Миграции
+**Файлы:**
+- `backend/src/main/java/ru/hgd/sdlc/adapters/rest/auth/ApiKeyAuthFilter.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/bootstrap/SecurityConfig.java`
 
-| Файл | Содержимое |
-|---|---|
-| `053-revisit-checkpoint-fields.sql` | `ALTER TABLE node_executions DROP COLUMN IF EXISTS checkpoint_enabled; ALTER TABLE node_executions RENAME COLUMN checkpoint_commit_sha TO pre_attempt_sha; ALTER TABLE node_executions RENAME COLUMN checkpoint_created_at TO pre_attempt_created_at;` |
-| `db.changelog-master.yaml` | зарегистрировать `053-revisit-checkpoint-fields.sql` |
+**Что делаем:**
+- Добавляем `ApiKeyAuthFilter`:
+  - читает `Authorization: ApiKey <token>`;
+  - аутентифицирует через `ApiKeyService`;
+  - кладёт в `SecurityContext` principal интеграции с набором разрешённых `flow_id`.
+- Порядок фильтров:
+  - `ApiKeyAuthFilter` + `TokenAuthFilter`, чтобы не ломать текущий UI-auth.
+- Для external endpoint запретить fallback на user-session: только API key principal.
 
-### Backend — domain
-
-| Файл | Изменение |
-|---|---|
-| [NodeExecutionEntity.java](backend/src/main/java/ru/hgd/sdlc/domain/execution/NodeExecutionEntity.java) | `checkpointCommitSha → preAttemptSha`, `checkpointCreatedAt → preAttemptCreatedAt`, удалить `checkpointEnabled` |
-| [ReworkSessionPolicy.java](backend/src/main/java/ru/hgd/sdlc/domain/execution/ReworkSessionPolicy.java) | без изменений |
-| [RevisitDecision.java](backend/src/main/java/ru/hgd/sdlc/domain/execution/RevisitDecision.java) | **NEW** record DTO |
-
-### Backend — application
-
-| Файл | Изменение |
-|---|---|
-| [NodeCheckpointService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/NodeCheckpointService.java) | переименовать в `CheckpointService`; убрать условие `checkpoint_before_run==true`; метод `takePreAttemptCheckpoint(run, nodeExecution)` |
-| [RunStepService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) | вызов `takePreAttemptCheckpoint` перед каждым dispatch; при retry — вызов `RevisitOrchestrationService` |
-| [RevisitWorkspaceService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/RevisitWorkspaceService.java) | **NEW** — `apply(run, target, keepChanges)`: при `false` → `git reset --hard && git clean -fd` |
-| [RevisitOrchestrationService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/service/RevisitOrchestrationService.java) | **NEW** — единый пайплайн revisit |
-| [GateCheckpointRollback.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateCheckpointRollback.java) | удалить (заменён `RevisitWorkspaceService`) |
-| [GateDecisionService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) | `requestRework` строит `RevisitDecision`, делегирует `RevisitOrchestrationService` |
-| [GateDecisionPolicyService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateDecisionPolicyService.java) | убрать принудительный `keepChanges=true` при отсутствии чекпоинта; убрать флаги `discardAvailable=false` |
-| [GatePayloadBuilder.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GatePayloadBuilder.java) | `discard_available` всегда `true`; удалить константы `REWORK_REASON_TARGET_CHECKPOINT_*` |
-| [GateStepSummaryBuilder.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateStepSummaryBuilder.java) | добавить `keep_changes` в step_summary рядом с `session_policy` |
-| [AiNodeExecutionService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java) | dynamic routing `on_rework` → строит `RevisitDecision` из `HandlerConfig`, вызывает `RevisitOrchestrationService`; `selectAgentSession` фильтр по `status=SUCCEEDED` |
-| [GateTxService.java](backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateTxService.java) | переиспользуется для gate-аудита и транзакций |
-| [HandlerConfig.java](backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/result/HandlerConfig.java) | добавить `@JsonProperty("keep_changes") Boolean keepChanges` |
-| [NodeModel.java](backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/result/NodeModel.java) | удалить `checkpointBeforeRun` |
-| [FlowValidator.java](backend/src/main/java/ru/hgd/sdlc/application/catalog/workflow/FlowValidator.java) | удалить проверку `checkpoint_before_run`; добавить валидацию `keep_changes` в `on_rework` handler |
-
-### Backend — adapters
-
-| Файл | Изменение |
-|---|---|
-| [ExecutionNodeExecutionRepository.java](backend/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/ExecutionNodeExecutionRepository.java) | добавить метод с фильтром `status=SUCCEEDED` для поиска sessionId |
-| [DefaultWorkspaceAdapter.java](backend/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultWorkspaceAdapter.java) | при старте run в не-git workspace: `git init && git commit --allow-empty -m "init"` |
-
-### Frontend
-
-| Что | Изменение |
-|---|---|
-| Gate-decision UI | чекбокс «discard changes» всегда enabled (нет больше серого состояния) |
-
-### FLOW.yaml
-
-| Файл | Изменение |
-|---|---|
-| [hgdlc-light-development-flow/1.0/FLOW.yaml](docs/aidlc/flows/hgdlc-light-development-flow/1.0/FLOW.yaml) | удалить `checkpoint_before_run` из всех нод; добавить `keep_changes: true` в `ai-code-review.on_rework` |
+**Критерии приемки:**
+- `Authorization: Bearer ...` не даёт доступ к `/api/external/v1/**`.
+- `Authorization: ApiKey ...` даёт доступ только при валидном ключе.
 
 ---
 
-## Последовательность реализации
+## Шаг 5. External runtime endpoint с обязательным Idempotency-Key
+**Сложность:** high
 
-1. Миграция `053-revisit-checkpoint-fields.sql` + регистрация.
-2. `NodeExecutionEntity` — переименовать поля, удалить `checkpointEnabled`.
-3. `RevisitDecision` record (domain).
-4. `CheckpointService` — убрать условие `checkpoint_before_run`, метод `takePreAttemptCheckpoint`.
-5. `DefaultWorkspaceAdapter` — git init при пустом workspace.
-6. `RunStepService` — `takePreAttemptCheckpoint` перед каждым dispatch.
-7. `RevisitWorkspaceService` (новый).
-8. `RevisitOrchestrationService` (новый).
-9. `GateDecisionService.requestRework` → делегировать.
-10. `AiNodeExecutionService` — dynamic routing через `RevisitOrchestrationService`; SUCCEEDED-фильтр.
-11. `RunStepService` — retry через `RevisitOrchestrationService`.
-12. `GateDecisionPolicyService` — убрать downgrade-ы.
-13. `GatePayloadBuilder` — `discard_available` всегда `true`.
-14. `GateStepSummaryBuilder` — добавить `keep_changes`.
-15. `HandlerConfig` — добавить `keep_changes`.
-16. `NodeModel` + `FlowValidator` — удалить `checkpoint_before_run`.
-17. `GateTxService` — без auto-append в `feature_request`.
-18. `GateCheckpointRollback` — удалить.
-19. FLOW.yaml — убрать `checkpoint_before_run`, добавить `keep_changes`.
-20. Тесты.
+**Файлы:**
+- `backend/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/ExternalRuntimeController.java` (новый)
+- `backend/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeRestMapper.java` (переиспользование/вынесение mapper-части)
+- `backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java` (минимальная доработка для actor id при machine launch)
+
+**Что делаем:**
+- `POST /api/external/v1/runs/launch`
+- Аннотация `@Idempotent(scope = "runs.external.launch")`.
+- Проверка allowlist:
+  - из `flow_canonical_name` загружается `FlowVersion`,
+  - берётся `flow_id`,
+  - `flow_id` должен быть разрешён в ключе.
+- Затем вызываем существующий pipeline `createRun(...)` + `dispatchStartRun(...)`.
+
+**Запрос (минимум):**
+- `project_id`
+- `flow_canonical_name`
+- `feature_request`
+- optional: `target_branch`, `publish_mode`, `work_branch`, `pr_commit_strategy`, `debug_mode`
+
+**Критерии приемки:**
+- Без `Idempotency-Key` -> `400`.
+- С ключом, но flow вне allowlist -> `403`.
+- С валидным ключом и разрешённым flow -> `201`.
 
 ---
 
-## Верификация
+## Шаг 6. Admin API в Settings для управления ключами
+**Сложность:** medium
 
-### Backend (`./gradlew test`)
+**Файлы:**
+- `backend/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java`
+- `backend/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsRestMapper.java`
 
-- `CheckpointServiceTest` — `takePreAttemptCheckpoint` делает commit и сохраняет sha; пустой репо инициализируется.
-- `RevisitWorkspaceServiceTest` — `keepChanges=true` → no-op; `keepChanges=false` → `git reset --hard`.
-- `RevisitOrchestrationServiceTest` — gate-источник и AI dynamic-routing; step_summary содержит `keep_changes` и `session_policy`; audit записан.
-- `RunStepServiceTest` — retry делает `git reset --hard preAttemptSha` до нового attempt.
-- `GateDecisionPolicyServiceTest` — discard всегда доступен.
-- `AiNodeExecutionServiceTest` — FAILED sessionId не подбирается; fallback → NEW_SESSION.
-- `ArchitectureTest` (ArchUnit) — слоёвые правила сохранены.
+**Что делаем:**
+- Добавляем endpoints:
+  - `GET /api/settings/api-keys`
+  - `POST /api/settings/api-keys`
+  - `POST /api/settings/api-keys/{id}/revoke`
+- Защита: `@PreAuthorize("hasRole('ADMIN')")`.
+- В create request обязательно:
+  - `name`
+  - `expires_at`
+  - `allowed_flow_ids` (array, min 1, unique)
+- В create response вернуть:
+  - `api_key` (plaintext, one-time)
+  - метаданные ключа.
 
-### Интеграционный сценарий (MockMvc)
+**Критерии приемки:**
+- API-ключ нельзя создать без `allowed_flow_ids`.
+- Список ключей не содержит секрет.
 
-1. Run на flow `aiA → humanGate → aiA`. aiA создаёт `a.md`.
-2. Rework `keepChanges=false, RESUME_PREVIOUS_SESSION` → `git rev-parse HEAD == attempt1.preAttemptSha`, `a.md` отсутствует, `attempt2.agentSessionId == attempt1.agentSessionId`.
-3. Rework `keepChanges=true, NEW_SESSION` → `a.md` сохранён, новый sessionId.
-4. Retry по ошибке → `git reset --hard` произошёл до attempt2.
+---
 
-### Ручной тест
+## Шаг 7. UI Settings -> API Keys (реализация заглушки)
+**Сложность:** high
 
-```bash
-docker compose -f deploy/compose.dev.yaml up -d
-cd backend && SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
-cd frontend && npm run dev
-```
+**Файлы:**
+- `frontend/src/pages/Settings.jsx`
+- `frontend/src/api/request.js` (опционально helper для Idempotency-Key)
 
-- `approve-implementation-plan` → rework `keepChanges=false` → AI стартует с чистого workspace.
-- `ai-code-review` critical → `on_rework` к `ai-develop` с `keep_changes: true` → AI работает поверх изменений.
+**Что делаем:**
+- Вместо заглушки отрисовать полноценный раздел:
+  - таблица ключей;
+  - кнопка `Generate API Key`;
+  - revoke action.
+- В модалке создания:
+  - name,
+  - expiresAt/TTL,
+  - обязательный multi-select `Allowed Flows`.
+- Список flow для выбора грузить из `/api/flows` (использовать `flow_id` как value, label = `title (flow_id)`).
+- На create отправлять `Idempotency-Key` header.
+- После create показать plaintext токен один раз (modal + copy button).
+
+**Критерии приемки:**
+- Кнопка create disabled, пока не выбран хотя бы 1 flow.
+- После перезагрузки страницы plaintext токен не виден.
+
+---
+
+## Шаг 8. Очистка/операционка и observability
+**Сложность:** medium
+
+**Файлы:**
+- `backend/src/main/java/ru/hgd/sdlc/application/auth/ApiKeyCleanupJob.java` (новый)
+- (опционально) audit hooks в runtime/auth сервисах
+
+**Что делаем:**
+- `@Scheduled` cleanup expired/revoked keys по retention-политике.
+- На успешной auth обновлять `last_used_at`.
+- Логировать ключевые события: create/revoke/external launch denied by flow ACL.
+
+**Критерии приемки:**
+- Просроченные ключи не проходят auth.
+- `last_used_at` обновляется при успешном вызове.
+
+---
+
+## Шаг 9. Тесты + документация
+**Сложность:** high
+
+**Файлы:**
+- `backend/src/test/java/ru/hgd/sdlc/adapters/rest/settings/SettingsControllerTest.java`
+- `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeControllerTest.java` (или новый `ExternalRuntimeControllerTest`)
+- `docs/analytics/api/openapi.yaml`
+- `docs/architecture/er.md`
+- `docs/architecture/sequence.md`
+- `docs/architecture/state.md`
+
+**Что покрываем:**
+- create/list/revoke ключей;
+- обязательность `allowed_flow_ids`;
+- обязательность `Idempotency-Key` на external launch;
+- запрет запуска неразрешённого flow;
+- успешный запуск разрешённого flow.
+
+**Критерии приемки:**
+- Backend test suite зелёный.
+- OpenAPI и архитектурные диаграммы отражают новую модель (`api_keys`, `api_key_allowed_flows`, `external run launch`).
+
+---
+
+## Контракт ограничений (фиксируем явно)
+1. `Idempotency-Key` для `POST /api/external/v1/runs/launch` обязателен.
+2. При создании API-ключа `allowed_flow_ids` обязателен и содержит минимум 1 элемент.
+3. Ключ может запускать только флоу из своего allowlist.
+4. Управление ключами доступно только `ADMIN` и только в `Settings -> API Keys`.
+
+---
+
+## Риски и меры
+- Риск: путаница `flow_id` vs `flow_canonical_name`.
+  - Мера: хранить ACL по `flow_id`, а на launch делать server-side resolve canonical -> flow_id.
+- Риск: утечка секрета ключа.
+  - Мера: хранить только hash, показывать plaintext только 1 раз.
+- Риск: регресс текущей user-auth.
+  - Мера: изолировать external endpoint и не менять поведение внутренних `/api/**` с Bearer-сессиями.
+
+---
+
+## Рекомендуемый порядок коммитов
+1. Liquibase + entities/repositories (`api_keys`, `api_key_allowed_flows`).
+2. `ApiKeyService` + auth filter + `SecurityConfig`.
+3. `ExternalRuntimeController` + ACL flow check + idempotency.
+4. Settings API for keys.
+5. Frontend `Settings -> API Keys`.
+6. Tests + OpenAPI + architecture docs.
