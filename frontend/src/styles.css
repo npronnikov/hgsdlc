@@ -1703,6 +1703,47 @@ body {
   min-height: 0;
 }
 
+.node-detail-artifacts-layout {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 38%) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.node-detail-artifacts-list {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.node-detail-artifacts-list .ant-table-wrapper {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.node-detail-artifacts-list .ant-table-body {
+  max-height: calc(100vh - 420px);
+}
+
+.node-detail-artifact-row-selected > td {
+  background: var(--surface-3) !important;
+}
+
+.node-detail-artifacts-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 960px) {
+  .node-detail-artifacts-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(180px, 36%) minmax(0, 1fr);
+  }
+}
+
 .flow-debugger-hide-btn.ant-btn {
   border-radius: 999px !important;
   border: 1px solid var(--border) !important;
