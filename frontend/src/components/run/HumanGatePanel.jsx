@@ -944,6 +944,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
             )}
             {isInput && (
               <Button
+                size="small"
                 onClick={submitInput}
                 loading={submitting === 'submit'}
                 type="default"
