@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Typography, message } from 'antd';
+import { Button, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
+import dayjs from 'dayjs';
 import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
@@ -22,7 +23,7 @@ const SETTINGS_SECTIONS = [
   { key: 'Runtime Settings', desc: 'Coding agent, workspace, timeouts and run-level policies.' },
   { key: 'Catalog Settings', desc: 'Remote repository, branch and checksum settings.' },
   { key: 'Git Settings', desc: 'SCM provider credentials and local git identity.' },
-  { key: 'API Keys', desc: 'Programmatic access tokens for CI and service accounts.' },
+  { key: 'API Keys', desc: 'Keys that allow external systems and CI pipelines to launch flows via the API.' },
   { key: 'Webhooks', desc: 'Outbound event notifications to external services.' },
 ];
 
@@ -136,6 +137,322 @@ function RepairCatalogModal({ open, onClose, onRepair, loading }) {
   );
 }
 
+function GenerateKeyModal({ open, onClose, onCreated }) {
+  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(false);
+  const [flows, setFlows] = useState([]);
+  const [flowsLoading, setFlowsLoading] = useState(false);
+  const [selectedFlows, setSelectedFlows] = useState([]);
+
+  useEffect(() => {
+    if (!open) return;
+    form.resetFields();
+    setSelectedFlows([]);
+    setFlowsLoading(true);
+    apiRequest('/projects')
+      .then((data) => setFlows(Array.isArray(data) ? data.filter((p) => p.status === 'active') : []))
+      .catch(() => setFlows([]))
+      .finally(() => setFlowsLoading(false));
+  }, [open, form]);
+
+  const handleSubmit = async () => {
+    let values;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    if (!selectedFlows.length) {
+      message.error('Select at least one allowed flow');
+      return;
+    }
+    setLoading(true);
+    try {
+      const idempotencyKey = crypto.randomUUID();
+      const result = await apiRequest('/settings/api-keys', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          name: values.name,
+          expires_at: values.expires_at.toISOString(),
+          allowed_project_ids: selectedFlows,
+        }),
+      });
+      onCreated(result?.api_key || result?.key?.api_key || '');
+    } catch (err) {
+      message.error(err.message || 'Failed to create API key');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const flowOptions = flows.map((f) => ({
+    value: f.id,
+    label: `${f.name} (${f.id})`,
+  }));
+
+  return (
+    <Modal
+      title="Generate API Key"
+      open={open}
+      onCancel={onClose}
+      footer={[
+        <Button key="cancel" onClick={onClose}>Cancel</Button>,
+        <Button
+          key="create"
+          type="primary"
+          loading={loading}
+          disabled={!selectedFlows.length}
+          onClick={handleSubmit}
+        >
+          Generate
+        </Button>,
+      ]}
+    >
+      <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
+        <Form.Item label="Name" name="name" rules={[{ required: true, message: 'Name is required' }]}>
+          <Input placeholder="CI pipeline key" />
+        </Form.Item>
+        <Form.Item label="Expires at" name="expires_at" rules={[{ required: true, message: 'Expiry date is required' }]}>
+          <DatePicker
+            style={{ width: '100%' }}
+            disabledDate={(d) => d && d.isBefore(dayjs())}
+            showTime
+          />
+        </Form.Item>
+        <Form.Item
+          label="Allowed projects"
+          required
+          help={!selectedFlows.length ? 'At least one project must be selected' : undefined}
+          validateStatus={!selectedFlows.length ? 'warning' : undefined}
+        >
+          <Select
+            mode="multiple"
+            loading={flowsLoading}
+            options={flowOptions}
+            value={selectedFlows}
+            onChange={setSelectedFlows}
+            placeholder="Select allowed projects…"
+            style={{ width: '100%' }}
+            filterOption={(input, opt) => opt.label.toLowerCase().includes(input.toLowerCase())}
+          />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+function NewKeyRevealModal({ open, plaintext, onClose }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(plaintext).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  return (
+    <Modal
+      title="API Key Generated"
+      open={open}
+      onCancel={onClose}
+      footer={[<Button key="close" type="primary" onClick={onClose}>I've copied it</Button>]}
+      closable={false}
+      maskClosable={false}
+    >
+      <Space direction="vertical" style={{ width: '100%' }} size={12}>
+        <div style={{ padding: '10px 12px', background: 'var(--status-warn-bg)', border: '1px solid color-mix(in oklab, var(--status-warn) 40%, transparent)', borderRadius: 6, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+          This is the only time this key will be shown. Copy it now — it cannot be retrieved later.
+        </div>
+        <div style={{ fontFamily: 'monospace', fontSize: 13, padding: '10px 12px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 6, wordBreak: 'break-all' }}>
+          {plaintext}
+        </div>
+        <Button onClick={handleCopy} style={{ width: '100%' }}>
+          {copied ? 'Copied!' : 'Copy to clipboard'}
+        </Button>
+      </Space>
+    </Modal>
+  );
+}
+
+function ApiKeysSection({ createOpen, onCloseCreate }) {
+  const [keys, setKeys] = useState([]);
+  const [keysLoading, setKeysLoading] = useState(true);
+  const [revealOpen, setRevealOpen] = useState(false);
+  const [newPlaintext, setNewPlaintext] = useState('');
+  const [revoking, setRevoking] = useState(null);
+  const [showRevoked, setShowRevoked] = useState(false);
+  const [projectsById, setProjectsById] = useState({});
+
+  const load = async () => {
+    setKeysLoading(true);
+    try {
+      const [keysData, projectsData] = await Promise.all([
+        apiRequest('/settings/api-keys'),
+        apiRequest('/projects').catch(() => []),
+      ]);
+      setKeys(Array.isArray(keysData) ? keysData : []);
+      const map = {};
+      if (Array.isArray(projectsData)) {
+        projectsData.forEach((p) => { map[p.id] = p.name; });
+      }
+      setProjectsById(map);
+    } catch (err) {
+      message.error(err.message || 'Failed to load API keys');
+    } finally {
+      setKeysLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const handleCreated = (plaintext) => {
+    onCloseCreate();
+    setNewPlaintext(plaintext);
+    setRevealOpen(true);
+    load();
+  };
+
+  const handleRevoke = async (id) => {
+    setRevoking(id);
+    try {
+      await apiRequest(`/settings/api-keys/${id}/revoke`, { method: 'POST' });
+      message.success('API key revoked');
+      await load();
+    } catch (err) {
+      message.error(err.message || 'Failed to revoke key');
+    } finally {
+      setRevoking(null);
+    }
+  };
+
+  const visibleKeys = showRevoked ? keys : keys.filter((k) => !k.revoked_at);
+
+  const columns = [
+    {
+      title: 'Name',
+      dataIndex: 'name',
+      key: 'name',
+      width: 120,
+      render: (name, record) => (
+        <Space direction="vertical" size={2}>
+          <span style={{ fontWeight: 500 }}>{name}</span>
+          <span style={{ fontFamily: 'monospace', fontSize: 11.5, color: 'var(--text-muted)' }}>
+            {record.key_prefix}…
+          </span>
+        </Space>
+      ),
+    },
+    {
+      title: 'Allowed projects',
+      dataIndex: 'allowed_project_ids',
+      key: 'allowed_project_ids',
+      width: 320,
+      render: (ids) => (
+        <Space wrap size={4}>
+          {(ids || []).map((id) => (
+            <div key={id} style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+              <Tag style={{ margin: 0 }}>{projectsById[id] || id}</Tag>
+              {projectsById[id] && (
+                <span style={{ fontFamily: 'monospace', fontSize: 10.5, color: 'var(--text-muted)', paddingLeft: 2 }}>
+                  {id.length > 15 ? `${id.slice(0, 15)}…` : id}
+                </span>
+              )}
+            </div>
+          ))}
+        </Space>
+      ),
+    },
+    {
+      title: 'Expires',
+      dataIndex: 'expires_at',
+      key: 'expires_at',
+      width: 160,
+      render: (v) => v ? new Date(v).toLocaleString() : '—',
+    },
+    {
+      title: 'Last used',
+      dataIndex: 'last_used_at',
+      key: 'last_used_at',
+      width: 160,
+      render: (v) => v ? new Date(v).toLocaleString() : 'Never',
+    },
+    {
+      title: '',
+      key: 'actions',
+      width: 90,
+      render: (_, record) =>
+        record.revoked_at ? null : (
+          <Tooltip title="Revoke key">
+            <Button
+              size="small"
+              danger
+              loading={revoking === record.id}
+              onClick={() => {
+                Modal.confirm({
+                  title: 'Revoke API key?',
+                  content: `Key "${record.name}" will be permanently deactivated.`,
+                  okText: 'Revoke',
+                  okButtonProps: { danger: true },
+                  onOk: () => handleRevoke(record.id),
+                });
+              }}
+            >
+              Revoke
+            </Button>
+          </Tooltip>
+        ),
+    },
+    {
+      title: 'Status',
+      key: 'status',
+      width: 100,
+      render: (_, record) => {
+        if (record.revoked_at) return <Tag color="red">Revoked</Tag>;
+        if (new Date(record.expires_at) < new Date()) return <Tag color="orange">Expired</Tag>;
+        return <Tag color="green">Active</Tag>;
+      },
+    },
+  ];
+
+  const revokedCount = keys.filter((k) => k.revoked_at).length;
+
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16, gap: 8 }}>
+        <Switch
+          size="small"
+          checked={showRevoked}
+          onChange={setShowRevoked}
+        />
+        <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+          Show revoked{revokedCount > 0 ? ` (${revokedCount})` : ''}
+        </span>
+      </div>
+      <Table
+        dataSource={visibleKeys}
+        columns={columns}
+        rowKey="id"
+        loading={keysLoading}
+        pagination={false}
+        size="small"
+        locale={{ emptyText: 'No API keys yet' }}
+      />
+      <GenerateKeyModal
+        open={createOpen}
+        onClose={onCloseCreate}
+        onCreated={handleCreated}
+      />
+      <NewKeyRevealModal
+        open={revealOpen}
+        plaintext={newPlaintext}
+        onClose={() => { setRevealOpen(false); setNewPlaintext(''); }}
+      />
+    </div>
+  );
+}
+
 export default function Settings() {
   const [activeSection, setActiveSection] = useState('Runtime Settings');
   const [form] = Form.useForm();
@@ -148,6 +465,7 @@ export default function Settings() {
   const [commandAgent, setCommandAgent] = useState(null);
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState(defaultAgentSettingsJsonTemplate('qwen'));
   const [codingAgentValue, setCodingAgentValue] = useState('qwen');
+  const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -340,6 +658,11 @@ export default function Settings() {
               )}
               <Button type="primary" onClick={handleSave} loading={saving}>Save</Button>
             </Space>
+          </div>
+        )}
+        {activeSection === 'API Keys' && (
+          <div className="page-header page-header-controls">
+            <Button type="primary" onClick={() => setApiKeyCreateOpen(true)}>Generate API Key</Button>
           </div>
         )}
       </HeaderActionsPortal>
@@ -568,7 +891,14 @@ export default function Settings() {
             </div>
           )}
 
-          {!isFormSection && !loading && (
+          {!isFormSection && !loading && activeSection === 'API Keys' && (
+            <ApiKeysSection
+              createOpen={apiKeyCreateOpen}
+              onCloseCreate={() => setApiKeyCreateOpen(false)}
+            />
+          )}
+
+          {!isFormSection && !loading && activeSection !== 'API Keys' && (
             <div className="settings-stub">{activeSection} · coming soon</div>
           )}
         </div>

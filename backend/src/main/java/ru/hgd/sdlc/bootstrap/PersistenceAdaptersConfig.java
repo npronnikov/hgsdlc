@@ -2,6 +2,8 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
@@ -28,6 +30,7 @@ import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
+import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
@@ -144,5 +147,10 @@ public class PersistenceAdaptersConfig {
     @Bean
     public WorkflowRepository workflowRepository(WorkflowJpaRepository workflowRepository) {
         return new WorkflowRepositoryImpl(workflowRepository);
+    }
+
+    @Bean
+    public ApiKeyRepository apiKeyRepository(ApiKeyJpaRepository apiKeyJpaRepository) {
+        return new ApiKeyRepositoryImpl(apiKeyJpaRepository);
     }
 }
