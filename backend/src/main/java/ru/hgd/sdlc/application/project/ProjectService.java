@@ -59,6 +59,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         }
         String name = normalize(command.name());
         String repoUrl = normalize(command.repoUrl());
+        String description = normalize(command.description());
         if (name == null) {
             throw new ValidationException("name is required");
         }
@@ -74,6 +75,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         Project project = new Project();
         project.setId(UUID.randomUUID());
         project.setName(name);
+        project.setDescription(description);
         project.setRepoUrl(repoUrl);
         project.setDefaultBranch(defaultBranch);
         project.setStatus(ProjectStatus.ACTIVE);
@@ -116,6 +118,10 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 throw new ValidationException("repo_url must not be blank");
             }
             project.setRepoUrl(repoUrl);
+            updated = true;
+        }
+        if (command.description() != null) {
+            project.setDescription(normalize(command.description()));
             updated = true;
         }
         if (command.defaultBranch() != null) {
@@ -167,6 +173,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         return new ProjectSummaryResult(
                 project.getId(),
                 project.getName(),
+                project.getDescription(),
                 project.getRepoUrl(),
                 project.getDefaultBranch(),
                 project.getStatus(),
@@ -180,6 +187,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         return new ProjectResult(
                 project.getId(),
                 project.getName(),
+                project.getDescription(),
                 project.getRepoUrl(),
                 project.getDefaultBranch(),
                 project.getStatus(),

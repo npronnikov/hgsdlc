@@ -26,7 +26,7 @@ public class ProjectRestMapper {
         if (request == null) {
             return null;
         }
-        return new CreateProjectCommand(request.name(), request.repoUrl(), request.defaultBranch());
+        return new CreateProjectCommand(request.name(), request.description(), request.repoUrl(), request.defaultBranch());
     }
 
     public UpdateProjectCommand toUpdateProjectCommand(UUID projectId, ProjectUpdateRequest request) {
@@ -36,6 +36,7 @@ public class ProjectRestMapper {
         return new UpdateProjectCommand(
                 projectId,
                 request.name(),
+                request.description(),
                 request.repoUrl(),
                 request.defaultBranch(),
                 request.resourceVersion()
@@ -54,6 +55,7 @@ public class ProjectRestMapper {
         return new ProjectResponse(
                 result.id(),
                 result.name(),
+                result.description(),
                 result.repoUrl(),
                 result.defaultBranch(),
                 result.status().name().toLowerCase(),
@@ -68,6 +70,7 @@ public class ProjectRestMapper {
         return new ProjectSummaryResponse(
                 result.id(),
                 result.name(),
+                result.description(),
                 result.repoUrl(),
                 result.defaultBranch(),
                 result.status().name().toLowerCase(),

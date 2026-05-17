@@ -8,6 +8,7 @@ import java.util.UUID;
 public record ProjectResult(
         UUID id,
         String name,
+        String description,
         String repoUrl,
         String defaultBranch,
         ProjectStatus status,

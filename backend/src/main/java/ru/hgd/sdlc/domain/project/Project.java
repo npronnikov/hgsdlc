@@ -21,6 +21,9 @@ public class Project {
     @Column(nullable = false, length = 255)
     private String name;
 
+    @Column(length = 2000)
+    private String description;
+
     @Column(name = "repo_url", nullable = false, length = 512)
     private String repoUrl;
 

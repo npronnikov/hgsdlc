@@ -5,6 +5,7 @@ import java.util.UUID;
 public record UpdateProjectCommand(
         UUID projectId,
         String name,
+        String description,
         String repoUrl,
         String defaultBranch,
         Long resourceVersion

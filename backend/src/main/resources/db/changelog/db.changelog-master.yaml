@@ -95,3 +95,9 @@ databaseChangeLog:
       file: db/changelog/052-remove-pending-rework-fields.sql
   - include:
       file: db/changelog/053-revisit-checkpoint-fields.sql
+  - include:
+      file: db/changelog/054-api-keys.sql
+  - include:
+      file: db/changelog/055-projects-description.sql
+  - include:
+      file: db/changelog/056-api-key-allowed-projects.sql

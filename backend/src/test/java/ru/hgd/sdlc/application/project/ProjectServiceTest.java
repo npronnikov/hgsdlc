@@ -23,7 +23,12 @@ class ProjectServiceTest {
                 .thenAnswer((invocation) -> invocation.getArgument(0));
 
         ProjectService service = new ProjectService(repository);
-        ProjectResult result = service.create(new CreateProjectCommand("My Project", "https://example.com/repo.git", null));
+        ProjectResult result = service.create(new CreateProjectCommand(
+                "My Project",
+                null,
+                "https://example.com/repo.git",
+                null
+        ));
 
         Assertions.assertEquals("main", result.defaultBranch());
         Assertions.assertEquals(ProjectStatus.ACTIVE, result.status());
@@ -45,6 +50,7 @@ class ProjectServiceTest {
                         "New Name",
                         null,
                         null,
+                        null,
                         1L
                 ))
         );
@@ -55,6 +61,7 @@ class ProjectServiceTest {
         Project project = new Project();
         project.setId(id);
         project.setName("Existing");
+        project.setDescription("Existing description");
         project.setRepoUrl("https://example.com/old.git");
         project.setDefaultBranch("main");
         project.setStatus(ProjectStatus.ACTIVE);
