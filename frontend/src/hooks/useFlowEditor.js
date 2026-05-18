@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useNodesState } from 'reactflow';
 import { Modal, message } from 'antd';
 import { apiRequest } from '../api/request.js';
@@ -96,6 +97,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const { user } = useAuth();
   const canManageCatalog = user?.roles?.includes('ADMIN') || user?.roles?.includes('FLOW_CONFIGURATOR');
   const { isDark } = useThemeMode();
+  const navigate = useNavigate();
   const monacoTheme = getMonacoThemeName(isDark);
 
   const [flowMeta, setFlowMeta] = useState(emptyFlow);
@@ -992,8 +994,17 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setResourceVersion(response.resource_version ?? effectiveVersion);
       setRawFlowYaml(flowYaml);
       message.success(publish ? 'Publication requested' : 'Draft saved');
-      if (response.flow_id || normalizedFlowId) {
-        loadFlowVersions(response.flow_id || normalizedFlowId);
+      const savedFlowId = response.flow_id || normalizedFlowId;
+      if (savedFlowId) {
+        loadFlowVersions(savedFlowId);
+      }
+      // First-save in create-mode: переход на канонический URL
+      // /flows/<flowId>, иначе isCreateMode (=URL endsWith('/flows/create'))
+      // остаётся true, и UI-gates вроде "Debug run" не появляются.
+      // Делаем это и для save, и для publish — confirmPublish уходит
+      // через тот же saveFlow.
+      if (isCreateMode && savedFlowId) {
+        navigate(`/flows/${encodeURIComponent(savedFlowId)}`, { replace: true });
       }
       return true;
     } catch (err) {
@@ -1132,25 +1143,14 @@ export function useFlowEditor({ flowId, isCreateMode }) {
             method: 'DELETE',
           });
           message.success('Draft deleted');
-          try {
-            await loadFlow(currentFlowId);
-            await loadFlowVersions(currentFlowId);
-            setIsEditing(false);
-          } catch (reloadErr) {
-            setFlowMeta({
-              ...emptyFlow,
-              flowId: currentFlowId,
-              scope: currentFlowId?.startsWith('team-') ? 'team' : 'organization',
-            });
-            setNodes([]);
-            setSelectedNodeId(null);
-            setFlowVersion(DEFAULT_VERSION);
-            setBaseVersion(DEFAULT_VERSION);
-            setCurrentStatus('draft');
-            setResourceVersion(0);
-            setVersionOptions([]);
-            setIsEditing(true);
-          }
+          // После удаления уходим на список flow'ов. Случаи:
+          //   - удалили единственный (draft) → flow целиком исчез,
+          //     /flows/<id> теперь 404 (раньше показывали "Flow not found");
+          //   - удалили draft при наличии published-версий → flow жив,
+          //     но текущий контекст редактирования (этот draft) пуст.
+          // В обоих случаях правильнее отправить пользователя в каталог,
+          // откуда он явно выберет, что открывать дальше.
+          navigate('/flows');
         } catch (err) {
           message.error(toRussianError(err?.message, 'Failed to delete Flow draft'));
         }

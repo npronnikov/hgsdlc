@@ -671,6 +671,28 @@ body {
   overflow-y: auto;
 }
 
+.audit-tab-root {
+  /* Корневой контейнер AuditTab монтируется внутри antd Tabs-pane,
+     у которого в .node-detail-tabs обрезан overflow (см. .ant-tabs-content-holder).
+     Поэтому контейнер должен сам быть flex-column на всю высоту pane'а,
+     с зафиксированной шапкой фильтров и скроллящимся body внизу. */
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.audit-tab-filters {
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+}
+
+.audit-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .audit-load-more-wrap {
   display: flex;
   justify-content: center;

@@ -369,8 +369,8 @@ export default function AuditTab({
   ];
 
   return (
-    <div>
-      <Space wrap style={{ marginBottom: 12 }}>
+    <div className="audit-tab-root">
+      <Space wrap className="audit-tab-filters">
         {!hideNodeExecutionFilter && (
           <Select
             allowClear
@@ -398,37 +398,39 @@ export default function AuditTab({
           options={ACTOR_TYPE_OPTIONS}
         />
       </Space>
-      {events.length === 0 && !loading ? (
-        <Empty description="No audit events" />
-      ) : (
-        <Table
-          size="small"
-          rowKey="event_id"
-          loading={loading}
-          columns={columns}
-          dataSource={events}
-          pagination={false}
-          expandable={{
-            expandedRowRender: (record) => renderAuditSections(record),
-            expandedRowKeys: expandedEventKeys,
-            onExpand: (expanded, record) => {
-              setExpandedEventKeys(expanded ? [record.event_id] : []);
-            },
-          }}
-        />
-      )}
-      {hasMore && (
-        <div className="audit-load-more-wrap">
-          <Button
-            type="text"
-            className="audit-load-more-button"
-            onClick={() => fetchEvents(nextCursor)}
+      <div className="audit-tab-body">
+        {events.length === 0 && !loading ? (
+          <Empty description="No audit events" />
+        ) : (
+          <Table
+            size="small"
+            rowKey="event_id"
             loading={loading}
-          >
-            Load more
-          </Button>
-        </div>
-      )}
+            columns={columns}
+            dataSource={events}
+            pagination={false}
+            expandable={{
+              expandedRowRender: (record) => renderAuditSections(record),
+              expandedRowKeys: expandedEventKeys,
+              onExpand: (expanded, record) => {
+                setExpandedEventKeys(expanded ? [record.event_id] : []);
+              },
+            }}
+          />
+        )}
+        {hasMore && (
+          <div className="audit-load-more-wrap">
+            <Button
+              type="text"
+              className="audit-load-more-button"
+              onClick={() => fetchEvents(nextCursor)}
+              loading={loading}
+            >
+              Load more
+            </Button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
