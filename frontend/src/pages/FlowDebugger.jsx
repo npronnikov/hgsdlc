@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Select, Space, Spin, Switch, Tag, Typography, message,
+  Alert, Badge, Button, Card, Col, Dropdown, Form, Input, List, Modal, Row, Select, Space, Spin, Switch, Tag, Typography, message,
 } from 'antd';
 import {
   BugOutlined,
@@ -394,7 +394,7 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async (featureRequest, targetBranch, publishMode) => {
+  const runDraft = async (featureRequest, targetBranch, publishMode, workBranch) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return false;
@@ -413,6 +413,11 @@ export default function FlowDebugger() {
       const idempotencyKey = uuidv4();
       const normalizedTargetBranch = (targetBranch || selectedProject.default_branch || 'main').trim();
       const normalizedPublishMode = (publishMode || 'local').trim().toLowerCase();
+      // Если пользователь явно задал work branch — используем его (после trim).
+      // Иначе оставляем прежний дебаг-дефолт `debug/<timestamp>`, чтобы каждый
+      // debug-run не конфликтовал с предыдущим в том же worktree.
+      const trimmedWorkBranch = (workBranch || '').trim();
+      const resolvedWorkBranch = trimmedWorkBranch || `debug/${Date.now()}`;
       const created = await apiRequest('/runs', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
@@ -424,7 +429,7 @@ export default function FlowDebugger() {
           ai_session_mode: 'isolated_attempt_sessions',
           publish_mode: normalizedPublishMode,
           pr_commit_strategy: normalizedPublishMode === 'pr' ? 'squash' : undefined,
-          work_branch: `debug/${Date.now()}`,
+          work_branch: resolvedWorkBranch,
           debug_mode: true,
         }),
       });
@@ -461,6 +466,7 @@ export default function FlowDebugger() {
     runDraftForm.setFieldsValue({
       feature_request: '',
       target_branch: selectedProject?.default_branch || 'main',
+      work_branch: '',
       publish_mode: publishModeOptions?.[0]?.value || 'local',
     });
     setRunDraftModalOpen(true);
@@ -469,7 +475,12 @@ export default function FlowDebugger() {
   const confirmRunDraft = async () => {
     try {
       const values = await runDraftForm.validateFields();
-      const started = await runDraft(values.feature_request, values.target_branch, values.publish_mode);
+      const started = await runDraft(
+        values.feature_request,
+        values.target_branch,
+        values.publish_mode,
+        values.work_branch,
+      );
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
@@ -1248,13 +1259,27 @@ export default function FlowDebugger() {
         destroyOnClose
       >
         <Form form={runDraftForm} layout="vertical">
-          <Form.Item
-            label="Target branch (branch to work with)"
-            name="target_branch"
-            rules={[{ required: true, message: 'Specify target branch' }]}
-          >
-            <Input placeholder="main" />
-          </Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Source branch (branch off from)"
+                name="target_branch"
+                rules={[{ required: true, message: 'Specify source branch' }]}
+                tooltip="The base branch the run will clone and create the work branch from. Also the PR base for publish_mode=pr."
+              >
+                <Input placeholder="main" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Work branch (commits land here)"
+                name="work_branch"
+                tooltip="Optional. The new branch the run's commits go to. Pushed in publish_mode=branch and used as the PR head in publish_mode=pr."
+              >
+                <Input placeholder="debug/<timestamp> (default)" />
+              </Form.Item>
+            </Col>
+          </Row>
           <Form.Item
             label="Publish mode"
             name="publish_mode"
