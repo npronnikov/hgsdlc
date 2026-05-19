@@ -407,13 +407,17 @@ nodes:
            contain the root cause (never touch anything inside <frozen-after-approval>).
            Append a Spec Change Log entry: triggering finding, what was amended, the
            known-bad state avoided, and KEEP instructions.
-        4. In step-summary.json set: route = "on_bad_spec"
 
       PATH B — "rework-intent" (intent_gap findings):
         1. Revert all code changes made since baseline_commit.
-        2. In step-summary.json set: route = "on_bad_intent"
 
       Do not mix the two paths. The recommendation in review-report.md is authoritative.
+
+      After completing the selected path, save step-summary.json with:
+        PATH A: { "step_id": "ai-route-rework", "status": "done", "route": "on_bad_spec",  "actions": ["reverted code changes", "amended spec sections", "appended spec change log"] }
+        PATH B: { "step_id": "ai-route-rework", "status": "done", "route": "on_bad_intent", "actions": ["reverted code changes"] }
+
+      The "route" field in step-summary.json is mandatory — runtime uses it to select the next node.
     skill_refs: []
     produced_artifacts: []
     expected_mutations: []
