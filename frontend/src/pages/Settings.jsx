@@ -567,36 +567,42 @@ export default function Settings() {
     try {
       const values = await form.validateFields();
       const agent = values.coding_agent || 'qwen';
+      const isRuntimeSection = activeSection === 'Runtime Settings';
+      const isCatalogSection = activeSection === 'Catalog Settings' || activeSection === 'Git Settings';
       setSaving(true);
-      await apiRequest('/settings/runtime', {
-        method: 'PUT',
-        body: JSON.stringify({
-          workspace_root: values.workspace_root,
-          coding_agent: agent,
-          ai_timeout_seconds: values.ai_timeout_seconds,
-          allow_parallel_runs: values.allow_parallel_runs ?? false,
-          prompt_language: values.prompt_language,
-          agent_launch_command: values.agent_launch_command ?? defaultAgentLaunchCommand(agent),
-          agent_init_command: values.agent_init_command ?? defaultAgentInitCommand(agent),
-          auto_init_when_no_rule: values.auto_init_when_no_rule ?? null,
-          agent_settings_json: values.agent_settings_json,
-          agent_settings_json_enabled: values.agent_settings_json_enabled ?? null,
-        }),
-      });
-      await apiRequest('/settings/catalog', {
-        method: 'PUT',
-        body: JSON.stringify({
-          catalog_repo_url: values.catalog_repo_url,
-          catalog_default_branch: values.catalog_default_branch,
-          catalog_verify_checksum: values.catalog_verify_checksum ?? true,
-          git_username: values.git_username,
-          scm_provider: values.scm_provider,
-          scm_api_base_url: values.scm_api_base_url,
-          scm_api_token: values.scm_api_token,
-          local_git_username: values.local_git_username,
-          local_git_email: values.local_git_email,
-        }),
-      });
+      if (isRuntimeSection) {
+        await apiRequest('/settings/runtime', {
+          method: 'PUT',
+          body: JSON.stringify({
+            workspace_root: values.workspace_root,
+            coding_agent: agent,
+            ai_timeout_seconds: values.ai_timeout_seconds,
+            allow_parallel_runs: values.allow_parallel_runs ?? false,
+            prompt_language: values.prompt_language,
+            agent_launch_command: values.agent_launch_command ?? defaultAgentLaunchCommand(agent),
+            agent_init_command: values.agent_init_command ?? defaultAgentInitCommand(agent),
+            auto_init_when_no_rule: values.auto_init_when_no_rule ?? null,
+            agent_settings_json: values.agent_settings_json,
+            agent_settings_json_enabled: values.agent_settings_json_enabled ?? null,
+          }),
+        });
+      }
+      if (isCatalogSection) {
+        await apiRequest('/settings/catalog', {
+          method: 'PUT',
+          body: JSON.stringify({
+            catalog_repo_url: values.catalog_repo_url,
+            catalog_default_branch: values.catalog_default_branch,
+            catalog_verify_checksum: values.catalog_verify_checksum ?? true,
+            git_username: values.git_username,
+            scm_provider: values.scm_provider,
+            scm_api_base_url: values.scm_api_base_url,
+            scm_api_token: values.scm_api_token,
+            local_git_username: values.local_git_username,
+            local_git_email: values.local_git_email,
+          }),
+        });
+      }
       message.success('Settings saved');
     } catch (err) {
       if (err?.errorFields) return;

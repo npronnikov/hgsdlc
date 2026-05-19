@@ -203,44 +203,85 @@ public class RuntimeSettingsAssembler {
             String localGitEmail,
             String actorId
     ) {
+        String resolvedCatalogRepoUrl = catalogRepoUrl == null
+                ? currentSettingValue(SettingsService.CATALOG_REPO_URL_KEY)
+                : catalogRepoUrl.trim();
+        String resolvedCatalogDefaultBranch = catalogDefaultBranch == null
+                ? currentSettingValue(SettingsService.CATALOG_DEFAULT_BRANCH_KEY)
+                : normalizer.normalizeBranch(catalogDefaultBranch);
+        String resolvedPublishMode = publishMode == null
+                ? systemSettingStore.getCatalogPublishMode()
+                : normalizer.normalizePublishMode(publishMode);
+        String resolvedGitSshPrivateKey = gitSshPrivateKey == null
+                ? currentSettingValue(SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY)
+                : gitSshPrivateKey;
+        String resolvedGitSshPublicKey = gitSshPublicKey == null
+                ? currentSettingValue(SettingsService.CATALOG_GIT_SSH_PUBLIC_KEY)
+                : gitSshPublicKey;
+        String resolvedGitSshPassphrase = gitSshPassphrase == null
+                ? currentSettingValue(SettingsService.CATALOG_GIT_SSH_PASSPHRASE)
+                : gitSshPassphrase;
+        String resolvedGitCertificate = gitCertificate == null
+                ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE)
+                : gitCertificate;
+        String resolvedGitCertificateKey = gitCertificateKey == null
+                ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE_KEY)
+                : gitCertificateKey;
+        String resolvedGitUsername = gitUsername == null
+                ? currentSettingValue(SettingsService.CATALOG_GIT_USERNAME_KEY)
+                : gitUsername.trim();
+
+        String resolvedScmProvider = scmProvider == null
+                ? systemSettingStore.getCatalogScmProvider()
+                : normalizer.normalizeScmProvider(scmProvider);
+        String resolvedScmApiBaseUrl = scmApiBaseUrl == null
+                ? systemSettingStore.getCatalogScmApiBaseUrl()
+                : normalizer.normalizeScmApiBaseUrl(resolvedScmProvider, scmApiBaseUrl);
+        String resolvedScmTokenSource = scmApiToken != null
+                ? scmApiToken
+                : gitPasswordOrPat;
+        String resolvedScmApiToken = resolvedScmTokenSource == null
+                ? systemSettingStore.getCatalogScmApiToken()
+                : normalizer.trimToEmpty(resolvedScmTokenSource);
+        String resolvedLocalGitUsername = localGitUsername == null
+                ? systemSettingStore.getCatalogLocalGitUsername()
+                : normalizer.normalizeLocalGitUsername(localGitUsername);
+        String resolvedLocalGitEmail = localGitEmail == null
+                ? systemSettingStore.getCatalogLocalGitEmail()
+                : normalizer.normalizeLocalGitEmail(localGitEmail);
+
         systemSettingStore.upsert(SettingsService.CATALOG_REPO_URL_KEY,
-                catalogRepoUrl == null ? "" : catalogRepoUrl.trim(), actorId);
+                resolvedCatalogRepoUrl, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_DEFAULT_BRANCH_KEY,
-                normalizer.normalizeBranch(catalogDefaultBranch), actorId);
+                resolvedCatalogDefaultBranch, actorId);
         boolean resolvedVerifyChecksum = catalogVerifyChecksum != null
                 ? catalogVerifyChecksum
                 : systemSettingStore.isCatalogVerifyChecksum();
         systemSettingStore.upsert(SettingsService.CATALOG_VERIFY_CHECKSUM_KEY,
                 Boolean.toString(resolvedVerifyChecksum), actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_PUBLISH_MODE_KEY,
-                normalizer.normalizePublishMode(publishMode), actorId);
+                resolvedPublishMode, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY,
-                gitSshPrivateKey == null ? "" : gitSshPrivateKey, actorId);
+                resolvedGitSshPrivateKey, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_SSH_PUBLIC_KEY,
-                gitSshPublicKey == null ? "" : gitSshPublicKey, actorId);
+                resolvedGitSshPublicKey, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_SSH_PASSPHRASE,
-                gitSshPassphrase == null ? "" : gitSshPassphrase, actorId);
+                resolvedGitSshPassphrase, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_CERTIFICATE,
-                gitCertificate == null ? "" : gitCertificate, actorId);
+                resolvedGitCertificate, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_CERTIFICATE_KEY,
-                gitCertificateKey == null ? "" : gitCertificateKey, actorId);
+                resolvedGitCertificateKey, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_USERNAME_KEY,
-                gitUsername == null ? "" : gitUsername.trim(), actorId);
-
-        String normalizedScmApiToken = normalizer.trimToEmpty(scmApiToken);
-        if (normalizedScmApiToken.isBlank()) {
-            normalizedScmApiToken = normalizer.trimToEmpty(gitPasswordOrPat);
-        }
-        String normalizedScmProvider = normalizer.normalizeScmProvider(scmProvider);
+                resolvedGitUsername, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_PASSWORD_KEY, "", actorId);
-        systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_KEY, normalizedScmProvider, actorId);
+        systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_KEY, resolvedScmProvider, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_SCM_API_BASE_URL_KEY,
-                normalizer.normalizeScmApiBaseUrl(normalizedScmProvider, scmApiBaseUrl), actorId);
-        systemSettingStore.upsert(SettingsService.CATALOG_SCM_API_TOKEN_KEY, normalizedScmApiToken, actorId);
+                resolvedScmApiBaseUrl, actorId);
+        systemSettingStore.upsert(SettingsService.CATALOG_SCM_API_TOKEN_KEY, resolvedScmApiToken, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY,
-                normalizer.normalizeLocalGitUsername(localGitUsername), actorId);
+                resolvedLocalGitUsername, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY,
-                normalizer.normalizeLocalGitEmail(localGitEmail), actorId);
+                resolvedLocalGitEmail, actorId);
 
         return getRuntimeSettings();
     }
@@ -260,6 +301,12 @@ public class RuntimeSettingsAssembler {
     private String str(Map<String, SystemSetting> m, String key, String def) {
         SystemSetting s = m.get(key);
         return (s == null || s.getSettingValue() == null) ? def : s.getSettingValue();
+    }
+
+    private String currentSettingValue(String key) {
+        return systemSettingStore.findSetting(key)
+                .map(SystemSetting::getSettingValue)
+                .orElse("");
     }
 
     private String strOr(Map<String, SystemSetting> m, String key, String def) {
