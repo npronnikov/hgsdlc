@@ -27,6 +27,14 @@ nodes:
     checkpoint_before_run: false
     execution_context: []
     instruction: |
+      <#assign humanClarifyIntent = step["human-clarify-intent"]!{} />
+      <#if humanClarifyIntent.rework_instruction?has_content && (humanClarifyIntent.keep_changes!false)>
+      Исправь: ${humanClarifyIntent.rework_instruction}
+      <#else>
+      <#if (run.feature_request)?? && run.feature_request?has_content>
+      ${run.feature_request}
+      </#if>
+
       Проанализируй намерение пользователя. Выполни проверки по порядку:
 
       1. Сканирование артефактов планирования. Прочитай implementation_artifacts и
@@ -65,6 +73,11 @@ nodes:
          Если намерение уже понятно — напиши "Вопросов нет — готов к планированию."
 
       Сохрани clarification.md в скопе артефактов run.
+
+      <#if humanClarifyIntent.rework_instruction?has_content>
+      ВАЖНО! При выполнении инструкции учти следующее: ${humanClarifyIntent.rework_instruction}
+      </#if>
+      </#if>
     skill_refs: []
     produced_artifacts:
       - scope: run
@@ -131,6 +144,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign humanApprovePlan = step["human-approve-plan"]!{} />
+      <#if humanApprovePlan.rework_instruction?has_content && (humanApprovePlan.keep_changes!false)>
+      Исправь: ${humanApprovePlan.rework_instruction}
+      <#else>
       Исследуй кодовую базу, чтобы понять зону влияния изменений.
       Глубокое исследование выноси в суб-агентов, чтобы избежать раздувания контекста.
 
@@ -168,6 +185,11 @@ nodes:
       иначе используй docs/dev. Добавляй отложенные цели в <implementation_artifacts>/deferred-work.md.
 
       Сохрани spec.md в скопе артефактов run.
+
+      <#if humanApprovePlan.rework_instruction?has_content>
+      ВАЖНО! При выполнении инструкции учти следующее: ${humanApprovePlan.rework_instruction}
+      </#if>
+      </#if>
     skill_refs: []
     produced_artifacts:
       - scope: run
