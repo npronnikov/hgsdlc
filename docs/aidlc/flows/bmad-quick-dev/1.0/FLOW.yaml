@@ -29,13 +29,14 @@ nodes:
     instruction: |
       <#assign humanClarifyIntent = step["human-clarify-intent"]!{} />
       <#if humanClarifyIntent.rework_instruction?has_content && (humanClarifyIntent.keep_changes!false)>
-      Исправь: ${humanClarifyIntent.rework_instruction}
+        Исправь: ${humanClarifyIntent.rework_instruction}
       <#else>
-      <#if (run.feature_request)?? && run.feature_request?has_content>
-      ${run.feature_request}
-      </#if>
+     
 
-      Проанализируй намерение пользователя. Выполни проверки по порядку:
+      Проанализируй намерение пользователя ( <#if (run.feature_request)?? && run.feature_request?has_content>
+      ${run.feature_request}
+      </#if>). 
+      Выполни проверки по порядку:
 
       1. Сканирование артефактов планирования. Прочитай implementation_artifacts и
          planning_artifacts из _bmad/bmm/config.yaml, если файл существует (по умолчанию:
@@ -124,8 +125,6 @@ nodes:
       transition: ai-plan
     on_rework:
       transition: ai-clarify-and-route
-    allowed_roles:
-      - FLOW_CONFIGURATOR
 
   # ════════════════════════════════════════════════════════════════════════════
   # ШАГ 2 — Планирование
@@ -235,8 +234,6 @@ nodes:
       transition: ai-implement
     on_rework:
       transition: ai-plan
-    allowed_roles:
-      - FLOW_CONFIGURATOR
 
   # ════════════════════════════════════════════════════════════════════════════
   # ШАГ 3 — Реализация
@@ -394,8 +391,6 @@ nodes:
       transition: ai-present
     on_rework:
       transition: ai-route-rework
-    allowed_roles:
-      - FLOW_CONFIGURATOR
 
   - id: ai-route-rework
     title: Маршрутизация доработки — bad_spec или intent_gap
@@ -419,37 +414,34 @@ nodes:
       Прочитай review-report.md и определи категорию блокирующей находки.
 
       ПУТЬ А — "rework-spec" (находки bad_spec):
-        1. Откати все изменения кода с момента baseline_commit (git checkout HEAD -- .
-           или эквивалент). НЕ откатывай сам spec.md.
-        2. Извлеки KEEP-инструкции из diff: положительные элементы, которые сработали
+        1. Извлеки KEEP-инструкции из diff: положительные элементы, которые сработали
            и должны сохраниться при перевыведении.
-        3. Прочитай ## Журнал изменений спека в spec.md. Исправь ТОЛЬКО незамороженные
+        2. Прочитай ## Журнал изменений спека в spec.md. Исправь ТОЛЬКО незамороженные
            разделы, содержащие первопричину (ничего внутри <frozen-after-approval> не трогать).
            Добавь запись в журнал: triggering-находка, что исправлено, избегаемое плохое
            состояние и KEEP-инструкции.
 
       ПУТЬ Б — "rework-intent" (находки intent_gap):
-        1. Откати все изменения кода с момента baseline_commit.
 
       Не смешивай пути. Рекомендация в review-report.md — авторитетна.
 
-      После выполнения выбранного пути сохрани step-summary.json:
-        ПУТЬ А: { "step_id": "ai-route-rework", "status": "done", "route": "on_bad_spec",   "actions": ["откат изменений кода", "правка разделов спека", "запись в журнал изменений"] }
-        ПУТЬ Б: { "step_id": "ai-route-rework", "status": "done", "route": "on_bad_intent", "actions": ["откат изменений кода"] }
+      После выполнения выбранного пути добавь в step-summary.json:
+        ПУТЬ А: {  "route": "on_bad_spec",   "actions": ["откат изменений кода", "правка разделов спека", "запись в журнал изменений"] }
+        ПУТЬ Б: {  "route": "on_bad_intent", "actions": ["откат изменений кода"] }
 
-      Поле "route" в step-summary.json обязательно — runtime использует его для выбора следующей ноды.
+      Поле "route" в step-summary.json обязательно!
     skill_refs: []
     produced_artifacts: []
     expected_mutations: []
     on_bad_spec:
       transition: ai-implement
       max_loop_count: 10
-      keep_changes: true
+      keep_changes: false
       session_policy: new_session
     on_bad_intent:
       transition: ai-plan
       max_loop_count: 10
-      keep_changes: true
+      keep_changes: false
       session_policy: new_session
 
   # ════════════════════════════════════════════════════════════════════════════
