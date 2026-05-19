@@ -62,7 +62,7 @@ public class CheckpointService {
                 + execution.getAttemptNo();
 
         CommandResult addResult = runGitCommand(run, execution, "checkpoint_add",
-                List.of("git", "add", "-A"), workingDirectory, operationRoot);
+                List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**"), workingDirectory, operationRoot);
         ensureGitCommandSuccess("checkpoint add", addResult);
 
         CommandResult commitResult = runGitCommand(run, execution, "checkpoint_commit",

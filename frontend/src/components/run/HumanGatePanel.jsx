@@ -939,18 +939,18 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
               </>
             )}
-            {canUseRework && (
-              <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
-            )}
             {isInput && (
               <Button
                 size="small"
                 onClick={submitInput}
                 loading={submitting === 'submit'}
-                type="default"
+                type="primary"
               >
                 Submit input
               </Button>
+            )}
+            {canUseRework && (
+              <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
             )}
           </Space>
         </div>

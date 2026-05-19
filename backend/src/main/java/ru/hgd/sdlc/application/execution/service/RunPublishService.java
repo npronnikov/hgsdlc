@@ -206,7 +206,12 @@ public class RunPublishService {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
         }
         Path root = resolveProjectRoot(run);
-        runGitOrThrow(run, "final_add", List.of("git", "-C", root.toString(), "add", "-A"), "commit");
+        runGitOrThrow(
+                run,
+                "final_add",
+                List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**"),
+                "commit"
+        );
         if (squash) {
             runGitOrThrow(
                     run,
