@@ -7,7 +7,7 @@ description: >
   Full-cycle development flow: intent clarification → spec planning with human approval →
   implementation → adversarial review (3 sub-agents) → rework routing (bad_spec vs intent_gap) →
   final presentation with suggested review order.
-coding_agent: claude
+coding_agent: qwen
 team_code: HGDLC
 platform_code: BACK
 tags:
