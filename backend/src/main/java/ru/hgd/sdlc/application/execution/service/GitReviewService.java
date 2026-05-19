@@ -127,6 +127,12 @@ public class GitReviewService {
             throw new ValidationException("Failed to read git status for run: " + run.getId());
         }
         List<String> changedPaths = expandGitPaths(run, parseGitStatusPaths(statusResult.stdout()));
+        String excludedAgentPrefix = resolveExcludedAgentPrefix(run);
+        if (excludedAgentPrefix != null) {
+            changedPaths = changedPaths.stream()
+                    .filter((path) -> !isAgentWorkspacePath(path, excludedAgentPrefix))
+                    .toList();
+        }
         CommandResult numstatResult = runGitQuery(run, List.of("git", "diff", "--numstat"));
         if (numstatResult.exitCode() != 0) {
             throw new ValidationException("Failed to read git numstat for run: " + run.getId());
@@ -145,6 +151,37 @@ public class GitReviewService {
             result.add(new GitChangeEntry(path, status, added, removed, binary));
         }
         return result;
+    }
+
+    private String resolveExcludedAgentPrefix(RunEntity run) {
+        if (run == null) {
+            return null;
+        }
+        String flowSnapshotJson = TextUtil.trimToNull(run.getFlowSnapshotJson());
+        if (flowSnapshotJson == null) {
+            return null;
+        }
+        try {
+            FlowModel flowModel = objectMapper.readValue(flowSnapshotJson, FlowModel.class);
+            String codingAgent = TextUtil.normalize(TextUtil.trimToNull(flowModel.getCodingAgent()));
+            if (codingAgent == null || !codingAgent.matches("[a-z0-9_-]+")) {
+                return null;
+            }
+            return "." + codingAgent + "/";
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private boolean isAgentWorkspacePath(String path, String excludedAgentPrefix) {
+        String normalizedPath = path == null ? "" : path.replace('\\', '/');
+        if (normalizedPath.startsWith(excludedAgentPrefix)) {
+            return true;
+        }
+        String prefixWithoutTrailingSlash = excludedAgentPrefix.endsWith("/")
+                ? excludedAgentPrefix.substring(0, excludedAgentPrefix.length() - 1)
+                : excludedAgentPrefix;
+        return normalizedPath.equals(prefixWithoutTrailingSlash);
     }
 
     private GitNumstat readUntrackedNumstat(RunEntity run, String path) {
