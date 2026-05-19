@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
@@ -32,6 +33,7 @@ public abstract class CodingAgentPort {
     private final CatalogContentResolver catalogContentResolver;
     private final WorkspacePort workspacePort;
     private final SettingsService settingsService;
+    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
 
     public abstract String codingAgent();
     public abstract String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId);
@@ -62,6 +64,8 @@ public abstract class CodingAgentPort {
         Path promptPath = nodeExecutionRoot.resolve("prompt.md");
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
         Path stderrPath = nodeExecutionRoot.resolve("agent.stderr.log");
+
+        registerRuntimeOwnedPaths(request.run(), projectRoot);
 
         createDirectoriesOrThrow(root);
         createDirectoriesOrThrow(skillsRoot);
@@ -245,6 +249,17 @@ public abstract class CodingAgentPort {
             workspacePort.createDirectories(directory);
         } catch (IOException ex) {
             throw new CodingAgentException("AGENT_WORKSPACE_FAILED", "Failed to create directory: " + directory);
+        }
+    }
+
+    private void registerRuntimeOwnedPaths(RunEntity run, Path projectRoot) throws CodingAgentException {
+        try {
+            agentWorkspaceQuarantineService.registerRuntimeOwnedPaths(run, projectRoot, codingAgent());
+        } catch (RuntimeException ex) {
+            throw new CodingAgentException(
+                    "AGENT_WORKSPACE_FAILED",
+                    "Failed to register quarantine runtime-owned paths for " + codingAgent()
+            );
         }
     }
 

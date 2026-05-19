@@ -50,6 +50,7 @@ public class RunWorkspaceBootstrap {
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
     private final RunWorkspacePaths runWorkspacePaths;
+    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
 
     public RunWorkspaceBootstrap(
             WorkBranchService workBranchService,
@@ -61,7 +62,8 @@ public class RunWorkspaceBootstrap {
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
-            RunWorkspacePaths runWorkspacePaths
+            RunWorkspacePaths runWorkspacePaths,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         this.workBranchService = workBranchService;
         this.settingsService = settingsService;
@@ -73,6 +75,7 @@ public class RunWorkspaceBootstrap {
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
         this.runWorkspacePaths = runWorkspacePaths;
+        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
     }
 
     public void ensureWorkspacePrepared(RunEntity run) {
@@ -108,6 +111,7 @@ public class RunWorkspaceBootstrap {
                                 "stderr", TextUtil.truncate(checkoutResult.stderr(), 12000)
                         )
                 );
+                agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot);
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());

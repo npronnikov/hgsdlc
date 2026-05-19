@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.publication.ScmApiClient;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -50,6 +51,7 @@ public class RunPublishService {
     private final TaskExecutor taskExecutor;
     private final ScmApiClient scmApiClient;
     private final RunWorkspacePaths runWorkspacePaths;
+    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final String publishCommitMessageTemplate;
     private final String publishPrBodyTemplate;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
@@ -63,6 +65,7 @@ public class RunPublishService {
             TaskExecutor taskExecutor,
             ScmApiClient scmApiClient,
             RunWorkspacePaths runWorkspacePaths,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             @Value("classpath:runtime/publish-commit-message-template.txt") Resource publishCommitMessageTemplateResource,
             @Value("classpath:runtime/publish-pr-body-template.md") Resource publishPrBodyTemplateResource
     ) {
@@ -74,6 +77,7 @@ public class RunPublishService {
         this.taskExecutor = taskExecutor;
         this.scmApiClient = scmApiClient;
         this.runWorkspacePaths = runWorkspacePaths;
+        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.publishCommitMessageTemplate = readTemplate(
                 publishCommitMessageTemplateResource,
                 "Failed to load runtime publish commit message template"
@@ -135,6 +139,7 @@ public class RunPublishService {
             configureLocalGitIdentity(run);
 
             if (run.getPublishCommitSha() == null || run.getPublishCommitSha().isBlank()) {
+                restoreQuarantinedAgentWorkspace(run);
                 String publishCommitSha = createFinalCommit(run);
                 publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
             }
@@ -237,6 +242,18 @@ public class RunPublishService {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
         return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
+    }
+
+    private void restoreQuarantinedAgentWorkspace(RunEntity run) {
+        try {
+            agentWorkspaceQuarantineService.restoreForPublish(run, resolveProjectRoot(run));
+        } catch (ValidationException ex) {
+            throw new PublishException(
+                    "commit",
+                    "QUARANTINE_RESTORE_FAILED",
+                    "Failed to restore quarantined agent workspace: " + ex.getMessage()
+            );
+        }
     }
 
     private void pushWorkBranch(RunEntity run) {

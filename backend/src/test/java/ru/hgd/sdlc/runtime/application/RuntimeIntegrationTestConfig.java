@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution;
 
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -38,7 +39,8 @@ public class RuntimeIntegrationTestConfig {
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService
+            SettingsService settingsService,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         return new StubCodingAgentStrategy(
                 ruleRepository,
@@ -47,7 +49,8 @@ public class RuntimeIntegrationTestConfig {
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService
+                settingsService,
+                agentWorkspaceQuarantineService
         );
 
     }
@@ -64,9 +67,19 @@ public class RuntimeIntegrationTestConfig {
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
                 WorkspacePort workspacePort,
-                SettingsService settingsService
+                SettingsService settingsService,
+                AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
         ) {
-            super(ruleRepository, skillRepository, auditTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
+            super(
+                    ruleRepository,
+                    skillRepository,
+                    auditTxService,
+                    agentPromptBuilder,
+                    catalogContentResolver,
+                    workspacePort,
+                    settingsService,
+                    agentWorkspaceQuarantineService
+            );
         }
 
         @Override
