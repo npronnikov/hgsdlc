@@ -37,6 +37,9 @@ function extractCustomHandlers(node) {
       transition: value.transition || '',
       maxLoopCount: Number.isInteger(value.max_loop_count) ? value.max_loop_count : null,
       sessionPolicy: value.session_policy || '',
+      keepChanges: typeof (value.keep_changes ?? value.keepChanges) === 'boolean'
+        ? (value.keep_changes ?? value.keepChanges)
+        : null,
     });
   });
   return entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -111,7 +114,6 @@ export function toNodeData(node, isStart) {
       sessionPolicy: rawRework.session_policy || rawRework.sessionPolicy || '',
     };
   }
-  const defaultCheckpointBeforeRun = kind === 'ai' || kind === 'command';
   const rawRetryPolicy = node.retry_policy || node.retryPolicy || null;
   const retryPolicy = rawRetryPolicy && typeof rawRetryPolicy === 'object' && !Array.isArray(rawRetryPolicy)
     ? {
@@ -127,6 +129,9 @@ export function toNodeData(node, isStart) {
   const routingType = rawRoutingType === 'dynamic'
     ? 'dynamic'
     : (kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined);
+  const defaultCheckpointBeforeRun = kind === 'ai'
+    ? routingType !== 'dynamic'
+    : kind === 'command';
   const customHandlers = extractCustomHandlers(node);
   return {
     id: node.id || '',

@@ -852,9 +852,15 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         && (nodeKind === 'human_approval' || nodeKind === 'human_input')) {
         lines.push('    on_rework:');
         lines.push(`      transition: ${data.onRework.transition}`);
+      }
+      if (data.onRework?.transition && nodeKind === 'command') {
+        lines.push('    on_rework:');
+        lines.push(`      transition: ${data.onRework.transition}`);
         if ((data.onRework.maxLoopCount ?? 0) > 0) {
           lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
         }
+        lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
+        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
       }
       if (data.onRework?.transition
         && nodeKind === 'ai'
@@ -882,6 +888,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
             }
             if (handler.sessionPolicy) {
               lines.push(`      session_policy: ${handler.sessionPolicy}`);
+            }
+            if (handler.keepChanges !== null && handler.keepChanges !== undefined) {
+              lines.push(`      keep_changes: ${handler.keepChanges}`);
             }
           });
       }

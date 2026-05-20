@@ -13,11 +13,72 @@ export const EXECUTION_CONTEXT_TYPES = [
 ];
 const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
 
+function collectHandlerEntries(node) {
+  const data = node.data || {};
+  const entries = [];
+  if (data.onSuccess) entries.push({ node, label: 'on_success', target: data.onSuccess });
+  if (data.onFailure) entries.push({ node, label: 'on_failure', target: data.onFailure });
+  if (data.onSubmit) entries.push({ node, label: 'on_submit', target: data.onSubmit });
+  if (data.onApprove) entries.push({ node, label: 'on_approve', target: data.onApprove });
+  if (data.onRework?.transition) {
+    entries.push({
+      node,
+      label: 'on_rework',
+      target: data.onRework.transition,
+      maxLoopCount: data.onRework.maxLoopCount,
+    });
+  }
+  (data.customHandlers || []).forEach((handler) => {
+    const name = String(handler?.name || '').trim();
+    const target = String(handler?.transition || '').trim();
+    if (name && target) {
+      entries.push({
+        node,
+        label: name,
+        target,
+        maxLoopCount: handler?.maxLoopCount,
+      });
+    }
+  });
+  return entries;
+}
+
+function computeCyclicExecutorEdges(nodes, startNodeId) {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const cyclicEdges = new Set();
+  if (!startNodeId || !nodesById.has(startNodeId)) {
+    return cyclicEdges;
+  }
+  const visited = new Set();
+  const stack = new Set();
+  const dfs = (nodeId) => {
+    const node = nodesById.get(nodeId);
+    if (!node) return;
+    visited.add(nodeId);
+    stack.add(nodeId);
+    collectHandlerEntries(node).forEach((entry) => {
+      const target = entry.target;
+      if (!target || !nodesById.has(target)) return;
+      if (stack.has(target)) {
+        cyclicEdges.add(`${node.id}::${entry.label}`);
+        return;
+      }
+      if (!visited.has(target)) {
+        dfs(target);
+      }
+    });
+    stack.delete(nodeId);
+  };
+  dfs(startNodeId);
+  return cyclicEdges;
+}
+
 export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
   const errors = [];
   const nodeIds = nodes.map((node) => node.id);
   const uniqueIds = new Set(nodeIds);
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const cyclicExecutorEdges = computeCyclicExecutorEdges(nodes, meta.startNodeId);
   if (nodes.length === 0) {
     errors.push('Flow has no nodes.');
   }
@@ -219,8 +280,8 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
         errors.push(`Invalid transition ${label} from ${node.id} -> ${target}`);
       }
     });
-    if (data.onRework?.transition && !['ai', 'human_input', 'human_approval'].includes(kind)) {
-      errors.push(`on_rework is allowed only for ai, human_input and human_approval nodes: ${node.id}`);
+    if (data.onRework?.transition && !['ai', 'command', 'human_input', 'human_approval'].includes(kind)) {
+      errors.push(`on_rework is allowed only for ai, command, human_input and human_approval nodes: ${node.id}`);
     }
 
     if (kind === 'terminal') {
@@ -237,6 +298,23 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
       if (kind === 'command' && !data.onSuccess) {
         errors.push(`Executor node requires on_success: ${node.id}`);
       }
+      if (data.onRework?.transition) {
+        if (data.onRework.keepChanges === undefined || data.onRework.keepChanges === null) {
+          errors.push(`keep_changes is required for on_rework handler on node: ${node.id}`);
+        }
+        const sessionPolicy = String(data.onRework.sessionPolicy || '').trim();
+        if (!sessionPolicy) {
+          errors.push(`session_policy is required for on_rework handler on node: ${node.id}`);
+        } else if (!['new_session', 'resume_previous_session'].includes(sessionPolicy)) {
+          errors.push(`session_policy must be new_session or resume_previous_session for handler on_rework on node: ${node.id}`);
+        }
+      }
+      collectHandlerEntries(node).forEach((entry) => {
+        if (cyclicExecutorEdges.has(`${node.id}::${entry.label}`)
+          && (entry.maxLoopCount === null || entry.maxLoopCount === undefined)) {
+          errors.push(`max_loop_count is required for cyclic transition ${entry.label} on node: ${node.id}`);
+        }
+      });
       if (kind === 'ai') {
         if (!routingType) {
           errors.push(`AI node requires routing_type: ${node.id}`);
