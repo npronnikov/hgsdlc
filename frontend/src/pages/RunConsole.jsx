@@ -60,6 +60,11 @@ const RUN_CONSOLE_VIEW_PANELS = [
 ];
 const MAX_NOTIFIED_GATES = 20;
 const NOTIFIED_GATES_STORAGE_KEY = 'runConsole.notifiedGates';
+const INFO_PANEL_HEIGHT_STORAGE_KEY = 'runConsole.infoPanelHeightPx';
+const INFO_PANEL_DEFAULT_HEIGHT_RATIO = 0.34;
+const INFO_PANEL_MIN_HEIGHT_PX = 220;
+const GRAPH_PANEL_MIN_HEIGHT_PX = 260;
+const PANEL_RESIZER_HEIGHT_PX = 10;
 
 function readNotifiedGatesFromSession() {
   if (typeof window === 'undefined' || !window.sessionStorage) {
@@ -100,6 +105,33 @@ function markGateNotified(key) {
   current.push(key);
   const trimmed = current.slice(-MAX_NOTIFIED_GATES);
   writeNotifiedGatesToSession(trimmed);
+}
+
+function readStoredInfoPanelHeight() {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(INFO_PANEL_HEIGHT_STORAGE_KEY);
+    const parsed = Number.parseFloat(raw || '');
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return null;
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function storeInfoPanelHeight(height) {
+  if (typeof window === 'undefined' || !window.localStorage || !Number.isFinite(height) || height <= 0) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(INFO_PANEL_HEIGHT_STORAGE_KEY, String(Math.round(height)));
+  } catch (_) {
+    // ignore localStorage errors
+  }
 }
 
 function formatDate(value) {
@@ -959,10 +991,27 @@ function RunDetailView({ runId }) {
   const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
   const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
   const [isTimelineFullscreen, setIsTimelineFullscreen] = useState(false);
+  const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
+  const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const notificationPermissionRequestedRef = useRef(false);
+  const centerColumnRef = useRef(null);
   const graphPanelRef = useRef(null);
   const infoPanelRef = useRef(null);
   const timelinePanelRef = useRef(null);
+
+  const clampInfoPanelHeight = useCallback((height) => {
+    const containerHeight = centerColumnRef.current?.clientHeight || 0;
+    if (!Number.isFinite(height)) {
+      return INFO_PANEL_MIN_HEIGHT_PX;
+    }
+    if (containerHeight <= 0) {
+      return Math.max(INFO_PANEL_MIN_HEIGHT_PX, Math.round(height));
+    }
+    const rawMax = containerHeight - GRAPH_PANEL_MIN_HEIGHT_PX - PANEL_RESIZER_HEIGHT_PX;
+    const minHeight = Math.min(INFO_PANEL_MIN_HEIGHT_PX, Math.max(120, rawMax));
+    const maxHeight = Math.max(minHeight, rawMax);
+    return Math.min(maxHeight, Math.max(minHeight, Math.round(height)));
+  }, []);
 
   const load = async ({ silent = false, includeRuntimeSettings = true } = {}) => {
     if (!runId) {
@@ -1282,6 +1331,113 @@ function RunDetailView({ runId }) {
     }
   }, []);
 
+  const isRunPanelVisible = visiblePanels.includes('run');
+  const isGraphPanelVisible = visiblePanels.includes('graph');
+  const isTimelinePanelVisible = visiblePanels.includes('timeline');
+  const isInfoPanelVisible = visiblePanels.includes('info');
+  const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
+  const hasResizableCenterPanels = isGraphPanelVisible && isInfoPanelVisible;
+
+  useEffect(() => {
+    if (!hasResizableCenterPanels) {
+      return undefined;
+    }
+    const normalizeInfoHeight = () => {
+      setInfoPanelHeightPx((prev) => {
+        const fallback = (centerColumnRef.current?.clientHeight || 0) * INFO_PANEL_DEFAULT_HEIGHT_RATIO;
+        const nextValue = Number.isFinite(prev) && prev > 0 ? prev : fallback;
+        return clampInfoPanelHeight(nextValue);
+      });
+    };
+    normalizeInfoHeight();
+    window.addEventListener('resize', normalizeInfoHeight);
+    return () => {
+      window.removeEventListener('resize', normalizeInfoHeight);
+    };
+  }, [clampInfoPanelHeight, hasResizableCenterPanels]);
+
+  useEffect(() => {
+    if (!Number.isFinite(infoPanelHeightPx) || infoPanelHeightPx <= 0) {
+      return;
+    }
+    storeInfoPanelHeight(infoPanelHeightPx);
+  }, [infoPanelHeightPx]);
+
+  const startInfoPanelResize = useCallback((event) => {
+    if (!hasResizableCenterPanels || !Number.isFinite(infoPanelHeightPx)) {
+      return;
+    }
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = infoPanelHeightPx;
+    setIsInfoPanelResizing(true);
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+
+    const handleMouseMove = (moveEvent) => {
+      const delta = moveEvent.clientY - startY;
+      setInfoPanelHeightPx(clampInfoPanelHeight(startHeight - delta));
+    };
+
+    const stopResize = () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+      setIsInfoPanelResizing(false);
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', stopResize);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', stopResize);
+  }, [clampInfoPanelHeight, hasResizableCenterPanels, infoPanelHeightPx]);
+
+  const resetInfoPanelHeight = useCallback(() => {
+    const containerHeight = centerColumnRef.current?.clientHeight || 0;
+    const defaultHeight = containerHeight > 0
+      ? containerHeight * INFO_PANEL_DEFAULT_HEIGHT_RATIO
+      : INFO_PANEL_MIN_HEIGHT_PX;
+    setInfoPanelHeightPx(clampInfoPanelHeight(defaultHeight));
+  }, [clampInfoPanelHeight]);
+
+  const handleInfoPanelResizerKeyDown = useCallback((event) => {
+    if (!hasResizableCenterPanels || !Number.isFinite(infoPanelHeightPx)) {
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setInfoPanelHeightPx(clampInfoPanelHeight(INFO_PANEL_MIN_HEIGHT_PX));
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      const containerHeight = centerColumnRef.current?.clientHeight || 0;
+      setInfoPanelHeightPx(clampInfoPanelHeight(containerHeight));
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      resetInfoPanelHeight();
+      return;
+    }
+    const step = event.shiftKey ? 40 : 20;
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setInfoPanelHeightPx(clampInfoPanelHeight(infoPanelHeightPx + step));
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setInfoPanelHeightPx(clampInfoPanelHeight(infoPanelHeightPx - step));
+    }
+  }, [clampInfoPanelHeight, hasResizableCenterPanels, infoPanelHeightPx, resetInfoPanelHeight]);
+
+  const centerColumnStyle = hasResizableCenterPanels && Number.isFinite(infoPanelHeightPx)
+    ? { '--run-console-info-panel-height': `${infoPanelHeightPx}px` }
+    : undefined;
+
   if (!run) {
     return <Card loading={loading} />;
   }
@@ -1331,12 +1487,6 @@ function RunDetailView({ runId }) {
       )}
     </Space>
   ) : 'Information (Flow)';
-
-  const isRunPanelVisible = visiblePanels.includes('run');
-  const isGraphPanelVisible = visiblePanels.includes('graph');
-  const isTimelinePanelVisible = visiblePanels.includes('timeline');
-  const isInfoPanelVisible = visiblePanels.includes('info');
-  const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
 
   const gateTab = run?.current_gate ? {
     key: 'gate',
@@ -1464,7 +1614,11 @@ function RunDetailView({ runId }) {
         )}
 
         {(isGraphPanelVisible || isInfoPanelVisible) && (
-          <div className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}`}>
+          <div
+            ref={centerColumnRef}
+            className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
+            style={centerColumnStyle}
+          >
             {isGraphPanelVisible && (
               <div ref={graphPanelRef} className="flow-debugger-graph-shell">
                 <Card className="flow-debugger-center-card">
@@ -1548,8 +1702,24 @@ function RunDetailView({ runId }) {
               </div>
             )}
 
+            {hasResizableCenterPanels && (
+              <div
+                className={`run-console-panel-resizer${isInfoPanelResizing ? ' is-active' : ''}`}
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize information panel"
+                tabIndex={0}
+                onMouseDown={startInfoPanelResize}
+                onDoubleClick={resetInfoPanelHeight}
+                onKeyDown={handleInfoPanelResizerKeyDown}
+              />
+            )}
+
             {isInfoPanelVisible && (
-              <div ref={infoPanelRef} className="flow-debugger-info-shell">
+              <div
+                ref={infoPanelRef}
+                className={`flow-debugger-info-shell${hasResizableCenterPanels ? ' flow-debugger-info-shell--resizable' : ''}`}
+              >
                 <Card
                   className="flow-debugger-bottom-card"
                   size="small"

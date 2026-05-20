@@ -1505,6 +1505,10 @@ body {
   height: auto;
 }
 
+.flow-debugger-center-column--resizable {
+  gap: 0;
+}
+
 .flow-debugger-center-column--info-only {
   gap: 0;
 }
@@ -1557,6 +1561,11 @@ body {
   flex-direction: column;
 }
 
+.flow-debugger-info-shell--resizable {
+  flex: 0 0 var(--run-console-info-panel-height, 30vh);
+  height: var(--run-console-info-panel-height, 30vh);
+}
+
 .flow-debugger-info-shell .flow-debugger-bottom-card {
   flex: 1 1 auto;
   min-height: 0;
@@ -1583,6 +1592,43 @@ body {
 .flow-debugger-info-shell:fullscreen .node-detail-config-tab .node-detail-editor-fill {
   flex: 0 0 50%;
   max-height: 50%;
+}
+
+.run-console-panel-resizer {
+  flex: 0 0 10px;
+  height: 10px;
+  cursor: row-resize;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.run-console-panel-resizer::before {
+  content: '';
+  width: 100%;
+  height: 1px;
+  background: var(--border);
+}
+
+.run-console-panel-resizer::after {
+  content: '';
+  position: absolute;
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 36%, transparent);
+}
+
+.run-console-panel-resizer:hover::after,
+.run-console-panel-resizer:focus-visible::after,
+.run-console-panel-resizer.is-active::after {
+  background: color-mix(in srgb, var(--primary) 62%, transparent);
+}
+
+.run-console-panel-resizer:focus-visible {
+  outline: none;
 }
 
 .flow-debugger-timeline-card,
@@ -6119,6 +6165,28 @@ body {
   .run-console-debug-page .flow-debugger-info-shell {
     height: auto;
     flex: 0 0 auto;
+  }
+
+  .flow-debugger-center-column--resizable {
+    gap: 12px;
+  }
+
+  .flow-debugger-info-shell--resizable {
+    height: auto;
+    flex: 0 0 auto;
+  }
+
+  .run-console-debug-page .flow-debugger-center-column--resizable {
+    gap: 12px;
+  }
+
+  .run-console-debug-page .flow-debugger-info-shell--resizable {
+    height: auto;
+    flex: 0 0 auto;
+  }
+
+  .run-console-panel-resizer {
+    display: none;
   }
 
   .run-console-debug-page .flow-debugger-bottom-card {

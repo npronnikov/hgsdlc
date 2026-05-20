@@ -75,7 +75,7 @@ public class RevisitWorkspaceService {
 
         CommandResult cleanResult = runGitCommand(
                 run.getId(),
-                List.of("git", "clean", "-fd"),
+                List.of("git", "clean", "-fd", "-e", ".hgsdlc/"),
                 workingDirectory,
                 operationRoot.resolve("revisit_clean.stdout.log"),
                 operationRoot.resolve("revisit_clean.stderr.log")
