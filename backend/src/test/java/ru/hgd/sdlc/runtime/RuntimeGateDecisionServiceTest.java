@@ -1,6 +1,10 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,8 +33,10 @@ import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -42,6 +48,7 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     private GateDecisionService gateDecisionService;
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private String token;
     private Project project;
     private User flowConfigurator;
@@ -50,6 +57,11 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     @org.springframework.beans.factory.annotation.Autowired
     void setGateDecisionService(GateDecisionService gateDecisionService) {
         this.gateDecisionService = gateDecisionService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNodeExecutionRepository(ExecutionNodeExecutionRepository nodeExecutionRepository) {
+        this.nodeExecutionRepository = nodeExecutionRepository;
     }
 
     @BeforeEach
@@ -260,6 +272,101 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         String afterRework = Files.readString(readmePath, StandardCharsets.UTF_8);
         Assertions.assertTrue(afterRework.contains(marker), "Keep rework must preserve workspace changes");
+    }
+
+    @Test
+    void approveGateCreatesExpectedCommitSubject() throws Exception {
+        String marker = "APPROVE_COMMIT_MARKER_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-approve-commit-subject",
+                humanApprovalFlowYaml("gate-approve-commit-subject", marker),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve commit subject");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
+        gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
+
+        String headSubject = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%s");
+        Assertions.assertEquals(
+                "hgdlc(approve): gate=" + gate.getId() + " run=" + runId,
+                headSubject
+        );
+    }
+
+    @Test
+    void discardReworkInvalidatesDownstreamCheckpointAndRecreatesItOnNextPass() throws Exception {
+        String markerOne = "CHAIN_ONE_" + UUID.randomUUID().toString().substring(0, 8);
+        String markerTwo = "CHAIN_TWO_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-downstream-checkpoint-recreate",
+                twoStageApprovalFlowYaml("gate-downstream-checkpoint-recreate", markerOne, markerTwo),
+                "implement-one"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Checkpoint invalidate");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity firstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        Assertions.assertEquals("review-one", firstGate.getNodeId());
+
+        approveGateViaApi(firstGate.getId(), firstGate.getResourceVersion(), "Approve first gate");
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity secondGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        Assertions.assertEquals("review-two", secondGate.getNodeId());
+
+        NodeExecutionEntity firstSecondNodeExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-two")
+                .orElseThrow(() -> new IllegalStateException("Execution for implement-two not found"));
+        String firstCheckpointSha = firstSecondNodeExecution.getPreAttemptSha();
+        String firstCheckpointRef = firstSecondNodeExecution.getCheckpointRef();
+        Assertions.assertNotNull(firstCheckpointSha, "First checkpoint SHA should be present");
+        Assertions.assertNotNull(firstCheckpointRef, "First checkpoint ref should be present");
+        String resolvedFirstRefSha = runGit(
+                Path.of(waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE).getWorkspaceRoot()),
+                "rev-parse",
+                "--verify",
+                firstCheckpointRef + "^{commit}"
+        );
+        Assertions.assertEquals(firstCheckpointSha, resolvedFirstRefSha);
+
+        requestReworkViaApi(
+                secondGate.getId(),
+                secondGate.getResourceVersion(),
+                "Discard to first node",
+                "Rework from start",
+                false
+        );
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity returnedFirstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        Assertions.assertEquals("review-one", returnedFirstGate.getNodeId());
+
+        NodeExecutionEntity invalidatedExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-two")
+                .orElseThrow(() -> new IllegalStateException("Execution for implement-two not found after invalidation"));
+        Assertions.assertNull(invalidatedExecution.getPreAttemptSha(), "Downstream checkpoint SHA must be invalidated");
+        Assertions.assertNull(invalidatedExecution.getCheckpointRef(), "Downstream checkpoint ref must be invalidated");
+
+        approveGateViaApi(returnedFirstGate.getId(), returnedFirstGate.getResourceVersion(), "Approve second pass");
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity returnedSecondGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        Assertions.assertEquals("review-two", returnedSecondGate.getNodeId());
+
+        NodeExecutionEntity secondSecondNodeExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-two")
+                .orElseThrow(() -> new IllegalStateException("Second execution for implement-two not found"));
+        Assertions.assertNotNull(secondSecondNodeExecution.getPreAttemptSha(), "Checkpoint should be recreated");
+        Assertions.assertNotNull(secondSecondNodeExecution.getCheckpointRef(), "Checkpoint ref should be recreated");
+        Assertions.assertNotEquals(
+                firstCheckpointSha,
+                secondSecondNodeExecution.getPreAttemptSha(),
+                "Checkpoint SHA for downstream node must be regenerated after invalidate"
+        );
     }
 
     @Test
@@ -878,5 +985,147 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId, marker);
+    }
+
+    private String twoStageApprovalFlowYaml(String flowId, String markerOne, String markerTwo) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Two Stage Approval Flow
+                description: Downstream checkpoint invalidation flow
+                status: published
+                start_node_id: implement-one
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: implement-one
+                    title: Implement One
+                    type: command
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      echo "%s" >> README.md
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    on_success:
+                      transition: review-one
+                    on_failure:
+                      transition: complete
+
+                  - id: review-one
+                    title: Review One
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review first step.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: implement-two
+                    on_rework:
+                      transition: implement-one
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: implement-two
+                    title: Implement Two
+                    type: command
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      echo "%s" >> CHANGELOG.md
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: CHANGELOG.md
+                        required: true
+                    on_success:
+                      transition: review-two
+                    on_failure:
+                      transition: complete
+
+                  - id: review-two
+                    title: Review Two
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review second step.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: implement-one
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, markerOne, markerTwo);
+    }
+
+    private void approveGateViaApi(UUID gateId, long expectedVersion, String comment) throws Exception {
+        String body = objectMapper.writeValueAsString(
+                java.util.Map.of(
+                        "expected_gate_version", expectedVersion,
+                        "comment", comment,
+                        "reviewed_artifact_version_ids", List.of()
+                )
+        );
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk());
+    }
+
+    private void requestReworkViaApi(
+            UUID gateId,
+            long expectedVersion,
+            String comment,
+            String instruction,
+            boolean keepChanges
+    ) throws Exception {
+        String body = objectMapper.writeValueAsString(
+                java.util.Map.of(
+                        "expected_gate_version", expectedVersion,
+                        "comment", comment,
+                        "instruction", instruction,
+                        "keep_changes", keepChanges,
+                        "session_policy", "new_session",
+                        "reviewed_artifact_version_ids", List.of()
+                )
+        );
+        mockMvc.perform(post("/api/gates/{gateId}/request-rework", gateId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk());
+    }
+
+    private String runGit(Path workDir, String... args) throws IOException, InterruptedException {
+        String[] command = new String[args.length + 1];
+        command[0] = "git";
+        System.arraycopy(args, 0, command, 1, args.length);
+        Process process = new ProcessBuilder(command)
+                .directory(workDir.toFile())
+                .redirectErrorStream(true)
+                .start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        int exitCode = process.waitFor();
+        if (exitCode != 0) {
+            throw new IllegalStateException("Git command failed: git " + String.join(" ", args) + "\n" + output);
+        }
+        return output.trim();
     }
 }

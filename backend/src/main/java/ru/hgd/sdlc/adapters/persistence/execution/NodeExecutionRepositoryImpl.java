@@ -27,6 +27,10 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
         return repository.save(execution);
     }
     @Override
+    public List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions) {
+        return repository.saveAll(executions);
+    }
+    @Override
     public Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId) {
         return repository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, nodeId);
     }

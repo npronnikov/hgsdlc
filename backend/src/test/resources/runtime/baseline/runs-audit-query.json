@@ -12,7 +12,7 @@
         "terminal_status" : "completed"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 25
+      "sequence_no" : 26
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -25,7 +25,7 @@
         "publish_commit_sha" : "<hex>"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 24
+      "sequence_no" : 25
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -38,7 +38,7 @@
         "publish_mode" : "local"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 23
+      "sequence_no" : 24
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -52,7 +52,7 @@
         "work_branch" : "run/<uuid>"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 22
+      "sequence_no" : 23
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -66,7 +66,7 @@
         "node_kind" : "terminal"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 21
+      "sequence_no" : 22
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -81,7 +81,7 @@
         "node_kind" : "terminal"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 20
+      "sequence_no" : 21
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -95,7 +95,7 @@
         "transition" : "on_approve"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 19
+      "sequence_no" : 20
     }, {
       "actor_id" : "runtime",
       "actor_type" : "system",
@@ -109,7 +109,7 @@
         "node_kind" : "human_approval"
       },
       "run_id" : "<uuid>",
-      "sequence_no" : 18
+      "sequence_no" : 19
     }, {
       "actor_id" : "test",
       "actor_type" : "human",
@@ -121,6 +121,19 @@
       "payload" : {
         "comment" : "Looks good",
         "reviewed_artifact_version_ids" : [ ]
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : 18
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "gate_approve_commit_created",
+      "gate_id" : "<uuid>",
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "commit_sha" : "<hex>"
       },
       "run_id" : "<uuid>",
       "sequence_no" : 17
@@ -257,9 +270,9 @@
       "gate_id" : null,
       "node_execution_id" : "<uuid>",
       "payload" : {
-        "pre_attempt_sha" : "<hex>",
-        "stderr" : "",
-        "stdout" : "[run/<uuid> <hex>] checkpoint:pre:<uuid>:implement-change:attempt-1\n"
+        "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/base",
+        "created" : true,
+        "pre_attempt_sha" : "<hex>"
       },
       "run_id" : "<uuid>",
       "sequence_no" : 8
@@ -278,24 +291,9 @@
       },
       "run_id" : "<uuid>",
       "sequence_no" : 7
-    }, {
-      "actor_id" : "runtime",
-      "actor_type" : "system",
-      "event_id" : "<uuid>",
-      "event_time" : "<instant>",
-      "event_type" : "workspace_prepared",
-      "gate_id" : null,
-      "node_execution_id" : null,
-      "payload" : {
-        "project_root" : "<path>/workspace/<uuid>",
-        "run_scope_root" : "<path>/workspace/<uuid>/.hgsdlc",
-        "workspace_root" : "<path>/workspace/<uuid>"
-      },
-      "run_id" : "<uuid>",
-      "sequence_no" : 6
     } ],
     "has_more" : true,
-    "next_cursor" : 6
+    "next_cursor" : 7
   },
   "meta" : {
     "timestamp" : "<instant>"

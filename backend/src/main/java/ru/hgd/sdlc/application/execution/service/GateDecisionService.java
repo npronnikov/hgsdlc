@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
@@ -53,6 +54,7 @@ public class GateDecisionService {
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
     private final GateSubmissionValidator gateSubmissionValidator;
     private final GateDecisionPolicyService gateDecisionPolicyService;
+    private final GateApproveCommitService gateApproveCommitService;
     private final GateTransitionService gateTransitionService;
     private final RevisitOrchestrationService revisitOrchestrationService;
 
@@ -68,6 +70,7 @@ public class GateDecisionService {
             GateStepSummaryBuilder gateStepSummaryBuilder,
             GateSubmissionValidator gateSubmissionValidator,
             GateDecisionPolicyService gateDecisionPolicyService,
+            GateApproveCommitService gateApproveCommitService,
             GateTransitionService gateTransitionService,
             RevisitOrchestrationService revisitOrchestrationService
     ) {
@@ -82,6 +85,7 @@ public class GateDecisionService {
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
         this.gateSubmissionValidator = gateSubmissionValidator;
         this.gateDecisionPolicyService = gateDecisionPolicyService;
+        this.gateApproveCommitService = gateApproveCommitService;
         this.gateTransitionService = gateTransitionService;
         this.revisitOrchestrationService = revisitOrchestrationService;
     }
@@ -123,6 +127,16 @@ public class GateDecisionService {
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
+        String approveCommitSha = gateApproveCommitService.commitApprove(ctx.run(), ctx.gate());
+        auditTxService.appendAudit(
+                ctx.run().getId(),
+                ctx.gate().getNodeExecutionId(),
+                ctx.gate().getId(),
+                "gate_approve_commit_created",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf("commit_sha", approveCommitSha)
+        );
         GateInstanceEntity updatedGate = gateTxService.approveGate(ctx.run().getId(), ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(), identityPort.resolveActorId(user),
                 TextUtil.trimToNull(command.comment()), command.reviewedArtifactVersionIds());

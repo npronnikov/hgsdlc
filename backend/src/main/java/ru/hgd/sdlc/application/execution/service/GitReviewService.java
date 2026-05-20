@@ -93,20 +93,25 @@ public class GitReviewService {
         NodeModel node = requireNode(flowModel, gate.getNodeId());
         enforceGateRole(node, user);
         String sanitizedPath = sanitizeGitPath(path);
-        CommandResult diffResult = runGitQuery(run, List.of("git", "diff", "--no-color", "--", sanitizedPath));
+        CommandResult diffResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--no-color", "--find-renames", "HEAD", "--", sanitizedPath)
+        );
         if (diffResult.exitCode() != 0) {
             throw new ValidationException("Failed to read git diff for path: " + sanitizedPath);
         }
         String patch = diffResult.stdout();
         if (patch == null || patch.isBlank()) {
-            CommandResult untrackedDiff = runGitQuery(
-                    run,
-                    List.of("git", "diff", "--no-color", "--no-index", "--", "/dev/null", sanitizedPath)
-            );
-            if (untrackedDiff.exitCode() == 0 || untrackedDiff.exitCode() == 1) {
-                patch = untrackedDiff.stdout();
-            } else {
-                throw new ValidationException("Failed to read git diff for path: " + sanitizedPath);
+            if (isUntrackedPath(run, sanitizedPath)) {
+                CommandResult untrackedDiff = runGitQuery(
+                        run,
+                        List.of("git", "diff", "--no-color", "--no-index", "--", "/dev/null", sanitizedPath)
+                );
+                if (untrackedDiff.exitCode() == 0 || untrackedDiff.exitCode() == 1) {
+                    patch = untrackedDiff.stdout();
+                } else {
+                    throw new ValidationException("Failed to read git diff for path: " + sanitizedPath);
+                }
             }
         }
         String originalContent = readHeadFileContent(run, sanitizedPath);
@@ -122,34 +127,60 @@ public class GitReviewService {
     }
 
     public List<GitChangeEntry> listGitChanges(RunEntity run) {
-        CommandResult statusResult = runGitQuery(run, List.of("git", "status", "--porcelain", "--untracked-files=all"));
-        if (statusResult.exitCode() != 0) {
-            throw new ValidationException("Failed to read git status for run: " + run.getId());
+        CommandResult trackedResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--name-status", "--find-renames", "HEAD", "--")
+        );
+        if (trackedResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read tracked git changes for run: " + run.getId());
         }
-        List<String> changedPaths = expandGitPaths(run, parseGitStatusPaths(statusResult.stdout()));
+        List<TrackedChange> trackedChanges = parseTrackedChanges(trackedResult.stdout());
+
         String excludedAgentPrefix = resolveExcludedAgentPrefix(run);
-        if (excludedAgentPrefix != null) {
-            changedPaths = changedPaths.stream()
-                    .filter((path) -> !isAgentWorkspacePath(path, excludedAgentPrefix))
+        if (excludedAgentPrefix != null && !trackedChanges.isEmpty()) {
+            trackedChanges = trackedChanges.stream()
+                    .filter((item) -> !isAgentWorkspacePath(item.path(), excludedAgentPrefix))
                     .toList();
         }
-        CommandResult numstatResult = runGitQuery(run, List.of("git", "diff", "--numstat"));
+        CommandResult numstatResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--numstat", "--find-renames", "HEAD", "--")
+        );
         if (numstatResult.exitCode() != 0) {
             throw new ValidationException("Failed to read git numstat for run: " + run.getId());
         }
         Map<String, GitNumstat> numstatByPath = parseGitNumstat(numstatResult.stdout());
+
         List<GitChangeEntry> result = new ArrayList<>();
-        for (String path : changedPaths) {
-            String status = inferGitStatus(path, statusResult.stdout());
-            GitNumstat stat = numstatByPath.get(path);
-            if (stat == null && "untracked".equals(status)) {
-                stat = readUntrackedNumstat(run, path);
-            }
+        for (TrackedChange trackedChange : trackedChanges) {
+            GitNumstat stat = numstatByPath.get(trackedChange.path());
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
-            result.add(new GitChangeEntry(path, status, added, removed, binary));
+            result.add(new GitChangeEntry(trackedChange.path(), trackedChange.status(), added, removed, binary));
         }
+
+        CommandResult untrackedResult = runGitQuery(run, List.of("git", "ls-files", "--others", "--exclude-standard"));
+        if (untrackedResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read untracked git changes for run: " + run.getId());
+        }
+        List<String> untrackedPaths = parseUntrackedPaths(untrackedResult.stdout());
+        if (excludedAgentPrefix != null) {
+            untrackedPaths = untrackedPaths.stream()
+                    .filter((path) -> !isAgentWorkspacePath(path, excludedAgentPrefix))
+                    .toList();
+        }
+        for (String path : untrackedPaths) {
+            if (result.stream().anyMatch((entry) -> path.equals(entry.path()))) {
+                continue;
+            }
+            GitNumstat stat = readUntrackedNumstat(run, path);
+            int added = stat == null ? 0 : stat.added();
+            int removed = stat == null ? 0 : stat.removed();
+            boolean binary = stat != null && stat.binary();
+            result.add(new GitChangeEntry(path, "untracked", added, removed, binary));
+        }
+
         return result;
     }
 
@@ -199,37 +230,6 @@ public class GitReviewService {
             return parsed.values().iterator().next();
         }
         return null;
-    }
-
-    private List<String> expandGitPaths(RunEntity run, List<String> rawPaths) {
-        if (rawPaths == null || rawPaths.isEmpty()) {
-            return List.of();
-        }
-        Path projectRoot = resolveProjectRoot(run);
-        List<String> expanded = new ArrayList<>();
-        for (String raw : rawPaths) {
-            String path = TextUtil.trimToNull(raw);
-            if (path == null) {
-                continue;
-            }
-            Path resolved = projectRoot.resolve(path).normalize();
-            if (!resolved.startsWith(projectRoot)) {
-                continue;
-            }
-            if (workspacePort.isDirectory(resolved)) {
-                try {
-                    List<Path> files = workspacePort.listRegularFilesRecursively(resolved);
-                    for (Path file : files) {
-                        expanded.add(projectRoot.relativize(file).toString().replace('\\', '/'));
-                    }
-                } catch (IOException ex) {
-                    expanded.add(path.replace('\\', '/'));
-                }
-            } else {
-                expanded.add(path.replace('\\', '/'));
-            }
-        }
-        return expanded.stream().distinct().toList();
     }
 
     private CommandResult runGitQuery(RunEntity run, List<String> command) {
@@ -282,25 +282,73 @@ public class GitReviewService {
         }
     }
 
-    private List<String> parseGitStatusPaths(String rawStatus) {
-        List<String> paths = new ArrayList<>();
-        if (rawStatus == null || rawStatus.isBlank()) {
-            return paths;
+    private boolean isUntrackedPath(RunEntity run, String path) {
+        CommandResult result = runGitQuery(run, List.of("git", "ls-files", "--others", "--exclude-standard", "--", path));
+        if (result.exitCode() != 0) {
+            return false;
         }
+        return parseUntrackedPaths(result.stdout()).contains(path);
+    }
+
+    private List<TrackedChange> parseTrackedChanges(String rawStatus) {
+        if (rawStatus == null || rawStatus.isBlank()) {
+            return List.of();
+        }
+        List<TrackedChange> changes = new ArrayList<>();
         for (String line : rawStatus.split("\n")) {
-            if (line == null || line.isBlank() || line.length() < 4) {
+            String value = TextUtil.trimToNull(line);
+            if (value == null) {
                 continue;
             }
-            String pathPart = line.substring(3).trim();
-            if (pathPart.contains(" -> ")) {
-                String[] parts = pathPart.split(" -> ");
-                pathPart = parts[parts.length - 1].trim();
+            String[] parts = value.split("\t");
+            if (parts.length < 2) {
+                continue;
             }
-            if (!pathPart.isBlank()) {
-                paths.add(pathPart);
+            String statusCode = parts[0].trim();
+            String path;
+            if (statusCode.startsWith("R") && parts.length >= 3) {
+                path = parts[2].trim();
+            } else {
+                path = parts[1].trim();
             }
+            if (path.isBlank()) {
+                continue;
+            }
+            changes.add(new TrackedChange(path.replace('\\', '/'), mapTrackedStatus(statusCode)));
         }
-        return paths.stream().distinct().toList();
+        return changes;
+    }
+
+    private String mapTrackedStatus(String statusCode) {
+        if (statusCode == null || statusCode.isBlank()) {
+            return "modified";
+        }
+        String normalized = statusCode.toUpperCase(Locale.ROOT);
+        if (normalized.startsWith("R")) {
+            return "renamed";
+        }
+        if (normalized.startsWith("A")) {
+            return "added";
+        }
+        if (normalized.startsWith("D")) {
+            return "deleted";
+        }
+        if (normalized.startsWith("M")) {
+            return "modified";
+        }
+        return normalized.toLowerCase(Locale.ROOT);
+    }
+
+    private List<String> parseUntrackedPaths(String rawPaths) {
+        if (rawPaths == null || rawPaths.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(rawPaths.split("\n"))
+                .map(TextUtil::trimToNull)
+                .filter(Objects::nonNull)
+                .map((value) -> value.replace('\\', '/'))
+                .distinct()
+                .toList();
     }
 
     private Map<String, GitNumstat> parseGitNumstat(String rawNumstat) {
@@ -345,46 +393,6 @@ public class GitReviewService {
         } catch (NumberFormatException ex) {
             return 0;
         }
-    }
-
-    private String inferGitStatus(String path, String rawStatus) {
-        if (rawStatus == null || rawStatus.isBlank()) {
-            return "modified";
-        }
-        for (String line : rawStatus.split("\n")) {
-            if (line == null || line.isBlank() || line.length() < 4) {
-                continue;
-            }
-            String candidatePath = line.substring(3).trim();
-            if (candidatePath.contains(" -> ")) {
-                String[] parts = candidatePath.split(" -> ");
-                candidatePath = parts[parts.length - 1].trim();
-            }
-            if (!path.equals(candidatePath)) {
-                continue;
-            }
-            String code = line.substring(0, 2).trim();
-            if (code.isBlank()) {
-                return "modified";
-            }
-            if ("??".equals(code)) {
-                return "untracked";
-            }
-            if (code.contains("A")) {
-                return "added";
-            }
-            if (code.contains("D")) {
-                return "deleted";
-            }
-            if (code.contains("R")) {
-                return "renamed";
-            }
-            if (code.contains("M")) {
-                return "modified";
-            }
-            return code.toLowerCase(Locale.ROOT);
-        }
-        return "modified";
     }
 
     private String sanitizeGitPath(String path) {
@@ -455,16 +463,14 @@ public class GitReviewService {
         return runWorkspacePaths.resolveProjectRoot(run);
     }
 
-    private String readFile(Path path) throws IOException {
-        if (!workspacePort.exists(path)) {
-            return "";
-        }
-        return workspacePort.readString(path, StandardCharsets.UTF_8);
-    }
-
     private record GitNumstat(
             int added,
             int removed,
             boolean binary
+    ) {}
+
+    private record TrackedChange(
+            String path,
+            String status
     ) {}
 }

@@ -11,7 +11,10 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -34,9 +37,14 @@ public class RevisitWorkspaceService {
         this.jsonPayloads = jsonPayloads;
     }
 
-    public String apply(RunEntity run, String targetNodeId, boolean keepChanges) {
+    public RevisitWorkspaceResult apply(
+            RunEntity run,
+            UUID sourceNodeExecutionId,
+            String targetNodeId,
+            boolean keepChanges
+    ) {
         if (keepChanges) {
-            return null;
+            return new RevisitWorkspaceResult(null, null, List.of(), List.of());
         }
         NodeExecutionEntity targetExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), targetNodeId)
@@ -44,6 +52,7 @@ public class RevisitWorkspaceService {
                         "PRE_ATTEMPT_SHA_NOT_FOUND: execution not found for node " + targetNodeId
                 ));
         String preAttemptSha = TextUtil.trimToNull(targetExecution.getPreAttemptSha());
+        String checkpointRef = TextUtil.trimToNull(targetExecution.getCheckpointRef());
         if (preAttemptSha == null) {
             throw new ValidationException(
                     "PRE_ATTEMPT_SHA_NOT_FOUND: pre-attempt checkpoint is missing for node " + targetNodeId
@@ -73,7 +82,101 @@ public class RevisitWorkspaceService {
         );
         ensureCommandSuccess("git clean -fd", preAttemptSha, targetNodeId, cleanResult);
 
-        return preAttemptSha;
+        List<NodeExecutionEntity> downstreamExecutions = findDownstreamExecutions(
+                run.getId(),
+                targetExecution.getId(),
+                sourceNodeExecutionId
+        );
+        Set<String> invalidatedNodeIds = new LinkedHashSet<>();
+        List<UUID> invalidatedExecutionIds = new ArrayList<>();
+        if (!downstreamExecutions.isEmpty()) {
+            for (NodeExecutionEntity downstreamExecution : downstreamExecutions) {
+                String downstreamRef = TextUtil.trimToNull(downstreamExecution.getCheckpointRef());
+                if (downstreamRef == null) {
+                    downstreamRef = "refs/hgdlc/checkpoints/" + run.getId()
+                            + "/" + downstreamExecution.getNodeId() + "/base";
+                }
+                deleteHiddenCheckpointRefIfExists(
+                        run.getId(),
+                        downstreamRef,
+                        workingDirectory,
+                        operationRoot,
+                        preAttemptSha,
+                        targetNodeId
+                );
+                downstreamExecution.setPreAttemptSha(null);
+                downstreamExecution.setCheckpointRef(null);
+                downstreamExecution.setPreAttemptCreatedAt(null);
+                invalidatedExecutionIds.add(downstreamExecution.getId());
+                invalidatedNodeIds.add(downstreamExecution.getNodeId());
+            }
+            nodeExecutionRepository.saveAll(downstreamExecutions);
+        }
+
+        return new RevisitWorkspaceResult(
+                preAttemptSha,
+                checkpointRef,
+                invalidatedExecutionIds,
+                List.copyOf(invalidatedNodeIds)
+        );
+    }
+
+    private List<NodeExecutionEntity> findDownstreamExecutions(
+            UUID runId,
+            UUID targetExecutionId,
+            UUID sourceNodeExecutionId
+    ) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        int targetIndex = indexOfExecution(executions, targetExecutionId);
+        if (targetIndex < 0) {
+            return List.of();
+        }
+        int sourceIndex = indexOfExecution(executions, sourceNodeExecutionId);
+        int upperExclusive = sourceIndex >= 0 ? sourceIndex + 1 : executions.size();
+        if (targetIndex + 1 >= upperExclusive) {
+            return List.of();
+        }
+        return new ArrayList<>(executions.subList(targetIndex + 1, upperExclusive));
+    }
+
+    private int indexOfExecution(List<NodeExecutionEntity> executions, UUID executionId) {
+        if (executionId == null) {
+            return -1;
+        }
+        for (int i = 0; i < executions.size(); i++) {
+            if (executionId.equals(executions.get(i).getId())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void deleteHiddenCheckpointRefIfExists(
+            UUID runId,
+            String ref,
+            Path workingDirectory,
+            Path operationRoot,
+            String preAttemptSha,
+            String targetNodeId
+    ) {
+        CommandResult resolveResult = runGitCommand(
+                runId,
+                List.of("git", "rev-parse", "--verify", ref + "^{commit}"),
+                workingDirectory,
+                operationRoot.resolve("revisit_ref_resolve.stdout.log"),
+                operationRoot.resolve("revisit_ref_resolve.stderr.log")
+        );
+        if (resolveResult.exitCode() != 0) {
+            return;
+        }
+        CommandResult deleteResult = runGitCommand(
+                runId,
+                List.of("git", "update-ref", "-d", ref),
+                workingDirectory,
+                operationRoot.resolve("revisit_ref_delete.stdout.log"),
+                operationRoot.resolve("revisit_ref_delete.stderr.log")
+        );
+        ensureCommandSuccess("git update-ref -d", preAttemptSha, targetNodeId, deleteResult);
     }
 
     private CommandResult runGitCommand(
@@ -114,5 +217,13 @@ public class RevisitWorkspaceService {
                         "stderr", TextUtil.truncate(result.stderr(), 4000)
                 )
         );
+    }
+
+    public record RevisitWorkspaceResult(
+            String preAttemptSha,
+            String checkpointRef,
+            List<UUID> invalidatedExecutionIds,
+            List<String> invalidatedNodeIds
+    ) {
     }
 }

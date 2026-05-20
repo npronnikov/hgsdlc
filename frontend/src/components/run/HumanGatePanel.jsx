@@ -132,6 +132,7 @@ function buildTree(changesList) {
 }
 
 const STATUS_LABELS = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R', untracked: 'U' };
+const DISCARD_DESTRUCTIVE_WARNING = 'Discard rollback will reset to the target node checkpoint and remove all downstream changes and gate commits in the current cycle.';
 
 function matchesEditablePath(gitPath, editablePath) {
   if (!gitPath || !editablePath) {
@@ -1417,6 +1418,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   />
                   {reworkDiscardBlocked && (
                     <Text type="danger">{reworkDiscardBlockedReason}</Text>
+                  )}
+                  {!reworkDiscardBlocked && isDiscardPolicy && (
+                    <Text type="warning">{DISCARD_DESTRUCTIVE_WARNING}</Text>
                   )}
                 </div>
 

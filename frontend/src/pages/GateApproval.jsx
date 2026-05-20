@@ -6,6 +6,7 @@ import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
 
 const { Title, Text } = Typography;
+const DISCARD_DESTRUCTIVE_WARNING = 'Discard rollback will reset to the target node checkpoint and remove all downstream changes and gate commits in the current cycle.';
 
 function resolveDiscardUnavailableReason(reasonCode) {
   switch (reasonCode) {
@@ -202,6 +203,11 @@ export default function GateApproval() {
             {reworkDiscardBlocked && (
               <Text type="danger" style={{ marginTop: 12, display: 'block' }}>
                 {resolveDiscardUnavailableReason(reworkDiscardUnavailableReason)}
+              </Text>
+            )}
+            {!reworkDiscardBlocked && isDiscardPolicy && (
+              <Text type="warning" style={{ marginTop: 12, display: 'block' }}>
+                {DISCARD_DESTRUCTIVE_WARNING}
               </Text>
             )}
             <div style={{ display: 'grid', gap: 8, marginTop: 16 }}>

@@ -153,6 +153,8 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data[0].node_id").isString())
                 .andExpect(jsonPath("$.data[0].node_kind").isString())
                 .andExpect(jsonPath("$.data[0].attempt_no").isNumber())
+                .andExpect(jsonPath("$.data[0].pre_attempt_sha").isString())
+                .andExpect(jsonPath("$.data[0].checkpoint_ref").isString())
                 .andReturn();
         JsonNode nodes = parseJson(readBody(nodesResult)).path("data");
         String commandNodeExecutionId = nodes.get(0).path("node_execution_id").asText();

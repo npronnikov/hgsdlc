@@ -101,3 +101,5 @@ databaseChangeLog:
       file: db/changelog/055-projects-description.sql
   - include:
       file: db/changelog/056-api-key-allowed-projects.sql
+  - include:
+      file: db/changelog/057-node-checkpoint-ref.sql

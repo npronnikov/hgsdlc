@@ -74,10 +74,12 @@ public class NodeExecutionTxService {
             UUID runId,
             UUID executionId,
             String preAttemptSha,
+            String checkpointRef,
             Instant preAttemptCreatedAt
     ) {
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
         execution.setPreAttemptSha(preAttemptSha);
+        execution.setCheckpointRef(checkpointRef);
         execution.setPreAttemptCreatedAt(preAttemptCreatedAt);
         return nodeExecutionRepository.save(execution);
     }

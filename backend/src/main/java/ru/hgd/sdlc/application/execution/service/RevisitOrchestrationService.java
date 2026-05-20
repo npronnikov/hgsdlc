@@ -52,7 +52,13 @@ public class RevisitOrchestrationService {
             throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
         }
 
-        String preAttemptSha = revisitWorkspaceService.apply(run, targetNodeId, decision.keepChanges());
+        RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.apply(
+                run,
+                nodeExecutionId,
+                targetNodeId,
+                decision.keepChanges()
+        );
+        String preAttemptSha = workspaceResult.preAttemptSha();
         if (!decision.keepChanges() && preAttemptSha != null) {
             auditTxService.appendAudit(
                     run.getId(),
@@ -64,7 +70,10 @@ public class RevisitOrchestrationService {
                     jsonPayloads.mapOf(
                             "target_node_id", targetNodeId,
                             "target_node_kind", targetNodeKind,
-                            "pre_attempt_sha", preAttemptSha
+                            "pre_attempt_sha", preAttemptSha,
+                            "checkpoint_ref", workspaceResult.checkpointRef(),
+                            "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
+                            "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
                     )
             );
         }
@@ -83,7 +92,10 @@ public class RevisitOrchestrationService {
                         "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
                         "rework_instruction", decision.reworkInstruction(),
                         "comment", decision.comment(),
-                        "pre_attempt_sha", preAttemptSha
+                        "pre_attempt_sha", preAttemptSha,
+                        "checkpoint_ref", workspaceResult.checkpointRef(),
+                        "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
+                        "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
                 )
         );
         auditTxService.appendAudit(
@@ -102,7 +114,10 @@ public class RevisitOrchestrationService {
                         "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
                         "rework_instruction", decision.reworkInstruction(),
                         "comment", decision.comment(),
-                        "pre_attempt_sha", preAttemptSha
+                        "pre_attempt_sha", preAttemptSha,
+                        "checkpoint_ref", workspaceResult.checkpointRef(),
+                        "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
+                        "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
                 )
         );
     }

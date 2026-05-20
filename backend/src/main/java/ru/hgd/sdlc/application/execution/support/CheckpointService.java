@@ -13,7 +13,9 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -56,48 +58,211 @@ public class CheckpointService {
         Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
         ensureGitRepository(run, execution, workingDirectory, operationRoot);
         configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
-        String checkpointCommitMessage = "checkpoint:pre:"
-                + run.getId() + ":"
-                + execution.getNodeId() + ":attempt-"
-                + execution.getAttemptNo();
 
-        CommandResult addResult = runGitCommand(run, execution, "checkpoint_add",
-                List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**"), workingDirectory, operationRoot);
-        ensureGitCommandSuccess("checkpoint add", addResult);
-
-        CommandResult commitResult = runGitCommand(run, execution, "checkpoint_commit",
-                List.of("git", "commit", "--allow-empty", "-m", checkpointCommitMessage),
-                workingDirectory, operationRoot);
-        ensureGitCommandSuccess("checkpoint commit", commitResult);
-
-        CommandResult shaResult = runGitCommand(run, execution, "checkpoint_rev_parse",
-                List.of("git", "rev-parse", "HEAD"), workingDirectory, operationRoot);
-        ensureGitCommandSuccess("checkpoint rev-parse", shaResult);
-
-        String checkpointSha = parseCheckpointSha(shaResult.stdout());
+        String checkpointRef = checkpointRef(run, execution);
+        String checkpointSha = resolveCheckpointRefSha(run, execution, checkpointRef, workingDirectory, operationRoot);
+        boolean createdNow = false;
         if (checkpointSha == null) {
-            auditTxService.appendAudit(
-                    run.getId(), execution.getId(), null,
-                    "checkpoint_creation_failed", ActorType.SYSTEM, "runtime",
-                    jsonPayloads.mapOf(
-                            "phase", "rev_parse",
-                            "reason", "empty_or_invalid_sha",
-                            "stdout", TextUtil.truncate(shaResult.stdout(), 4000),
-                            "stderr", TextUtil.truncate(shaResult.stderr(), 4000)));
-            throw new RunStepService.NodeFailureException(
-                    "CHECKPOINT_CREATION_FAILED",
-                    "Failed to resolve checkpoint commit SHA",
-                    false);
+            checkpointSha = createHiddenCheckpointCommit(run, execution, checkpointRef, workingDirectory, operationRoot);
+            createdNow = true;
         }
 
-        nodeExecutionTxService.markNodeExecutionPreAttempt(run.getId(), execution.getId(), checkpointSha, clockPort.now());
+        nodeExecutionTxService.markNodeExecutionPreAttempt(
+                run.getId(),
+                execution.getId(),
+                checkpointSha,
+                checkpointRef,
+                clockPort.now()
+        );
         auditTxService.appendAudit(
-                run.getId(), execution.getId(), null,
-                "checkpoint_created", ActorType.SYSTEM, "runtime",
+                run.getId(),
+                execution.getId(),
+                null,
+                createdNow ? "checkpoint_created" : "checkpoint_loaded",
+                ActorType.SYSTEM,
+                "runtime",
                 jsonPayloads.mapOf(
                         "pre_attempt_sha", checkpointSha,
-                        "stdout", TextUtil.truncate(commitResult.stdout(), 4000),
-                        "stderr", TextUtil.truncate(commitResult.stderr(), 4000)));
+                        "checkpoint_ref", checkpointRef,
+                        "created", createdNow
+                )
+        );
+    }
+
+    private String checkpointRef(RunEntity run, NodeExecutionEntity execution) {
+        return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId() + "/base";
+    }
+
+    private String resolveCheckpointRefSha(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            String checkpointRef,
+            Path workingDirectory,
+            Path operationRoot
+    ) {
+        CommandResult resolveResult = runGitCommand(
+                run,
+                execution,
+                "checkpoint_ref_resolve",
+                List.of("git", "rev-parse", "--verify", checkpointRef + "^{commit}"),
+                workingDirectory,
+                operationRoot
+        );
+        if (resolveResult.exitCode() != 0) {
+            return null;
+        }
+        String sha = parseCommitSha(resolveResult.stdout());
+        if (sha == null) {
+            throw new RunStepService.NodeFailureException(
+                    "CHECKPOINT_CREATION_FAILED",
+                    "Failed to resolve checkpoint ref SHA",
+                    false
+            );
+        }
+        return sha;
+    }
+
+    private String createHiddenCheckpointCommit(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            String checkpointRef,
+            Path workingDirectory,
+            Path operationRoot
+    ) {
+        Path tempIndexPath = operationRoot.resolve("checkpoint.index");
+        try {
+            Files.deleteIfExists(tempIndexPath);
+            ensureGitCommandSuccess(
+                    "checkpoint read-tree --empty",
+                    runGitCommand(
+                            run,
+                            execution,
+                            "checkpoint_read_tree_empty",
+                            withTempIndex(tempIndexPath, List.of("git", "read-tree", "--empty")),
+                            workingDirectory,
+                            operationRoot
+                    )
+            );
+            ensureGitCommandSuccess(
+                    "checkpoint add",
+                    runGitCommand(
+                            run,
+                            execution,
+                            "checkpoint_add",
+                            withTempIndex(
+                                    tempIndexPath,
+                                    List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**")
+                            ),
+                            workingDirectory,
+                            operationRoot
+                    )
+            );
+
+            CommandResult treeResult = runGitCommand(
+                    run,
+                    execution,
+                    "checkpoint_write_tree",
+                    withTempIndex(tempIndexPath, List.of("git", "write-tree")),
+                    workingDirectory,
+                    operationRoot
+            );
+            ensureGitCommandSuccess("checkpoint write-tree", treeResult);
+            String treeSha = parseCommitSha(treeResult.stdout());
+            if (treeSha == null) {
+                throw new RunStepService.NodeFailureException(
+                        "CHECKPOINT_CREATION_FAILED",
+                        "Failed to resolve checkpoint tree SHA",
+                        false
+                );
+            }
+
+            String parentSha = resolveHeadShaOrNull(run, execution, workingDirectory, operationRoot);
+            String message = buildCheckpointMessage(run, execution, checkpointRef);
+            List<String> commitCommand = new ArrayList<>(List.of("git", "commit-tree", treeSha));
+            if (parentSha != null) {
+                commitCommand.add("-p");
+                commitCommand.add(parentSha);
+            }
+            commitCommand.add("-m");
+            commitCommand.add(message);
+
+            CommandResult commitResult = runGitCommand(
+                    run,
+                    execution,
+                    "checkpoint_commit_tree",
+                    withTempIndex(tempIndexPath, commitCommand),
+                    workingDirectory,
+                    operationRoot
+            );
+            ensureGitCommandSuccess("checkpoint commit-tree", commitResult);
+            String commitSha = parseCommitSha(commitResult.stdout());
+            if (commitSha == null) {
+                throw new RunStepService.NodeFailureException(
+                        "CHECKPOINT_CREATION_FAILED",
+                        "Failed to resolve checkpoint commit SHA",
+                        false
+                );
+            }
+
+            CommandResult updateRefResult = runGitCommand(
+                    run,
+                    execution,
+                    "checkpoint_update_ref",
+                    List.of("git", "update-ref", checkpointRef, commitSha),
+                    workingDirectory,
+                    operationRoot
+            );
+            ensureGitCommandSuccess("checkpoint update-ref", updateRefResult);
+            return commitSha;
+        } catch (IOException ex) {
+            throw new RunStepService.NodeFailureException(
+                    "CHECKPOINT_CREATION_FAILED",
+                    "Failed to prepare temporary checkpoint index",
+                    false
+            );
+        } finally {
+            try {
+                Files.deleteIfExists(tempIndexPath);
+            } catch (IOException ignored) {
+                // no-op
+            }
+        }
+    }
+
+    private String resolveHeadShaOrNull(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            Path workingDirectory,
+            Path operationRoot
+    ) {
+        CommandResult headResult = runGitCommand(
+                run,
+                execution,
+                "checkpoint_head_resolve",
+                List.of("git", "rev-parse", "--verify", "HEAD^{commit}"),
+                workingDirectory,
+                operationRoot
+        );
+        if (headResult.exitCode() != 0) {
+            return null;
+        }
+        return parseCommitSha(headResult.stdout());
+    }
+
+    private String buildCheckpointMessage(RunEntity run, NodeExecutionEntity execution, String checkpointRef) {
+        return "hgdlc(checkpoint): run=" + run.getId() + " node=" + execution.getNodeId() + " kind=entry\n\n"
+                + "Run-Id: " + run.getId() + "\n"
+                + "Node-Id: " + execution.getNodeId() + "\n"
+                + "Visibility: hidden-ref\n"
+                + "Ref: " + checkpointRef;
+    }
+
+    private List<String> withTempIndex(Path tempIndexPath, List<String> gitCommand) {
+        List<String> command = new ArrayList<>(2 + gitCommand.size());
+        command.add("env");
+        command.add("GIT_INDEX_FILE=" + tempIndexPath.toAbsolutePath().normalize());
+        command.addAll(gitCommand);
+        return command;
     }
 
     private void ensureGitRepository(
@@ -132,7 +297,8 @@ public class CheckpointService {
             RunEntity run,
             NodeExecutionEntity execution,
             Path workingDirectory,
-            Path operationRoot) {
+            Path operationRoot
+    ) {
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
         String localUser = TextUtil.trimToNull(settings.localGitUsername());
         String localEmail = TextUtil.trimToNull(settings.localGitEmail());
@@ -140,15 +306,28 @@ public class CheckpointService {
             throw new RunStepService.NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",
                     "Runtime local git identity is empty",
-                    false);
+                    false
+            );
         }
 
-        CommandResult configNameResult = runGitCommand(run, execution, "checkpoint_config_user_name",
-                List.of("git", "config", "user.name", localUser), workingDirectory, operationRoot);
+        CommandResult configNameResult = runGitCommand(
+                run,
+                execution,
+                "checkpoint_config_user_name",
+                List.of("git", "config", "user.name", localUser),
+                workingDirectory,
+                operationRoot
+        );
         ensureGitCommandSuccess("checkpoint config user.name", configNameResult);
 
-        CommandResult configEmailResult = runGitCommand(run, execution, "checkpoint_config_user_email",
-                List.of("git", "config", "user.email", localEmail), workingDirectory, operationRoot);
+        CommandResult configEmailResult = runGitCommand(
+                run,
+                execution,
+                "checkpoint_config_user_email",
+                List.of("git", "config", "user.email", localEmail),
+                workingDirectory,
+                operationRoot
+        );
         ensureGitCommandSuccess("checkpoint config user.email", configEmailResult);
     }
 
@@ -158,7 +337,8 @@ public class CheckpointService {
             String operationName,
             List<String> command,
             Path workingDirectory,
-            Path operationRoot) {
+            Path operationRoot
+    ) {
         Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
         Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
         try {
@@ -168,15 +348,20 @@ public class CheckpointService {
                     run.getId(),
                     execution == null ? null : execution.getId(),
                     null,
-                    "checkpoint_command_failed", ActorType.SYSTEM, "runtime",
+                    "checkpoint_command_failed",
+                    ActorType.SYSTEM,
+                    "runtime",
                     jsonPayloads.mapOf(
                             "operation", operationName,
                             "command", command,
-                            "error", ex.getMessage()));
+                            "error", ex.getMessage()
+                    )
+            );
             throw new RunStepService.NodeFailureException(
                     "CHECKPOINT_CREATION_FAILED",
                     "Checkpoint command failed: " + operationName,
-                    false);
+                    false
+            );
         }
     }
 
@@ -190,10 +375,12 @@ public class CheckpointService {
                 false,
                 jsonPayloads.mapOf(
                         "stdout", TextUtil.truncate(result.stdout(), 4000),
-                        "stderr", TextUtil.truncate(result.stderr(), 4000)));
+                        "stderr", TextUtil.truncate(result.stderr(), 4000)
+                )
+        );
     }
 
-    private String parseCheckpointSha(String stdout) {
+    private String parseCommitSha(String stdout) {
         String normalized = TextUtil.trimToNull(stdout);
         if (normalized == null) {
             return null;

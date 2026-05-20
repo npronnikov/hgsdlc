@@ -49,6 +49,9 @@ public class NodeExecutionEntity {
     @Column(name = "pre_attempt_sha", length = 64)
     private String preAttemptSha;
 
+    @Column(name = "checkpoint_ref", length = 512)
+    private String checkpointRef;
+
     @Column(name = "pre_attempt_created_at")
     private Instant preAttemptCreatedAt;
 

@@ -83,10 +83,10 @@ class GitReviewServicePortTest {
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
                         0,
-                        " M README.md\n",
+                        "M\tREADME.md\n",
                         "",
-                        "status.out",
-                        "status.err"
+                        "tracked.out",
+                        "tracked.err"
                 ))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
                         0,
@@ -94,6 +94,13 @@ class GitReviewServicePortTest {
                         "",
                         "numstat.out",
                         "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "",
+                        "",
+                        "untracked.out",
+                        "untracked.err"
                 ));
 
         GateChangesResult result = service.collectGateChanges(gateId, reviewer);
@@ -107,13 +114,20 @@ class GitReviewServicePortTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> captor =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
-        Mockito.verify(processExecutionPort, Mockito.times(2)).execute(captor.capture());
+        Mockito.verify(processExecutionPort, Mockito.times(3)).execute(captor.capture());
         List<ProcessExecutionPort.ProcessExecutionRequest> requests = captor.getAllValues();
         Assertions.assertEquals(
-                List.of("git", "status", "--porcelain", "--untracked-files=all"),
+                List.of("git", "diff", "--name-status", "--find-renames", "HEAD", "--"),
                 requests.get(0).command()
         );
-        Assertions.assertEquals(List.of("git", "diff", "--numstat"), requests.get(1).command());
+        Assertions.assertEquals(
+                List.of("git", "diff", "--numstat", "--find-renames", "HEAD", "--"),
+                requests.get(1).command()
+        );
+        Assertions.assertEquals(
+                List.of("git", "ls-files", "--others", "--exclude-standard"),
+                requests.get(2).command()
+        );
     }
 
     @Test
@@ -172,10 +186,10 @@ class GitReviewServicePortTest {
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
                         0,
-                        " D .gigacode/skills/legacy/SKILL.md\n M README.md\n",
+                        "D\t.gigacode/skills/legacy/SKILL.md\nM\tREADME.md\n",
                         "",
-                        "status.out",
-                        "status.err"
+                        "tracked.out",
+                        "tracked.err"
                 ))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
                         0,
@@ -183,6 +197,13 @@ class GitReviewServicePortTest {
                         "",
                         "numstat.out",
                         "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "",
+                        "",
+                        "untracked.out",
+                        "untracked.err"
                 ));
 
         GateChangesResult result = service.collectGateChanges(gateId, reviewer);

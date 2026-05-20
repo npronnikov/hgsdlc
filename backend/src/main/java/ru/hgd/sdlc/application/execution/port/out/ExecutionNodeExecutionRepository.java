@@ -14,6 +14,8 @@ public interface ExecutionNodeExecutionRepository {
 
     NodeExecutionEntity save(NodeExecutionEntity execution);
 
+    List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions);
+
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
 
     List<NodeExecutionEntity> findByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
