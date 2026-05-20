@@ -2,7 +2,12 @@ import { MarkerType } from 'reactflow';
 import { parse as parseYaml } from 'yaml';
 import dagre from 'dagre';
 
-export const DEFAULT_REWORK = { transition: '', maxLoopCount: null };
+export const DEFAULT_REWORK = {
+  transition: '',
+  maxLoopCount: null,
+  keepChanges: null,
+  sessionPolicy: '',
+};
 export const DEFAULT_AI_ROUTING_TYPE = 'static';
 
 function extractHandlerTransition(raw) {
@@ -100,6 +105,10 @@ export function toNodeData(node, isStart) {
     onRework = {
       transition,
       maxLoopCount: Number.isInteger(maxLoopCount) && maxLoopCount > 0 ? maxLoopCount : null,
+      keepChanges: typeof (rawRework.keep_changes ?? rawRework.keepChanges) === 'boolean'
+        ? (rawRework.keep_changes ?? rawRework.keepChanges)
+        : null,
+      sessionPolicy: rawRework.session_policy || rawRework.sessionPolicy || '',
     };
   }
   const defaultCheckpointBeforeRun = kind === 'ai' || kind === 'command';

@@ -864,6 +864,8 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         if ((data.onRework.maxLoopCount ?? 0) > 0) {
           lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
         }
+        lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
+        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
       }
       if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && hasDynamicHandlers) {
         data.customHandlers
