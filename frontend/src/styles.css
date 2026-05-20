@@ -1011,6 +1011,7 @@ body {
   align-items: center;
   gap: 6px;
   margin-left: 2px;
+  white-space: nowrap;
 }
 
 .hg-breadcrumbs button {

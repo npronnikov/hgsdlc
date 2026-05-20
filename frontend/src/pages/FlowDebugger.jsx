@@ -3,7 +3,6 @@ import {
   Alert, Badge, Button, Card, Col, Dropdown, Form, Input, List, Modal, Row, Select, Space, Spin, Switch, Tag, Typography, message,
 } from 'antd';
 import {
-  BugOutlined,
   CompressOutlined,
   DownOutlined,
   EyeInvisibleOutlined,
@@ -34,7 +33,7 @@ import {
   getDraftForMajor,
 } from '../utils/flowVersionUtils.js';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
 const DEBUG_VIEW_PANELS = [
   { key: 'versions', label: 'Versions' },
@@ -785,9 +784,16 @@ export default function FlowDebugger() {
     () => new Map(projects.map((project) => [project.id, project.name])),
     [projects],
   );
-  const selectedDebugRun = debugRunsWithLiveStatus.find((item) => item.run_id === selectedRunId) || null;
-  const headerProjectId = run?.project_id || selectedDebugRun?.project_id || selectedProjectId;
-  const headerProjectName = headerProjectId ? projectNameById.get(headerProjectId) : null;
+  const breadcrumbProjectName = useMemo(() => {
+    const projectId = run?.project_id || selectedProjectId;
+    return projectId ? projectNameById.get(projectId) || null : null;
+  }, [projectNameById, run?.project_id, selectedProjectId]);
+  const breadcrumbProjectText = useMemo(() => {
+    if (!breadcrumbProjectName) {
+      return null;
+    }
+    return `on project "${breadcrumbProjectName}"`;
+  }, [breadcrumbProjectName]);
 
   const applyVersionToDraft = useCallback(async (versionValue) => {
     if (!baseFlowId) return;
@@ -1034,16 +1040,10 @@ export default function FlowDebugger() {
 
   return (
     <div className="flow-debugger-page">
-      {/* Header */}
-      <div className="page-header">
-        <Space>
-          <BugOutlined />
-          <Title level={4} style={{ margin: 0 }}>
-            Flow Debugger — {flowParam}{headerProjectName ? `: on project "${headerProjectName}"` : ''}
-          </Title>
-        </Space>
-      </div>
       <HeaderBreadcrumbChipsPortal>
+        {breadcrumbProjectText && (
+          <Text type="secondary" style={{ whiteSpace: 'nowrap' }}>{breadcrumbProjectText}</Text>
+        )}
         {run && (
           <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
         )}
