@@ -125,7 +125,6 @@ sequenceDiagram
 2. Находится текущая `NodeModel` по `run.currentNodeId`.
 3. Определяется тип ноды (`nodeKind`): `ai`, `command`, `human_approval`, `human_input`, `terminal`.
 4. `RuntimeStepTxService.createNodeExecution()` создаёт `NodeExecutionEntity` (статус `RUNNING`), пишет `node_execution_started`.
-5. Если `checkpoint_before_run: true` — выполняется git commit-checkpoint (только для `ai` и `command`).
 6. `NodeExecutionRouter.execute()` диспатчит в нужный `NodeExecutor`.
 7. При успехе нода пишет `node_execution_succeeded` + `applyTransition` на `on_success`.
 8. При ошибке — `NodeFailureException`: пишет `node_execution_failed`/`node_validation_failed`. Если у ноды задан `on_failure` — переход туда (с учётом `maxFailureTransitions`), иначе `failRun()`.
@@ -159,7 +158,6 @@ sequenceDiagram
 9. Извлекается `step-summary.json` (из файла или из stdout по маркеру `STEP_SUMMARY:`).
 10. `markNodeExecutionSucceeded()`, `consumePendingReworkInstruction()`, `applyTransition(on_success)`.
 
-**Checkpoint перед запуском (`checkpoint_before_run: true`):**
 - `git config user.name/email` → `git add -A` → `git commit --allow-empty` → `git rev-parse HEAD`.
 - SHA сохраняется в `NodeExecutionEntity.checkpointCommitSha`.
 

@@ -227,7 +227,6 @@ sequenceDiagram
 
 ### Checkpoint-система
 
-Перед выполнением AI или Command-ноды (если `checkpoint_before_run: true`) делается git commit в workspace. При запросе доработки (rework) с опцией `keep_changes=false` workspace откатывается к checkpoint SHA, что позволяет агенту начать с чистого состояния.
 
 ### Recovery при рестарте
 

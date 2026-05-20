@@ -109,7 +109,6 @@ Run можно запустить с флагом `debug_mode=true`. Такие 
 - `skip_gates=true` на Run позволяет пропустить все гейты (кроме тех с ролью PRODUCT_OWNER) — используется в Benchmark
 - `debug_mode=true` помечает Run как отладочный — видимость в FlowDebugger
 - Каждый цикл выполнения ограничен 128 итерациями — при превышении Run падает с `RUNTIME_TICK_OVERFLOW`
-- Checkpoint создаётся только для нод с `checkpoint_before_run=true` и только типов ai/command
 - Retry возможен только при ошибках `AGENT_EXECUTION_FAILED` и `AGENT_SESSION_RESUME_FAILED`
 
 ## Связи с другими функциями

@@ -461,7 +461,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       type: kind,
       executionContext: [],
       instruction: '',
-      checkpointBeforeRun: kind === 'ai' || kind === 'command',
       routingType: kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined,
       retryPolicy: null,
       skillRefs: [],
@@ -776,12 +775,8 @@ export function useFlowEditor({ flowId, isCreateMode }) {
           const name = String(handler?.name || '').trim();
           return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
         });
-      if (nodeKind === 'command') {
-        lines.push(`    checkpoint_before_run: ${!!data.checkpointBeforeRun}`);
-      }
       if (nodeKind === 'ai') {
         lines.push(`    routing_type: ${aiRoutingType}`);
-        lines.push(`    checkpoint_before_run: ${aiRoutingType === 'dynamic' ? false : !!data.checkpointBeforeRun}`);
       }
       if (nodeKind === 'ai' && data.retryPolicy) {
         const attempts = Number.parseInt(data.retryPolicy.attempts, 10);

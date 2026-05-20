@@ -443,4 +443,3 @@ graph TD
 
 - **Транзакционное разделение** — `RuntimeStepTxService` содержит отдельно транзакционные атомарные операции (создание execution, применение перехода, запись audit). `RunStepService` вызывает их из цикла с `Propagation.NOT_SUPPORTED`, чтобы каждый шаг фиксировался независимо.
 
-- **Checkpoint перед перевыполнением** — если `node.checkpointBeforeRun = true`, `RunStepService` делает `git add -A && git commit` перед запуском агента. SHA коммита сохраняется в `NodeExecutionEntity.checkpointCommitSha` и используется для отката при rework.

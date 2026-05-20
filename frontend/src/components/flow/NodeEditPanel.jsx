@@ -1,7 +1,6 @@
-import { Button, Card, Divider, Input, InputNumber, List, Modal, Select, Switch, Typography } from 'antd';
+import { Button, Card, Divider, Input, InputNumber, List, Select, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
-import { useEffect } from 'react';
 import { configureMonacoThemes } from '../../utils/monacoTheme.js';
 import { EXECUTION_CONTEXT_TYPES } from '../../utils/flowValidator.js';
 import { DEFAULT_AI_ROUTING_TYPE, DEFAULT_REWORK } from '../../utils/flowSerializer.js';
@@ -120,16 +119,6 @@ export function NodeEditPanel({ editor }) {
     const targetKind = targetNode?.data?.nodeKind || targetNode?.data?.type;
     return targetKind === 'ai';
   };
-
-  useEffect(() => {
-    if (
-      selectedNodeKind === 'ai'
-      && aiRoutingType === 'dynamic'
-      && selectedNode?.data?.checkpointBeforeRun
-    ) {
-      updateSelectedNode({ checkpointBeforeRun: false });
-    }
-  }, [selectedNodeKind, aiRoutingType, selectedNode?.data?.checkpointBeforeRun, updateSelectedNode]);
 
   const retryErrorOptions = (() => {
     const selected = Array.isArray(selectedNode?.data?.retryPolicy?.onErrors)
@@ -257,9 +246,6 @@ export function NodeEditPanel({ editor }) {
                   executionContext: value === 'command' ? [] : (selectedNode.data.executionContext || []),
                   responseSchema: value === 'command' ? '' : (selectedNode.data.responseSchema || ''),
                   onSuccess: value === 'terminal' ? '' : selectedNode.data.onSuccess || '',
-                  checkpointBeforeRun: value === 'ai' || value === 'command'
-                    ? (selectedNode.data.checkpointBeforeRun ?? true)
-                    : false,
                 });
               }}
               options={[
@@ -484,43 +470,6 @@ export function NodeEditPanel({ editor }) {
               </div>
             </div>
           </>
-        )}
-
-        {(selectedNodeKind === 'command' || (selectedNodeKind === 'ai' && aiRoutingType === 'static')) && (
-          <div>
-            <Text className="muted">Save node state before launch</Text>
-            <div
-              className="field-control"
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-            >
-              <div style={{ display: 'grid', gap: 2 }}>
-                <Text>Create Git checkpoint before execution</Text>
-                <Text type="secondary">
-                  Saves a checkpoint before the node starts, so rework can roll back to this state.
-                </Text>
-              </div>
-              <Switch
-                checked={!!selectedNode.data.checkpointBeforeRun}
-                disabled={isReadOnly}
-                checkedChildren="On"
-                unCheckedChildren="Off"
-                onChange={(checked) => {
-                  if (checked || !selectedNode.data.checkpointBeforeRun) {
-                    updateSelectedNode({ checkpointBeforeRun: checked });
-                    return;
-                  }
-                  Modal.confirm({
-                    title: 'Disable Git checkpoint?',
-                    content: 'If disabled, full rework will be impossible because the node will not be able to roll back its state.',
-                    okText: 'Disable',
-                    okButtonProps: { danger: true },
-                    cancelText: 'Cancel',
-                    onOk: () => updateSelectedNode({ checkpointBeforeRun: false }),
-                  });
-                }}
-              />
-            </div>
-          </div>
         )}
 
         {selectedNodeKind === 'ai' && (
@@ -755,7 +704,6 @@ export function NodeEditPanel({ editor }) {
                         if (value === 'dynamic') {
                           updateSelectedNode({
                             routingType: 'dynamic',
-                            checkpointBeforeRun: false,
                             customHandlers: Array.isArray(selectedNode.data.customHandlers)
                               ? selectedNode.data.customHandlers
                               : [],

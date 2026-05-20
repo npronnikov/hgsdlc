@@ -152,7 +152,6 @@ export function toNodeData(node, isStart) {
       };
     }),
     instruction: node.instruction || '',
-    checkpointBeforeRun: node.checkpoint_before_run ?? node.checkpointBeforeRun ?? defaultCheckpointBeforeRun,
     retryPolicy,
     routingType,
     customHandlers,

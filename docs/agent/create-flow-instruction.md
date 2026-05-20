@@ -122,7 +122,6 @@ nodes: []
   title: Реализация
   type: ai
   routing_type: static
-  checkpoint_before_run: true
   execution_context: []
   instruction: |
     Реализуй задачу.
@@ -139,7 +138,6 @@ nodes: []
 - id: run-tests
   title: Запустить тесты
   type: command
-  checkpoint_before_run: false
   execution_context: []
   instruction: ./gradlew test
   produced_artifacts: []
@@ -290,7 +288,6 @@ retry_policy:
 Для AI/command обычно ставь:
 
 ```yaml
-checkpoint_before_run: true
 ```
 
 Это даёт безопасный rework с откатом изменений.
@@ -306,7 +303,6 @@ checkpoint_before_run: true
   title: AI Critic
   type: ai
   routing_type: dynamic
-  checkpoint_before_run: false
   execution_context: []
   instruction: |
     Проведи ревью результата writer-ноды.
@@ -409,7 +405,6 @@ nodes:
     title: Сформировать уточняющие вопросы
     type: ai
     routing_type: static
-    checkpoint_before_run: true
     execution_context: []
     instruction: |
       Изучи запрос пользователя и подготовь вопросы.
@@ -454,7 +449,6 @@ nodes:
     title: Реализовать по ответам
     type: ai
     routing_type: static
-    checkpoint_before_run: true
     execution_context:
       - type: artifact_ref
         node_id: human-answer
@@ -522,7 +516,6 @@ nodes:
     title: AI Writer
     type: ai
     routing_type: static
-    checkpoint_before_run: true
     execution_context: []
     instruction: |
       Реализуй изменение и подготовь код к ревью.
@@ -536,7 +529,6 @@ nodes:
     title: AI Critic
     type: ai
     routing_type: dynamic
-    checkpoint_before_run: false
     execution_context: []
     instruction: |
       Проведи ревью кода writer-ноды.

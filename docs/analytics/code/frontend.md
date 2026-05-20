@@ -405,7 +405,6 @@ export async function apiRequest(path, options = {}) {
 
 **`toNodeData(node, isStart)`**
 - Нормализует поля с разных нейминг-конвенций (snake_case / camelCase).
-- Устанавливает дефолты: `checkpointBeforeRun = true` для ai/command, `transfer_mode = 'by_ref'` для execution_context.
 
 **`buildFlowYaml()`** (в `useFlowEditor`)
 - Обратная операция: из `flowMeta` + `nodes` генерирует YAML-строку для сохранения на backend.

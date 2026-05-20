@@ -335,14 +335,6 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
           }
         }
       }
-      if (data.checkpointBeforeRun !== undefined && data.checkpointBeforeRun !== null && typeof data.checkpointBeforeRun !== 'boolean') {
-        errors.push(`checkpoint_before_run must be boolean: ${node.id}`);
-      }
-      if (kind === 'ai' && routingType === 'dynamic' && data.checkpointBeforeRun === true) {
-        errors.push(`AI dynamic node cannot use checkpoint_before_run=true: ${node.id}`);
-      }
-    } else if (data.checkpointBeforeRun) {
-      errors.push(`checkpoint_before_run is allowed only for ai/command: ${node.id}`);
     }
     if (data.retryPolicy !== undefined && data.retryPolicy !== null) {
       if (kind !== 'ai') {

@@ -125,7 +125,6 @@ Flow — это не просто «список шагов». Это спосо
 - execution_context    — какие файлы/данные передать в контекст
 - produced_artifacts   — что агент должен создать
 - expected_mutations   — какие файлы должен изменить
-- checkpoint_before_run — сделать git-коммит до запуска
 
 Переходы:
 - routing_type=static:
@@ -215,7 +214,6 @@ nodes:
     title: Реализация
     type: ai
     routing_type: static
-    checkpoint_before_run: true  # git commit перед агентом → можно откатить
     instruction: |
       Реализуй функцию согласно запросу пользователя.
     skill_refs:
@@ -385,7 +383,6 @@ nodes:
         scope: project
         required: true
 
-    checkpoint_before_run: true  # Только для ai: git commit перед запуском
 
     on_success:
       transition: next-step      # Переходы задаются только объектом
@@ -777,7 +774,6 @@ AiNodeExecutor.execute()
 [Создание Run]
   └─ git checkout <work_branch>
 
-[AI-нода, checkpoint_before_run: true]
   ├─ git add -A
   ├─ git commit -m "checkpoint: before <nodeId> attempt-<n>"
   │     → NodeExecutionEntity.checkpointCommitSha = "abc123"
@@ -812,7 +808,6 @@ AiNodeExecutor.execute()
 
 | Код | Причина |
 |-----|---------|
-| `CHECKPOINT_NOT_FOUND_FOR_REWORK` | target-нода не имеет `checkpoint_before_run: true` |
 | `REWORK_RESET_FAILED` | SHA не найден в git-истории |
 
 ### Rework — как инструкция попадает в промпт
