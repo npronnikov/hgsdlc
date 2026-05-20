@@ -40,6 +40,7 @@ const STATUS_COLORS = {
   created: 'default',
   skipped: 'default',
 };
+const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
 
 function shortSha(value) {
   if (!value) {
@@ -330,6 +331,7 @@ export default function NodeDetailPanel({
     })
     : [];
   const status = nodeExecution?.status;
+  const isRunActive = ACTIVE_RUN_STATUSES.includes(String(run?.status || ''));
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
   const normalizedNodeKind = String(nodeKind || '').toLowerCase();
   const isAiNode = normalizedNodeKind === 'ai';
@@ -748,6 +750,8 @@ export default function NodeDetailPanel({
           <AuditTab
             runId={runId}
             nodeExecutions={nodeExecutions}
+            autoRefresh={isRunActive}
+            refreshIntervalMs={2000}
           />
         ),
       },
@@ -1026,6 +1030,8 @@ export default function NodeDetailPanel({
       nodeExecutions={nodeExecutions}
       preFilterNodeExecutionId={nodeExecution.node_execution_id}
       hideNodeExecutionFilter
+      autoRefresh={isRunActive}
+      refreshIntervalMs={2000}
     />
   ) : (
     <Text type="secondary">No execution yet</Text>

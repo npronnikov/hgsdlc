@@ -964,16 +964,19 @@ function RunDetailView({ runId }) {
   const infoPanelRef = useRef(null);
   const timelinePanelRef = useRef(null);
 
-  const load = async ({ silent = false } = {}) => {
+  const load = async ({ silent = false, includeRuntimeSettings = true } = {}) => {
     if (!runId) {
       return;
     }
     setLoading(true);
     try {
+      const settingsRequest = includeRuntimeSettings
+        ? apiRequest('/settings/runtime')
+        : Promise.resolve(null);
       const [runResult, nodeResult, settingsResult, auditResult] = await Promise.allSettled([
         apiRequest(`/runs/${runId}`),
         apiRequest(`/runs/${runId}/nodes`),
-        apiRequest('/settings/runtime'),
+        settingsRequest,
         apiRequest(`/runs/${runId}/audit`),
       ]);
 
@@ -990,10 +993,12 @@ function RunDetailView({ runId }) {
         errors.push(nodeResult.reason);
       }
 
-      if (settingsResult.status === 'fulfilled') {
-        setRuntimeSettings(settingsResult.value || null);
-      } else {
-        errors.push(settingsResult.reason);
+      if (includeRuntimeSettings) {
+        if (settingsResult.status === 'fulfilled') {
+          setRuntimeSettings(settingsResult.value || null);
+        } else {
+          errors.push(settingsResult.reason);
+        }
       }
 
       if (auditResult.status === 'fulfilled') {
@@ -1002,7 +1007,8 @@ function RunDetailView({ runId }) {
         errors.push(auditResult.reason);
       }
 
-      if (!silent && errors.length === 4) {
+      const expectedFailures = includeRuntimeSettings ? 4 : 3;
+      if (!silent && errors.length === expectedFailures) {
         message.error(errors[0]?.message || 'Failed to load run');
       }
     } finally {
@@ -1092,7 +1098,7 @@ function RunDetailView({ runId }) {
       return undefined;
     }
     const timerId = window.setInterval(() => {
-      load({ silent: true });
+      load({ silent: true, includeRuntimeSettings: false });
     }, 2000);
     return () => window.clearInterval(timerId);
   }, [runId, run?.status]);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Card, Descriptions, Empty, List, Select, Space, Table, Tag, Typography, message } from 'antd';
 import StatusTag from '../StatusTag.jsx';
 import { apiRequest } from '../../api/request.js';
@@ -264,6 +264,8 @@ export default function AuditTab({
   nodeExecutions = [],
   preFilterNodeExecutionId,
   hideNodeExecutionFilter = false,
+  autoRefresh = false,
+  refreshIntervalMs = 2000,
 }) {
   const [events, setEvents] = useState([]);
   const [filterNodeExecutionId, setFilterNodeExecutionId] = useState(undefined);
@@ -299,7 +301,7 @@ export default function AuditTab({
     ? (preFilterNodeExecutionId || undefined)
     : filterNodeExecutionId;
 
-  const fetchEvents = async (cursor) => {
+  const fetchEvents = useCallback(async (cursor) => {
     if (!runId) {
       setEvents([]);
       setNextCursor(null);
@@ -327,11 +329,21 @@ export default function AuditTab({
     } finally {
       setLoading(false);
     }
-  };
+  }, [effectiveNodeExecutionId, filterActorType, filterEventType, runId]);
 
   useEffect(() => {
     fetchEvents(null);
-  }, [runId, effectiveNodeExecutionId, filterEventType, filterActorType]);
+  }, [fetchEvents]);
+
+  useEffect(() => {
+    if (!autoRefresh || !runId) {
+      return undefined;
+    }
+    const timerId = window.setInterval(() => {
+      fetchEvents(null);
+    }, Math.max(1000, refreshIntervalMs));
+    return () => window.clearInterval(timerId);
+  }, [autoRefresh, fetchEvents, refreshIntervalMs, runId]);
 
   useEffect(() => {
     setExpandedEventKeys([]);
