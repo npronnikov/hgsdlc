@@ -2,7 +2,12 @@ import { MarkerType } from 'reactflow';
 import { parse as parseYaml } from 'yaml';
 import dagre from 'dagre';
 
-export const DEFAULT_REWORK = { transition: '', maxLoopCount: null };
+export const DEFAULT_REWORK = {
+  transition: '',
+  maxLoopCount: null,
+  keepChanges: null,
+  sessionPolicy: '',
+};
 export const DEFAULT_AI_ROUTING_TYPE = 'static';
 
 function extractHandlerTransition(raw) {
@@ -32,6 +37,9 @@ function extractCustomHandlers(node) {
       transition: value.transition || '',
       maxLoopCount: Number.isInteger(value.max_loop_count) ? value.max_loop_count : null,
       sessionPolicy: value.session_policy || '',
+      keepChanges: typeof (value.keep_changes ?? value.keepChanges) === 'boolean'
+        ? (value.keep_changes ?? value.keepChanges)
+        : null,
     });
   });
   return entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -100,9 +108,12 @@ export function toNodeData(node, isStart) {
     onRework = {
       transition,
       maxLoopCount: Number.isInteger(maxLoopCount) && maxLoopCount > 0 ? maxLoopCount : null,
+      keepChanges: typeof (rawRework.keep_changes ?? rawRework.keepChanges) === 'boolean'
+        ? (rawRework.keep_changes ?? rawRework.keepChanges)
+        : null,
+      sessionPolicy: rawRework.session_policy || rawRework.sessionPolicy || '',
     };
   }
-  const defaultCheckpointBeforeRun = kind === 'ai' || kind === 'command';
   const rawRetryPolicy = node.retry_policy || node.retryPolicy || null;
   const retryPolicy = rawRetryPolicy && typeof rawRetryPolicy === 'object' && !Array.isArray(rawRetryPolicy)
     ? {
@@ -118,6 +129,9 @@ export function toNodeData(node, isStart) {
   const routingType = rawRoutingType === 'dynamic'
     ? 'dynamic'
     : (kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined);
+  const defaultCheckpointBeforeRun = kind === 'ai'
+    ? routingType !== 'dynamic'
+    : kind === 'command';
   const customHandlers = extractCustomHandlers(node);
   return {
     id: node.id || '',
