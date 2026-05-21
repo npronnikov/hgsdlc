@@ -277,6 +277,42 @@ class FlowYamlParserTest {
         Assertions.assertTrue(model.getNodes().get(0).getInstruction().contains("step.ai_review.verdict"));
     }
 
+    @Test
+    void checkpointBeforeRunParsesForExecutorNodes() {
+        String yaml = """
+                id: checkpoint-flow
+                version: "1.0"
+                canonical_name: checkpoint-flow@1.0
+                title: Checkpoint Flow
+                start_node_id: ai-step
+                failure_node_id: done
+                nodes:
+                  - id: ai-step
+                    title: AI Step
+                    type: ai
+                    routing_type: dynamic
+                    checkpoint_before_run: false
+                    execution_context: []
+                    on_success:
+                      transition: done
+                    on_rework:
+                      transition: ai-step
+                      max_loop_count: 2
+                      keep_changes: true
+                      session_policy: resume_previous_session
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+
+        FlowModel model = parser.parse(yaml);
+
+        Assertions.assertEquals(Boolean.FALSE, model.getNodes().get(0).getCheckpointBeforeRun());
+    }
+
     private String terminalOnlyFlowYaml(String flowId) {
         return """
                 id: %s

@@ -36,6 +36,9 @@ public class NodeModel {
 
     private String instruction;
 
+    @JsonProperty("checkpoint_before_run")
+    private Boolean checkpointBeforeRun;
+
     @JsonProperty("skill_refs")
     private List<String> skillRefs;
 
@@ -127,7 +130,6 @@ public class NodeModel {
         return h == null ? null : h.getTransition();
     }
 
-    @SuppressWarnings("unchecked")
     private HandlerConfig toHandlerConfig(Object value) {
         if (value instanceof Map<?, ?> map) {
             String transition = map.get("transition") instanceof String s ? s : null;

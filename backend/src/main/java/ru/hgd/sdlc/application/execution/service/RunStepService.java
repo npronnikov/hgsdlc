@@ -124,7 +124,7 @@ public class RunStepService {
         NodeExecutionEntity execution = createNodeExecution(run, node, nodeKind);
 
         try {
-            createCheckpointBeforeExecution(run, execution);
+            createCheckpointBeforeExecution(run, node, execution);
             return nodeExecutionRouter.execute(this, run, node, execution, nodeKind);
         } catch (NodeFailureException ex) {
             nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
@@ -201,7 +201,7 @@ public class RunStepService {
                 node.getId(),
                 "retry",
                 node.getId(),
-                false,
+                Boolean.FALSE.equals(node.getCheckpointBeforeRun()),
                 ReworkSessionPolicy.RESUME_PREVIOUS_SESSION,
                 null,
                 null
@@ -346,7 +346,10 @@ public class RunStepService {
         return nodeExecutionTxService.createNodeExecution(run.getId(), node.getId(), nodeKind, attempt);
     }
 
-    private void createCheckpointBeforeExecution(RunEntity run, NodeExecutionEntity execution) {
+    private void createCheckpointBeforeExecution(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        if (Boolean.FALSE.equals(node.getCheckpointBeforeRun())) {
+            return;
+        }
         checkpointService.takePreAttemptCheckpoint(run, execution);
     }
 
