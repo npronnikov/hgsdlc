@@ -111,7 +111,9 @@ public class RunWorkspaceBootstrap {
                                 "stderr", TextUtil.truncate(checkoutResult.stderr(), 12000)
                         )
                 );
-                agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot);
+                String resolvedAgent = resolveRunCodingAgent(run);
+                String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(resolvedAgent);
+                agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());

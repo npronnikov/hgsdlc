@@ -22,7 +22,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String CODING_AGENT_KEY = "runtime.coding_agent";
     public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = "runtime.agent_launch_command.";
     public static final String AGENT_INIT_COMMAND_KEY_PREFIX = "runtime.agent_init_command.";
-    public static final String AGENT_AUTO_INIT_WHEN_NO_RULE_KEY_PREFIX = "runtime.auto_init_when_no_rule.";
+    public static final String AGENT_RULES_POLICY_KEY_PREFIX = "runtime.rules_policy.";
     public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = "runtime.agent_settings_json.";
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
@@ -88,7 +88,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
                 command.agentInitCommand(),
-                command.autoInitWhenNoRule(),
+                command.rulesPolicy(),
                 command.agentSettingsJson(),
                 command.agentSettingsJsonEnabled(),
                 command.actorId()
@@ -157,12 +157,12 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getRuntimeAgentInitCommandSetting(codingAgent);
     }
 
-    public boolean isRuntimeAgentAutoInitWhenNoRule(String codingAgent) {
-        return systemSettingStore.isRuntimeAgentAutoInitWhenNoRule(codingAgent);
+    public String getRuntimeAgentRulesPolicy(String codingAgent) {
+        return systemSettingStore.getRuntimeAgentRulesPolicy(codingAgent);
     }
 
-    public Optional<SystemSetting> getRuntimeAgentAutoInitWhenNoRuleSetting(String codingAgent) {
-        return systemSettingStore.getRuntimeAgentAutoInitWhenNoRuleSetting(codingAgent);
+    public Optional<SystemSetting> getRuntimeAgentRulesPolicySetting(String codingAgent) {
+        return systemSettingStore.getRuntimeAgentRulesPolicySetting(codingAgent);
     }
 
     public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
@@ -249,8 +249,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.updateRuntimeAgentInitCommand(codingAgent, initCommand, actorId);
     }
 
-    public SystemSetting updateRuntimeAgentAutoInitWhenNoRule(String codingAgent, boolean enabled, String actorId) {
-        return systemSettingStore.updateRuntimeAgentAutoInitWhenNoRule(codingAgent, enabled, actorId);
+    public SystemSetting updateRuntimeAgentRulesPolicy(String codingAgent, String rulesPolicy, String actorId) {
+        return systemSettingStore.updateRuntimeAgentRulesPolicy(codingAgent, rulesPolicy, actorId);
     }
 
     public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
@@ -269,7 +269,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String promptLanguage,
             String agentLaunchCommand,
             String agentInitCommand,
-            Boolean autoInitWhenNoRule,
+            String rulesPolicy,
             String agentSettingsJson,
             Boolean agentSettingsJsonEnabled,
             String actorId
@@ -282,7 +282,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 promptLanguage,
                 agentLaunchCommand,
                 agentInitCommand,
-                autoInitWhenNoRule,
+                rulesPolicy,
                 agentSettingsJson,
                 agentSettingsJsonEnabled,
                 actorId
@@ -337,7 +337,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String promptLanguage,
             String agentLaunchCommand,
             String agentInitCommand,
-            boolean autoInitWhenNoRule,
+            String rulesPolicy,
             String agentSettingsJson,
             String agentSettingsJsonTemplate,
             boolean agentSettingsJsonEnabled,
@@ -372,7 +372,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String codingAgent,
             String agentLaunchCommand,
             String agentInitCommand,
-            boolean autoInitWhenNoRule,
+            String rulesPolicy,
             String agentSettingsJson,
             String agentSettingsJsonTemplate,
             boolean agentSettingsJsonEnabled

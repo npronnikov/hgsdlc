@@ -38,7 +38,7 @@ public class RuntimeSettingsAssembler {
 
         String launchKey = agentTemplateLoader.agentLaunchCommandKey(codingAgent);
         String initKey = agentTemplateLoader.agentInitCommandKey(codingAgent);
-        String autoInitKey = agentTemplateLoader.agentAutoInitWhenNoRuleKey(codingAgent);
+        String rulesPolicyKey = agentTemplateLoader.agentRulesPolicyKey(codingAgent);
         String settingsJsonKey = agentTemplateLoader.agentSettingsJsonKey(codingAgent);
         String settingsJsonEnabledKey = agentTemplateLoader.agentSettingsJsonEnabledKey(codingAgent);
 
@@ -66,7 +66,7 @@ public class RuntimeSettingsAssembler {
                 promptLanguage(all),
                 launchCommand,
                 initCommand,
-                boolOr(all, autoInitKey, false),
+                normalizer.normalizeRulesPolicy(str(all, rulesPolicyKey, null)),
                 strOr(all, settingsJsonKey, ""),
                 agentTemplateLoader.loadTemplate(codingAgent),
                 boolOr(all, settingsJsonEnabledKey, false),
@@ -101,7 +101,7 @@ public class RuntimeSettingsAssembler {
                 normalizedAgent,
                 systemSettingStore.getRuntimeAgentLaunchCommand(normalizedAgent),
                 systemSettingStore.getRuntimeAgentInitCommand(normalizedAgent),
-                systemSettingStore.isRuntimeAgentAutoInitWhenNoRule(normalizedAgent),
+                systemSettingStore.getRuntimeAgentRulesPolicy(normalizedAgent),
                 systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent),
                 systemSettingStore.getRuntimeAgentSettingsJsonTemplate(normalizedAgent),
                 systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent)
@@ -133,7 +133,7 @@ public class RuntimeSettingsAssembler {
             String promptLanguage,
             String agentLaunchCommand,
             String agentInitCommand,
-            Boolean autoInitWhenNoRule,
+            String rulesPolicy,
             String agentSettingsJson,
             Boolean agentSettingsJsonEnabled,
             String actorId
@@ -156,11 +156,11 @@ public class RuntimeSettingsAssembler {
         SystemSetting initCommandSetting = systemSettingStore.updateRuntimeAgentInitCommand(
                 normalizedAgent, normalizedInitCommand, actorId);
 
-        boolean normalizedAutoInitWhenNoRule = autoInitWhenNoRule != null
-                ? autoInitWhenNoRule
-                : systemSettingStore.isRuntimeAgentAutoInitWhenNoRule(normalizedAgent);
-        SystemSetting autoInitWhenNoRuleSetting = systemSettingStore.updateRuntimeAgentAutoInitWhenNoRule(
-                normalizedAgent, normalizedAutoInitWhenNoRule, actorId);
+        String normalizedRulesPolicy = rulesPolicy != null
+                ? normalizer.normalizeRulesPolicy(rulesPolicy)
+                : systemSettingStore.getRuntimeAgentRulesPolicy(normalizedAgent);
+        SystemSetting rulesPolicySetting = systemSettingStore.updateRuntimeAgentRulesPolicy(
+                normalizedAgent, normalizedRulesPolicy, actorId);
 
         String normalizedAgentSettingsJson = agentSettingsJson != null
                 ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
@@ -177,7 +177,7 @@ public class RuntimeSettingsAssembler {
         systemSettingStore.latestOf(
                 workspaceSetting, codingAgentSetting, aiTimeoutSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
-                initCommandSetting, autoInitWhenNoRuleSetting, settingsJsonSetting, settingsJsonEnabledSetting
+                initCommandSetting, rulesPolicySetting, settingsJsonSetting, settingsJsonEnabledSetting
         );
 
         return getRuntimeSettings();

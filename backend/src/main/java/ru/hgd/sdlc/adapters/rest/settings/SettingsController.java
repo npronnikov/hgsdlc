@@ -175,7 +175,7 @@ public class SettingsController {
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,
-            @JsonProperty("auto_init_when_no_rule") Boolean autoInitWhenNoRule,
+            @JsonProperty("rules_policy") String rulesPolicy,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_enabled") Boolean agentSettingsJsonEnabled
     ) {}
@@ -188,7 +188,7 @@ public class SettingsController {
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,
-            @JsonProperty("auto_init_when_no_rule") boolean autoInitWhenNoRule,
+            @JsonProperty("rules_policy") String rulesPolicy,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled,
@@ -215,7 +215,7 @@ public class SettingsController {
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,
-            @JsonProperty("auto_init_when_no_rule") boolean autoInitWhenNoRule,
+            @JsonProperty("rules_policy") String rulesPolicy,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled

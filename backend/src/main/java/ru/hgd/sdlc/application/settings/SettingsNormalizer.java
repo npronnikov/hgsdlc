@@ -121,6 +121,17 @@ public class SettingsNormalizer {
         return command.trim();
     }
 
+    public String normalizeRulesPolicy(String raw) {
+        String value = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        if (value.isBlank()) {
+            return "smart";
+        }
+        if (!value.equals("flow_only") && !value.equals("project_only") && !value.equals("smart")) {
+            throw new ValidationException("rules_policy must be flow_only, project_only or smart");
+        }
+        return value;
+    }
+
     public String normalizeAgentSettingsJson(String settingsJson) {
         if (settingsJson == null || settingsJson.isBlank()) {
             return "";

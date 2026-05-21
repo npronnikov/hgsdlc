@@ -48,11 +48,25 @@ public class AgentWorkspaceQuarantineService {
         if (agent == null) {
             return;
         }
+        String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(agent);
+        quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
+    }
+
+    public void quarantineCurrentAgentWorkspace(RunEntity run, Path projectRoot, String rulesPolicy) {
+        String agent = resolveRunCodingAgent(run);
+        if (agent == null) {
+            return;
+        }
+        String normalizedRulesPolicy = normalizeRulesPolicy(rulesPolicy);
+        boolean flowHasRules = hasFlowRules(run);
+        boolean quarantineMarkdownRules = shouldQuarantineMarkdownRules(normalizedRulesPolicy, flowHasRules);
         Manifest manifest = readManifest(projectRoot);
         boolean changed = false;
-        for (PathSpec pathSpec : resolveAgentPaths(agent)) {
+        for (PathSpec pathSpec : resolveAgentPaths(agent, quarantineMarkdownRules)) {
             changed |= upsertRuntimeOwnedEntry(manifest, agent, pathSpec.relativePath());
-            changed |= quarantineOriginalIfNeeded(manifest, projectRoot, agent, pathSpec.relativePath());
+            if (pathSpec.quarantineOriginal()) {
+                changed |= quarantineOriginalIfNeeded(manifest, projectRoot, agent, pathSpec.relativePath());
+            }
         }
         if (changed) {
             writeManifest(projectRoot, manifest);
@@ -67,9 +81,29 @@ public class AgentWorkspaceQuarantineService {
         if (agent == null) {
             return;
         }
+        String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(agent);
+        String normalizedRulesPolicy = normalizeRulesPolicy(rulesPolicy);
+        boolean flowHasRules = hasFlowRules(run);
+        boolean includeMarkdownRules = shouldQuarantineMarkdownRules(normalizedRulesPolicy, flowHasRules);
+        registerRuntimeOwnedPaths(run, projectRoot, requestedAgent, includeMarkdownRules);
+    }
+
+    public void registerRuntimeOwnedPaths(
+            RunEntity run,
+            Path projectRoot,
+            String requestedAgent,
+            boolean includeMarkdownRules
+    ) {
+        String agent = normalizeAgent(requestedAgent);
+        if (agent == null) {
+            agent = resolveRunCodingAgent(run);
+        }
+        if (agent == null) {
+            return;
+        }
         Manifest manifest = readManifest(projectRoot);
         boolean changed = false;
-        for (PathSpec pathSpec : resolveAgentPaths(agent)) {
+        for (PathSpec pathSpec : resolveAgentPaths(agent, includeMarkdownRules)) {
             changed |= upsertRuntimeOwnedEntry(manifest, agent, pathSpec.relativePath());
         }
         if (changed) {
@@ -272,25 +306,70 @@ public class AgentWorkspaceQuarantineService {
         return null;
     }
 
-    private List<PathSpec> resolveAgentPaths(String codingAgent) {
+    private List<PathSpec> resolveAgentPaths(String codingAgent, boolean includeMarkdownRules) {
         return switch (codingAgent) {
             case "qwen" -> List.of(
-                    new PathSpec(Path.of(".qwen")),
-                    new PathSpec(Path.of("QWEN.md")),
-                    new PathSpec(Path.of("AGENT.md"))
+                    new PathSpec(Path.of(".qwen"), true),
+                    new PathSpec(Path.of("QWEN.md"), includeMarkdownRules),
+                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
             );
             case "claude" -> List.of(
-                    new PathSpec(Path.of(".claude")),
-                    new PathSpec(Path.of("CLAUDE.md")),
-                    new PathSpec(Path.of("AGENT.md"))
+                    new PathSpec(Path.of(".claude"), true),
+                    new PathSpec(Path.of("CLAUDE.md"), includeMarkdownRules),
+                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
             );
             case "gigacode" -> List.of(
-                    new PathSpec(Path.of(".gigacode")),
-                    new PathSpec(Path.of("GIGACODE.md")),
-                    new PathSpec(Path.of("AGENT.md"))
+                    new PathSpec(Path.of(".gigacode"), true),
+                    new PathSpec(Path.of("GIGACODE.md"), includeMarkdownRules),
+                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
             );
             default -> List.of();
         };
+    }
+
+    private boolean shouldQuarantineMarkdownRules(String rulesPolicy, boolean flowHasRules) {
+        return switch (rulesPolicy) {
+            case "flow_only" -> true;
+            case "project_only" -> false;
+            case "smart" -> flowHasRules;
+            default -> throw new ValidationException("rules_policy must be flow_only, project_only or smart");
+        };
+    }
+
+    private String normalizeRulesPolicy(String rulesPolicy) {
+        String normalized = TextUtil.normalize(rulesPolicy);
+        if (normalized.isBlank()) {
+            return "smart";
+        }
+        if ("flow_only".equals(normalized) || "project_only".equals(normalized) || "smart".equals(normalized)) {
+            return normalized;
+        }
+        throw new ValidationException("rules_policy must be flow_only, project_only or smart");
+    }
+
+    private boolean hasFlowRules(RunEntity run) {
+        if (run == null) {
+            return false;
+        }
+        String flowJson = TextUtil.trimToNull(run.getFlowSnapshotJson());
+        if (flowJson == null) {
+            return false;
+        }
+        try {
+            Map<?, ?> flow = objectMapper.readValue(flowJson, Map.class);
+            Object refsValue = flow.get("rule_refs");
+            if (!(refsValue instanceof List<?> refs)) {
+                return false;
+            }
+            for (Object ref : refs) {
+                if (ref instanceof String refValue && !refValue.isBlank()) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private String resolveRunCodingAgent(RunEntity run) {
@@ -415,7 +494,7 @@ public class AgentWorkspaceQuarantineService {
         }
     }
 
-    private record PathSpec(Path relativePath) {
+    private record PathSpec(Path relativePath, boolean quarantineOriginal) {
     }
 
     public static final class Manifest {

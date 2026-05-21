@@ -43,7 +43,7 @@ class SettingsServiceTest {
     }
 
     @Test
-    void autoInitWhenNoRuleIsPersistedAndReturnedInRuntimeSettings() {
+    void rulesPolicyIsPersistedAndReturnedInRuntimeSettings() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString()))
@@ -66,20 +66,20 @@ class SettingsServiceTest {
                 "en",
                 "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
-                true,
+                "project_only",
                 "",
                 false,
                 "tester"
         );
 
-        String key = SettingsService.AGENT_AUTO_INIT_WHEN_NO_RULE_KEY_PREFIX + "qwen";
-        Assertions.assertEquals("true", storage.get(key).getSettingValue());
-        Assertions.assertTrue(service.isRuntimeAgentAutoInitWhenNoRule("qwen"));
-        Assertions.assertTrue(service.getRuntimeSettings().autoInitWhenNoRule());
+        String key = SettingsService.AGENT_RULES_POLICY_KEY_PREFIX + "qwen";
+        Assertions.assertEquals("project_only", storage.get(key).getSettingValue());
+        Assertions.assertEquals("project_only", service.getRuntimeAgentRulesPolicy("qwen"));
+        Assertions.assertEquals("project_only", service.getRuntimeSettings().rulesPolicy());
     }
 
     @Test
-    void autoInitWhenNoRuleKeepsPreviousValueWhenUpdateInputIsNull() {
+    void rulesPolicyDefaultsToSmartWhenMissing() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString()))
@@ -102,28 +102,14 @@ class SettingsServiceTest {
                 "en",
                 "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
-                true,
-                "",
-                false,
-                "tester"
-        );
-
-        service.updateRuntimeSettings(
-                "/tmp/workspace",
-                "qwen",
-                900,
-                null,
-                "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
-                "qwen init",
                 null,
                 "",
                 false,
                 "tester"
         );
 
-        Assertions.assertTrue(service.isRuntimeAgentAutoInitWhenNoRule("qwen"));
-        Assertions.assertTrue(service.getRuntimeSettings().autoInitWhenNoRule());
+        Assertions.assertEquals("smart", service.getRuntimeAgentRulesPolicy("qwen"));
+        Assertions.assertEquals("smart", service.getRuntimeSettings().rulesPolicy());
     }
 
     @Test
@@ -150,7 +136,7 @@ class SettingsServiceTest {
                 "en",
                 "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
-                true,
+                "flow_only",
                 "",
                 false,
                 "tester"
@@ -257,7 +243,7 @@ class SettingsServiceTest {
                 "ru",
                 "claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
                 "claude -p \"/init\" --permission-mode acceptEdits",
-                true,
+                "flow_only",
                 "{\"agent\":\"claude\"}",
                 true,
                 "tester2"

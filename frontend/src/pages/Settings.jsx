@@ -41,6 +41,10 @@ function defaultAgentInitCommand(agent) {
   return 'qwen -p "/init" --approval-mode yolo';
 }
 
+function defaultRulesPolicy() {
+  return 'smart';
+}
+
 function defaultAgentSettingsJsonTemplate(agent) {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
@@ -479,7 +483,7 @@ export default function Settings() {
         prompt_language: data?.prompt_language || 'en',
         agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(data?.coding_agent || 'qwen'),
         agent_init_command: data?.agent_init_command || defaultAgentInitCommand(data?.coding_agent || 'qwen'),
-        auto_init_when_no_rule: Boolean(data?.auto_init_when_no_rule),
+        rules_policy: data?.rules_policy || defaultRulesPolicy(),
         agent_settings_json: typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
         agent_settings_json_enabled: Boolean(data?.agent_settings_json_enabled),
         catalog_repo_url: data?.catalog_repo_url || DEFAULT_CATALOG_REPO_URL,
@@ -507,7 +511,7 @@ export default function Settings() {
         prompt_language: 'en',
         agent_launch_command: defaultAgentLaunchCommand('qwen'),
         agent_init_command: defaultAgentInitCommand('qwen'),
-        auto_init_when_no_rule: false,
+        rules_policy: defaultRulesPolicy(),
         agent_settings_json: '',
         agent_settings_json_enabled: false,
         catalog_repo_url: DEFAULT_CATALOG_REPO_URL,
@@ -542,7 +546,7 @@ export default function Settings() {
         if (!active) return;
         form.setFieldValue('agent_launch_command', data?.agent_launch_command || defaultAgentLaunchCommand(codingAgentValue));
         form.setFieldValue('agent_init_command', data?.agent_init_command || defaultAgentInitCommand(codingAgentValue));
-        form.setFieldValue('auto_init_when_no_rule', Boolean(data?.auto_init_when_no_rule));
+        form.setFieldValue('rules_policy', data?.rules_policy || defaultRulesPolicy());
         form.setFieldValue('agent_settings_json', typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '');
         form.setFieldValue('agent_settings_json_enabled', Boolean(data?.agent_settings_json_enabled));
         setAgentSettingsDefaults(data?.agent_settings_json_template || defaultAgentSettingsJsonTemplate(codingAgentValue));
@@ -551,7 +555,7 @@ export default function Settings() {
         if (!active) return;
         form.setFieldValue('agent_launch_command', defaultAgentLaunchCommand(codingAgentValue));
         form.setFieldValue('agent_init_command', defaultAgentInitCommand(codingAgentValue));
-        form.setFieldValue('auto_init_when_no_rule', false);
+        form.setFieldValue('rules_policy', defaultRulesPolicy());
         form.setFieldValue('agent_settings_json', '');
         form.setFieldValue('agent_settings_json_enabled', false);
         setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
@@ -581,7 +585,7 @@ export default function Settings() {
             prompt_language: values.prompt_language,
             agent_launch_command: values.agent_launch_command ?? defaultAgentLaunchCommand(agent),
             agent_init_command: values.agent_init_command ?? defaultAgentInitCommand(agent),
-            auto_init_when_no_rule: values.auto_init_when_no_rule ?? null,
+            rules_policy: values.rules_policy ?? defaultRulesPolicy(),
             agent_settings_json: values.agent_settings_json,
             agent_settings_json_enabled: values.agent_settings_json_enabled ?? null,
           }),
@@ -781,9 +785,16 @@ export default function Settings() {
                               <Editor height="65px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={BASE_EDITOR_OPTIONS} />
                             </Form.Item>
                           </SettingRowExpanded>
-                          <SettingRow label="Auto init when flow has no rules" hint="Runs init command before launch only when flow.rule_refs is empty">
-                            <Form.Item name="auto_init_when_no_rule" noStyle valuePropName="checked">
-                              <Switch />
+                          <SettingRow label="Rules policy" hint="smart (recommended): flow rules -> project rules -> init -> fail if still missing">
+                            <Form.Item name="rules_policy" noStyle>
+                              <Select
+                                style={{ width: 220 }}
+                                options={[
+                                  { value: 'smart', label: 'smart (recommended)' },
+                                  { value: 'flow_only', label: 'flow_only' },
+                                  { value: 'project_only', label: 'project_only' },
+                                ]}
+                              />
                             </Form.Item>
                           </SettingRow>
                         </div>

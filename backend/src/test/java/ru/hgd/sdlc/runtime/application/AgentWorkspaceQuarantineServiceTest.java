@@ -145,14 +145,68 @@ class AgentWorkspaceQuarantineServiceTest {
         Assertions.assertThrows(ValidationException.class, () -> service.restoreForPublish(run, projectRoot));
     }
 
+    @Test
+    void projectOnlyPolicyKeepsAgentMarkdownFilesInProjectRoot() throws Exception {
+        Path projectRoot = tempDir.resolve("project-project-only");
+        Files.createDirectories(projectRoot);
+        createAgentFiles(projectRoot, "qwen", "QWEN.md");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(runForAgent("qwen"), projectRoot, "project_only");
+
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".qwen")));
+        Assertions.assertTrue(Files.exists(projectRoot.resolve("QWEN.md")));
+        Assertions.assertTrue(Files.exists(projectRoot.resolve("AGENT.md")));
+
+        Path quarantineRoot = projectRoot.resolve(".hgsdlc/quarantine/original");
+        Assertions.assertTrue(Files.exists(quarantineRoot.resolve(".qwen")));
+        Assertions.assertFalse(Files.exists(quarantineRoot.resolve("QWEN.md")));
+        Assertions.assertFalse(Files.exists(quarantineRoot.resolve("AGENT.md")));
+    }
+
+    @Test
+    void smartPolicyQuarantinesMarkdownWhenFlowHasRules() throws Exception {
+        Path projectRoot = tempDir.resolve("project-smart-with-rules");
+        Files.createDirectories(projectRoot);
+        createAgentFiles(projectRoot, "qwen", "QWEN.md");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(runForAgentWithRules("qwen", true), projectRoot, "smart");
+
+        Assertions.assertFalse(Files.exists(projectRoot.resolve("QWEN.md")));
+        Assertions.assertFalse(Files.exists(projectRoot.resolve("AGENT.md")));
+    }
+
+    @Test
+    void smartPolicyKeepsMarkdownWhenFlowHasNoRules() throws Exception {
+        Path projectRoot = tempDir.resolve("project-smart-no-rules");
+        Files.createDirectories(projectRoot);
+        createAgentFiles(projectRoot, "qwen", "QWEN.md");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(runForAgentWithRules("qwen", false), projectRoot, "smart");
+
+        Assertions.assertTrue(Files.exists(projectRoot.resolve("QWEN.md")));
+        Assertions.assertTrue(Files.exists(projectRoot.resolve("AGENT.md")));
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".qwen")));
+    }
+
     private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(String runtimeAgent) {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn(runtimeAgent);
+        Mockito.when(settingsService.getRuntimeAgentRulesPolicy(Mockito.anyString())).thenReturn("flow_only");
         return new AgentWorkspaceQuarantineService(new DefaultWorkspaceAdapter(), new ObjectMapper(), settingsService);
     }
 
     private RunEntity runForAgent(String codingAgent) {
         String snapshot = "{\"coding_agent\":\"" + codingAgent + "\"}";
+        return RunEntity.builder().flowSnapshotJson(snapshot).build();
+    }
+
+    private RunEntity runForAgentWithRules(String codingAgent, boolean hasRules) {
+        String snapshot = hasRules
+                ? "{\"coding_agent\":\"" + codingAgent + "\",\"rule_refs\":[\"rule.alpha\"]}"
+                : "{\"coding_agent\":\"" + codingAgent + "\",\"rule_refs\":[]}";
         return RunEntity.builder().flowSnapshotJson(snapshot).build();
     }
 

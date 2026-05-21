@@ -26,8 +26,8 @@ public class AgentTemplateLoader {
         return SettingsService.AGENT_INIT_COMMAND_KEY_PREFIX + normalizeCodingAgent(codingAgent);
     }
 
-    public String agentAutoInitWhenNoRuleKey(String codingAgent) {
-        return SettingsService.AGENT_AUTO_INIT_WHEN_NO_RULE_KEY_PREFIX + normalizeCodingAgent(codingAgent);
+    public String agentRulesPolicyKey(String codingAgent) {
+        return SettingsService.AGENT_RULES_POLICY_KEY_PREFIX + normalizeCodingAgent(codingAgent);
     }
 
     public String agentSettingsJsonTemplateResourcePath(String codingAgent) {

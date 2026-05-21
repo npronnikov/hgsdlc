@@ -20,6 +20,7 @@ public class SystemSettingStore {
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
+    private static final String DEFAULT_RULES_POLICY = "smart";
     private static final String DEFAULT_CATALOG_REPO_URL = "";
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
     private static final boolean DEFAULT_CATALOG_VERIFY_CHECKSUM = true;
@@ -91,18 +92,16 @@ public class SystemSettingStore {
         return repository.findById(agentTemplateLoader.agentInitCommandKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
-    public boolean isRuntimeAgentAutoInitWhenNoRule(String codingAgent) {
+    public String getRuntimeAgentRulesPolicy(String codingAgent) {
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
-        return repository.findById(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizedAgent))
+        return repository.findById(agentTemplateLoader.agentRulesPolicyKey(normalizedAgent))
                 .map(SystemSetting::getSettingValue)
-                .map(String::trim)
-                .filter(value -> !value.isBlank())
-                .map(Boolean::parseBoolean)
-                .orElse(false);
+                .map(normalizer::normalizeRulesPolicy)
+                .orElse(DEFAULT_RULES_POLICY);
     }
 
-    public Optional<SystemSetting> getRuntimeAgentAutoInitWhenNoRuleSetting(String codingAgent) {
-        return repository.findById(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizer.normalizeCodingAgent(codingAgent)));
+    public Optional<SystemSetting> getRuntimeAgentRulesPolicySetting(String codingAgent) {
+        return repository.findById(agentTemplateLoader.agentRulesPolicyKey(normalizer.normalizeCodingAgent(codingAgent)));
     }
 
     public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
@@ -297,9 +296,10 @@ public class SystemSettingStore {
         return upsert(agentTemplateLoader.agentInitCommandKey(normalizedAgent), normalizedCommand, actorId);
     }
 
-    public SystemSetting updateRuntimeAgentAutoInitWhenNoRule(String codingAgent, boolean enabled, String actorId) {
+    public SystemSetting updateRuntimeAgentRulesPolicy(String codingAgent, String rulesPolicy, String actorId) {
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
-        return upsert(agentTemplateLoader.agentAutoInitWhenNoRuleKey(normalizedAgent), Boolean.toString(enabled), actorId);
+        String normalizedPolicy = normalizer.normalizeRulesPolicy(rulesPolicy);
+        return upsert(agentTemplateLoader.agentRulesPolicyKey(normalizedAgent), normalizedPolicy, actorId);
     }
 
     public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
