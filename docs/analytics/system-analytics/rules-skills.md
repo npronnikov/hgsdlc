@@ -74,7 +74,7 @@ Skill хранит:
 - После публикации (PUBLISHED) контент **immutable** — изменение требует создания новой версии
 - При материализации workspace старые скиллы в `skills/` удаляются (`deleteDirectoryContents`) — только актуальные скиллы из ноды
 - `catalog.verify_checksum=true` в настройках включает проверку контрольной суммы при загрузке из git-каталога
-- `auto_init_when_no_rule` для кодинг-агента: если у Flow нет rule_refs — запустить команду инициализации агента вместо записи rules-файла
+- `rules_policy` для кодинг-агента: `smart` (дефолт) использует `flow.rule_refs`, иначе проектные `AGENT.md`/`<AGENT>.md`, иначе запускает `init`; `flow_only` использует только `flow.rule_refs`; `project_only` использует только проектные `AGENT.md`/`<AGENT>.md`
 
 ## Связи с другими функциями
 

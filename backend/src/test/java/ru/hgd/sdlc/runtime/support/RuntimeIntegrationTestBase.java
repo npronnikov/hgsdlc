@@ -16,6 +16,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +43,14 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 public abstract class RuntimeIntegrationTestBase {
+    private static final Pattern ON_FAILURE_TRANSITION_PATTERN = Pattern.compile(
+            "(?m)^\\s*on_failure:\\s*\\R\\s*transition:\\s*([^\\s#]+)\\s*$"
+    );
+    private static final Pattern START_NODE_PATTERN = Pattern.compile("(?m)^(\\s*start_node_id:\\s*[^\\n]+\\n)");
+    private static final Pattern ON_FAILURE_BLOCK_PATTERN = Pattern.compile(
+            "(?m)^([ \\t]*)on_failure:\\s*\\R\\1\\s+transition:\\s*[^\\n]*\\n?"
+    );
+
     @Autowired
     protected MockMvc mockMvc;
 
@@ -143,10 +153,11 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected FlowVersion createPublishedFlow(String flowId, String flowYaml, String startNodeId) {
+        String normalizedFlowYaml = normalizeLegacyFlowYaml(flowYaml, startNodeId);
         String version = "1.0";
         Instant now = Instant.now();
         String sourcePath = "flows/" + flowId + "/" + version;
-        materializeFlowToMirror(sourcePath, flowYaml);
+        materializeFlowToMirror(sourcePath, normalizedFlowYaml);
         FlowVersion flow = FlowVersion.builder()
                 .id(UUID.randomUUID())
                 .flowId(flowId)
@@ -158,7 +169,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .startNodeId(startNodeId)
                 .ruleRefs(List.of())
                 .codingAgent("stub")
-                .flowYaml(flowYaml)
+                .flowYaml(normalizedFlowYaml)
                 .checksum(null)
                 .teamCode("qa")
                 .platformCode("BACK")
@@ -181,6 +192,79 @@ public abstract class RuntimeIntegrationTestBase {
                 .savedAt(now)
                 .build();
         return flowVersionRepository.save(flow);
+    }
+
+    private String normalizeLegacyFlowYaml(String flowYaml, String startNodeId) {
+        if (flowYaml == null || flowYaml.isBlank()) {
+            return flowYaml;
+        }
+        String normalized = flowYaml;
+        if (!normalized.contains("\nfailure_node_id:")) {
+            String failureNodeId = detectFailureNodeId(normalized, startNodeId);
+            Matcher startNodeMatcher = START_NODE_PATTERN.matcher(normalized);
+            if (startNodeMatcher.find()) {
+                normalized = startNodeMatcher.replaceFirst(startNodeMatcher.group(1) + "failure_node_id: " + failureNodeId + "\n");
+            }
+        }
+        normalized = ON_FAILURE_BLOCK_PATTERN.matcher(normalized).replaceAll("");
+        normalized = ensureAiRoutingType(normalized);
+        return normalized;
+    }
+
+    private String detectFailureNodeId(String flowYaml, String fallback) {
+        Matcher onFailureMatcher = ON_FAILURE_TRANSITION_PATTERN.matcher(flowYaml);
+        if (onFailureMatcher.find()) {
+            return onFailureMatcher.group(1);
+        }
+
+        String[] lines = flowYaml.split("\\R");
+        String currentNodeId = null;
+        String firstTerminalNodeId = null;
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("- id:")) {
+                currentNodeId = trimmed.substring("- id:".length()).trim();
+                continue;
+            }
+            if ("type: terminal".equals(trimmed) && currentNodeId != null && !currentNodeId.isBlank()) {
+                firstTerminalNodeId = currentNodeId;
+                break;
+            }
+        }
+        if (firstTerminalNodeId != null && !firstTerminalNodeId.isBlank()) {
+            return firstTerminalNodeId;
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback;
+        }
+        return "complete";
+    }
+
+    private String ensureAiRoutingType(String flowYaml) {
+        String[] lines = flowYaml.split("\\R", -1);
+        StringBuilder out = new StringBuilder(flowYaml.length() + 128);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            out.append(line);
+            if (i < lines.length - 1) {
+                out.append('\n');
+            }
+
+            String trimmed = line.trim();
+            if (!"type: ai".equals(trimmed)) {
+                continue;
+            }
+            String indent = line.substring(0, line.indexOf("type: ai"));
+            String next = i + 1 < lines.length ? lines[i + 1].trim() : "";
+            if (next.startsWith("routing_type:")) {
+                continue;
+            }
+            out.append(indent).append("routing_type: static");
+            if (i < lines.length - 1) {
+                out.append('\n');
+            }
+        }
+        return out.toString();
     }
 
     private void materializeFlowToMirror(String sourcePath, String flowYaml) {

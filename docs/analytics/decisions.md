@@ -231,7 +231,6 @@ Java Records определяются как вложенные типы пря�
 При запросе доработки (rework) можно хотеть вернуться к состоянию кода до выполнения ноды (discard changes). Нужен механизм точки восстановления.
 
 **Решение:**
-Если нода имеет `checkpoint_before_run: true`, перед её выполнением делается `git add -A && git commit` в workspace. SHA фиксируется в `node_executions.checkpoint_commit_sha`. При rework с `keep_changes=false` делается `git reset --hard <sha>`.
 
 **Последствия:**
 - Детерминированный откат к точному состоянию перед нодой

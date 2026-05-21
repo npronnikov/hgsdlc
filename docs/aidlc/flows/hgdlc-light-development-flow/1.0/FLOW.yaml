@@ -9,6 +9,7 @@ description: >
   апрув итогового кода.
 coding_agent: qwen
 start_node_id: ai-clarifying-questions
+failure_node_id: terminal-complete
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
 
@@ -18,17 +19,25 @@ nodes:
   - id: ai-clarifying-questions
     title: Генерация уточняющих вопросов
     type: ai
-    checkpoint_before_run: false
+    routing_type: static
     execution_context: []
     instruction: |
+      <#assign humanAnswerQuestions = step["human-answer-questions"]!{} />
+      <#if humanAnswerQuestions.rework_instruction?has_content && (humanAnswerQuestions.keep_changes!false)>
+      Исправь ${humanAnswerQuestions.rework_instruction}
+      <#else>
       <#if (run.feature_request)?? && run.feature_request?has_content>
-      Запрос пользователя:
       ${run.feature_request}
       </#if>
 
       Изучи кодовую базу проекта и запрос пользователя.
       Сформулируй 10–15 уточняющих вопросов,
       которые напрямую влияют на выбор решения. Строго следуй скилу.
+
+      <#if humanAnswerQuestions.rework_instruction?has_content>
+      ВАЖНО! При выполнении инструкции учти следующее: ${humanAnswerQuestions.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - hgdlc-ask-clarifying-questions@1.0
     produced_artifacts:
@@ -39,9 +48,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: human-answer-questions
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
     retry_policy:
       attempts: 3
       on_errors:
@@ -78,7 +84,7 @@ nodes:
   - id: ai-implementation-plan
     title: Построение плана имплементации
     type: ai
-    checkpoint_before_run: false
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: human-answer-questions
@@ -88,10 +94,19 @@ nodes:
         modifiable: false
         transfer_mode: by_ref
     instruction: |
+      <#assign approveImplementationPlan = step["approve-implementation-plan"]!{} />
+      <#if approveImplementationPlan.rework_instruction?has_content && (approveImplementationPlan.keep_changes!false)>
+      Исправь ${approveImplementationPlan.rework_instruction}
+      <#else>
       Изучи запрос пользователя и ответы на уточняющие вопросы из questions.md.
       Исследуй кодовую базу проекта: структуру пакетов, существующие паттерны,
       миграции, тесты.
       Сохрани результат в implementation-plan.md.
+
+      <#if approveImplementationPlan.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveImplementationPlan.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - hgdlc-implementation-plan@1.0
     produced_artifacts:
@@ -102,9 +117,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-implementation-plan
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
     retry_policy:
       attempts: 3
       on_errors:
@@ -119,13 +131,13 @@ nodes:
       Проверь план имплементации в файле implementation-plan.md.
 
       Убедись, что:
-      - Все затронутые файлы перечислены с пометкой Create или Modify
+      - Все затронутые файлы перечислены с пометкой Create или Modify 
       - Порядок слоёв корректен (миграции → сущности → репозитории → сервисы →
         контроллеры → тесты → конфигурация)
       - Каждый шаг содержит конкретное описание изменения
       - Команды верификации реалистичны для данного проекта
 
-      Апруй для начала разработки или верни на доработку с конкретными замечаниями.
+      Утверди для начала разработки или верни на доработку с конкретными замечаниями.
     produced_artifacts: []
     expected_mutations: []
     on_approve:
@@ -137,7 +149,7 @@ nodes:
   - id: ai-develop
     title: Реализация по плану
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: ai-implementation-plan
@@ -154,7 +166,9 @@ nodes:
         modifiable: false
         transfer_mode: by_ref
     instruction: |
-      <#if (step["ai-code-review"])?? && (step["ai-code-review"]["rework_instruction"])??>${step["ai-code-review"]["rework_instruction"]}
+      <#assign aiCodeReview = step["ai-code-review"]!{} />
+      <#if aiCodeReview.rework_instruction??>
+      ${aiCodeReview.rework_instruction}
       <#else>
       Выполни план имплементации из implementation-plan.md шаг за шагом:
         - Находи первый невыполненный шаг [ ] и реализуй его.
@@ -168,15 +182,12 @@ nodes:
     expected_mutations: []
     on_success:
       transition: ai-code-review
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   # ── Шаг 6: Ревью кода ─────────────────────────────────────────────────────
   - id: ai-code-review
     title: Ревью кода
     type: ai
-    checkpoint_before_run: false
+    routing_type: dynamic
     execution_context:
       - type: artifact_ref
         node_id: ai-implementation-plan
@@ -224,12 +235,11 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-final-code
-    on_failure:
-      transition: approve-final-code
     on_rework:
       transition: ai-develop
+      keep_changes: true
+      session_policy: resume_previous_session
       max_loop_count: 3
-    allow_retry: true
     retry_policy:
       attempts: 3
       on_errors:

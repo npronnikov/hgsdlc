@@ -3,19 +3,25 @@ package ru.hgd.sdlc.adapters.rest.settings;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
+import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/settings")
@@ -25,17 +31,23 @@ public class SettingsController {
     private final SettingsCommandUseCase settingsCommandUseCase;
     private final CatalogRepairUseCase catalogRepairUseCase;
     private final SettingsRestMapper mapper;
+    private final ApiKeyCommandUseCase apiKeyCommandUseCase;
+    private final ApiKeyQueryUseCase apiKeyQueryUseCase;
 
     public SettingsController(
             SettingsQueryUseCase settingsQueryUseCase,
             SettingsCommandUseCase settingsCommandUseCase,
             CatalogRepairUseCase catalogRepairUseCase,
-            SettingsRestMapper mapper
+            SettingsRestMapper mapper,
+            ApiKeyCommandUseCase apiKeyCommandUseCase,
+            ApiKeyQueryUseCase apiKeyQueryUseCase
     ) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
         this.catalogRepairUseCase = catalogRepairUseCase;
         this.mapper = mapper;
+        this.apiKeyCommandUseCase = apiKeyCommandUseCase;
+        this.apiKeyQueryUseCase = apiKeyQueryUseCase;
     }
 
     @GetMapping("/runtime")
@@ -114,6 +126,45 @@ public class SettingsController {
         )));
     }
 
+    // ---- API Keys ----
+
+    @GetMapping("/api-keys")
+    @PreAuthorize("hasRole('ADMIN')")
+    public List<ApiKeyResponse> listApiKeys() {
+        return apiKeyQueryUseCase.listApiKeys().stream()
+                .map(ApiKeyResponse::from)
+                .toList();
+    }
+
+    @PostMapping("/api-keys")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiKeyCreateResponse createApiKey(
+            @RequestBody ApiKeyCreateRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        if (request.name() == null || request.name().isBlank()) {
+            throw new ValidationException("name is required");
+        }
+        if (request.expiresAt() == null) {
+            throw new ValidationException("expires_at is required");
+        }
+        if (request.allowedProjectIds() == null || request.allowedProjectIds().isEmpty()) {
+            throw new ValidationException("allowed_project_ids must contain at least one project id");
+        }
+        String actor = user == null ? "system" : user.getUsername();
+        ApiKeyCommandUseCase.CreateApiKeyResult result = apiKeyCommandUseCase.createApiKey(
+                request.name(), request.expiresAt(), request.allowedProjectIds(), actor
+        );
+        return new ApiKeyCreateResponse(ApiKeyResponse.from(result.key()), result.plaintext());
+    }
+
+    @PostMapping("/api-keys/{id}/revoke")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ApiKeyResponse revokeApiKey(@PathVariable UUID id) {
+        return ApiKeyResponse.from(apiKeyCommandUseCase.revokeApiKey(id));
+    }
+
     // ---- Request / Response types ----
 
     public record RuntimeSettingsRequest(
@@ -124,7 +175,7 @@ public class SettingsController {
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,
-            @JsonProperty("auto_init_when_no_rule") Boolean autoInitWhenNoRule,
+            @JsonProperty("rules_policy") String rulesPolicy,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_enabled") Boolean agentSettingsJsonEnabled
     ) {}
@@ -137,7 +188,7 @@ public class SettingsController {
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,
-            @JsonProperty("auto_init_when_no_rule") boolean autoInitWhenNoRule,
+            @JsonProperty("rules_policy") String rulesPolicy,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled,
@@ -164,7 +215,7 @@ public class SettingsController {
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
             @JsonProperty("agent_init_command") String agentInitCommand,
-            @JsonProperty("auto_init_when_no_rule") boolean autoInitWhenNoRule,
+            @JsonProperty("rules_policy") String rulesPolicy,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled
@@ -222,4 +273,41 @@ public class SettingsController {
             @JsonProperty("path") String path,
             @JsonProperty("message") String message
     ) {}
+
+    public record ApiKeyCreateRequest(
+            @JsonProperty("name") String name,
+            @JsonProperty("expires_at") Instant expiresAt,
+            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
+    ) {}
+
+    public record ApiKeyCreateResponse(
+            @JsonProperty("key") ApiKeyResponse key,
+            @JsonProperty("api_key") String apiKey
+    ) {}
+
+    public record ApiKeyResponse(
+            @JsonProperty("id") UUID id,
+            @JsonProperty("name") String name,
+            @JsonProperty("key_prefix") String keyPrefix,
+            @JsonProperty("expires_at") Instant expiresAt,
+            @JsonProperty("revoked_at") Instant revokedAt,
+            @JsonProperty("last_used_at") Instant lastUsedAt,
+            @JsonProperty("created_at") Instant createdAt,
+            @JsonProperty("created_by") String createdBy,
+            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
+    ) {
+        static ApiKeyResponse from(ApiKeyEntity key) {
+            return new ApiKeyResponse(
+                    key.getId(),
+                    key.getName(),
+                    key.getKeyPrefix(),
+                    key.getExpiresAt(),
+                    key.getRevokedAt(),
+                    key.getLastUsedAt(),
+                    key.getCreatedAt(),
+                    key.getCreatedBy(),
+                    key.getAllowedProjectIds()
+            );
+        }
+    }
 }

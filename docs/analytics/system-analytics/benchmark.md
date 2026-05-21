@@ -26,15 +26,22 @@ Benchmark позволяет сравнить результаты работы 
 
 ### Просмотр и вынесение вердикта
 
-- `BenchmarkRun.jsx` показывает статус обоих Run, diff каждого, diff-of-diffs
+- `BenchmarkLab.jsx` (`/benchmark/lab/:caseId`) — основная лабораторная страница для конкретного кейса
+- Показывает список всех BenchmarkRun кейса, позволяет запускать новые и повторные прогоны
 - Система автоматически переходит в `WAITING_COMPARISON` когда оба Run достигли human_approval-гейта
 - На странице отображается:
-  - Полный git-diff arm A и arm B
+  - Полный git-diff arm A и arm B (Monaco DiffEditor)
   - diff-of-diffs (разница между дифами) для наглядного сравнения
-  - Файловое сравнение (`/api/benchmark-runs/{id}/file-comparison`)
-- Пользователь выбирает вердикт: A_BETTER / B_BETTER / DRAW
+  - Файловое дерево с фильтром: All / Different / Same
+  - Граф выполнения (LiveGraph) для каждого arm в реальном времени
+- Пользователь выбирает вердикт: `SKILL_USEFUL` / `SKILL_NOT_HELPFUL` / `NEUTRAL`
 - Оставляет комментарий, line comments (JSON), decision scores
 - После вынесения вердикта: оба гейта автоматически апрувятся от имени `benchmark-system`
+
+### Rerun (повторный прогон)
+
+- Из `BenchmarkLab.jsx` можно запустить повторный прогон (`rerun`) существующего BenchmarkRun
+- Новый `BenchmarkRunEntity` создаётся с `source_run_id` = ID исходного Run — для трассировки истории прогонов
 
 ## Статусы Benchmark Run
 

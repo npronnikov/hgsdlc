@@ -132,6 +132,7 @@ function buildTree(changesList) {
 }
 
 const STATUS_LABELS = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R', untracked: 'U' };
+const DISCARD_DESTRUCTIVE_WARNING = 'Discard rollback will reset to the target node checkpoint and remove all downstream changes and gate commits in the current cycle.';
 
 function matchesEditablePath(gitPath, editablePath) {
   if (!gitPath || !editablePath) {
@@ -231,7 +232,7 @@ function resolveDiscardUnavailableReason(reasonCode) {
 
 function resolveReworkDiscardBlockedReason(reasonCode, blockedByRequests) {
   if (blockedByRequests) {
-    return 'Rollback before rework is unavailable while Rework requests are present. Keep changes so the agent can apply requested edits.';
+    return 'Rollback is disabled because there are pending rework requests. Select "Keep changes" and run rework to apply the requested edits.';
   }
   return resolveDiscardUnavailableReason(reasonCode);
 }
@@ -301,7 +302,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const isInput = gate?.gate_kind === 'human_input';
   const isApproval = gate?.gate_kind === 'human_approval';
   const canUseRework = isInput || isApproval;
-  const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
   const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
   const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
   const runAiSessionMode = run?.ai_session_mode || null;
@@ -321,7 +321,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     ? 'new_session'
     : (isIsolatedAttemptSessionMode ? reworkSessionPolicy : 'resume_previous_session');
   const hasManualReworkInstruction = !!(reworkInstruction || '').trim();
-  const canSubmitRework = isApproval
+  const canSubmitRework = canUseRework
     ? (hasAnyReworkRequests || hasManualReworkInstruction)
     : hasManualReworkInstruction;
   const userInstructions = gate?.payload?.user_instructions || '';
@@ -448,7 +448,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       setChanges(changesData.git_changes || []);
       setSummary(changesData.git_summary || { files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
       if (!selectedPath) {
-        const first = (changesData.git_changes || [])[0]?.path || '';
+        const first = changesData.focus_file_path
+          || (changesData.git_changes || [])[0]?.path
+          || '';
         setSelectedPath(first);
       }
     } catch (err) {
@@ -619,7 +621,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       if (!model || (typeof model.isDisposed === 'function' && model.isDisposed())) {
         return;
       }
-      if (!isApproval || !selectedPath) {
+      if (!canUseRework || !selectedPath) {
         reworkDecorationIdsRef.current = editor.deltaDecorations(reworkDecorationIdsRef.current, []);
         return;
       }
@@ -650,7 +652,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     } catch (_) {
       // ignore Monaco transient dispose races during layout recalculation
     }
-  }, [isApproval, reworkRequests, selectedPath]);
+  }, [canUseRework, reworkRequests, selectedPath]);
 
   useEffect(() => {
     applyReworkDecorations();
@@ -940,17 +942,18 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
               </>
             )}
-            {canUseRework && (
-              <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
-            )}
             {isInput && (
               <Button
+                size="small"
                 onClick={submitInput}
                 loading={submitting === 'submit'}
-                type="default"
+                type="primary"
               >
                 Submit input
               </Button>
+            )}
+            {canUseRework && (
+              <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
             )}
           </Space>
         </div>
@@ -1083,13 +1086,31 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   />
                 </div>
               ) : selectedIsEditable ? (
-                <div className="human-gate-fill-pane">
+                <div
+                  className="human-gate-fill-pane"
+                  onContextMenu={(event) => {
+                    if (!canUseRework) {
+                      return;
+                    }
+                    event.preventDefault();
+                    setContextMenuState({ open: true, x: event.clientX, y: event.clientY });
+                  }}
+                >
                   <Editor
                     height="100%"
                     defaultLanguage="markdown"
                     beforeMount={configureMonacoThemes}
                     theme={monacoTheme}
                     value={currentEditableContent}
+                    onMount={(editorInstance) => {
+                      diffEditorRef.current = null;
+                      modifiedEditorRef.current = editorInstance;
+                      applyReworkDecorations();
+                    }}
+                    onUnmount={() => {
+                      modifiedEditorRef.current = null;
+                      reworkDecorationIdsRef.current = [];
+                    }}
                     onChange={(value) => {
                       if (!selectedEditable) return;
                       if (value === undefined) return;
@@ -1097,6 +1118,8 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                     }}
                     options={{
                       readOnly: false,
+                      contextmenu: false,
+                      glyphMargin: true,
                       minimap: { enabled: false },
                       wordWrap: 'off',
                       quickSuggestions: false,
@@ -1112,12 +1135,38 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                       automaticLayout: true,
                     }}
                   />
+                  {contextMenuState.open && canUseRework && (
+                    <div
+                      style={{
+                        position: 'fixed',
+                        left: contextMenuState.x,
+                        top: contextMenuState.y,
+                        zIndex: 1500,
+                        background: 'var(--surface)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 6,
+                        padding: 6,
+                        boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
+                      }}
+                    >
+                      <Button
+                        type="text"
+                        danger
+                        onClick={() => {
+                          setContextMenuState({ open: false, x: 0, y: 0 });
+                          openAddRequestModalFromSelection();
+                        }}
+                      >
+                        Request Rework
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : useRenderedMarkdownPreview ? (
                 <div
                   className="human-gate-fill-pane"
                   onContextMenu={(event) => {
-                    if (!isApproval) {
+                    if (!canUseRework) {
                       return;
                     }
                     event.preventDefault();
@@ -1200,7 +1249,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                       </div>
                     </div>
                   )}
-                  {contextMenuState.open && isApproval && (
+                  {contextMenuState.open && canUseRework && (
                     <div
                       style={{
                         position: 'fixed',
@@ -1235,7 +1284,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 <div
                   className="human-gate-fill-pane"
                   onContextMenu={(event) => {
-                    if (!isApproval) {
+                    if (!canUseRework) {
                       return;
                     }
                     event.preventDefault();
@@ -1273,7 +1322,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                       automaticLayout: true,
                     }}
                   />
-                  {contextMenuState.open && isApproval && (
+                  {contextMenuState.open && canUseRework && (
                     <div
                       style={{
                         position: 'fixed',
@@ -1384,7 +1433,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
 
             {activeActionPanel === 'rework' && (
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                {isApproval && (
+                {canUseRework && (
                   <>
                     <Text className="muted">Rework requests</Text>
                     {reworkRequests.length === 0 ? (
@@ -1410,13 +1459,16 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   <Switch
                     checked={keepChanges}
                     onChange={handleKeepChangesToggle}
-                    disabled={!keepChangesSelectable || submitting !== null}
+                    disabled={submitting !== null}
                     checkedChildren="Keep"
                     unCheckedChildren="Discard"
                     style={{ width: 'fit-content' }}
                   />
                   {reworkDiscardBlocked && (
                     <Text type="danger">{reworkDiscardBlockedReason}</Text>
+                  )}
+                  {!reworkDiscardBlocked && isDiscardPolicy && (
+                    <Text type="warning">{DISCARD_DESTRUCTIVE_WARNING}</Text>
                   )}
                 </div>
 
@@ -1455,6 +1507,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
           <div className="human-gate-drawer-footer">
             {activeActionPanel === 'approve' && (
               <Button
+                type="primary"
                 onClick={async () => {
                   const ok = await approve();
                   if (!ok) return;
@@ -1468,7 +1521,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
             {activeActionPanel === 'rework' && (
               <Button
                 type="default"
-                danger
                 onClick={async () => {
                   const ok = await requestRework();
                   if (!ok) return;

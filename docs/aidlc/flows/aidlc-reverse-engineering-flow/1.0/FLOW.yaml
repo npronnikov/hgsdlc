@@ -10,6 +10,7 @@ description: >
   The human gate ensures the artifacts are accurate before any subsequent
   development flow starts.
 start_node_id: ai-reverse-engineering
+failure_node_id: terminal-complete
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
 
@@ -19,9 +20,13 @@ nodes:
   - id: ai-reverse-engineering
     title: Reverse-engineer existing codebase
     type: ai
-    checkpoint_before_run: false
+    routing_type: static
     execution_context: []
     instruction: |
+      <#assign approveReverseEngineering = step["approve-reverse-engineering"]!{} />
+      <#if approveReverseEngineering.rework_instruction?has_content && (approveReverseEngineering.keep_changes!false)>
+      Исправь ${approveReverseEngineering.rework_instruction}
+      <#else>
       Perform a comprehensive reverse-engineering analysis of the existing codebase.
 
       Follow the attached skill precisely to produce ALL of the following artifacts
@@ -34,6 +39,11 @@ nodes:
         - technology-stack.md
         - dependencies.md
         - code-quality-assessment.md
+
+      <#if approveReverseEngineering.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveReverseEngineering.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-reverse-engineering@1.0
     produced_artifacts:
@@ -72,9 +82,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-reverse-engineering
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   # ── Gate: Review reverse engineering artifacts ────────────────────────────
   - id: approve-reverse-engineering

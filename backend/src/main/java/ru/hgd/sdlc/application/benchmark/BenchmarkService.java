@@ -16,12 +16,13 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -67,7 +68,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
     private final RuleRepository ruleRepository;
     private final ExecutionRunRepository runtimeRunRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final RunStateTxService runStateTxService;
     private final RunLifecycleService runLifecycleService;
     private final GateDecisionService gateDecisionService;
     private final ExecutionCommandUseCase executionCommandUseCase;
@@ -75,6 +76,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
     private final TaskExecutor taskExecutor;
+    private final ClockPort clockPort;
 
     public BenchmarkService(
             BenchmarkRepository benchmarkRepository,
@@ -83,14 +85,15 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
             RuleRepository ruleRepository,
             ExecutionRunRepository runtimeRunRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            RunStateTxService runStateTxService,
             RunLifecycleService runLifecycleService,
             GateDecisionService gateDecisionService,
             ExecutionCommandUseCase executionCommandUseCase,
             BenchmarkDiffService diffService,
             SettingsService settingsService,
             ObjectMapper objectMapper,
-            TaskExecutor taskExecutor
+            TaskExecutor taskExecutor,
+            ClockPort clockPort
     ) {
         this.benchmarkRepository = benchmarkRepository;
         this.projectRepository = projectRepository;
@@ -98,7 +101,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         this.ruleRepository = ruleRepository;
         this.runtimeRunRepository = runtimeRunRepository;
         this.gateInstanceRepository = gateInstanceRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.runStateTxService = runStateTxService;
         this.runLifecycleService = runLifecycleService;
         this.gateDecisionService = gateDecisionService;
         this.executionCommandUseCase = executionCommandUseCase;
@@ -106,6 +109,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         this.settingsService = settingsService;
         this.objectMapper = objectMapper;
         this.taskExecutor = taskExecutor;
+        this.clockPort = clockPort;
     }
 
     @Override
@@ -181,7 +185,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 .artifactBType(normalizedArtifactTypeB)
                 .artifactBId(normalizedArtifactIdB)
                 .createdBy(createdBy)
-                .createdAt(Instant.now())
+                .createdAt(clockPort.now())
                 .build();
         return benchmarkRepository.saveCase(entity);
     }
@@ -278,7 +282,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         // Create the two runtime runs
         UUID runAId = UUID.randomUUID();
         UUID runBId = UUID.randomUUID();
-        Instant now = Instant.now();
+        Instant now = clockPort.now();
         String workspaceRoot = settingsService.getWorkspaceRoot();
 
         Path runARootPath = Path.of(workspaceRoot).resolve(runAId.toString()).toAbsolutePath().normalize();
@@ -286,7 +290,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
 
         String targetBranch = project.getDefaultBranch() != null ? project.getDefaultBranch() : "main";
 
-        runtimeStepTxService.createRun(
+        runStateTxService.createRun(
                 runAId,
                 project.getId(),
                 targetBranch,
@@ -310,7 +314,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 false
         );
 
-        runtimeStepTxService.createRun(
+        runStateTxService.createRun(
                 runBId,
                 project.getId(),
                 targetBranch,
@@ -414,7 +418,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         br.setLineCommentsJson(normalizeOptional(lineCommentsJson));
         br.setDecisionScoresJson(normalizeOptional(decisionScoresJson));
         br.setStatus(BenchmarkStatus.COMPLETED);
-        br.setCompletedAt(Instant.now());
+        br.setCompletedAt(clockPort.now());
         return benchmarkRepository.saveRun(br);
     }
 

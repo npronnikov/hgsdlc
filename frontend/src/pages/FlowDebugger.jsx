@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Dropdown, Form, Input, List, Modal, Select, Space, Spin, Switch, Tag, Typography, message,
+  Alert, Badge, Button, Card, Col, Dropdown, Form, Input, List, Modal, Row, Select, Space, Spin, Switch, Tag, Typography, message,
 } from 'antd';
 import {
-  BugOutlined,
   CompressOutlined,
   DownOutlined,
   EyeInvisibleOutlined,
@@ -34,7 +33,7 @@ import {
   getDraftForMajor,
 } from '../utils/flowVersionUtils.js';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
 const DEBUG_VIEW_PANELS = [
   { key: 'versions', label: 'Versions' },
@@ -50,6 +49,38 @@ const NODE_EXEC_STATUS_COLORS = {
   created: 'default',
   skipped: 'default',
 };
+const FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY = 'flowDebugger.infoPanelHeightPx';
+const INFO_PANEL_DEFAULT_HEIGHT_RATIO = 0.34;
+const INFO_PANEL_MIN_HEIGHT_PX = 220;
+const GRAPH_PANEL_MIN_HEIGHT_PX = 260;
+const PANEL_RESIZER_HEIGHT_PX = 10;
+
+function readStoredInfoPanelHeight() {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY);
+    const parsed = Number.parseFloat(raw || '');
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return null;
+    }
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
+function storeInfoPanelHeight(height) {
+  if (typeof window === 'undefined' || !window.localStorage || !Number.isFinite(height) || height <= 0) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY, String(Math.round(height)));
+  } catch (_) {
+    // ignore localStorage errors
+  }
+}
 
 function runStatusColor(status) {
   if (status === 'completed') return 'success';
@@ -274,10 +305,27 @@ export default function FlowDebugger() {
   const [now, setNow] = useState(() => Date.now());
   const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
   const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
+  const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
+  const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const [runDraftForm] = Form.useForm();
   const runDraftPublishMode = Form.useWatch('publish_mode', runDraftForm);
+  const centerColumnRef = useRef(null);
   const graphPanelRef = useRef(null);
   const infoPanelRef = useRef(null);
+
+  const clampInfoPanelHeight = useCallback((height) => {
+    const containerHeight = centerColumnRef.current?.clientHeight || 0;
+    if (!Number.isFinite(height)) {
+      return INFO_PANEL_MIN_HEIGHT_PX;
+    }
+    if (containerHeight <= 0) {
+      return Math.max(INFO_PANEL_MIN_HEIGHT_PX, Math.round(height));
+    }
+    const rawMax = containerHeight - GRAPH_PANEL_MIN_HEIGHT_PX - PANEL_RESIZER_HEIGHT_PX;
+    const minHeight = Math.min(INFO_PANEL_MIN_HEIGHT_PX, Math.max(120, rawMax));
+    const maxHeight = Math.max(minHeight, rawMax);
+    return Math.min(maxHeight, Math.max(minHeight, Math.round(height)));
+  }, []);
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
   const debugRunsWithLiveStatus = useMemo(() => {
@@ -394,7 +442,7 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async (featureRequest, targetBranch, publishMode) => {
+  const runDraft = async (featureRequest, targetBranch, publishMode, workBranch) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return false;
@@ -413,6 +461,11 @@ export default function FlowDebugger() {
       const idempotencyKey = uuidv4();
       const normalizedTargetBranch = (targetBranch || selectedProject.default_branch || 'main').trim();
       const normalizedPublishMode = (publishMode || 'local').trim().toLowerCase();
+      // Если пользователь явно задал work branch — используем его (после trim).
+      // Иначе оставляем прежний дебаг-дефолт `debug/<timestamp>`, чтобы каждый
+      // debug-run не конфликтовал с предыдущим в том же worktree.
+      const trimmedWorkBranch = (workBranch || '').trim();
+      const resolvedWorkBranch = trimmedWorkBranch || `debug/${Date.now()}`;
       const created = await apiRequest('/runs', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
@@ -424,7 +477,7 @@ export default function FlowDebugger() {
           ai_session_mode: 'isolated_attempt_sessions',
           publish_mode: normalizedPublishMode,
           pr_commit_strategy: normalizedPublishMode === 'pr' ? 'squash' : undefined,
-          work_branch: `debug/${Date.now()}`,
+          work_branch: resolvedWorkBranch,
           debug_mode: true,
         }),
       });
@@ -461,6 +514,7 @@ export default function FlowDebugger() {
     runDraftForm.setFieldsValue({
       feature_request: '',
       target_branch: selectedProject?.default_branch || 'main',
+      work_branch: '',
       publish_mode: publishModeOptions?.[0]?.value || 'local',
     });
     setRunDraftModalOpen(true);
@@ -469,7 +523,12 @@ export default function FlowDebugger() {
   const confirmRunDraft = async () => {
     try {
       const values = await runDraftForm.validateFields();
-      const started = await runDraft(values.feature_request, values.target_branch, values.publish_mode);
+      const started = await runDraft(
+        values.feature_request,
+        values.target_branch,
+        values.publish_mode,
+        values.work_branch,
+      );
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
@@ -619,13 +678,122 @@ export default function FlowDebugger() {
   const isGraphPanelVisible = visiblePanels.includes('graph');
   const isInfoPanelVisible = visiblePanels.includes('info');
   const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
+  const hasResizableCenterPanels = isGraphPanelVisible && isInfoPanelVisible;
+
+  useEffect(() => {
+    if (!hasResizableCenterPanels) {
+      return undefined;
+    }
+    const normalizeInfoHeight = () => {
+      setInfoPanelHeightPx((prev) => {
+        const fallback = (centerColumnRef.current?.clientHeight || 0) * INFO_PANEL_DEFAULT_HEIGHT_RATIO;
+        const nextValue = Number.isFinite(prev) && prev > 0 ? prev : fallback;
+        return clampInfoPanelHeight(nextValue);
+      });
+    };
+    normalizeInfoHeight();
+    window.addEventListener('resize', normalizeInfoHeight);
+    return () => {
+      window.removeEventListener('resize', normalizeInfoHeight);
+    };
+  }, [clampInfoPanelHeight, hasResizableCenterPanels]);
+
+  useEffect(() => {
+    if (!Number.isFinite(infoPanelHeightPx) || infoPanelHeightPx <= 0) {
+      return;
+    }
+    storeInfoPanelHeight(infoPanelHeightPx);
+  }, [infoPanelHeightPx]);
+
+  const startInfoPanelResize = useCallback((event) => {
+    if (!hasResizableCenterPanels || !Number.isFinite(infoPanelHeightPx)) {
+      return;
+    }
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = infoPanelHeightPx;
+    setIsInfoPanelResizing(true);
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+
+    const handleMouseMove = (moveEvent) => {
+      const delta = moveEvent.clientY - startY;
+      setInfoPanelHeightPx(clampInfoPanelHeight(startHeight - delta));
+    };
+
+    const stopResize = () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+      setIsInfoPanelResizing(false);
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', stopResize);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', stopResize);
+  }, [clampInfoPanelHeight, hasResizableCenterPanels, infoPanelHeightPx]);
+
+  const resetInfoPanelHeight = useCallback(() => {
+    const containerHeight = centerColumnRef.current?.clientHeight || 0;
+    const defaultHeight = containerHeight > 0
+      ? containerHeight * INFO_PANEL_DEFAULT_HEIGHT_RATIO
+      : INFO_PANEL_MIN_HEIGHT_PX;
+    setInfoPanelHeightPx(clampInfoPanelHeight(defaultHeight));
+  }, [clampInfoPanelHeight]);
+
+  const handleInfoPanelResizerKeyDown = useCallback((event) => {
+    if (!hasResizableCenterPanels || !Number.isFinite(infoPanelHeightPx)) {
+      return;
+    }
+    if (event.key === 'Home') {
+      event.preventDefault();
+      setInfoPanelHeightPx(clampInfoPanelHeight(INFO_PANEL_MIN_HEIGHT_PX));
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      const containerHeight = centerColumnRef.current?.clientHeight || 0;
+      setInfoPanelHeightPx(clampInfoPanelHeight(containerHeight));
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      resetInfoPanelHeight();
+      return;
+    }
+    const step = event.shiftKey ? 40 : 20;
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setInfoPanelHeightPx(clampInfoPanelHeight(infoPanelHeightPx + step));
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setInfoPanelHeightPx(clampInfoPanelHeight(infoPanelHeightPx - step));
+    }
+  }, [clampInfoPanelHeight, hasResizableCenterPanels, infoPanelHeightPx, resetInfoPanelHeight]);
+
+  const centerColumnStyle = hasResizableCenterPanels && Number.isFinite(infoPanelHeightPx)
+    ? { '--run-console-info-panel-height': `${infoPanelHeightPx}px` }
+    : undefined;
+
   const projectNameById = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
     [projects],
   );
-  const selectedDebugRun = debugRunsWithLiveStatus.find((item) => item.run_id === selectedRunId) || null;
-  const headerProjectId = run?.project_id || selectedDebugRun?.project_id || selectedProjectId;
-  const headerProjectName = headerProjectId ? projectNameById.get(headerProjectId) : null;
+  const breadcrumbProjectName = useMemo(() => {
+    const projectId = run?.project_id || selectedProjectId;
+    return projectId ? projectNameById.get(projectId) || null : null;
+  }, [projectNameById, run?.project_id, selectedProjectId]);
+  const breadcrumbProjectText = useMemo(() => {
+    if (!breadcrumbProjectName) {
+      return null;
+    }
+    return `on project "${breadcrumbProjectName}"`;
+  }, [breadcrumbProjectName]);
 
   const applyVersionToDraft = useCallback(async (versionValue) => {
     if (!baseFlowId) return;
@@ -872,16 +1040,10 @@ export default function FlowDebugger() {
 
   return (
     <div className="flow-debugger-page">
-      {/* Header */}
-      <div className="page-header">
-        <Space>
-          <BugOutlined />
-          <Title level={4} style={{ margin: 0 }}>
-            Flow Debugger — {flowParam}{headerProjectName ? `: on project "${headerProjectName}"` : ''}
-          </Title>
-        </Space>
-      </div>
       <HeaderBreadcrumbChipsPortal>
+        {breadcrumbProjectText && (
+          <Text type="secondary" style={{ whiteSpace: 'nowrap' }}>{breadcrumbProjectText}</Text>
+        )}
         {run && (
           <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
         )}
@@ -1074,7 +1236,11 @@ export default function FlowDebugger() {
 
         {/* Center: tab section + information */}
         {(isGraphPanelVisible || isInfoPanelVisible) && (
-          <div className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}`}>
+          <div
+            ref={centerColumnRef}
+            className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
+            style={centerColumnStyle}
+          >
             {isGraphPanelVisible && (
               <div ref={graphPanelRef} className="flow-debugger-graph-shell">
                 <Card className="flow-debugger-center-card">
@@ -1150,8 +1316,24 @@ export default function FlowDebugger() {
               </div>
             )}
 
+            {hasResizableCenterPanels && (
+              <div
+                className={`run-console-panel-resizer${isInfoPanelResizing ? ' is-active' : ''}`}
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize information panel"
+                tabIndex={0}
+                onMouseDown={startInfoPanelResize}
+                onDoubleClick={resetInfoPanelHeight}
+                onKeyDown={handleInfoPanelResizerKeyDown}
+              />
+            )}
+
             {isInfoPanelVisible && (
-              <div ref={infoPanelRef} className="flow-debugger-info-shell">
+              <div
+                ref={infoPanelRef}
+                className={`flow-debugger-info-shell${hasResizableCenterPanels ? ' flow-debugger-info-shell--resizable' : ''}`}
+              >
                 <Card
                   className="flow-debugger-bottom-card"
                   size="small"
@@ -1248,13 +1430,27 @@ export default function FlowDebugger() {
         destroyOnClose
       >
         <Form form={runDraftForm} layout="vertical">
-          <Form.Item
-            label="Target branch (branch to work with)"
-            name="target_branch"
-            rules={[{ required: true, message: 'Specify target branch' }]}
-          >
-            <Input placeholder="main" />
-          </Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Source branch (branch off from)"
+                name="target_branch"
+                rules={[{ required: true, message: 'Specify source branch' }]}
+                tooltip="The base branch the run will clone and create the work branch from. Also the PR base for publish_mode=pr."
+              >
+                <Input placeholder="main" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Work branch (commits land here)"
+                name="work_branch"
+                tooltip="Optional. The new branch the run's commits go to. Pushed in publish_mode=branch and used as the PR head in publish_mode=pr."
+              >
+                <Input placeholder="debug/<timestamp> (default)" />
+              </Form.Item>
+            </Col>
+          </Row>
           <Form.Item
             label="Publish mode"
             name="publish_mode"

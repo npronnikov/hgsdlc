@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Card,
@@ -40,6 +40,7 @@ const STATUS_COLORS = {
   created: 'default',
   skipped: 'default',
 };
+const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
 
 function shortSha(value) {
   if (!value) {
@@ -181,6 +182,52 @@ function renderExecutionContextValue(value, { mono = false } = {}) {
   return <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>;
 }
 
+function detectLanguage(path) {
+  if (!path) {
+    return 'plaintext';
+  }
+  const ext = String(path).split('.').pop()?.toLowerCase();
+  const map = {
+    md: 'markdown',
+    json: 'json',
+    yaml: 'yaml',
+    yml: 'yaml',
+    js: 'javascript',
+    jsx: 'javascript',
+    ts: 'typescript',
+    tsx: 'typescript',
+    java: 'java',
+    py: 'python',
+    sql: 'sql',
+    xml: 'xml',
+    html: 'html',
+    css: 'css',
+    sh: 'shell',
+    bash: 'shell',
+  };
+  return map[ext] || 'plaintext';
+}
+
+function normalizeScope(value) {
+  return String(value || 'run').trim().toLowerCase() === 'project' ? 'project' : 'run';
+}
+
+function normalizePath(value) {
+  return String(value || '').trim().replace(/\\/g, '/');
+}
+
+function pathMatchesDeclaration(artifactPath, declaredPath) {
+  const normalizedDeclared = normalizePath(declaredPath);
+  if (!normalizedDeclared) {
+    return false;
+  }
+  const normalizedArtifact = normalizePath(artifactPath);
+  if (normalizedArtifact === normalizedDeclared) {
+    return true;
+  }
+  return normalizedArtifact.endsWith(`/${normalizedDeclared}`);
+}
+
 function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   const [content, setContent] = useState('');
   const [running, setRunning] = useState(true);
@@ -254,11 +301,19 @@ export default function NodeDetailPanel({
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState('');
   const [retryPublishLoading, setRetryPublishLoading] = useState(false);
+  const [nodeArtifacts, setNodeArtifacts] = useState([]);
+  const [artifactsLoading, setArtifactsLoading] = useState(false);
+  const [artifactsError, setArtifactsError] = useState('');
+  const [selectedProducedArtifactKey, setSelectedProducedArtifactKey] = useState('');
+  const [selectedArtifactContent, setSelectedArtifactContent] = useState('');
+  const [artifactContentLoading, setArtifactContentLoading] = useState(false);
+  const [artifactContentError, setArtifactContentError] = useState('');
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
   const producedArtifacts = nodeModel?.data?.producedArtifacts || nodeModel?.producedArtifacts || [];
   const configuredSkillRefs = nodeModel?.data?.skillRefs || nodeModel?.skillRefs || [];
+  const selectedNodeId = String(nodeModel?.id || '').trim();
   const executionContextRows = Array.isArray(executionContext)
     ? executionContext.map((entry, index) => {
       const normalized = (entry && typeof entry === 'object' && !Array.isArray(entry)) ? entry : { value: entry };
@@ -276,8 +331,13 @@ export default function NodeDetailPanel({
     })
     : [];
   const status = nodeExecution?.status;
+  const isRunActive = ACTIVE_RUN_STATUSES.includes(String(run?.status || ''));
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
-  const isAiNode = String(nodeKind || '').toLowerCase() === 'ai';
+  const normalizedNodeKind = String(nodeKind || '').toLowerCase();
+  const isAiNode = normalizedNodeKind === 'ai';
+  const isHumanInputNode = normalizedNodeKind === 'human_input';
+  const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
+  const isArtifactsTabEligibleNode = isAiNode || isHumanInputNode;
 
   useEffect(() => {
     let cancelled = false;
@@ -392,6 +452,118 @@ export default function NodeDetailPanel({
       setRetryPublishLoading(false);
     }
   }, [onRunUpdated, runId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadNodeArtifacts = async () => {
+      setNodeArtifacts([]);
+      setArtifactsError('');
+      setSelectedProducedArtifactKey('');
+      setSelectedArtifactContent('');
+      setArtifactContentError('');
+      setArtifactContentLoading(false);
+      if (!isArtifactsTabEligibleNode || !runId || !selectedNodeId || producedArtifacts.length === 0) {
+        setArtifactsLoading(false);
+        return;
+      }
+      setArtifactsLoading(true);
+      try {
+        const list = await apiRequest(`/runs/${runId}/artifacts`);
+        if (cancelled) {
+          return;
+        }
+        const filtered = (Array.isArray(list) ? list : []).filter((artifact) => artifact?.node_id === selectedNodeId);
+        setNodeArtifacts(filtered);
+      } catch (err) {
+        if (!cancelled) {
+          setArtifactsError(err.message || 'Failed to load artifacts');
+        }
+      } finally {
+        if (!cancelled) {
+          setArtifactsLoading(false);
+        }
+      }
+    };
+    loadNodeArtifacts();
+    return () => {
+      cancelled = true;
+    };
+  }, [isArtifactsTabEligibleNode, producedArtifacts.length, runId, selectedNodeId]);
+
+  const producedArtifactRows = useMemo(() => {
+    if (!Array.isArray(producedArtifacts) || producedArtifacts.length === 0) {
+      return [];
+    }
+    return producedArtifacts.map((requirement, index) => {
+      const path = normalizePath(requirement?.path);
+      const scope = normalizeScope(requirement?.scope);
+      const artifact = nodeArtifacts.find((candidate) => (
+        normalizeScope(candidate?.scope) === scope
+          && pathMatchesDeclaration(candidate?.path, path)
+      )) || null;
+      return {
+        key: `${scope}:${path || `artifact-${index}`}:${index}`,
+        index: index + 1,
+        path,
+        scope,
+        required: requirement?.required === true,
+        modifiable: requirement?.modifiable === true,
+        artifact,
+      };
+    });
+  }, [nodeArtifacts, producedArtifacts]);
+
+  useEffect(() => {
+    if (producedArtifactRows.length === 0) {
+      setSelectedProducedArtifactKey('');
+      return;
+    }
+    const hasCurrent = producedArtifactRows.some((row) => row.key === selectedProducedArtifactKey);
+    if (hasCurrent) {
+      return;
+    }
+    const firstWithArtifact = producedArtifactRows.find((row) => row.artifact);
+    setSelectedProducedArtifactKey((firstWithArtifact || producedArtifactRows[0]).key);
+  }, [producedArtifactRows, selectedProducedArtifactKey]);
+
+  const selectedProducedArtifactRow = useMemo(
+    () => producedArtifactRows.find((row) => row.key === selectedProducedArtifactKey) || null,
+    [producedArtifactRows, selectedProducedArtifactKey]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadArtifactContent = async () => {
+      setSelectedArtifactContent('');
+      setArtifactContentError('');
+      if (!runId || !selectedProducedArtifactRow?.artifact?.artifact_version_id) {
+        setArtifactContentLoading(false);
+        return;
+      }
+      setArtifactContentLoading(true);
+      try {
+        const response = await apiRequest(
+          `/runs/${runId}/artifacts/${selectedProducedArtifactRow.artifact.artifact_version_id}/content`
+        );
+        if (cancelled) {
+          return;
+        }
+        setSelectedArtifactContent(String(response?.content || ''));
+      } catch (err) {
+        if (!cancelled) {
+          setArtifactContentError(err.message || 'Failed to load artifact content');
+        }
+      } finally {
+        if (!cancelled) {
+          setArtifactContentLoading(false);
+        }
+      }
+    };
+    loadArtifactContent();
+    return () => {
+      cancelled = true;
+    };
+  }, [runId, selectedProducedArtifactRow?.artifact?.artifact_version_id]);
 
   if (!nodeModel) {
     if (!runId) {
@@ -578,6 +750,8 @@ export default function NodeDetailPanel({
           <AuditTab
             runId={runId}
             nodeExecutions={nodeExecutions}
+            autoRefresh={isRunActive}
+            refreshIntervalMs={2000}
           />
         ),
       },
@@ -856,15 +1030,119 @@ export default function NodeDetailPanel({
       nodeExecutions={nodeExecutions}
       preFilterNodeExecutionId={nodeExecution.node_execution_id}
       hideNodeExecutionFilter
+      autoRefresh={isRunActive}
+      refreshIntervalMs={2000}
     />
   ) : (
     <Text type="secondary">No execution yet</Text>
   );
 
+  const artifactsTab = (
+    <div className="node-detail-tab-fill">
+      <div className="node-detail-artifacts-layout">
+        <div className="node-detail-artifacts-list">
+          {artifactsLoading ? (
+            <div className="node-detail-tab-fill node-detail-tab-centered">
+              <Spin />
+            </div>
+          ) : (
+            <Table
+              size="small"
+              bordered
+              pagination={false}
+              rowKey="key"
+              dataSource={producedArtifactRows}
+              rowClassName={(row) => (row.key === selectedProducedArtifactKey ? 'node-detail-artifact-row-selected' : '')}
+              onRow={(row) => ({
+                onClick: () => setSelectedProducedArtifactKey(row.key),
+              })}
+              columns={[
+                {
+                  title: '#',
+                  dataIndex: 'index',
+                  key: 'index',
+                  width: 44,
+                  render: (value) => <span className="mono">{value}</span>,
+                },
+                {
+                  title: 'Path',
+                  dataIndex: 'path',
+                  key: 'path',
+                  render: (value) => <span className="mono">{value || '—'}</span>,
+                },
+                {
+                  title: 'Scope',
+                  dataIndex: 'scope',
+                  key: 'scope',
+                  width: 88,
+                  render: (value) => <Tag>{value}</Tag>,
+                },
+                {
+                  title: 'Status',
+                  key: 'status',
+                  width: 104,
+                  render: (_, row) => (row.artifact
+                    ? <Tag color="success">available</Tag>
+                    : <Tag color="default">missing</Tag>),
+                },
+              ]}
+            />
+          )}
+          {!artifactsLoading && artifactsError && (
+            <Text type="danger">{artifactsError}</Text>
+          )}
+        </div>
+        <div className="node-detail-artifacts-content">
+          {!selectedProducedArtifactRow ? (
+            <div className="node-detail-tab-fill node-detail-tab-centered">
+              <Text type="secondary">Select a produced artifact</Text>
+            </div>
+          ) : !selectedProducedArtifactRow.artifact ? (
+            <div className="node-detail-tab-fill node-detail-tab-centered">
+              <Text type="secondary">No materialized content for selected declaration yet.</Text>
+            </div>
+          ) : artifactContentLoading ? (
+            <div className="node-detail-tab-fill node-detail-tab-centered">
+              <Spin />
+            </div>
+          ) : artifactContentError ? (
+            <div className="node-detail-tab-fill node-detail-tab-centered">
+              <Text type="danger">{artifactContentError}</Text>
+            </div>
+          ) : (
+            <>
+              <Space size={12} wrap style={{ marginBottom: 8 }}>
+                <Text type="secondary">Key: <span className="mono">{selectedProducedArtifactRow.artifact.artifact_key}</span></Text>
+                <Text type="secondary">Version: <span className="mono">v{selectedProducedArtifactRow.artifact.version_no}</span></Text>
+                <Text type="secondary">Size: {selectedProducedArtifactRow.artifact.size_bytes
+                  ? `${selectedProducedArtifactRow.artifact.size_bytes} B`
+                  : '—'}
+                </Text>
+              </Space>
+              <div className="node-detail-editor-fill">
+                <Editor
+                  height="100%"
+                  language={detectLanguage(selectedProducedArtifactRow.artifact.path)}
+                  value={selectedArtifactContent}
+                  beforeMount={configureMonacoThemes}
+                  theme={monacoTheme}
+                  options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   const detailTabItems = [
     { key: 'config', label: 'Node Instruction', children: configTab },
     { key: 'prompt', label: 'Prompt', children: promptTab },
-    ...(isAiNode ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
+    ...(isArtifactsTabEligibleNode && producedArtifactRows.length > 0
+      ? [{ key: 'artifacts', label: 'Artifacts', children: artifactsTab }]
+      : []),
+    ...((isAiNode || isHumanGateNode) ? [{ key: 'summary', label: 'Summary', children: summaryTab }] : []),
     { key: 'log', label: 'Log', children: logTab },
     { key: 'info', label: 'Info', children: infoTab },
     { key: 'audit', label: 'Audit', children: auditTab },

@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.catalog.skill.SkillTemplateService;
 import ru.hgd.sdlc.application.catalog.skill.command.RequestSkillDeprecationCommand;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -32,7 +33,8 @@ class SkillServiceTest {
                 repository,
                 Mockito.mock(SkillTemplateService.class),
                 Mockito.mock(PublicationService.class),
-                Mockito.mock(SkillPackageService.class)
+                Mockito.mock(SkillPackageService.class),
+                Mockito.mock(ClockPort.class)
         );
     }
 

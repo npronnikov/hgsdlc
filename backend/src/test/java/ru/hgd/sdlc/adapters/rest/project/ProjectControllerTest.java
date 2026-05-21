@@ -36,6 +36,7 @@ class ProjectControllerTest {
 
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Test Project",
+                "description", "Test project description",
                 "repo_url", "https://example.com/test.git"
         ));
 
@@ -47,6 +48,7 @@ class ProjectControllerTest {
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.id").exists())
                 .andExpect(jsonPath("$.data.default_branch").value("main"))
+                .andExpect(jsonPath("$.data.description").value("Test project description"))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
@@ -59,10 +61,12 @@ class ProjectControllerTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
-                .andExpect(jsonPath("$.data.id").value(projectId.toString()));
+                .andExpect(jsonPath("$.data.id").value(projectId.toString()))
+                .andExpect(jsonPath("$.data.description").value("Test project description"));
 
         String updatePayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Updated Project",
+                "description", "Updated description",
                 "resource_version", version
         ));
 
@@ -72,7 +76,8 @@ class ProjectControllerTest {
                         .content(updatePayload))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
-                .andExpect(jsonPath("$.data.name").value("Updated Project"));
+                .andExpect(jsonPath("$.data.name").value("Updated Project"))
+                .andExpect(jsonPath("$.data.description").value("Updated description"));
     }
 
     private String loginAsTestUser() throws Exception {

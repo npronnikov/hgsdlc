@@ -17,11 +17,11 @@
       "description" : "Runtime baseline flow for snapshots",
       "fail_on_missing_declared_output" : true,
       "fail_on_missing_expected_mutation" : true,
+      "failure_node_id" : "complete",
       "id" : "baseline-flow",
       "nodes" : [ {
         "allowed_actions" : null,
         "allowed_roles" : null,
-        "checkpoint_before_run" : false,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,
@@ -40,12 +40,8 @@
         "instruction" : "echo \"snapshot line\" >> README.md\n",
         "max_failure_transitions" : null,
         "node_kind" : null,
-        "on_failure" : {
-          "max_loop_count" : null,
-          "session_policy" : null,
-          "transition" : "complete"
-        },
         "on_success" : {
+          "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
           "transition" : "review-change"
@@ -60,6 +56,7 @@
         "response_schema" : null,
         "retry_policy" : null,
         "review_artifacts" : null,
+        "routing_type" : null,
         "skill_refs" : null,
         "success_exit_codes" : null,
         "title" : "Implement Change",
@@ -68,7 +65,6 @@
       }, {
         "allowed_actions" : null,
         "allowed_roles" : [ "FLOW_CONFIGURATOR" ],
-        "checkpoint_before_run" : null,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,
@@ -83,11 +79,13 @@
         "max_failure_transitions" : null,
         "node_kind" : null,
         "on_approve" : {
+          "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
           "transition" : "complete"
         },
         "on_rework" : {
+          "keep_changes" : null,
           "max_loop_count" : null,
           "session_policy" : null,
           "transition" : "implement-change"
@@ -97,6 +95,7 @@
         "response_schema" : null,
         "retry_policy" : null,
         "review_artifacts" : null,
+        "routing_type" : null,
         "skill_refs" : null,
         "success_exit_codes" : null,
         "title" : "Review",
@@ -105,7 +104,6 @@
       }, {
         "allowed_actions" : null,
         "allowed_roles" : null,
-        "checkpoint_before_run" : null,
         "command_engine" : null,
         "command_spec" : null,
         "completion_policy" : null,
@@ -124,6 +122,7 @@
         "response_schema" : null,
         "retry_policy" : null,
         "review_artifacts" : null,
+        "routing_type" : null,
         "skill_refs" : null,
         "success_exit_codes" : null,
         "title" : "Terminal",

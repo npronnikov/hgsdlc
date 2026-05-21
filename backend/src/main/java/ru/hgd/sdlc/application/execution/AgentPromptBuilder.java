@@ -11,9 +11,11 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -63,15 +65,11 @@ public class AgentPromptBuilder {
             NodeModel node,
             NodeExecutionEntity execution,
             List<Map<String, Object>> resolvedContext,
-            List<WorkflowProgressEntry> workflowProgress,
-            String reworkInstruction
+            List<WorkflowProgressEntry> workflowProgress
     ) {
         boolean startNode = isStartNode(flowModel, node);
-        String rework = trimToNull(reworkInstruction);
-        String instruction = trimToNull(node.getInstruction());
-        boolean taskIsRework = rework != null;
-        String task = taskIsRework ? rework : instruction;
-        String nodeInstructionContext = taskIsRework ? instruction : null;
+        String instruction = TextUtil.trimToNull(node.getInstruction());
+        String task = instruction;
 
         PromptTexts texts = resolvePromptTexts();
         List<String> inputs = summarizePromptInputs(run, resolvedContext, texts);
@@ -83,12 +81,11 @@ public class AgentPromptBuilder {
         AgentInput agentInput = new AgentInput(
                 startNode,
                 task,
-                taskIsRework,
-                nodeInstructionContext,
                 inputs,
                 outputFiles,
                 projectChangePaths,
                 hasProjectChanges,
+                isDynamicRouting(node),
                 workflowProgress == null ? List.of() : workflowProgress,
                 summarizeNodeSkills(node),
                 node.getId(),
@@ -102,10 +99,11 @@ public class AgentPromptBuilder {
         String rendered = promptTemplate
                 .replace(SYSTEM_INTRO_SECTION_TOKEN,      buildSystemIntroSection(texts))
                 .replace(WORKFLOW_PROGRESS_SECTION_TOKEN, buildWorkflowProgressSection(a.workflowProgress(), a.stepId(), a.attemptNo(), texts))
-                .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), a.taskIsRework(), a.nodeInstructionContext(), texts))
+                .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), texts))
                 .replace(INPUTS_SECTION_TOKEN,            buildInputsSection(a.inputs(), texts))
                 .replace(EXPECTED_OUTPUTS_SECTION_TOKEN,  buildExpectedOutputsSection(a.outputFiles(), a.projectChangePaths(), a.hasProjectChanges(), texts))
-                .replace(STRUCTURED_OUTPUT_SECTION_TOKEN, buildStructuredOutputSection(a.stepId(), a.attemptNo(), texts))
+                .replace(STRUCTURED_OUTPUT_SECTION_TOKEN, buildStructuredOutputSection(
+                        a.stepId(), a.attemptNo(), a.dynamicRouting(), texts))
                 .replace(FOOTER_SECTION_TOKEN,            buildFooterSection(a.skills(), texts));
         return normalizePrompt(rendered);
     }
@@ -138,26 +136,17 @@ public class AgentPromptBuilder {
         return sb.toString();
     }
 
-    private String buildTaskSection(String task, boolean taskIsRework, String nodeInstructionContext, PromptTexts texts) {
-        if (task == null && nodeInstructionContext == null) {
+    private String buildTaskSection(String task, PromptTexts texts) {
+        if (task == null) {
+            return "";
+        }
+        String normalizedTask = normalizeTaskInstruction(task);
+        if (normalizedTask == null) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        if (taskIsRework) {
-            sb.append(texts.reworkTaskHeader()).append("\n");
-            if (task != null) {
-                sb.append(task).append("\n");
-            }
-            if (nodeInstructionContext != null) {
-                sb.append("\n").append(texts.nodeInstructionContextHeader()).append("\n");
-                sb.append(nodeInstructionContext).append("\n");
-            }
-        } else {
-            sb.append(texts.taskHeader()).append("\n");
-            if (task != null) {
-                sb.append(task).append("\n");
-            }
-        }
+        sb.append(texts.taskHeader()).append("\n");
+        sb.append(normalizedTask).append("\n");
         sb.append("\n");
         return sb.toString();
     }
@@ -202,16 +191,20 @@ public class AgentPromptBuilder {
         return sb.toString();
     }
 
-    private String buildStructuredOutputSection(String stepId, int attemptNo, PromptTexts texts) {
+    private String buildStructuredOutputSection(String stepId, int attemptNo, boolean dynamicRouting, PromptTexts texts) {
+        String routeJsonLine = dynamicRouting
+                ? ",\n  \"route\": \"user_defined_route\""
+                : "";
         return texts.structuredOutput()
                 .replace("{step_id}", stepId != null ? stepId : "")
                 .replace("{attempt_no}", String.valueOf(attemptNo))
                 .replace("{step_summary_path}", buildStepSummaryPath(stepId, attemptNo))
+                .replace("{route_json_line}", routeJsonLine)
                 .stripTrailing() + "\n\n";
     }
 
     private String buildStepSummaryPath(String stepId, int attemptNo) {
-        String normalizedStepId = trimToNull(stepId);
+        String normalizedStepId = TextUtil.trimToNull(stepId);
         if (normalizedStepId == null) {
             normalizedStepId = "node";
         }
@@ -223,7 +216,6 @@ public class AgentPromptBuilder {
         if (skills == null || skills.isEmpty()) {
             sb.append(texts.footerNoSkills()).append("\n");
         } else {
-            sb.append(texts.footer()).append("\n");
             sb.append(texts.skillsListHeader()).append("\n");
             for (String skill : skills) {
                 sb.append("- ").append(skill).append("\n");
@@ -255,8 +247,6 @@ public class AgentPromptBuilder {
                     text(root, "/sections/workflow_progress_header"),
                     text(root, "/sections/workflow_progress_step"),
                     text(root, "/sections/task_header"),
-                    text(root, "/sections/rework_task_header"),
-                    text(root, "/sections/node_instruction_context_header"),
                     text(root, "/sections/system_rules_begin"),
                     text(root, "/sections/system_rules_end"),
                     text(root, "/sections/inputs_header"),
@@ -280,7 +270,7 @@ public class AgentPromptBuilder {
         if (node.isMissingNode() || node.isNull()) {
             throw new IllegalStateException("Missing prompt text: " + jsonPointer);
         }
-        String value = trimToNull(node.asText());
+        String value = TextUtil.trimToNull(node.asText());
         if (value == null) {
             throw new IllegalStateException("Blank prompt text: " + jsonPointer);
         }
@@ -290,14 +280,14 @@ public class AgentPromptBuilder {
     private List<String> summarizePromptInputs(RunEntity run, List<Map<String, Object>> resolvedContext, PromptTexts texts) {
         List<String> inputs = new ArrayList<>();
         for (Map<String, Object> contextEntry : resolvedContext) {
-            String type = normalize(asString(contextEntry.get("type")));
+            String type = TextUtil.normalize(asString(contextEntry.get("type")));
             switch (type) {
                 case "artifact_ref" -> {
-                    String artifactKey = trimToNull(asString(contextEntry.get("artifact_key")));
-                    String path = normalizePromptInputPath(trimToNull(asString(contextEntry.get("path"))), run);
-                    String transferMode = normalize(asString(contextEntry.get("transfer_mode")));
+                    String artifactKey = TextUtil.trimToNull(asString(contextEntry.get("artifact_key")));
+                    String path = normalizePromptInputPath(TextUtil.trimToNull(asString(contextEntry.get("path"))), run);
+                    String transferMode = TextUtil.normalize(asString(contextEntry.get("transfer_mode")));
                     if ("by_value".equals(transferMode)) {
-                        String content = trimToNull(asString(contextEntry.get("content")));
+                        String content = TextUtil.trimToNull(asString(contextEntry.get("content")));
                         String sizeBytes = String.valueOf(asLong(contextEntry.get("size_bytes")));
                         long sizeTokensApprox = asLong(contextEntry.get("size_tokens_approx"));
                         if (sizeTokensApprox <= 0) {
@@ -336,7 +326,7 @@ public class AgentPromptBuilder {
             if (!inputPath.isAbsolute()) {
                 return normalized;
             }
-            String workspaceRootRaw = run == null ? null : trimToNull(run.getWorkspaceRoot());
+            String workspaceRootRaw = run == null ? null : TextUtil.trimToNull(run.getWorkspaceRoot());
             if (workspaceRootRaw != null) {
                 Path workspaceRoot = Path.of(workspaceRootRaw).toAbsolutePath().normalize();
                 Path absoluteInputPath = inputPath.toAbsolutePath().normalize();
@@ -368,8 +358,8 @@ public class AgentPromptBuilder {
             if (requirement == null || !Boolean.TRUE.equals(requirement.getRequired())) {
                 continue;
             }
-            String path = trimToNull(requirement.getPath());
-            if (path != null && !"project".equals(normalize(requirement.getScope()))) {
+            String path = TextUtil.trimToNull(requirement.getPath());
+            if (path != null && !"project".equals(TextUtil.normalize(requirement.getScope()))) {
                 outputFiles.add(runScopeArtifactPath(node, execution, path));
             }
         }
@@ -384,8 +374,8 @@ public class AgentPromptBuilder {
             if (artifact == null || !Boolean.TRUE.equals(artifact.getRequired())) {
                 continue;
             }
-            if ("project".equals(normalize(artifact.getScope()))) {
-                String path = trimToNull(artifact.getPath());
+            if ("project".equals(TextUtil.normalize(artifact.getScope()))) {
+                String path = TextUtil.trimToNull(artifact.getPath());
                 if (path != null) {
                     paths.add(path);
                 }
@@ -397,7 +387,7 @@ public class AgentPromptBuilder {
                 if (mutation == null || !Boolean.TRUE.equals(mutation.getRequired())) {
                     continue;
                 }
-                String path = trimToNull(mutation.getPath());
+                String path = TextUtil.trimToNull(mutation.getPath());
                 if (path != null) {
                     paths.add(path);
                 }
@@ -442,19 +432,30 @@ public class AgentPromptBuilder {
                 && flowModel.getStartNodeId().equals(node.getId());
     }
 
-    private String normalize(String value) {
-        if (value == null) {
-            return "";
+    private boolean isDynamicRouting(NodeModel node) {
+        if (node == null) {
+            return false;
         }
-        return value.trim().toLowerCase().replace('-', '_').replace(' ', '_');
+        String routingType = TextUtil.normalize(TextUtil.trimToNull(node.getRoutingType()));
+        return RoutingType.DYNAMIC.equals(routingType);
     }
 
-    private String trimToNull(String value) {
-        if (value == null) {
+    private String normalizeTaskInstruction(String task) {
+        if (task == null) {
             return null;
         }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        List<String> filtered = task.lines()
+                .filter((line) -> {
+                    String trimmed = line == null ? null : line.trim();
+                    if (trimmed == null || trimmed.isEmpty()) {
+                        return true;
+                    }
+                    return !"Строго следуй подключенному skill.".equals(trimmed)
+                            && !"Strictly follow the attached skill.".equals(trimmed);
+                })
+                .toList();
+        String normalized = String.join("\n", filtered).trim();
+        return normalized.isEmpty() ? null : normalized;
     }
 
     private String asString(Object value) {
@@ -477,12 +478,11 @@ public class AgentPromptBuilder {
     public record AgentInput(
             boolean startNode,
             String task,
-            boolean taskIsRework,
-            String nodeInstructionContext,
             List<String> inputs,
             List<String> outputFiles,
             List<String> projectChangePaths,
             boolean hasProjectChanges,
+            boolean dynamicRouting,
             List<WorkflowProgressEntry> workflowProgress,
             List<String> skills,
             String stepId,
@@ -496,8 +496,6 @@ public class AgentPromptBuilder {
             String workflowProgressHeader,
             String workflowProgressStep,
             String taskHeader,
-            String reworkTaskHeader,
-            String nodeInstructionContextHeader,
             String systemRulesBegin,
             String systemRulesEnd,
             String inputsHeader,

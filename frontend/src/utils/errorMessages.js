@@ -117,7 +117,6 @@ const RULES = [
   },
   { re: /human_approval gate requires on_approve: (.+)/i, msg: (_, id) => `human_approval gate requires on_approve: ${id}` },
   { re: /human_approval gate requires on_rework: (.+)/i, msg: (_, id) => `human_approval gate requires on_rework: ${id}` },
-  { re: /checkpoint_before_run is only allowed for ai\/command nodes: (.+)/i, msg: (_, id) => `checkpoint_before_run is allowed only for ai/command nodes: ${id}` },
   { re: /retry_policy must be an object for AI node: (.+)/i, msg: (_, id) => `retry_policy must be object for AI node: ${id}` },
   { re: /retry_policy\.attempts must be >= 1 for AI node: (.+)/i, msg: (_, id) => `retry_policy.attempts must be >= 1 for AI node: ${id}` },
   { re: /retry_policy\.on_errors must be a non-empty array for AI node: (.+)/i, msg: (_, id) => `retry_policy.on_errors must be a non-empty array for AI node: ${id}` },

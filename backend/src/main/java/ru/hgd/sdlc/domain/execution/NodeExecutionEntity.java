@@ -46,14 +46,14 @@ public class NodeExecutionEntity {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
-    @Column(name = "checkpoint_enabled", nullable = false)
-    private boolean checkpointEnabled;
+    @Column(name = "pre_attempt_sha", length = 64)
+    private String preAttemptSha;
 
-    @Column(name = "checkpoint_commit_sha", length = 64)
-    private String checkpointCommitSha;
+    @Column(name = "checkpoint_ref", length = 512)
+    private String checkpointRef;
 
-    @Column(name = "checkpoint_created_at")
-    private Instant checkpointCreatedAt;
+    @Column(name = "pre_attempt_created_at")
+    private Instant preAttemptCreatedAt;
 
     @Column(name = "agent_session_id", length = 255)
     private String agentSessionId;

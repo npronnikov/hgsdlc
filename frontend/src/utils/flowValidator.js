@@ -11,12 +11,74 @@ import {
 export const EXECUTION_CONTEXT_TYPES = [
   { value: 'artifact_ref', label: 'Artifact' },
 ];
+const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
+
+function collectHandlerEntries(node) {
+  const data = node.data || {};
+  const entries = [];
+  if (data.onSuccess) entries.push({ node, label: 'on_success', target: data.onSuccess });
+  if (data.onFailure) entries.push({ node, label: 'on_failure', target: data.onFailure });
+  if (data.onSubmit) entries.push({ node, label: 'on_submit', target: data.onSubmit });
+  if (data.onApprove) entries.push({ node, label: 'on_approve', target: data.onApprove });
+  if (data.onRework?.transition) {
+    entries.push({
+      node,
+      label: 'on_rework',
+      target: data.onRework.transition,
+      maxLoopCount: data.onRework.maxLoopCount,
+    });
+  }
+  (data.customHandlers || []).forEach((handler) => {
+    const name = String(handler?.name || '').trim();
+    const target = String(handler?.transition || '').trim();
+    if (name && target) {
+      entries.push({
+        node,
+        label: name,
+        target,
+        maxLoopCount: handler?.maxLoopCount,
+      });
+    }
+  });
+  return entries;
+}
+
+function computeCyclicExecutorEdges(nodes, startNodeId) {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const cyclicEdges = new Set();
+  if (!startNodeId || !nodesById.has(startNodeId)) {
+    return cyclicEdges;
+  }
+  const visited = new Set();
+  const stack = new Set();
+  const dfs = (nodeId) => {
+    const node = nodesById.get(nodeId);
+    if (!node) return;
+    visited.add(nodeId);
+    stack.add(nodeId);
+    collectHandlerEntries(node).forEach((entry) => {
+      const target = entry.target;
+      if (!target || !nodesById.has(target)) return;
+      if (stack.has(target)) {
+        cyclicEdges.add(`${node.id}::${entry.label}`);
+        return;
+      }
+      if (!visited.has(target)) {
+        dfs(target);
+      }
+    });
+    stack.delete(nodeId);
+  };
+  dfs(startNodeId);
+  return cyclicEdges;
+}
 
 export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
   const errors = [];
   const nodeIds = nodes.map((node) => node.id);
   const uniqueIds = new Set(nodeIds);
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const cyclicExecutorEdges = computeCyclicExecutorEdges(nodes, meta.startNodeId);
   if (nodes.length === 0) {
     errors.push('Flow has no nodes.');
   }
@@ -24,6 +86,17 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     errors.push('start_node_id is not set.');
   } else if (!uniqueIds.has(meta.startNodeId)) {
     errors.push(`start_node_id not found: ${meta.startNodeId}`);
+  }
+  if (!meta.failureNodeId) {
+    errors.push('failure_node_id is not set.');
+  } else if (!uniqueIds.has(meta.failureNodeId)) {
+    errors.push(`failure_node_id not found: ${meta.failureNodeId}`);
+  } else {
+    const failureNode = nodesById.get(meta.failureNodeId);
+    const failureKind = normalizeNodeKind(failureNode?.data || {});
+    if (failureKind !== 'terminal') {
+      errors.push(`failure_node_id must reference terminal node: ${meta.failureNodeId}`);
+    }
   }
   if (!meta.codingAgent) {
     errors.push('coding_agent is not set.');
@@ -59,6 +132,7 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
   nodes.forEach((node) => {
     const data = node.data || {};
     const kind = normalizeNodeKind(data);
+    const routingType = String(data.routingType || '').trim().toLowerCase();
     if (!kind) {
       errors.push(`type is not set: ${node.id}`);
     }
@@ -169,6 +243,7 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     }
 
     const transitions = [];
+    const customHandlers = Array.isArray(data.customHandlers) ? data.customHandlers : [];
     if (data.onSuccess) transitions.push(['on_success', data.onSuccess]);
     if (data.onFailure) transitions.push(['on_failure', data.onFailure]);
     if (data.onSubmit) transitions.push(['on_submit', data.onSubmit]);
@@ -176,13 +251,37 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     if (data.onRework?.transition) {
       transitions.push(['on_rework', data.onRework.transition]);
     }
+    customHandlers.forEach((handler) => {
+      const name = String(handler?.name || '').trim();
+      const transition = String(handler?.transition || '').trim();
+      if (!name.startsWith('on_')) {
+        errors.push(`AI custom handler name must start with on_: ${node.id}`);
+        return;
+      }
+      if (AI_DYNAMIC_RESERVED_HANDLERS.has(name)) {
+        errors.push(`AI dynamic node forbids system handler name in custom handlers: ${node.id} -> ${name}`);
+      }
+      if (transition) {
+        transitions.push([name, transition]);
+      }
+      const maxLoopCount = handler?.maxLoopCount;
+      if (maxLoopCount !== null && maxLoopCount !== undefined) {
+        if (!Number.isInteger(maxLoopCount) || maxLoopCount < 1) {
+          errors.push(`AI custom handler max_loop_count must be integer >= 1: ${node.id} -> ${name}`);
+        }
+      }
+      const sessionPolicy = String(handler?.sessionPolicy || '').trim();
+      if (sessionPolicy && !['new_session', 'resume_previous_session'].includes(sessionPolicy)) {
+        errors.push(`AI custom handler session_policy must be new_session|resume_previous_session: ${node.id} -> ${name}`);
+      }
+    });
     transitions.forEach(([label, target]) => {
       if (target && !uniqueIds.has(target)) {
         errors.push(`Invalid transition ${label} from ${node.id} -> ${target}`);
       }
     });
-    if (data.onRework?.transition && !['ai', 'human_input', 'human_approval'].includes(kind)) {
-      errors.push(`on_rework is allowed only for ai, human_input and human_approval nodes: ${node.id}`);
+    if (data.onRework?.transition && !['ai', 'command', 'human_input', 'human_approval'].includes(kind)) {
+      errors.push(`on_rework is allowed only for ai, command, human_input and human_approval nodes: ${node.id}`);
     }
 
     if (kind === 'terminal') {
@@ -193,26 +292,49 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     }
 
     if (kind === 'ai' || kind === 'command') {
-      if (!data.onSuccess) {
+      if (data.onFailure) {
+        errors.push(`Executor node forbids on_failure: ${node.id}`);
+      }
+      if (kind === 'command' && !data.onSuccess) {
         errors.push(`Executor node requires on_success: ${node.id}`);
       }
-      if (data.checkpointBeforeRun !== undefined && data.checkpointBeforeRun !== null && typeof data.checkpointBeforeRun !== 'boolean') {
-        errors.push(`checkpoint_before_run must be boolean: ${node.id}`);
+      if (data.onRework?.transition) {
+        if (data.onRework.keepChanges === undefined || data.onRework.keepChanges === null) {
+          errors.push(`keep_changes is required for on_rework handler on node: ${node.id}`);
+        }
+        const sessionPolicy = String(data.onRework.sessionPolicy || '').trim();
+        if (!sessionPolicy) {
+          errors.push(`session_policy is required for on_rework handler on node: ${node.id}`);
+        } else if (!['new_session', 'resume_previous_session'].includes(sessionPolicy)) {
+          errors.push(`session_policy must be new_session or resume_previous_session for handler on_rework on node: ${node.id}`);
+        }
       }
-      if (kind === 'ai' && data.onRework?.transition && data.checkpointBeforeRun === true) {
-        errors.push(`AI node with review loop cannot use checkpoint_before_run=true: ${node.id}`);
+      collectHandlerEntries(node).forEach((entry) => {
+        if (cyclicExecutorEdges.has(`${node.id}::${entry.label}`)
+          && (entry.maxLoopCount === null || entry.maxLoopCount === undefined)) {
+          errors.push(`max_loop_count is required for cyclic transition ${entry.label} on node: ${node.id}`);
+        }
+      });
+      if (kind === 'ai') {
+        if (!routingType) {
+          errors.push(`AI node requires routing_type: ${node.id}`);
+        } else if (!['static', 'dynamic'].includes(routingType)) {
+          errors.push(`AI node routing_type must be static|dynamic: ${node.id}`);
+        } else if (routingType === 'static') {
+          if (!data.onSuccess) {
+            errors.push(`AI static node requires on_success: ${node.id}`);
+          }
+        } else if (routingType === 'dynamic') {
+          const hasCustomDynamicHandler = customHandlers.some((handler) => {
+            const name = String(handler?.name || '').trim();
+            return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
+          });
+          const hasSystemDynamicHandler = !!data.onSuccess || !!data.onRework?.transition;
+          if (!hasCustomDynamicHandler && !hasSystemDynamicHandler) {
+            errors.push(`AI dynamic node requires at least one route handler (on_success, on_rework or custom on_*): ${node.id}`);
+          }
+        }
       }
-      if (kind === 'ai' && data.onRework?.transition && !data.onFailure) {
-        errors.push(`AI node with on_rework requires on_failure: ${node.id}`);
-      }
-      if (kind === 'ai' && data.onRework?.transition && !((data.onRework?.maxLoopCount ?? 0) > 0)) {
-        errors.push(`AI node with on_rework requires max_loop_count on handler: ${node.id}`);
-      }
-      if (kind === 'ai' && (data.onRework?.maxLoopCount ?? 0) > 0 && !data.onRework?.transition) {
-        errors.push(`AI node max_loop_count requires on_rework transition: ${node.id}`);
-      }
-    } else if (data.checkpointBeforeRun) {
-      errors.push(`checkpoint_before_run is allowed only for ai/command: ${node.id}`);
     }
     if (data.retryPolicy !== undefined && data.retryPolicy !== null) {
       if (kind !== 'ai') {

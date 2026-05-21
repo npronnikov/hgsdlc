@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useNodesState } from 'reactflow';
 import { Modal, message } from 'antd';
 import { apiRequest } from '../api/request.js';
@@ -15,7 +16,13 @@ import {
   getMaxPublishedMinorForMajor,
   getDraftForMajor,
 } from '../utils/flowVersionUtils.js';
-import { buildEdges, parseFlowYaml, parseFlowYamlWithMeta, DEFAULT_REWORK } from '../utils/flowSerializer.js';
+import {
+  buildEdges,
+  parseFlowYaml,
+  parseFlowYamlWithMeta,
+  DEFAULT_REWORK,
+  DEFAULT_AI_ROUTING_TYPE,
+} from '../utils/flowSerializer.js';
 import { validateFlow } from '../utils/flowValidator.js';
 import {
   buildHumanInputExecutionContextSyncContracts,
@@ -27,6 +34,7 @@ import { NODE_KIND_META } from '../components/flow/FlowNode.jsx';
 import { v4 as uuidv4 } from 'uuid';
 
 const LOCKED_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing', 'published']);
+const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
 
 function syncHumanInputManagedOutputs(nodes) {
   const contractsByNode = buildHumanInputExecutionContextSyncContracts(nodes);
@@ -67,6 +75,7 @@ const emptyFlow = {
   flowId: '',
   description: '',
   startNodeId: '',
+  failureNodeId: '',
   codingAgent: '',
   canonicalName: '',
   ruleRefs: [],
@@ -88,6 +97,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const { user } = useAuth();
   const canManageCatalog = user?.roles?.includes('ADMIN') || user?.roles?.includes('FLOW_CONFIGURATOR');
   const { isDark } = useThemeMode();
+  const navigate = useNavigate();
   const monacoTheme = getMonacoThemeName(isDark);
 
   const [flowMeta, setFlowMeta] = useState(emptyFlow);
@@ -103,6 +113,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const [skillsCatalog, setSkillsCatalog] = useState([]);
   const [flowInstance, setFlowInstance] = useState(null);
   const flowWrapperRef = useRef(null);
+  const [rawFlowYaml, setRawFlowYaml] = useState('');
   const [pendingConnection, setPendingConnection] = useState(null);
   const [routeOptions, setRouteOptions] = useState([]);
   const [routeChoice, setRouteChoice] = useState(null);
@@ -217,11 +228,18 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         if (data.onRework?.transition === selectedNodeId) {
           nextData.onRework = { ...data.onRework, transition: trimmed };
         }
+        if (Array.isArray(data.customHandlers) && data.customHandlers.length > 0) {
+          nextData.customHandlers = data.customHandlers.map((handler) =>
+            handler?.transition === selectedNodeId ? { ...handler, transition: trimmed } : handler);
+        }
         return { ...node, data: nextData };
       })
     );
     if (flowMeta.startNodeId === selectedNodeId) {
       setFlowMeta((prev) => ({ ...prev, startNodeId: trimmed }));
+    }
+    if (flowMeta.failureNodeId === selectedNodeId) {
+      setFlowMeta((prev) => ({ ...prev, failureNodeId: trimmed }));
     }
     setSelectedNodeId(trimmed);
   };
@@ -299,11 +317,18 @@ export function useFlowEditor({ flowId, isCreateMode }) {
           if (data.onRework?.transition === nodeId) {
             nextData.onRework = { ...data.onRework, transition: '' };
           }
+          if (Array.isArray(data.customHandlers) && data.customHandlers.length > 0) {
+            nextData.customHandlers = data.customHandlers.map((handler) =>
+              handler?.transition === nodeId ? { ...handler, transition: '' } : handler);
+          }
           return { ...node, data: nextData };
         })
     );
     if (flowMeta.startNodeId === nodeId) {
       updateFlowMeta({ startNodeId: '' });
+    }
+    if (flowMeta.failureNodeId === nodeId) {
+      updateFlowMeta({ failureNodeId: '' });
     }
     if (selectedNodeId === nodeId) {
       setSelectedNodeId(null);
@@ -313,23 +338,34 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const getRouteOptions = (node) => {
     const data = node?.data || {};
     const kind = data.nodeKind || data.type;
-    const hasAiReworkTarget = typeof data.onRework?.transition === 'string'
-      && data.onRework.transition.trim().length > 0;
-    const aiReworkEnabled = (data.onRework?.maxLoopCount ?? 0) > 0;
     if (kind === 'ai') {
+      const routingType = data.routingType || DEFAULT_AI_ROUTING_TYPE;
+      if (routingType === 'dynamic') {
+        const dynamicOptions = [];
+        if (data.onSuccess !== undefined) {
+          dynamicOptions.push({ value: 'on_success', label: 'on_success' });
+        }
+        if (data.onRework !== undefined) {
+          dynamicOptions.push({ value: 'on_rework', label: 'on_rework' });
+        }
+        const customOptions = (data.customHandlers || [])
+          .map((handler) => String(handler?.name || '').trim())
+          .filter((name) => name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name))
+          .map((name) => ({ value: name, label: name }));
+        const deduped = new Map();
+        [...dynamicOptions, ...customOptions].forEach((option) => {
+          deduped.set(option.value, option);
+        });
+        return [...deduped.values()];
+      }
       const options = [
         { value: 'on_success', label: 'on_success' },
-        { value: 'on_failure', label: 'on_failure' },
       ];
-      if (aiReworkEnabled || hasAiReworkTarget) {
-        options.push({ value: 'on_rework', label: 'on_rework' });
-      }
       return options;
     }
     if (kind === 'command') {
       return [
         { value: 'on_success', label: 'on_success' },
-        { value: 'on_failure', label: 'on_failure' },
       ];
     }
     if (kind === 'human_input') {
@@ -349,7 +385,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }
     return [
       { value: 'on_success', label: 'on_success' },
-      { value: 'on_failure', label: 'on_failure' },
     ];
   };
 
@@ -365,14 +400,21 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         const data = { ...node.data };
         if (routeKey === 'on_success') {
           data.onSuccess = targetId;
-        } else if (routeKey === 'on_failure') {
-          data.onFailure = targetId;
         } else if (routeKey === 'on_submit') {
           data.onSubmit = targetId;
         } else if (routeKey === 'on_approve') {
           data.onApprove = targetId;
         } else if (routeKey === 'on_rework') {
           data.onRework = { ...(data.onRework || DEFAULT_REWORK), transition: targetId };
+        } else if (routeKey.startsWith('on_')) {
+          const handlers = Array.isArray(data.customHandlers) ? [...data.customHandlers] : [];
+          const idx = handlers.findIndex((handler) => handler?.name === routeKey);
+          if (idx >= 0) {
+            handlers[idx] = { ...handlers[idx], transition: targetId };
+          } else {
+            handlers.push({ name: routeKey, transition: targetId, maxLoopCount: null, sessionPolicy: '' });
+          }
+          data.customHandlers = handlers;
         }
         return { ...node, data };
       })
@@ -392,8 +434,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         const data = { ...node.data };
         if (label === 'on_success') {
           data.onSuccess = null;
-        } else if (label === 'on_failure') {
-          data.onFailure = null;
         } else if (label === 'on_submit') {
           data.onSubmit = null;
         } else if (label === 'on_approve') {
@@ -402,6 +442,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
           if (data.onRework) {
             data.onRework = { ...data.onRework, transition: '' };
           }
+        } else if (label?.startsWith?.('on_') && Array.isArray(data.customHandlers)) {
+          data.customHandlers = data.customHandlers.map((handler) =>
+            handler?.name === label ? { ...handler, transition: '' } : handler);
         }
         return { ...node, data };
       })
@@ -418,7 +461,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       type: kind,
       executionContext: [],
       instruction: '',
-      checkpointBeforeRun: kind === 'ai' || kind === 'command',
+      routingType: kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined,
       retryPolicy: null,
       skillRefs: [],
       allowedRoles: [],
@@ -426,10 +469,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       producedArtifacts: [],
       expectedMutations: [],
       onSuccess: '',
-      onFailure: '',
       onSubmit: '',
       onApprove: '',
       onRework: { ...DEFAULT_REWORK },
+      customHandlers: [],
     };
   };
 
@@ -534,6 +577,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     try {
       const data = await apiRequest(`/flows/${id}`);
       const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '');
+      setRawFlowYaml(data.flow_yaml || '');
       setFlowMeta((prev) => ({
         ...prev,
         flowId: data.flow_id || id,
@@ -541,6 +585,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         description: data.description || prev.description,
         status: data.status || prev.status,
         startNodeId: data.start_node_id || prev.startNodeId,
+        failureNodeId: data.failure_node_id || prev.failureNodeId,
         codingAgent: data.coding_agent || prev.codingAgent,
         canonicalName: data.canonical_name || prev.canonicalName,
         ruleRefs: data.rule_refs || [],
@@ -572,11 +617,12 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     const selected = versionOptions.find((option) => option.value === value);
     const targetFlowId = selected?.flowId || flowMeta.flowId;
     if (!targetFlowId) {
-      return;
+      return false;
     }
     try {
       const data = await apiRequest(`/flows/${targetFlowId}/versions/${value}`);
       const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '');
+      setRawFlowYaml(data.flow_yaml || '');
       setFlowMeta((prev) => ({
         ...prev,
         flowId: data.flow_id || targetFlowId,
@@ -584,6 +630,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         description: data.description || prev.description,
         status: data.status || prev.status,
         startNodeId: data.start_node_id || prev.startNodeId,
+        failureNodeId: data.failure_node_id || prev.failureNodeId,
         codingAgent: data.coding_agent || prev.codingAgent,
         canonicalName: data.canonical_name || prev.canonicalName,
         ruleRefs: data.rule_refs || [],
@@ -607,9 +654,31 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setNodes(parsedNodes);
       setSelectedNodeId(parsedNodes[0]?.id || null);
       setIsEditing(keepEditing);
+      return true;
     } catch (err) {
       message.error(err.message || 'Failed to load selected version');
+      return false;
     }
+  };
+
+  const beginEditDraft = async () => {
+    if (!canManageCatalog || currentStatus !== 'draft') {
+      return;
+    }
+    if (!canEditCurrentDraft) {
+      return;
+    }
+    const draftVersion = (flowVersion || '').trim();
+    const targetFlowId = flowMeta.flowId;
+    if (!targetFlowId || !draftVersion) {
+      setIsEditing(true);
+      return;
+    }
+    const refreshed = await handleVersionSelect(draftVersion, { keepEditing: true });
+    if (!refreshed) {
+      return;
+    }
+    setIsEditing(true);
   };
 
   const buildFlowYaml = () => {
@@ -629,6 +698,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       lines.push(`description: ${desc}`);
     }
     lines.push(`start_node_id: ${flowMeta.startNodeId}`);
+    lines.push(`failure_node_id: ${flowMeta.failureNodeId}`);
     lines.push(`fail_on_missing_declared_output: ${!!flowMeta.failOnMissingDeclaredOutput}`);
     lines.push(`fail_on_missing_expected_mutation: ${!!flowMeta.failOnMissingExpectedMutation}`);
     if (flowMeta.ruleRefs.length === 0) {
@@ -659,6 +729,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       }
       lines.push(`    type: ${data.nodeKind || data.type || ''}`);
       const nodeKind = data.nodeKind || data.type || '';
+      const aiRoutingType = nodeKind === 'ai'
+        ? ((data.routingType || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
+        : null;
       if (nodeKind !== 'command') {
         if (data.executionContext && data.executionContext.length > 0) {
           lines.push('    execution_context:');
@@ -696,16 +769,14 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         lines.push('    allowed_roles:');
         normalizedAllowedRoles.forEach((role) => lines.push(`      - ${role}`));
       }
-      const hasAiReworkTransition = nodeKind === 'ai'
-        && typeof data.onRework?.transition === 'string'
-        && data.onRework.transition.trim().length > 0;
-      const aiCriticModeEnabled = nodeKind === 'ai'
-        && (hasAiReworkTransition || (data.onRework?.maxLoopCount ?? 0) > 0);
-      if (nodeKind === 'command') {
-        lines.push(`    checkpoint_before_run: ${!!data.checkpointBeforeRun}`);
-      }
+      const hasDynamicHandlers = nodeKind === 'ai'
+        && Array.isArray(data.customHandlers)
+        && data.customHandlers.some((handler) => {
+          const name = String(handler?.name || '').trim();
+          return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
+        });
       if (nodeKind === 'ai') {
-        lines.push(`    checkpoint_before_run: ${aiCriticModeEnabled ? false : !!data.checkpointBeforeRun}`);
+        lines.push(`    routing_type: ${aiRoutingType}`);
       }
       if (nodeKind === 'ai' && data.retryPolicy) {
         const attempts = Number.parseInt(data.retryPolicy.attempts, 10);
@@ -756,13 +827,13 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       } else {
         lines.push('    expected_mutations: []');
       }
-      if (data.onSuccess) {
+      if ((nodeKind === 'command' || (nodeKind === 'ai' && aiRoutingType === 'static')) && data.onSuccess) {
         lines.push('    on_success:');
         lines.push(`      transition: ${data.onSuccess}`);
       }
-      if (data.onFailure) {
-        lines.push('    on_failure:');
-        lines.push(`      transition: ${data.onFailure}`);
+      if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && data.onSuccess) {
+        lines.push('    on_success:');
+        lines.push(`      transition: ${data.onSuccess}`);
       }
       if (data.onSubmit) {
         lines.push('    on_submit:');
@@ -772,12 +843,51 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         lines.push('    on_approve:');
         lines.push(`      transition: ${data.onApprove}`);
       }
-      if (data.onRework?.transition && (nodeKind === 'human_approval' || nodeKind === 'human_input' || nodeKind === 'ai')) {
+      if (data.onRework?.transition
+        && (nodeKind === 'human_approval' || nodeKind === 'human_input')) {
+        lines.push('    on_rework:');
+        lines.push(`      transition: ${data.onRework.transition}`);
+      }
+      if (data.onRework?.transition && nodeKind === 'command') {
         lines.push('    on_rework:');
         lines.push(`      transition: ${data.onRework.transition}`);
         if ((data.onRework.maxLoopCount ?? 0) > 0) {
           lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
         }
+        lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
+        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
+      }
+      if (data.onRework?.transition
+        && nodeKind === 'ai'
+        && aiRoutingType === 'dynamic') {
+        lines.push('    on_rework:');
+        lines.push(`      transition: ${data.onRework.transition}`);
+        if ((data.onRework.maxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
+        }
+        lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
+        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
+      }
+      if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && hasDynamicHandlers) {
+        data.customHandlers
+          .filter((handler) => {
+            const name = String(handler?.name || '').trim();
+            return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
+          })
+          .forEach((handler) => {
+            const name = String(handler.name).trim();
+            lines.push(`    ${name}:`);
+            lines.push(`      transition: ${handler.transition || ''}`);
+            if ((handler.maxLoopCount ?? 0) > 0) {
+              lines.push(`      max_loop_count: ${handler.maxLoopCount}`);
+            }
+            if (handler.sessionPolicy) {
+              lines.push(`      session_policy: ${handler.sessionPolicy}`);
+            }
+            if (handler.keepChanges !== null && handler.keepChanges !== undefined) {
+              lines.push(`      keep_changes: ${handler.keepChanges}`);
+            }
+          });
       }
     });
     return lines.join('\n');
@@ -804,6 +914,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }
     if (!flowMeta.startNodeId.trim()) {
       message.error('Start node is required');
+      return false;
+    }
+    if (!flowMeta.failureNodeId.trim()) {
+      message.error('Failure node is required');
       return false;
     }
     if (!flowMeta.codingAgent.trim()) {
@@ -861,6 +975,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         description: response.description || prev.description,
         status: response.status || prev.status,
         startNodeId: response.start_node_id || prev.startNodeId,
+        failureNodeId: response.failure_node_id || prev.failureNodeId,
         codingAgent: response.coding_agent || prev.codingAgent,
         canonicalName: response.canonical_name || prev.canonicalName,
         ruleRefs: response.rule_refs || prev.ruleRefs,
@@ -883,9 +998,19 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setCurrentStatus(response.status || currentStatus);
       setBaseVersion(response.version || baseVersion);
       setResourceVersion(response.resource_version ?? effectiveVersion);
+      setRawFlowYaml(flowYaml);
       message.success(publish ? 'Publication requested' : 'Draft saved');
-      if (response.flow_id || normalizedFlowId) {
-        loadFlowVersions(response.flow_id || normalizedFlowId);
+      const savedFlowId = response.flow_id || normalizedFlowId;
+      if (savedFlowId) {
+        loadFlowVersions(savedFlowId);
+      }
+      // First-save in create-mode: переход на канонический URL
+      // /flows/<flowId>, иначе isCreateMode (=URL endsWith('/flows/create'))
+      // остаётся true, и UI-gates вроде "Debug run" не появляются.
+      // Делаем это и для save, и для publish — confirmPublish уходит
+      // через тот же saveFlow.
+      if (isCreateMode && savedFlowId) {
+        navigate(`/flows/${encodeURIComponent(savedFlowId)}`, { replace: true });
       }
       return true;
     } catch (err) {
@@ -899,6 +1024,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setFlowMeta(emptyFlow);
       setNodes([]);
       setSelectedNodeId(null);
+      setRawFlowYaml('');
       setFlowVersion('0.1');
       setBaseVersion('0.1');
       setCurrentStatus('draft');
@@ -971,6 +1097,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     );
   };
 
+  const handleFailureNodeChange = (value) => {
+    updateFlowMeta({ failureNodeId: value || '' });
+  };
+
   const startDraftFromPublished = () => {
     if (!canManageCatalog) {
       return;
@@ -1019,25 +1149,14 @@ export function useFlowEditor({ flowId, isCreateMode }) {
             method: 'DELETE',
           });
           message.success('Draft deleted');
-          try {
-            await loadFlow(currentFlowId);
-            await loadFlowVersions(currentFlowId);
-            setIsEditing(false);
-          } catch (reloadErr) {
-            setFlowMeta({
-              ...emptyFlow,
-              flowId: currentFlowId,
-              scope: currentFlowId?.startsWith('team-') ? 'team' : 'organization',
-            });
-            setNodes([]);
-            setSelectedNodeId(null);
-            setFlowVersion(DEFAULT_VERSION);
-            setBaseVersion(DEFAULT_VERSION);
-            setCurrentStatus('draft');
-            setResourceVersion(0);
-            setVersionOptions([]);
-            setIsEditing(true);
-          }
+          // После удаления уходим на список flow'ов. Случаи:
+          //   - удалили единственный (draft) → flow целиком исчез,
+          //     /flows/<id> теперь 404 (раньше показывали "Flow not found");
+          //   - удалили draft при наличии published-версий → flow жив,
+          //     но текущий контекст редактирования (этот draft) пуст.
+          // В обоих случаях правильнее отправить пользователя в каталог,
+          // откуда он явно выберет, что открывать дальше.
+          navigate('/flows');
         } catch (err) {
           message.error(toRussianError(err?.message, 'Failed to delete Flow draft'));
         }
@@ -1083,6 +1202,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       title: parsed.title ?? prev.title,
       description: parsed.description ?? prev.description,
       startNodeId: parsed.start_node_id ?? prev.startNodeId,
+      failureNodeId: parsed.failure_node_id ?? prev.failureNodeId,
       codingAgent: parsed.coding_agent ?? prev.codingAgent,
       platformCode: parsed.platform_code ?? prev.platformCode,
       scope: parsed.scope ?? prev.scope,
@@ -1097,6 +1217,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }));
     setNodes(importedNodes);
     setSelectedNodeId(importedNodes[0]?.id ?? null);
+    setRawFlowYaml(yamlString);
 
     message.success(`Imported ${importedNodes.length} nodes from YAML`);
     return true;
@@ -1105,6 +1226,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   return {
     // state
     flowMeta,
+    rawFlowYaml,
     nodes,
     setNodes,
     onNodesChange,
@@ -1162,6 +1284,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     draftForMajor,
     canEditCurrentDraft,
     canDeleteDraft,
+    beginEditDraft,
     // handlers
     updateSelectedNode,
     renameSelectedNodeId,
@@ -1180,6 +1303,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     buildFlowYaml,
     saveFlow,
     handleStartNodeChange,
+    handleFailureNodeChange,
     startDraftFromPublished,
     openPublishDialog,
     deleteCurrentDraft,

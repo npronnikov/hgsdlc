@@ -385,9 +385,9 @@ public class RuntimeController {
             @JsonProperty("finished_at") Instant finishedAt,
             @JsonProperty("error_code") String errorCode,
             @JsonProperty("error_message") String errorMessage,
-            @JsonProperty("checkpoint_enabled") boolean checkpointEnabled,
-            @JsonProperty("checkpoint_commit_sha") String checkpointCommitSha,
-            @JsonProperty("checkpoint_created_at") Instant checkpointCreatedAt,
+            @JsonProperty("pre_attempt_sha") String preAttemptSha,
+            @JsonProperty("checkpoint_ref") String checkpointRef,
+            @JsonProperty("pre_attempt_created_at") Instant preAttemptCreatedAt,
             @JsonProperty("agent_session_id") String agentSessionId,
             @JsonProperty("step_summary_json") String stepSummaryJson,
             @JsonProperty("resource_version") long resourceVersion
@@ -404,9 +404,9 @@ public class RuntimeController {
                     execution.getFinishedAt(),
                     execution.getErrorCode(),
                     execution.getErrorMessage(),
-                    execution.isCheckpointEnabled(),
-                    execution.getCheckpointCommitSha(),
-                    execution.getCheckpointCreatedAt(),
+                    execution.getPreAttemptSha(),
+                    execution.getCheckpointRef(),
+                    execution.getPreAttemptCreatedAt(),
                     execution.getAgentSessionId(),
                     execution.getStepSummaryJson(),
                     execution.getResourceVersion()
@@ -559,7 +559,8 @@ public class RuntimeController {
             @JsonProperty("gate_status") String gateStatus,
             @JsonProperty("status_label") String statusLabel,
             @JsonProperty("git_changes") List<GitChangeResponse> gitChanges,
-            @JsonProperty("git_summary") GitSummaryResponse gitSummary
+            @JsonProperty("git_summary") GitSummaryResponse gitSummary,
+            @JsonProperty("focus_file_path") String focusFilePath
     ) {}
 
     public record GateDiffResponse(

@@ -7,6 +7,7 @@ import org.aspectj.lang.reflect.MethodSignature;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -71,6 +72,8 @@ public class IdempotencyAspect {
             Object arg = args[i];
             if (arg instanceof User user) {
                 argPayload.put("arg_" + i, user.getUsername());
+            } else if (arg instanceof ApiKeyPrincipal apiKeyPrincipal) {
+                argPayload.put("arg_" + i, apiKeyPrincipal.apiKey().getId().toString());
             } else {
                 argPayload.put("arg_" + i, arg);
             }

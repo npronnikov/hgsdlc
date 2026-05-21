@@ -6,9 +6,7 @@
     "id",
     "title",
     "type",
-    "checkpoint_before_run",
-    "on_success",
-    "on_failure"
+    "on_success"
   ],
   "properties": {
     "id": { "type": "string", "minLength": 1 },
@@ -20,7 +18,6 @@
       "items": { "$ref": "#/$defs/execution_context_entry" }
     },
     "instruction": { "type": "string" },
-    "checkpoint_before_run": { "type": "boolean" },
     "response_schema": { "type": "object" },
     "produced_artifacts": {
       "type": "array",
@@ -38,13 +35,21 @@
     "retry_policy": { "type": "object" },
     "idempotent": { "type": "boolean" }
   },
+  "patternProperties": {
+    "^on_(?!success$|failure$)": { "$ref": "#/$defs/handler_config" }
+  },
   "$defs": {
     "handler_config": {
       "type": "object",
       "required": ["transition"],
       "properties": {
         "transition": { "type": "string", "minLength": 1 },
-        "max_loop_count": { "type": "integer", "minimum": 1 }
+        "max_loop_count": { "type": "integer", "minimum": 1 },
+        "session_policy": {
+          "type": "string",
+          "enum": ["new_session", "resume_previous_session"]
+        },
+        "keep_changes": { "type": "boolean" }
       },
       "additionalProperties": false
     },

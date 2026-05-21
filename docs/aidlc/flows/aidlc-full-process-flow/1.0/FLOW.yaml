@@ -9,6 +9,7 @@ description: >
   3. aidlc-development-flow 1.0            — functional design, NFR, code gen plan, code gen, build & test
   Each stage has human Q&A and/or an approval gate with rework capability.
 start_node_id: ai-analyze-and-questions
+failure_node_id: terminal-complete
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
 
@@ -22,9 +23,13 @@ nodes:
   - id: ai-analyze-and-questions
     title: Analyse request and generate clarifying questions
     type: ai
-    checkpoint_before_run: false
+    routing_type: static
     execution_context: []
     instruction: |
+      <#assign humanAnswerQuestions = step["human-answer-questions"]!{} />
+      <#if humanAnswerQuestions.rework_instruction?has_content && (humanAnswerQuestions.keep_changes!false)>
+      Исправь ${humanAnswerQuestions.rework_instruction}
+      <#else>
       <#if (run.feature_request)?? && run.feature_request?has_content>
       User request:
       ${run.feature_request}
@@ -44,6 +49,11 @@ nodes:
         3. Generate comprehensive clarifying questions with [Answer]: tags.
 
       Save as requirement-questions.md.
+
+      <#if humanAnswerQuestions.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${humanAnswerQuestions.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-requirements-clarification@1.0
     produced_artifacts:
@@ -54,9 +64,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: human-answer-questions
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   # ── Gate: User answers clarifying questions ───────────────────────────────
   - id: human-answer-questions
@@ -89,7 +96,7 @@ nodes:
   - id: ai-generate-requirements
     title: Generate requirements document
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: human-answer-questions
@@ -98,6 +105,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign approveRequirements = step["approve-requirements"]!{} />
+      <#if approveRequirements.rework_instruction?has_content && (approveRequirements.keep_changes!false)>
+      Исправь ${approveRequirements.rework_instruction}
+      <#else>
       Read the answered requirement-questions.md and produce a complete requirements
       document following the attached skill.
 
@@ -110,6 +121,11 @@ nodes:
       DM-*, AUTH-*, TEST-*, constraints, and acceptance criteria.
 
       Save as aidlc-docs/inception/requirements/requirements.md.
+
+      <#if approveRequirements.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveRequirements.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-requirements-document@1.0
     produced_artifacts:
@@ -120,9 +136,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-requirements
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   # ── Gate: Review and approve requirements ─────────────────────────────────
   - id: approve-requirements
@@ -158,9 +171,13 @@ nodes:
   - id: ai-user-stories-questions
     title: Generate user story planning questions
     type: ai
-    checkpoint_before_run: false
+    routing_type: static
     execution_context: []
     instruction: |
+      <#assign humanAnswerStoryQuestions = step["human-answer-story-questions"]!{} />
+      <#if humanAnswerStoryQuestions.rework_instruction?has_content && (humanAnswerStoryQuestions.keep_changes!false)>
+      Исправь ${humanAnswerStoryQuestions.rework_instruction}
+      <#else>
       Analyse the requirements and existing codebase context to generate user
       story planning questions.
 
@@ -177,6 +194,11 @@ nodes:
 
       Save as story-questions.md.
       Do NOT generate stories yet.
+
+      <#if humanAnswerStoryQuestions.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${humanAnswerStoryQuestions.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-user-stories-questions@1.0
     produced_artifacts:
@@ -187,9 +209,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: human-answer-story-questions
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: human-answer-story-questions
     title: Answer user story planning questions
@@ -220,7 +239,7 @@ nodes:
   - id: ai-user-stories-generate
     title: Generate user stories and personas
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: human-answer-story-questions
@@ -229,6 +248,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign approveUserStories = step["approve-user-stories"]!{} />
+      <#if approveUserStories.rework_instruction?has_content && (approveUserStories.keep_changes!false)>
+      Исправь ${approveUserStories.rework_instruction}
+      <#else>
       Read the answered story-questions.md and generate INVEST-compliant user
       stories and user personas following the attached skill.
 
@@ -239,6 +262,11 @@ nodes:
       Save:
         - aidlc-docs/inception/user-stories/stories.md
         - aidlc-docs/inception/user-stories/personas.md
+
+      <#if approveUserStories.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveUserStories.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-user-stories-generate@1.0
     produced_artifacts:
@@ -253,9 +281,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-user-stories
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-user-stories
     title: Review and approve user stories
@@ -286,7 +311,7 @@ nodes:
   - id: ai-application-design-questions
     title: Generate application design clarification questions
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: ai-user-stories-generate
@@ -295,6 +320,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign humanAnswerDesignQuestions = step["human-answer-design-questions"]!{} />
+      <#if humanAnswerDesignQuestions.rework_instruction?has_content && (humanAnswerDesignQuestions.keep_changes!false)>
+      Исправь ${humanAnswerDesignQuestions.rework_instruction}
+      <#else>
       Review requirements and user stories to generate design clarification
       questions covering all architectural decisions.
 
@@ -311,6 +340,11 @@ nodes:
 
       Save as design-questions.md.
       Do NOT generate design artifacts yet.
+
+      <#if humanAnswerDesignQuestions.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${humanAnswerDesignQuestions.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-application-design-questions@1.0
     produced_artifacts:
@@ -321,9 +355,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: human-answer-design-questions
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: human-answer-design-questions
     title: Answer application design questions
@@ -353,7 +384,7 @@ nodes:
   - id: ai-application-design-artifacts
     title: Generate application design document
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: human-answer-design-questions
@@ -362,6 +393,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign approveApplicationDesign = step["approve-application-design"]!{} />
+      <#if approveApplicationDesign.rework_instruction?has_content && (approveApplicationDesign.keep_changes!false)>
+      Исправь ${approveApplicationDesign.rework_instruction}
+      <#else>
       Read the answered design-questions.md and produce the consolidated application
       design document following the attached skill.
 
@@ -375,6 +410,11 @@ nodes:
       layer orchestration patterns, Mermaid dependency diagram, and design decisions.
 
       Save as aidlc-docs/inception/application-design/application-design.md.
+
+      <#if approveApplicationDesign.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveApplicationDesign.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-application-design-artifacts@1.0
     produced_artifacts:
@@ -385,9 +425,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-application-design
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-application-design
     title: Review and approve application design
@@ -417,7 +454,7 @@ nodes:
   - id: ai-units-decomposition-questions
     title: Generate units decomposition questions
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: ai-application-design-artifacts
@@ -426,6 +463,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign humanAnswerUnitsQuestions = step["human-answer-units-questions"]!{} />
+      <#if humanAnswerUnitsQuestions.rework_instruction?has_content && (humanAnswerUnitsQuestions.keep_changes!false)>
+      Исправь ${humanAnswerUnitsQuestions.rework_instruction}
+      <#else>
       Review the application design and generate decomposition planning questions.
 
       Also load from project:
@@ -441,6 +482,11 @@ nodes:
 
       Save as units-questions.md.
       Do NOT generate unit artifacts yet.
+
+      <#if humanAnswerUnitsQuestions.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${humanAnswerUnitsQuestions.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-units-decomposition-questions@1.0
     produced_artifacts:
@@ -451,9 +497,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: human-answer-units-questions
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: human-answer-units-questions
     title: Answer units decomposition questions
@@ -484,7 +527,7 @@ nodes:
   - id: ai-units-decomposition-artifacts
     title: Generate units decomposition artifacts
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: human-answer-units-questions
@@ -499,6 +542,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign approveUnits = step["approve-units"]!{} />
+      <#if approveUnits.rework_instruction?has_content && (approveUnits.keep_changes!false)>
+      Исправь ${approveUnits.rework_instruction}
+      <#else>
       Read the answered units-questions.md and application-design.md, then produce
       the three unit-of-work artifacts following the attached skill.
 
@@ -512,6 +559,11 @@ nodes:
 
       Constraints: no unassigned stories, no units without work, unit names must
       be filesystem-safe (lowercase, hyphens, no spaces).
+
+      <#if approveUnits.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveUnits.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-units-decomposition-artifacts@1.0
     produced_artifacts:
@@ -530,9 +582,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-units
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-units
     title: Review and approve units decomposition
@@ -564,7 +613,7 @@ nodes:
   - id: ai-workflow-planning
     title: Create workflow execution plan
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: ai-units-decomposition-artifacts
@@ -579,6 +628,10 @@ nodes:
         required: false
         transfer_mode: by_value
     instruction: |
+      <#assign approveWorkflowPlan = step["approve-workflow-plan"]!{} />
+      <#if approveWorkflowPlan.rework_instruction?has_content && (approveWorkflowPlan.keep_changes!false)>
+      Исправь ${approveWorkflowPlan.rework_instruction}
+      <#else>
       Load all prior inception context and produce a comprehensive workflow execution
       plan following the attached skill.
 
@@ -593,6 +646,11 @@ nodes:
       Include Mermaid workflow visualisation.
 
       Save as aidlc-docs/inception/plans/execution-plan.md.
+
+      <#if approveWorkflowPlan.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveWorkflowPlan.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-workflow-planning@1.0
     produced_artifacts:
@@ -603,9 +661,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-workflow-plan
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-workflow-plan
     title: Review and approve workflow execution plan
@@ -639,9 +694,13 @@ nodes:
   - id: ai-functional-design
     title: Design business logic and domain model
     type: ai
-    checkpoint_before_run: false
+    routing_type: static
     execution_context: []
     instruction: |
+      <#assign approveFunctionalDesign = step["approve-functional-design"]!{} />
+      <#if approveFunctionalDesign.rework_instruction?has_content && (approveFunctionalDesign.keep_changes!false)>
+      Исправь ${approveFunctionalDesign.rework_instruction}
+      <#else>
       Load inception artifacts from the project:
         - aidlc-docs/inception/requirements/requirements.md              ← REQUIRED
         - aidlc-docs/inception/plans/execution-plan.md                  ← REQUIRED
@@ -663,6 +722,11 @@ nodes:
       Use "main-unit" as the unit name folder if execution-plan.md does not
       specify a different name.
 
+
+      <#if approveFunctionalDesign.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveFunctionalDesign.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-functional-design@1.0
     produced_artifacts:
@@ -681,9 +745,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-functional-design
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-functional-design
     title: Review and approve functional design
@@ -711,7 +772,7 @@ nodes:
   - id: ai-nfr-requirements
     title: Assess non-functional requirements and technology stack
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: ai-functional-design
@@ -732,6 +793,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign approveNfr = step["approve-nfr"]!{} />
+      <#if approveNfr.rework_instruction?has_content && (approveNfr.keep_changes!false)>
+      Исправь ${approveNfr.rework_instruction}
+      <#else>
       Also load from project:
         - aidlc-docs/inception/requirements/requirements.md (for NFR mentions)
         - aidlc-docs/inception/reverse-engineering/technology-stack.md (if brownfield)
@@ -744,6 +809,11 @@ nodes:
         - nfr-requirements.md
         - tech-stack-decisions.md
 
+
+      <#if approveNfr.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveNfr.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-nfr-requirements@1.0
     produced_artifacts:
@@ -758,9 +828,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-nfr
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-nfr
     title: Review and approve NFR requirements
@@ -786,7 +853,7 @@ nodes:
   - id: ai-code-generation-plan
     title: Create code generation plan
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: ai-functional-design
@@ -813,6 +880,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign approveCodePlan = step["approve-code-plan"]!{} />
+      <#if approveCodePlan.rework_instruction?has_content && (approveCodePlan.keep_changes!false)>
+      Исправь ${approveCodePlan.rework_instruction}
+      <#else>
       Also load from project:
         - aidlc-docs/inception/requirements/requirements.md (for DM-* and API-* sections)
         - aidlc-docs/inception/application-design/unit-of-work.md (unit boundary)
@@ -826,6 +897,11 @@ nodes:
 
       Save as aidlc-docs/construction/plans/main-unit-code-generation-plan.md.
 
+
+      <#if approveCodePlan.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveCodePlan.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-code-generation-plan@1.0
     produced_artifacts:
@@ -836,9 +912,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-code-plan
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-code-plan
     title: Review and approve code generation plan
@@ -862,7 +935,7 @@ nodes:
   - id: ai-code-generation-execute
     title: Generate code per approved plan
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: artifact_ref
         node_id: ai-code-generation-plan
@@ -871,6 +944,10 @@ nodes:
         required: true
         transfer_mode: by_value
     instruction: |
+      <#assign approveCode = step["approve-code"]!{} />
+      <#if approveCode.rework_instruction?has_content && (approveCode.keep_changes!false)>
+      Исправь ${approveCode.rework_instruction}
+      <#else>
       Execute the approved code generation plan step by step, following the
       attached skill precisely:
         - Find the first unchecked [ ] step and execute it.
@@ -881,15 +958,17 @@ nodes:
         - Continue until all steps are [x].
         - Run the full build and all tests when complete.
 
+
+      <#if approveCode.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveCode.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-code-generation-execute@1.0
     produced_artifacts: []
     expected_mutations: []
     on_success:
       transition: approve-code
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-code
     title: Review and approve implementation
@@ -912,9 +991,13 @@ nodes:
   - id: ai-build-and-test
     title: Generate build and test instructions
     type: ai
-    checkpoint_before_run: false
+    routing_type: static
     execution_context: []
     instruction: |
+      <#assign approveBuildAndTest = step["approve-build-and-test"]!{} />
+      <#if approveBuildAndTest.rework_instruction?has_content && (approveBuildAndTest.keep_changes!false)>
+      Исправь ${approveBuildAndTest.rework_instruction}
+      <#else>
       Load from project:
         - aidlc-docs/construction/plans/ (all code generation plans)
         - aidlc-docs/construction/main-unit/nfr-requirements/nfr-requirements.md
@@ -930,6 +1013,11 @@ nodes:
       Determine the build system and workspace root by inspecting the actual
       project structure.
 
+
+      <#if approveBuildAndTest.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveBuildAndTest.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - aidlc-build-and-test@1.0
     produced_artifacts:
@@ -940,9 +1028,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-build-and-test
-    on_failure:
-      transition: terminal-complete
-    allow_retry: true
 
   - id: approve-build-and-test
     title: Review and approve build and test instructions

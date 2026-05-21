@@ -184,7 +184,7 @@
   --overlay-bg: #141821;
   --overlay-border: #2a3140;
   --overlay-shadow: 0 16px 36px -20px rgba(2, 6, 23, 0.95);
-  --overlay-mask: rgba(2, 6, 23, 0.72);
+  --overlay-mask: rgba(18, 20, 24, 0.72);
   --overlay-item-text: #e6e9ef;
   --overlay-item-hover-bg: #161a24;
   --overlay-item-hover-text: #e6e9ef;
@@ -671,6 +671,28 @@ body {
   overflow-y: auto;
 }
 
+.audit-tab-root {
+  /* Корневой контейнер AuditTab монтируется внутри antd Tabs-pane,
+     у которого в .node-detail-tabs обрезан overflow (см. .ant-tabs-content-holder).
+     Поэтому контейнер должен сам быть flex-column на всю высоту pane'а,
+     с зафиксированной шапкой фильтров и скроллящимся body внизу. */
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.audit-tab-filters {
+  flex: 0 0 auto;
+  margin-bottom: 12px;
+}
+
+.audit-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .audit-load-more-wrap {
   display: flex;
   justify-content: center;
@@ -989,6 +1011,7 @@ body {
   align-items: center;
   gap: 6px;
   margin-left: 2px;
+  white-space: nowrap;
 }
 
 .hg-breadcrumbs button {
@@ -1483,6 +1506,10 @@ body {
   height: auto;
 }
 
+.flow-debugger-center-column--resizable {
+  gap: 0;
+}
+
 .flow-debugger-center-column--info-only {
   gap: 0;
 }
@@ -1535,6 +1562,11 @@ body {
   flex-direction: column;
 }
 
+.flow-debugger-info-shell--resizable {
+  flex: 0 0 var(--run-console-info-panel-height, 30vh);
+  height: var(--run-console-info-panel-height, 30vh);
+}
+
 .flow-debugger-info-shell .flow-debugger-bottom-card {
   flex: 1 1 auto;
   min-height: 0;
@@ -1561,6 +1593,43 @@ body {
 .flow-debugger-info-shell:fullscreen .node-detail-config-tab .node-detail-editor-fill {
   flex: 0 0 50%;
   max-height: 50%;
+}
+
+.run-console-panel-resizer {
+  flex: 0 0 10px;
+  height: 10px;
+  cursor: row-resize;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.run-console-panel-resizer::before {
+  content: '';
+  width: 100%;
+  height: 1px;
+  background: var(--border);
+}
+
+.run-console-panel-resizer::after {
+  content: '';
+  position: absolute;
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 36%, transparent);
+}
+
+.run-console-panel-resizer:hover::after,
+.run-console-panel-resizer:focus-visible::after,
+.run-console-panel-resizer.is-active::after {
+  background: color-mix(in srgb, var(--primary) 62%, transparent);
+}
+
+.run-console-panel-resizer:focus-visible {
+  outline: none;
 }
 
 .flow-debugger-timeline-card,
@@ -1701,6 +1770,47 @@ body {
   position: relative;
   height: 100%;
   min-height: 0;
+}
+
+.node-detail-artifacts-layout {
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 38%) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.node-detail-artifacts-list {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.node-detail-artifacts-list .ant-table-wrapper {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.node-detail-artifacts-list .ant-table-body {
+  max-height: calc(100vh - 420px);
+}
+
+.node-detail-artifact-row-selected > td {
+  background: var(--surface-3) !important;
+}
+
+.node-detail-artifacts-content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 960px) {
+  .node-detail-artifacts-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(180px, 36%) minmax(0, 1fr);
+  }
 }
 
 .flow-debugger-hide-btn.ant-btn {
@@ -5316,7 +5426,7 @@ body {
   flex: 0 0 auto;
   position: sticky;
   bottom: 0;
-  background: var(--surface);
+  background: var(--overlay-bg);
   border-top: 1px solid var(--border);
   padding-top: 12px;
   padding-bottom: 4px;
@@ -6056,6 +6166,28 @@ body {
   .run-console-debug-page .flow-debugger-info-shell {
     height: auto;
     flex: 0 0 auto;
+  }
+
+  .flow-debugger-center-column--resizable {
+    gap: 12px;
+  }
+
+  .flow-debugger-info-shell--resizable {
+    height: auto;
+    flex: 0 0 auto;
+  }
+
+  .run-console-debug-page .flow-debugger-center-column--resizable {
+    gap: 12px;
+  }
+
+  .run-console-debug-page .flow-debugger-info-shell--resizable {
+    height: auto;
+    flex: 0 0 auto;
+  }
+
+  .run-console-panel-resizer {
+    display: none;
   }
 
   .run-console-debug-page .flow-debugger-bottom-card {
@@ -6874,7 +7006,7 @@ body {
 }
 
 :root[data-theme="dark"] .vp-composer-shell.is-locked {
-  background: var(--surface);
+  background: #0a0b0f;
 }
 
 :root[data-theme="dark"] .vp-select-shell {
@@ -7324,12 +7456,12 @@ body {
 }
 
 .bench-lab-card--versions {
-  flex: 0 0 42%;
+  flex: 42 1 0;
   min-height: 0;
 }
 
 .bench-lab-card--runs {
-  flex: 0 0 58%;
+  flex: 58 1 0;
   min-height: 0;
 }
 
@@ -7353,12 +7485,12 @@ body {
 }
 
 .bench-lab-card--info {
-  flex: 0 0 58%;
+  flex: 58 1 0;
   min-height: 0;
 }
 
 .bench-lab-card--review {
-  flex: 0 0 42%;
+  flex: 42 1 0;
   min-height: 0;
 }
 

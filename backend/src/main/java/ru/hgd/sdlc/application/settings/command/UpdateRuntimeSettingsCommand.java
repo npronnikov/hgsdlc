@@ -8,7 +8,7 @@ public record UpdateRuntimeSettingsCommand(
         String promptLanguage,
         String agentLaunchCommand,
         String agentInitCommand,
-        Boolean autoInitWhenNoRule,
+        String rulesPolicy,
         String agentSettingsJson,
         Boolean agentSettingsJsonEnabled,
         String actorId

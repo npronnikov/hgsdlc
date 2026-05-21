@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.command.SaveFlowCommand;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -34,7 +35,8 @@ class FlowServiceTest {
                 Mockito.mock(SkillRepository.class),
                 Mockito.mock(FlowYamlParser.class),
                 Mockito.mock(FlowValidator.class),
-                Mockito.mock(PublicationService.class)
+                Mockito.mock(PublicationService.class),
+                Mockito.mock(ClockPort.class)
         );
     }
 

@@ -17,6 +17,11 @@ public interface NodeExecutionJpaRepository extends JpaRepository<NodeExecutionE
             UUID runId,
             String nodeId
     );
+    Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
+    );
 
     boolean existsByRunIdAndAgentSessionId(UUID runId, String agentSessionId);
 

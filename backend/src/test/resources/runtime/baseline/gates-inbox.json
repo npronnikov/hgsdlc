@@ -15,6 +15,12 @@
         "removed" : 0,
         "status" : "modified"
       }, {
+        "added" : 7,
+        "is_binary" : false,
+        "path" : ".gitignore",
+        "removed" : 0,
+        "status" : "untracked"
+      }, {
         "added" : 22,
         "is_binary" : false,
         "path" : ".hgsdlc/nodes/implement-change/attempt-1/summary.md",
@@ -22,15 +28,14 @@
         "status" : "untracked"
       } ],
       "git_summary" : {
-        "added_lines" : 23,
-        "files_changed" : 2,
+        "added_lines" : 30,
+        "files_changed" : 3,
         "removed_lines" : 0,
         "status_label" : "Ready for review"
       },
-      "rework_discard_available" : false,
-      "rework_discard_unavailable_reason" : "rework_target_checkpoint_disabled",
+      "rework_discard_available" : true,
       "rework_keep_changes" : true,
-      "rework_keep_changes_selectable" : false,
+      "rework_keep_changes_selectable" : true,
       "rework_mode" : "keep",
       "user_instructions" : "Review snapshot changes."
     },

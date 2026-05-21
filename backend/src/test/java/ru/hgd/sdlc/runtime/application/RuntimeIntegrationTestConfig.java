@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution;
 
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,20 +35,22 @@ public class RuntimeIntegrationTestConfig {
     public CodingAgentPort stubCodingAgentStrategy(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService
+            SettingsService settingsService,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         return new StubCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService
+                settingsService,
+                agentWorkspaceQuarantineService
         );
 
     }
@@ -60,13 +63,23 @@ public class RuntimeIntegrationTestConfig {
         public StubCodingAgentStrategy(
                 RuleRepository ruleRepository,
                 SkillRepository skillRepository,
-                RuntimeStepTxService runtimeStepTxService,
+                AuditTxService auditTxService,
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
                 WorkspacePort workspacePort,
-                SettingsService settingsService
+                SettingsService settingsService,
+                AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
         ) {
-            super(ruleRepository, skillRepository, runtimeStepTxService, agentPromptBuilder, catalogContentResolver, workspacePort, settingsService);
+            super(
+                    ruleRepository,
+                    skillRepository,
+                    auditTxService,
+                    agentPromptBuilder,
+                    catalogContentResolver,
+                    workspacePort,
+                    settingsService,
+                    agentWorkspaceQuarantineService
+            );
         }
 
         @Override
@@ -105,17 +118,14 @@ public class RuntimeIntegrationTestConfig {
                 boolean startNode = request.flowModel() != null
                         && request.flowModel().getStartNodeId() != null
                         && request.flowModel().getStartNodeId().equals(request.node().getId());
-                String rework = request.reworkInstruction();
-                boolean taskIsRework = rework != null && !rework.isBlank();
-                String task = taskIsRework ? rework : request.node().getInstruction();
+                String task = request.node().getInstruction();
                 AgentPromptBuilder.AgentInput agentInput = new AgentPromptBuilder.AgentInput(
                         startNode,
                         task,
-                        taskIsRework,
-                        taskIsRework ? request.node().getInstruction() : null,
                         summarizeInputs(request.resolvedContext()),
                         List.of(),
                         List.of(),
+                        false,
                         false,
                         request.workflowProgress() == null ? List.of() : request.workflowProgress(),
                         request.node().getSkillRefs() == null ? List.of() : request.node().getSkillRefs(),
@@ -239,7 +249,7 @@ public class RuntimeIntegrationTestConfig {
                 if (attemptNo <= 1) {
                     return new StepSummaryDirective("on_rework");
                 }
-                return new StepSummaryDirective("on_success");
+                return new StepSummaryDirective("on_done");
             }
             return null;
         }

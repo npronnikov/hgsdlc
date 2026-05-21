@@ -1,18 +1,24 @@
 package ru.hgd.sdlc.runtime.application;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
+import ru.hgd.sdlc.application.execution.support.GiveUpTransitionResolver;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -21,8 +27,6 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -45,12 +49,12 @@ class RunLifecycleServiceTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ProjectRepository projectRepository;
     private WorkflowRepository flowVersionRepository;
-    private RuntimeStepTxService runtimeStepTxService;
+    private RunStateTxService runStateTxService;
+    private AuditTxService auditTxService;
     private RunStepService runStepService;
     private FlowYamlParser flowYamlParser;
     private SettingsService settingsService;
     private CatalogContentResolver catalogContentResolver;
-    private WorkspacePort workspacePort;
     private IdentityPort identityPort;
     private RunPublishService runPublishService;
     private RunLifecycleService service;
@@ -61,31 +65,35 @@ class RunLifecycleServiceTest {
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
         flowVersionRepository = Mockito.mock(WorkflowRepository.class);
-        runtimeStepTxService = Mockito.mock(RuntimeStepTxService.class);
+        runStateTxService = Mockito.mock(RunStateTxService.class);
+        auditTxService = Mockito.mock(AuditTxService.class);
         runStepService = Mockito.mock(RunStepService.class);
         flowYamlParser = Mockito.mock(FlowYamlParser.class);
         settingsService = Mockito.mock(SettingsService.class);
         catalogContentResolver = Mockito.mock(CatalogContentResolver.class);
-        workspacePort = Mockito.mock(WorkspacePort.class);
         identityPort = Mockito.mock(IdentityPort.class);
         runPublishService = Mockito.mock(RunPublishService.class);
 
         service = new RunLifecycleService(
                 runRepository,
                 nodeExecutionRepository,
-                projectRepository,
                 flowVersionRepository,
-                runtimeStepTxService,
+                runStateTxService,
+                auditTxService,
                 runStepService,
                 flowYamlParser,
-                new ObjectMapper(),
                 settingsService,
                 catalogContentResolver,
-                Mockito.mock(ProcessExecutionPort.class),
-                workspacePort,
                 Mockito.mock(ClockPort.class),
                 identityPort,
-                runPublishService
+                runPublishService,
+                Mockito.mock(JsonPayloads.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(WorkspaceFs.class),
+                Mockito.mock(CreateRunValidator.class),
+                Mockito.mock(RunWorkspaceBootstrap.class),
+                Mockito.mock(GiveUpTransitionResolver.class),
+                projectRepository
         );
     }
 
@@ -159,14 +167,14 @@ class RunLifecycleServiceTest {
         Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
         Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(false);
         Mockito.when(runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
-                Mockito.eq(projectId), Mockito.eq("main"), Mockito.any()
+                Mockito.eq(projectId), Mockito.any(), Mockito.any()
         )).thenReturn(true);
 
         Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, user));
     }
 
     @Test
-    void cancelRunDelegatesToRuntimeStepTxService() {
+    void cancelRunDelegatesToRunStateTxService() {
         UUID runId = UUID.randomUUID();
         User user = User.builder().id(UUID.randomUUID()).username("dev").build();
         RunEntity cancelled = RunEntity.builder()
@@ -175,12 +183,12 @@ class RunLifecycleServiceTest {
                 .build();
 
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
-        Mockito.when(runtimeStepTxService.cancelRun(runId, "dev")).thenReturn(cancelled);
+        Mockito.when(runStateTxService.cancelRun(runId, "dev")).thenReturn(cancelled);
 
         RunEntity result = service.cancelRun(runId, user);
 
         Assertions.assertEquals(RunStatus.CANCELLED, result.getStatus());
-        Mockito.verify(runtimeStepTxService).cancelRun(runId, "dev");
+        Mockito.verify(runStateTxService).cancelRun(runId, "dev");
     }
 
     @Test

@@ -7,6 +7,7 @@ description: >
   documentation with Mermaid diagrams (Context, Container, Component).
   Human reviews and approves or requests corrections.
 start_node_id: ai-analyze-architecture
+failure_node_id: terminal-complete
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
 rule_refs:
@@ -16,14 +17,23 @@ nodes:
   - id: ai-analyze-architecture
     title: Analyze project and generate C4 architecture
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context: []
     instruction: |
+      <#assign approveArchitecture = step["approve-architecture"]!{} />
+      <#if approveArchitecture.rework_instruction?has_content && (approveArchitecture.keep_changes!false)>
+      Исправь ${approveArchitecture.rework_instruction}
+      <#else>
       Изучи весь код проекта и подготовь архитектурную документацию
       в нотации модели C4 с использованием диаграмм Mermaid.
 
       Строго следуй подключенному skill.
       Сохрани результат в `docs/architecture.md` в директории проекта.
+
+      <#if approveArchitecture.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${approveArchitecture.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - restore-c4-architecture-java@1.0
     produced_artifacts:
@@ -34,8 +44,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: approve-architecture
-    on_failure:
-      transition: terminal-complete
 
   - id: approve-architecture
     title: Review and approve architecture documentation

@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
@@ -71,20 +72,22 @@ public class PluginAdaptersConfig {
     public CodingAgentPort claudeCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService
+            SettingsService settingsService,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         return new ClaudeCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService
+                settingsService,
+                agentWorkspaceQuarantineService
         );
     }
 
@@ -92,20 +95,22 @@ public class PluginAdaptersConfig {
     public CodingAgentPort qwenCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService
+            SettingsService settingsService,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         return new QwenCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService
+                settingsService,
+                agentWorkspaceQuarantineService
         );
     }
 
@@ -113,20 +118,22 @@ public class PluginAdaptersConfig {
     public CodingAgentPort gigacodeCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService
+            SettingsService settingsService,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         return new GigacodeCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
-                runtimeStepTxService,
+                auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService
+                settingsService,
+                agentWorkspaceQuarantineService
         );
     }
 }

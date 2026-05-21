@@ -4,6 +4,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
+import java.util.List;
 import java.util.Optional;
 @Transactional
 public class SettingsRepositoryImpl implements SettingsRepository {
@@ -22,5 +23,9 @@ public class SettingsRepositoryImpl implements SettingsRepository {
     @Override
     public SystemSetting save(SystemSetting setting) {
         return repository.save(setting);
+    }
+    @Override
+    public List<SystemSetting> findAll() {
+        return repository.findAll();
     }
 }

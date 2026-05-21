@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,7 +9,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
+import ru.hgd.sdlc.application.publication.ScmApiClient;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -18,17 +21,14 @@ import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -37,10 +37,6 @@ import java.util.concurrent.ConcurrentMap;
 public class RunPublishService {
     private static final Logger log = LoggerFactory.getLogger(RunPublishService.class);
     private static final String DEFAULT_PUSH_USER = "x-access-token";
-    private static final String SCM_PROVIDER_GITHUB = "github";
-    private static final String SCM_PROVIDER_GITEA = "gitea";
-    private static final String DEFAULT_GITHUB_API_BASE_URL = "https://api.github.com";
-    private static final Duration PR_TIMEOUT = Duration.ofSeconds(30);
     private static final String RUN_ID_TOKEN = "{{RUN_ID}}";
     private static final String FLOW_CANONICAL_NAME_TOKEN = "{{FLOW_CANONICAL_NAME}}";
     private static final String WORK_BRANCH_TOKEN = "{{WORK_BRANCH}}";
@@ -49,11 +45,13 @@ public class RunPublishService {
 
     private final ExecutionRunRepository runRepository;
     private final ProjectRepository projectRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final PublishPipelineTxService publishPipelineTxService;
     private final ProcessExecutionPort processExecutionPort;
     private final SettingsService settingsService;
     private final TaskExecutor taskExecutor;
-    private final ObjectMapper objectMapper;
+    private final ScmApiClient scmApiClient;
+    private final RunWorkspacePaths runWorkspacePaths;
+    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final String publishCommitMessageTemplate;
     private final String publishPrBodyTemplate;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
@@ -61,21 +59,25 @@ public class RunPublishService {
     public RunPublishService(
             ExecutionRunRepository runRepository,
             ProjectRepository projectRepository,
-            RuntimeStepTxService runtimeStepTxService,
+            PublishPipelineTxService publishPipelineTxService,
             ProcessExecutionPort processExecutionPort,
             SettingsService settingsService,
             TaskExecutor taskExecutor,
-            ObjectMapper objectMapper,
+            ScmApiClient scmApiClient,
+            RunWorkspacePaths runWorkspacePaths,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             @Value("classpath:runtime/publish-commit-message-template.txt") Resource publishCommitMessageTemplateResource,
             @Value("classpath:runtime/publish-pr-body-template.md") Resource publishPrBodyTemplateResource
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
-        this.runtimeStepTxService = runtimeStepTxService;
+        this.publishPipelineTxService = publishPipelineTxService;
         this.processExecutionPort = processExecutionPort;
         this.settingsService = settingsService;
         this.taskExecutor = taskExecutor;
-        this.objectMapper = objectMapper;
+        this.scmApiClient = scmApiClient;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.publishCommitMessageTemplate = readTemplate(
                 publishCommitMessageTemplateResource,
                 "Failed to load runtime publish commit message template"
@@ -99,7 +101,7 @@ public class RunPublishService {
         if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {
             throw new ConflictException("Retry publish is allowed only for PUBLISH_FAILED or WAITING_PUBLISH runs");
         }
-        runtimeStepTxService.resetPublishForRetry(runId, actorId);
+        publishPipelineTxService.resetPublishForRetry(runId, actorId);
         dispatchPublish(runId);
         return getRun(runId);
     }
@@ -125,43 +127,44 @@ public class RunPublishService {
             return;
         }
 
-        runtimeStepTxService.markPublishRunning(runId);
+        publishPipelineTxService.markPublishRunning(runId);
         try {
             run = getRun(runId);
             if (run.getPublishMode() == RunPublishMode.LOCAL && !isGitWorkspace(run)) {
-                runtimeStepTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
-                runtimeStepTxService.markPublishCompleted(runId);
+                publishPipelineTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
+                publishPipelineTxService.markPublishCompleted(runId);
                 return;
             }
             ensureOnWorkBranch(run);
             configureLocalGitIdentity(run);
 
             if (run.getPublishCommitSha() == null || run.getPublishCommitSha().isBlank()) {
+                restoreQuarantinedAgentWorkspace(run);
                 String publishCommitSha = createFinalCommit(run);
-                runtimeStepTxService.markPublishCommitSucceeded(runId, publishCommitSha);
+                publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
             }
 
             if (run.getPublishMode() == RunPublishMode.PR || run.getPublishMode() == RunPublishMode.BRANCH) {
                 run = getRun(runId);
                 if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
                     pushWorkBranch(run);
-                    runtimeStepTxService.markPublishPushSucceeded(runId);
+                    publishPipelineTxService.markPublishPushSucceeded(runId);
                 }
             }
 
             if (run.getPublishMode() == RunPublishMode.PR) {
                 run = getRun(runId);
                 if (run.getPrStatus() != RunPublishStatus.SUCCEEDED) {
-                    PrResult pr = createOrFindPullRequest(run);
-                    runtimeStepTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
+                    ScmApiClient.PrResult pr = createOrFindPullRequest(run);
+                    publishPipelineTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
                 }
             }
 
-            runtimeStepTxService.markPublishCompleted(runId);
+            publishPipelineTxService.markPublishCompleted(runId);
         } catch (PublishException ex) {
-            runtimeStepTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
+            publishPipelineTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
         } catch (Exception ex) {
-            runtimeStepTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
+            publishPipelineTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
             log.error("Publish failed for run {}", runId, ex);
         }
     }
@@ -178,8 +181,8 @@ public class RunPublishService {
 
     private void configureLocalGitIdentity(RunEntity run) {
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = trimToNull(settings.localGitUsername());
-        String localEmail = trimToNull(settings.localGitEmail());
+        String localUser = TextUtil.trimToNull(settings.localGitUsername());
+        String localEmail = TextUtil.trimToNull(settings.localGitEmail());
         if (localUser == null || localEmail == null) {
             throw new PublishException(
                     "commit",
@@ -208,7 +211,12 @@ public class RunPublishService {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
         }
         Path root = resolveProjectRoot(run);
-        runGitOrThrow(run, "final_add", List.of("git", "-C", root.toString(), "add", "-A"), "commit");
+        runGitOrThrow(
+                run,
+                "final_add",
+                List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**"),
+                "commit"
+        );
         if (squash) {
             runGitOrThrow(
                     run,
@@ -229,25 +237,37 @@ public class RunPublishService {
                 List.of("git", "-C", root.toString(), "rev-parse", "HEAD"),
                 "commit"
         );
-        String commitSha = trimToNull(sha.stdout());
+        String commitSha = TextUtil.trimToNull(sha.stdout());
         if (commitSha == null) {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
         return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
+    private void restoreQuarantinedAgentWorkspace(RunEntity run) {
+        try {
+            agentWorkspaceQuarantineService.restoreForPublish(run, resolveProjectRoot(run));
+        } catch (ValidationException ex) {
+            throw new PublishException(
+                    "commit",
+                    "QUARANTINE_RESTORE_FAILED",
+                    "Failed to restore quarantined agent workspace: " + ex.getMessage()
+            );
+        }
+    }
+
     private void pushWorkBranch(RunEntity run) {
         Project project = resolveProject(run.getProjectId());
-        String repoUrl = trimToNull(project.getRepoUrl());
+        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
         if (repoUrl == null) {
             throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Project repo_url is empty");
         }
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
         Path root = resolveProjectRoot(run);
         List<String> command = new ArrayList<>(List.of("git", "-C", root.toString()));
-        String token = trimToNull(settings.scmApiToken());
+        String token = TextUtil.trimToNull(settings.scmApiToken());
         if (isHttpRepoUrl(repoUrl) && token != null) {
-            String username = trimToNull(settings.gitUsername());
+            String username = TextUtil.trimToNull(settings.gitUsername());
             if (username == null) {
                 username = DEFAULT_PUSH_USER;
             }
@@ -263,16 +283,18 @@ public class RunPublishService {
         );
     }
 
-    private PrResult createOrFindPullRequest(RunEntity run) {
-        if (trimToNull(run.getPrUrl()) != null && run.getPrNumber() != null) {
-            return new PrResult(run.getPrUrl(), run.getPrNumber());
+    private ScmApiClient.PrResult createOrFindPullRequest(RunEntity run) {
+        if (TextUtil.trimToNull(run.getPrUrl()) != null && run.getPrNumber() != null) {
+            return new ScmApiClient.PrResult(run.getPrUrl(), run.getPrNumber());
         }
         Project project = resolveProject(run.getProjectId());
-        String repoUrl = trimToNull(project.getRepoUrl());
-        RepoCoordinates repo = parseRepoCoordinates(repoUrl);
+        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
+        if (repoUrl == null) {
+            throw new PublishException("create_pr", "REPO_URL_MISSING", "Project repo_url is required for PR publishing");
+        }
 
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String token = trimToNull(settings.scmApiToken());
+        String token = TextUtil.trimToNull(settings.scmApiToken());
         if (token == null) {
             throw new PublishException(
                     "create_pr",
@@ -280,9 +302,9 @@ public class RunPublishService {
                     "scm_api_token must be configured to create a pull request"
             );
         }
-        String provider = resolveScmProvider(settings);
-        String apiBaseUrl = resolveScmApiBaseUrl(settings, provider);
-        if (apiBaseUrl == null) {
+        String provider = scmApiClient.normalizeScmProvider(settings.scmProvider());
+        String apiBaseUrl = scmApiClient.normalizeScmApiBaseUrl(provider, settings.scmApiBaseUrl());
+        if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
             throw new PublishException(
                     "create_pr",
                     "SCM_API_BASE_URL_MISSING",
@@ -291,156 +313,19 @@ public class RunPublishService {
         }
 
         try {
-            Map<String, Object> payload = Map.of(
-                    "title", "Runtime run " + run.getId() + ": " + run.getFlowCanonicalName(),
-                    "head", run.getWorkBranch(),
-                    "base", run.getTargetBranch(),
-                    "body", renderPublishPrBody(run)
+            return scmApiClient.createOrFindPullRequest(
+                    repoUrl,
+                    run.getTargetBranch(),
+                    provider,
+                    apiBaseUrl,
+                    token,
+                    run.getWorkBranch(),
+                    "Runtime run " + run.getId() + ": " + run.getFlowCanonicalName(),
+                    renderPublishPrBody(run)
             );
-            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
-                    .uri(URI.create(apiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
-                    .timeout(PR_TIMEOUT)
-                    .header("Content-Type", "application/json");
-            if (SCM_PROVIDER_GITEA.equals(provider)) {
-                requestBuilder.header("Accept", "application/json");
-                requestBuilder.header("Authorization", "token " + token);
-            } else {
-                requestBuilder.header("Accept", "application/vnd.github+json");
-                requestBuilder.header("Authorization", "Bearer " + token);
-                requestBuilder.header("X-GitHub-Api-Version", "2022-11-28");
-            }
-            HttpRequest request = requestBuilder
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
-                    .build();
-            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                return parsePrResult(response.body());
-            }
-            if (response.statusCode() == 422 || response.statusCode() == 409) {
-                Optional<PrResult> existingPr = findExistingPullRequest(repo, run, token, provider, apiBaseUrl);
-                if (existingPr.isPresent()) {
-                    return existingPr.get();
-                }
-            }
-            throw new PublishException(
-                    "create_pr",
-                    "PR_CREATION_FAILED",
-                    "PR creation failed: HTTP " + response.statusCode() + " " + truncate(response.body(), 1000)
-            );
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new PublishException("create_pr", "PR_CREATION_FAILED", "PR creation failed: " + ex.getMessage());
-        } catch (IOException ex) {
-            throw new PublishException("create_pr", "PR_CREATION_FAILED", "PR creation failed: " + ex.getMessage());
+        } catch (ValidationException ex) {
+            throw new PublishException("create_pr", "PR_CREATION_FAILED", ex.getMessage());
         }
-    }
-
-    private Optional<PrResult> findExistingPullRequest(
-            RepoCoordinates repo,
-            RunEntity run,
-            String token,
-            String provider,
-            String apiBaseUrl
-    ) {
-        try {
-            if (SCM_PROVIDER_GITEA.equals(provider)) {
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(URI.create(
-                                apiBaseUrl
-                                        + "/repos/"
-                                        + repo.owner()
-                                        + "/"
-                                        + repo.repo()
-                                        + "/pulls/"
-                                        + urlEncode(run.getTargetBranch())
-                                        + "/"
-                                        + urlEncode(run.getWorkBranch())
-                        ))
-                        .timeout(PR_TIMEOUT)
-                        .header("Accept", "application/json")
-                        .header("Authorization", "token " + token)
-                        .GET()
-                        .build();
-                HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-                if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    return Optional.empty();
-                }
-                return Optional.of(parsePrResult(response.body()));
-            }
-
-            String head = repo.owner() + ":" + run.getWorkBranch();
-            String query = "state=open&head=" + urlEncode(head) + "&base=" + urlEncode(run.getTargetBranch());
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(apiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls?" + query))
-                    .timeout(PR_TIMEOUT)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("Authorization", "Bearer " + token)
-                    .header("X-GitHub-Api-Version", "2022-11-28")
-                    .GET()
-                    .build();
-            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                return Optional.empty();
-            }
-            List<?> list = objectMapper.readValue(response.body(), List.class);
-            if (list == null || list.isEmpty() || !(list.getFirst() instanceof Map<?, ?> first)) {
-                return Optional.empty();
-            }
-            Object url = first.get("html_url");
-            Object number = first.get("number");
-            return Optional.of(new PrResult(
-                    url == null ? null : String.valueOf(url),
-                    number instanceof Number n ? n.intValue() : null
-            ));
-        } catch (Exception ex) {
-            return Optional.empty();
-        }
-    }
-
-    private PrResult parsePrResult(String body) throws IOException {
-        Map<?, ?> parsed = objectMapper.readValue(body, Map.class);
-        Object prUrl = parsed.get("html_url");
-        if (prUrl == null) {
-            prUrl = parsed.get("url");
-        }
-        Object number = parsed.get("number");
-        return new PrResult(
-                prUrl == null ? null : String.valueOf(prUrl),
-                number instanceof Number n ? n.intValue() : null
-        );
-    }
-
-    private RepoCoordinates parseRepoCoordinates(String repoUrl) {
-        if (repoUrl == null || repoUrl.isBlank()) {
-            throw new PublishException("create_pr", "REPO_URL_MISSING", "Project repo_url is required for PR publishing");
-        }
-        String trimmed = repoUrl.trim();
-        String path;
-        if (trimmed.startsWith("git@")) {
-            int separatorIndex = trimmed.indexOf(':');
-            if (separatorIndex < 0 || separatorIndex + 1 >= trimmed.length()) {
-                throw new PublishException("create_pr", "REPO_URL_INVALID", "Repository URL must include owner/repo: " + repoUrl);
-            }
-            path = trimmed.substring(separatorIndex + 1);
-        } else {
-            try {
-                URI parsed = URI.create(trimmed);
-                path = parsed.getPath();
-                if (path.startsWith("/")) {
-                    path = path.substring(1);
-                }
-            } catch (IllegalArgumentException ex) {
-                throw new PublishException("create_pr", "REPO_URL_INVALID", "Invalid repository URL: " + repoUrl);
-            }
-        }
-        if (path.endsWith(".git")) {
-            path = path.substring(0, path.length() - 4);
-        }
-        String[] parts = path.split("/");
-        if (parts.length < 2) {
-            throw new PublishException("create_pr", "REPO_URL_INVALID", "Repository URL must include owner/repo: " + repoUrl);
-        }
-        return new RepoCoordinates(parts[0], parts[1]);
     }
 
     private CommandResult runGitOrThrow(RunEntity run, String opName, List<String> command, String step) {
@@ -454,7 +339,7 @@ public class RunPublishService {
                 step + " failed with exit code " + result.exitCode()
                         + "; stdout_log=" + result.stdoutPath()
                         + "; stderr_log=" + result.stderrPath()
-                        + "; stderr=" + truncate(result.stderr(), 2000)
+                        + "; stderr=" + TextUtil.truncate(result.stderr(), 2000)
         );
     }
 
@@ -475,20 +360,14 @@ public class RunPublishService {
                             true
                     )
             );
-            return new CommandResult(
-                    result.exitCode(),
-                    result.stdout(),
-                    result.stderr(),
-                    result.stdoutPath(),
-                    result.stderrPath()
-            );
+            return new CommandResult(result.exitCode(), result.stdout(), result.stderr(), result.stdoutPath(), result.stderrPath());
         } catch (IOException ex) {
             throw new PublishException("publish", "GIT_COMMAND_IO_FAILED", "Failed to execute git command: " + ex.getMessage());
         }
     }
 
     private boolean isHttpRepoUrl(String repoUrl) {
-        String trimmedRepo = trimToNull(repoUrl);
+        String trimmedRepo = TextUtil.trimToNull(repoUrl);
         if (trimmedRepo == null) {
             return false;
         }
@@ -506,33 +385,6 @@ public class RunPublishService {
         return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }
 
-    private String resolveScmProvider(SettingsService.RuntimeSettings settings) {
-        String raw = trimToNull(settings.scmProvider());
-        if (raw == null) {
-            return SCM_PROVIDER_GITHUB;
-        }
-        String normalized = raw.toLowerCase(Locale.ROOT);
-        if (SCM_PROVIDER_GITEA.equals(normalized)) {
-            return SCM_PROVIDER_GITEA;
-        }
-        return SCM_PROVIDER_GITHUB;
-    }
-
-    private String resolveScmApiBaseUrl(SettingsService.RuntimeSettings settings, String provider) {
-        String value = trimToNull(settings.scmApiBaseUrl());
-        if (value == null) {
-            if (SCM_PROVIDER_GITHUB.equals(provider)) {
-                return DEFAULT_GITHUB_API_BASE_URL;
-            }
-            return null;
-        }
-        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
-    }
-
-    private String urlEncode(String value) {
-        return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
-    }
-
     private RunEntity getRun(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
@@ -543,20 +395,16 @@ public class RunPublishService {
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
     }
 
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
-        if (storedRoot == null) {
-            return Path.of(settingsService.getWorkspaceRoot(), run.getId().toString()).toAbsolutePath().normalize();
-        }
-        return Path.of(storedRoot).toAbsolutePath().normalize();
-    }
-
     private Path resolveProjectRoot(RunEntity run) {
-        return resolveRunWorkspaceRoot(run);
+        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
     }
 
     private Path resolvePublishOperationRoot(RunEntity run) {
-        return resolveRunWorkspaceRoot(run).resolve(".hgsdlc").resolve(".runtime").resolve("publish").toAbsolutePath().normalize();
+        return runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("publish")
+                .toAbsolutePath()
+                .normalize();
     }
 
     private boolean isGitWorkspace(RunEntity run) {
@@ -567,14 +415,6 @@ public class RunPublishService {
                 List.of("git", "-C", root.toString(), "rev-parse", "--is-inside-work-tree")
         );
         return result.exitCode() == 0;
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String renderPublishCommitMessage(RunEntity run) {
@@ -606,28 +446,6 @@ public class RunPublishService {
             throw new IllegalStateException(errorMessage, exception);
         }
     }
-
-    private String truncate(String value, int maxLength) {
-        if (value == null) {
-            return "";
-        }
-        if (value.length() <= maxLength) {
-            return value;
-        }
-        return value.substring(0, maxLength);
-    }
-
-    private record CommandResult(
-            int exitCode,
-            String stdout,
-            String stderr,
-            String stdoutPath,
-            String stderrPath
-    ) {}
-
-    private record RepoCoordinates(String owner, String repo) {}
-
-    private record PrResult(String url, Integer number) {}
 
     private static class PublishException extends RuntimeException {
         private final String step;

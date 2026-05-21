@@ -10,11 +10,12 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.io.IOException;
@@ -29,20 +30,20 @@ public class NodeLogService {
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
-    private final SettingsService settingsService;
+    private final RunWorkspacePaths runWorkspacePaths;
     private final ObjectMapper objectMapper;
     private final WorkspacePort workspacePort;
 
     public NodeLogService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
-            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
             ObjectMapper objectMapper,
             WorkspacePort workspacePort
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
-        this.settingsService = settingsService;
+        this.runWorkspacePaths = runWorkspacePaths;
         this.objectMapper = objectMapper;
         this.workspacePort = workspacePort;
     }
@@ -52,18 +53,18 @@ public class NodeLogService {
         RunEntity run = getRunEntity(runId);
         NodeExecutionEntity execution = nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + nodeExecutionId));
-        Path nodeDir = resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
+        Path nodeDir = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve("nodes")
                 .resolve(execution.getNodeId())
                 .resolve("attempt-" + execution.getAttemptNo());
-        String logFileName = "ai".equals(execution.getNodeKind()) ? "agent.stdout.log" : "command.stdout.log";
+        String logFileName = NodeKind.AI.equals(execution.getNodeKind()) ? "agent.stdout.log" : "command.stdout.log";
         Path logPath = nodeDir.resolve(logFileName);
         boolean running = execution.getStatus() == NodeExecutionStatus.RUNNING
                 || execution.getStatus() == NodeExecutionStatus.CREATED;
         if (!workspacePort.exists(logPath)) {
             return new NodeLogResult("", offset, running);
         }
-        if ("ai".equals(execution.getNodeKind())) {
+        if (NodeKind.AI.equals(execution.getNodeKind())) {
             return readAiNodeLog(logPath, offset, running);
         }
         return readRawNodeLog(logPath, offset, running);
@@ -253,29 +254,5 @@ public class NodeLogService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-    }
-
-    private Path resolveRunWorkspaceRoot(String workspaceRoot, UUID runId) {
-        return Path.of(workspaceRoot).resolve(runId.toString()).toAbsolutePath().normalize();
-    }
-
-    private Path resolveRunWorkspaceRoot(RunEntity run) {
-        String storedRoot = trimToNull(run.getWorkspaceRoot());
-        if (storedRoot != null) {
-            return Path.of(storedRoot).toAbsolutePath().normalize();
-        }
-        return resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), run.getId());
-    }
-
-    private Path resolveRunScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
-    }
-
-    private String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 }

@@ -84,10 +84,10 @@ public class NodeModel {
     @JsonProperty("retry_policy")
     private JsonNode retryPolicy;
 
-    private Boolean idempotent;
+    @JsonProperty("routing_type")
+    private String routingType;
 
-    @JsonProperty("checkpoint_before_run")
-    private Boolean checkpointBeforeRun;
+    private Boolean idempotent;
 
     // Handlers: on_success, on_failure, on_submit, on_approve, on_rework, and custom on_* entries.
     // Stored as a map keyed by handler name; serialized/deserialized via @JsonAnySetter/@JsonAnyGetter.
@@ -98,7 +98,7 @@ public class NodeModel {
 
     @JsonAnySetter
     public void setHandlerProperty(String key, Object value) {
-        if (key == null || !key.startsWith("on_")) {
+        if (key == null) {
             return;
         }
         if (this.handlers == null) {
@@ -134,7 +134,8 @@ public class NodeModel {
             Object mlc = map.get("max_loop_count");
             Integer maxLoopCount = mlc instanceof Number n ? n.intValue() : null;
             String sessionPolicy = map.get("session_policy") instanceof String s ? s : null;
-            return new HandlerConfig(transition, maxLoopCount, sessionPolicy);
+            Boolean keepChanges = map.get("keep_changes") instanceof Boolean b ? b : null;
+            return new HandlerConfig(transition, maxLoopCount, sessionPolicy, keepChanges);
         }
         return null;
     }

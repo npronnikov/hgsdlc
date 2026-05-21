@@ -120,6 +120,7 @@ class FlowControllerTest {
                 description: Flow controller test
                 status: draft
                 start_node_id: done
+                failure_node_id: done
                 rule_refs: []
                 fail_on_missing_declared_output: false
                 fail_on_missing_expected_mutation: false

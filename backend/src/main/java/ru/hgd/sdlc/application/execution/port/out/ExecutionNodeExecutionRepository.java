@@ -14,6 +14,8 @@ public interface ExecutionNodeExecutionRepository {
 
     NodeExecutionEntity save(NodeExecutionEntity execution);
 
+    List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions);
+
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
 
     List<NodeExecutionEntity> findByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId);
@@ -21,6 +23,11 @@ public interface ExecutionNodeExecutionRepository {
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
             UUID runId,
             String nodeId
+    );
+    Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
     );
 
     boolean existsByRunIdAndAgentSessionId(UUID runId, String agentSessionId);

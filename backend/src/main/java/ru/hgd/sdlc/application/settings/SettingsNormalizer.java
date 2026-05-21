@@ -1,0 +1,141 @@
+package ru.hgd.sdlc.application.settings;
+
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.util.Locale;
+
+@Component
+public class SettingsNormalizer {
+
+    private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
+    private static final String DEFAULT_CATALOG_PUBLISH_MODE = "pr";
+    private static final String DEFAULT_CATALOG_SCM_PROVIDER = "github";
+    private static final String DEFAULT_CATALOG_GITHUB_API_BASE_URL = "https://api.github.com";
+    public static final String DEFAULT_LOCAL_GIT_USERNAME = "hgsdlc";
+    public static final String DEFAULT_LOCAL_GIT_EMAIL = "hgsdlc@sdlc.com";
+    private static final String DEFAULT_PROMPT_LANGUAGE = "en";
+
+    public String normalizeBranch(String branch) {
+        if (branch == null || branch.isBlank()) {
+            return DEFAULT_CATALOG_DEFAULT_BRANCH;
+        }
+        return branch.trim();
+    }
+
+    public String normalizePublishMode(String mode) {
+        if (mode == null || mode.isBlank()) {
+            return DEFAULT_CATALOG_PUBLISH_MODE;
+        }
+        String normalized = mode.trim().toLowerCase();
+        if (!normalized.equals("local") && !normalized.equals("pr") && !normalized.equals("branch")) {
+            throw new ValidationException("publish_mode must be local, branch or pr");
+        }
+        return normalized;
+    }
+
+    public String normalizeScmProvider(String provider) {
+        String normalized = provider == null ? "" : provider.trim().toLowerCase(Locale.ROOT);
+        if (normalized.isBlank()) {
+            return DEFAULT_CATALOG_SCM_PROVIDER;
+        }
+        if (!normalized.equals("github") && !normalized.equals("gitea")) {
+            throw new ValidationException("scm_provider must be github or gitea");
+        }
+        return normalized;
+    }
+
+    public String normalizeScmApiBaseUrl(String provider, String rawBaseUrl) {
+        String normalizedProvider = normalizeScmProvider(provider);
+        if (rawBaseUrl == null || rawBaseUrl.isBlank()) {
+            if ("github".equals(normalizedProvider)) {
+                return DEFAULT_CATALOG_GITHUB_API_BASE_URL;
+            }
+            return "";
+        }
+        String trimmed = rawBaseUrl.trim();
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            throw new ValidationException("scm_api_base_url must start with http:// or https://");
+        }
+        return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
+    public String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    public String normalizeLocalGitUsername(String username) {
+        if (username == null || username.isBlank()) {
+            return DEFAULT_LOCAL_GIT_USERNAME;
+        }
+        return username.trim();
+    }
+
+    public String normalizeLocalGitEmail(String email) {
+        if (email == null || email.isBlank()) {
+            return DEFAULT_LOCAL_GIT_EMAIL;
+        }
+        return email.trim();
+    }
+
+    public String normalizeWorkspaceRoot(String workspaceRoot) {
+        if (workspaceRoot == null || workspaceRoot.isBlank()) {
+            throw new ValidationException("workspace_root is required");
+        }
+        java.nio.file.Path path = java.nio.file.Path.of(workspaceRoot.trim()).toAbsolutePath().normalize();
+        if (!path.isAbsolute()) {
+            throw new ValidationException("workspace_root must be an absolute path");
+        }
+        return path.toString();
+    }
+
+    public String normalizePromptLanguage(String language) {
+        if (language == null || language.isBlank()) {
+            return DEFAULT_PROMPT_LANGUAGE;
+        }
+        String normalized = language.trim().toLowerCase(Locale.ROOT);
+        if (!normalized.equals("en") && !normalized.equals("ru")) {
+            throw new ValidationException("prompt_language must be en or ru");
+        }
+        return normalized;
+    }
+
+    public String normalizeCodingAgent(String codingAgent) {
+        if (codingAgent == null || codingAgent.isBlank()) {
+            throw new ValidationException("coding_agent is required");
+        }
+        return codingAgent.trim().toLowerCase().replace('-', '_');
+    }
+
+    public String normalizeAgentLaunchCommand(String command) {
+        if (command == null || command.isBlank()) {
+            throw new ValidationException("agent_launch_command is required");
+        }
+        return command.trim();
+    }
+
+    public String normalizeAgentInitCommand(String command) {
+        if (command == null || command.isBlank()) {
+            throw new ValidationException("agent_init_command is required");
+        }
+        return command.trim();
+    }
+
+    public String normalizeRulesPolicy(String raw) {
+        String value = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        if (value.isBlank()) {
+            return "smart";
+        }
+        if (!value.equals("flow_only") && !value.equals("project_only") && !value.equals("smart")) {
+            throw new ValidationException("rules_policy must be flow_only, project_only or smart");
+        }
+        return value;
+    }
+
+    public String normalizeAgentSettingsJson(String settingsJson) {
+        if (settingsJson == null || settingsJson.isBlank()) {
+            return "";
+        }
+        return settingsJson;
+    }
+}

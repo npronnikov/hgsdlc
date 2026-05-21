@@ -73,6 +73,7 @@ class FlowYamlParserTest {
                 canonical_name: test@1.0
                 title: Test Flow
                 start_node_id: step
+                failure_node_id: step
                 nodes:
                   - id: step
                     title: Unknown step
@@ -87,20 +88,21 @@ class FlowYamlParserTest {
     }
 
     @Test
-    void missingRequiredCommandNodeFieldThrowsValidationException() {
-        // command node missing checkpoint_before_run
+    void commandNodeWithoutCheckpointBeforeRunParses() {
         String yaml = """
                 id: test
                 version: "1.0"
                 canonical_name: test@1.0
                 title: Test Flow
                 start_node_id: step
+                failure_node_id: done
                 nodes:
                   - id: step
                     title: Step
                     type: command
                     execution_context: []
-                    on_success: done
+                    on_success:
+                      transition: done
                   - id: done
                     title: Terminal
                     type: terminal
@@ -108,7 +110,8 @@ class FlowYamlParserTest {
                     produced_artifacts: []
                     expected_mutations: []
                 """;
-        Assertions.assertThrows(ValidationException.class, () -> parser.parse(yaml));
+        FlowModel model = parser.parse(yaml);
+        Assertions.assertNotNull(model);
     }
 
     @Test
@@ -133,6 +136,7 @@ class FlowYamlParserTest {
                 canonical_name: ver-test@1.0
                 title: Version Test
                 start_node_id: complete
+                failure_node_id: complete
                 nodes:
                   - id: complete
                     title: Terminal
@@ -154,12 +158,12 @@ class FlowYamlParserTest {
                 title: Command Flow
                 status: published
                 start_node_id: run-cmd
+                failure_node_id: done
                 rule_refs: []
                 nodes:
                   - id: run-cmd
                     title: Run Command
                     type: command
-                    checkpoint_before_run: false
                     execution_context: []
                     instruction: echo hello
                     produced_artifacts: []
@@ -180,7 +184,6 @@ class FlowYamlParserTest {
 
         Assertions.assertEquals(2, model.getNodes().size());
         Assertions.assertEquals("command", model.getNodes().get(0).getType());
-        Assertions.assertFalse(model.getNodes().get(0).getCheckpointBeforeRun());
     }
 
     @Test
@@ -192,6 +195,7 @@ class FlowYamlParserTest {
                 title: Approval Flow
                 status: published
                 start_node_id: review
+                failure_node_id: done
                 rule_refs: []
                 nodes:
                   - id: review
@@ -238,11 +242,12 @@ class FlowYamlParserTest {
                 title: FTL Flow
                 status: published
                 start_node_id: ai-apply
+                failure_node_id: failed
                 nodes:
                   - id: ai-apply
                     title: Apply
                     type: ai
-                    checkpoint_before_run: false
+                    routing_type: static
                     execution_context: []
                     instruction: |
                       <#if step.ai_review.verdict == "rework">
@@ -281,6 +286,7 @@ class FlowYamlParserTest {
                 description: Minimal test flow
                 status: published
                 start_node_id: complete
+                failure_node_id: complete
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
                 nodes:

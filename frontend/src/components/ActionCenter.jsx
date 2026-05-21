@@ -3,6 +3,7 @@ import { Button, Card, Input, Switch, Tag, Typography, message } from 'antd';
 import { apiRequest } from '../api/request.js';
 
 const { Text } = Typography;
+const DISCARD_DESTRUCTIVE_WARNING = 'Discard rollback will reset to the target node checkpoint and remove all downstream changes and gate commits in the current cycle.';
 
 function resolveDiscardUnavailableReason(reasonCode) {
   switch (reasonCode) {
@@ -36,7 +37,6 @@ function ApprovalForm({ gate, onComplete }) {
   const [instruction, setInstruction] = useState('');
   const [activeAction, setActiveAction] = useState(null);
   const [keepChanges, setKeepChanges] = useState(gate?.payload?.rework_keep_changes !== false);
-  const keepChangesSelectable = gate?.payload?.rework_keep_changes_selectable === true;
   const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
   const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
   const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
@@ -158,13 +158,16 @@ function ApprovalForm({ gate, onComplete }) {
               }
               setKeepChanges(checked);
             }}
-            disabled={!keepChangesSelectable || activeAction !== null}
+            disabled={activeAction !== null}
             checkedChildren="Keep"
             unCheckedChildren="Discard"
           />
         </div>
         {reworkDiscardBlocked && (
           <Text type="danger">{resolveDiscardUnavailableReason(reworkDiscardUnavailableReason)}</Text>
+        )}
+        {!reworkDiscardBlocked && isDiscardPolicy && (
+          <Text type="warning">{DISCARD_DESTRUCTIVE_WARNING}</Text>
         )}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>

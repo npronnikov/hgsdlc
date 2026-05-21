@@ -30,7 +30,7 @@ public class SettingsRestMapper {
                 request.promptLanguage(),
                 resolvedAgentLaunchCommand,
                 resolvedAgentInitCommand,
-                request.autoInitWhenNoRule(),
+                request.rulesPolicy(),
                 request.agentSettingsJson(),
                 request.agentSettingsJsonEnabled(),
                 actorId
@@ -75,7 +75,7 @@ public class SettingsRestMapper {
                 settings.promptLanguage(),
                 settings.agentLaunchCommand(),
                 settings.agentInitCommand(),
-                settings.autoInitWhenNoRule(),
+                settings.rulesPolicy(),
                 settings.agentSettingsJson(),
                 settings.agentSettingsJsonTemplate(),
                 settings.agentSettingsJsonEnabled(),
@@ -112,7 +112,7 @@ public class SettingsRestMapper {
                 commandResult.codingAgent(),
                 commandResult.agentLaunchCommand(),
                 commandResult.agentInitCommand(),
-                commandResult.autoInitWhenNoRule(),
+                commandResult.rulesPolicy(),
                 commandResult.agentSettingsJson(),
                 commandResult.agentSettingsJsonTemplate(),
                 commandResult.agentSettingsJsonEnabled()

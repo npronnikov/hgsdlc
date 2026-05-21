@@ -1,0 +1,278 @@
+package ru.hgd.sdlc.application.execution;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+@Service
+public class GateTxService {
+    private static final Logger log = LoggerFactory.getLogger(GateTxService.class);
+
+    private final ExecutionRunRepository runRepository;
+    private final ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private final ExecutionGateInstanceRepository gateInstanceRepository;
+    private final ExecutionAuditEventRepository auditEventRepository;
+    private final JsonPayloads jsonPayloads;
+
+    public GateTxService(
+            ExecutionRunRepository runRepository,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            ExecutionGateInstanceRepository gateInstanceRepository,
+            ExecutionAuditEventRepository auditEventRepository,
+            JsonPayloads jsonPayloads
+    ) {
+        this.runRepository = runRepository;
+        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.gateInstanceRepository = gateInstanceRepository;
+        this.auditEventRepository = auditEventRepository;
+        this.jsonPayloads = jsonPayloads;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateInstanceEntity openGate(
+            UUID runId,
+            UUID executionId,
+            String nodeId,
+            GateKind gateKind,
+            GateStatus initialStatus,
+            String assigneeRole,
+            String payloadJson
+    ) {
+        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+        execution.setStatus(NodeExecutionStatus.WAITING_GATE);
+        nodeExecutionRepository.save(execution);
+
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeExecutionId(executionId)
+                .nodeId(nodeId)
+                .gateKind(gateKind)
+                .status(initialStatus)
+                .assigneeRole(assigneeRole)
+                .payloadJson(payloadJson)
+                .openedAt(Instant.now())
+                .build();
+        gateInstanceRepository.save(gate);
+
+        RunEntity run = getRun(runId);
+        run.setStatus(RunStatus.WAITING_GATE);
+        runRepository.save(run);
+
+        appendAuditInternal(
+                runId,
+                executionId,
+                gate.getId(),
+                "gate_opened",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "gate_kind", gateKind.name().toLowerCase(Locale.ROOT),
+                        "assignee_role", assigneeRole
+                )
+        );
+        return gate;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateInstanceEntity markGateValidationFailed(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            String comment,
+            List<String> validationErrors
+    ) {
+        GateInstanceEntity gate = getGate(gateId);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("comment", comment);
+        payload.put("validation_errors", validationErrors);
+        gate.setStatus(GateStatus.FAILED_VALIDATION);
+        gate.setPayloadJson(jsonPayloads.toJson(payload));
+        gateInstanceRepository.save(gate);
+        appendAuditInternal(
+                runId,
+                nodeExecutionId,
+                gateId,
+                AuditEvent.NODE_VALIDATION_FAILED,
+                ActorType.SYSTEM,
+                "runtime",
+                Map.of("errors", validationErrors)
+        );
+        return gate;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateInstanceEntity submitGateInput(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            String comment
+    ) {
+        GateInstanceEntity gate = getGate(gateId);
+        gate.setStatus(GateStatus.SUBMITTED);
+        gate.setClosedAt(Instant.now());
+        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf("comment", comment)));
+        gateInstanceRepository.save(gate);
+        return gate;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateInstanceEntity approveGate(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            String actorId,
+            String comment,
+            List<UUID> reviewedArtifactVersionIds
+    ) {
+        GateInstanceEntity gate = getGate(gateId);
+        gate.setStatus(GateStatus.APPROVED);
+        gate.setClosedAt(Instant.now());
+        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
+                "comment", comment,
+                "reviewed_artifact_version_ids", reviewedArtifactVersionIds == null ? List.of() : reviewedArtifactVersionIds
+        )));
+        gateInstanceRepository.save(gate);
+        appendAuditInternal(
+                runId,
+                nodeExecutionId,
+                gateId,
+                AuditEvent.GATE_APPROVED,
+                ActorType.HUMAN,
+                actorId,
+                jsonPayloads.mapOf(
+                        "comment", comment,
+                        "reviewed_artifact_version_ids", reviewedArtifactVersionIds == null ? List.of() : reviewedArtifactVersionIds
+                )
+        );
+        return gate;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateInstanceEntity requestRework(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            String actorId,
+            String mode,
+            String comment,
+            String instruction,
+            String sessionPolicyRequested,
+            String sessionPolicyEffective,
+            List<UUID> reviewedArtifactVersionIds
+    ) {
+        GateInstanceEntity gate = getGate(gateId);
+        gate.setStatus(GateStatus.REWORK_REQUESTED);
+        gate.setClosedAt(Instant.now());
+        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
+                "mode", mode,
+                "comment", comment,
+                "instruction", instruction,
+                "session_policy_requested", sessionPolicyRequested,
+                "session_policy_effective", sessionPolicyEffective,
+                "reviewed_artifact_version_ids", reviewedArtifactVersionIds == null ? List.of() : reviewedArtifactVersionIds
+        )));
+        gateInstanceRepository.save(gate);
+        appendAuditInternal(
+                runId,
+                nodeExecutionId,
+                gateId,
+                AuditEvent.GATE_REWORK_REQUESTED,
+                ActorType.HUMAN,
+                actorId,
+                jsonPayloads.mapOf(
+                        "mode", mode,
+                        "comment", comment,
+                        "instruction", instruction,
+                        "session_policy_requested", sessionPolicyRequested,
+                        "session_policy_effective", sessionPolicyEffective,
+                        "reviewed_artifact_version_ids", reviewedArtifactVersionIds == null ? List.of() : reviewedArtifactVersionIds
+                )
+        );
+        return gate;
+    }
+
+    private AuditEventEntity appendAuditInternal(
+            UUID runId,
+            UUID nodeExecutionId,
+            UUID gateId,
+            String eventType,
+            ActorType actorType,
+            String actorId,
+            Object payload
+    ) {
+        long nextSequence = auditEventRepository.findFirstByRunIdOrderBySequenceNoDesc(runId)
+                .map((event) -> event.getSequenceNo() + 1)
+                .orElse(1L);
+        AuditEventEntity event = AuditEventEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeExecutionId(nodeExecutionId)
+                .gateId(gateId)
+                .sequenceNo(nextSequence)
+                .eventType(eventType)
+                .eventTime(Instant.now())
+                .actorType(actorType)
+                .actorId(actorId)
+                .payloadJson(payload == null ? null : jsonPayloads.toJson(payload))
+                .build();
+        AuditEventEntity saved = auditEventRepository.save(event);
+        logAuditEvent(saved);
+        return saved;
+    }
+
+    private void logAuditEvent(AuditEventEntity event) {
+        log.info(
+                "runtime_event seq={} run_id={} event_type={} actor_type={} actor_id={} node_execution_id={} gate_id={} payload={}",
+                event.getSequenceNo(),
+                event.getRunId(),
+                event.getEventType(),
+                event.getActorType().name().toLowerCase(Locale.ROOT),
+                event.getActorId(),
+                event.getNodeExecutionId(),
+                event.getGateId(),
+                event.getPayloadJson() == null ? "{}" : TextUtil.truncate(event.getPayloadJson(), 16000)
+        );
+    }
+
+    private RunEntity getRun(UUID runId) {
+        return runRepository.findById(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    private NodeExecutionEntity getNodeExecution(UUID runId, UUID executionId) {
+        return nodeExecutionRepository.findByIdAndRunId(executionId, runId)
+                .orElseThrow(() -> new NotFoundException("Node execution not found: " + executionId));
+    }
+
+    private GateInstanceEntity getGate(UUID gateId) {
+        return gateInstanceRepository.findById(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+    }
+}

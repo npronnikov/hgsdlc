@@ -7,6 +7,7 @@ description: >
   AI генерирует questions.form.json, пользователь заполняет форму в gate UI,
   заполненный файл сохраняется с выбранными ответами.
 start_node_id: ai-generate-questions
+failure_node_id: terminal-complete
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
 
@@ -16,11 +17,15 @@ nodes:
   - id: ai-generate-questions
     title: Генерация уточняющих вопросов
     type: ai
-    checkpoint_before_run: true
+    routing_type: static
     execution_context:
       - type: user_request
         required: true
     instruction: |
+      <#assign humanFillForm = step["human-fill-form"]!{} />
+      <#if humanFillForm.rework_instruction?has_content && (humanFillForm.keep_changes!false)>
+      Исправь ${humanFillForm.rework_instruction}
+      <#else>
       <#if (run.feature_request)?? && run.feature_request?has_content>
       Запрос пользователя:
       ${run.feature_request}
@@ -29,6 +34,11 @@ nodes:
       Прочитай запрос пользователя.
       Строго следуй подключённому скиллу: сформулируй уточняющие вопросы
       и сохрани их в файл questions.form.json в рабочей директории.
+
+      <#if humanFillForm.rework_instruction?has_content>
+      Важно: при выполнении инструкции учти следующее: ${humanFillForm.rework_instruction}
+      </#if>
+      </#if>
     skill_refs:
       - generate-form-questions@1.0
     produced_artifacts:
@@ -39,8 +49,6 @@ nodes:
     expected_mutations: []
     on_success:
       transition: human-fill-form
-    on_failure:
-      transition: terminal-complete
 
   # ── Gate: Пользователь заполняет форму ───────────────────────────────────
   # questions.form.json заходит с modifiable: true.

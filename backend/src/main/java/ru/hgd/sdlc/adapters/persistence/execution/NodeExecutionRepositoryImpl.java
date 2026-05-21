@@ -27,6 +27,10 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
         return repository.save(execution);
     }
     @Override
+    public List<NodeExecutionEntity> saveAll(List<NodeExecutionEntity> executions) {
+        return repository.saveAll(executions);
+    }
+    @Override
     public Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(UUID runId, String nodeId) {
         return repository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, nodeId);
     }
@@ -40,6 +44,16 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
             String nodeId
     ) {
         return repository.findFirstByRunIdAndNodeIdAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(runId, nodeId);
+    }
+    @Override
+    public Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
+    ) {
+        return repository.findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+                runId, nodeId, status
+        );
     }
     @Override
     public boolean existsByRunIdAndAgentSessionId(UUID runId, String agentSessionId) {

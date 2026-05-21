@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -27,11 +29,12 @@ class NodeLogServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
                 runRepository,
                 nodeExecutionRepository,
-                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
                 workspacePort
         );
@@ -74,11 +77,12 @@ class NodeLogServicePortTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         NodeLogService service = new NodeLogService(
                 runRepository,
                 nodeExecutionRepository,
-                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
                 new ObjectMapper(),
                 workspacePort
         );

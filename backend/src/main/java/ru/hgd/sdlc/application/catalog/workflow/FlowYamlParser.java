@@ -8,6 +8,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
@@ -115,19 +116,19 @@ public class FlowYamlParser {
             return null;
         }
         String normalizedType = normalize(type);
-        if ("ai".equals(normalizedType)) {
+        if (NodeKind.AI.equals(normalizedType)) {
             return "schemas/node-ai.schema.json";
         }
-        if ("command".equals(normalizedType)) {
+        if (NodeKind.COMMAND.equals(normalizedType)) {
             return "schemas/node-command.schema.json";
         }
-        if ("human_input".equals(normalizedType)) {
+        if (NodeKind.HUMAN_INPUT.equals(normalizedType)) {
             return "schemas/node-human-input-gate.schema.json";
         }
-        if ("human_approval".equals(normalizedType)) {
+        if (NodeKind.HUMAN_APPROVAL.equals(normalizedType)) {
             return "schemas/node-human-approval-gate.schema.json";
         }
-        if ("terminal".equals(normalizedType)) {
+        if (NodeKind.TERMINAL.equals(normalizedType)) {
             return "schemas/node-terminal.schema.json";
         }
         return null;

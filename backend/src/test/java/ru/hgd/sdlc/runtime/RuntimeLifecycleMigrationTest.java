@@ -25,7 +25,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
-import ru.hgd.sdlc.application.execution.RuntimeStepTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -45,7 +45,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     private RuntimeCommandService runtimeCommandService;
 
     @Autowired
-    private RuntimeStepTxService runtimeStepTxService;
+    private RunStateTxService runStateTxService;
 
     @Autowired
     private ExecutionAuditEventRepository auditEventRepository;
@@ -136,7 +136,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 ),
                 null
         );
-        runtimeStepTxService.markRunStarted(recoverableRunningRun.getId(), Instant.now());
+        runStateTxService.markRunStarted(recoverableRunningRun.getId(), Instant.now());
 
         Project secondProject = createProject(project.getRepoUrl());
         RunEntity waitingGateRun = runtimeCommandService.createRun(
@@ -243,7 +243,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
 
     @Test
     void createRunIgnoresActiveBenchmarkRunsForConflictCheck() {
-        runtimeStepTxService.createRun(
+        runStateTxService.createRun(
                 UUID.randomUUID(),
                 project.getId(),
                 "main",

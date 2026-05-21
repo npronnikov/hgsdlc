@@ -38,7 +38,6 @@ Flow — это сценарий (граф) выполнения задачи к
 - **instruction** — описание задачи для агента или shell-команда
 - **skill_refs** — список canonical names скиллов, добавляемых в промпт
 - **on_success / on_failure / on_approve / on_rework / on_submit** — переходы к следующей ноде
-- **checkpoint_before_run** — делать git-checkpoint до выполнения (для поддержки discard rework)
 - **execution_context** — список артефактов, передаваемых ноде (by_ref или by_value)
 - **produced_artifacts** — список артефактов, которые должна произвести нода
 - **expected_mutations** — список файлов, которые должны измениться

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.net.URI;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -57,20 +59,46 @@ public class CatalogGitService {
     private void syncMirrorInternal(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
         Files.createDirectories(mirrorPath.getParent());
         if (!Files.isDirectory(mirrorPath.resolve(".git"))) {
-            runCommand(
-                    List.of("git", "clone", "--branch", branch, "--single-branch", repoUrl, mirrorPath.toString()),
-                    null,
-                    Duration.ofMinutes(5)
-            );
+            cloneMirror(repoUrl, branch, mirrorPath);
         } else {
             runCommand(List.of("git", "-C", mirrorPath.toString(), "remote", "set-url", "origin", repoUrl), null, Duration.ofMinutes(1));
-            runCommand(List.of("git", "-C", mirrorPath.toString(), "fetch", "--prune", "--tags", "origin"), null, Duration.ofMinutes(5));
+            try {
+                runCommand(List.of("git", "-C", mirrorPath.toString(), "fetch", "--prune", "--tags", "origin"), null, Duration.ofMinutes(5));
+            } catch (ValidationException ex) {
+                // Corrupt local mirror — delete and re-clone from scratch
+                deleteDirectory(mirrorPath);
+                cloneMirror(repoUrl, branch, mirrorPath);
+            }
         }
         runCommand(List.of("git", "-C", mirrorPath.toString(), "reset", "--hard"), null, Duration.ofMinutes(1));
         runCommand(List.of("git", "-C", mirrorPath.toString(), "clean", "-fd"), null, Duration.ofMinutes(1));
         runCommand(List.of("git", "-C", mirrorPath.toString(), "checkout", "-B", branch, "origin/" + branch), null, Duration.ofMinutes(1));
         runCommand(List.of("git", "-C", mirrorPath.toString(), "reset", "--hard", "origin/" + branch), null, Duration.ofMinutes(1));
         runCommand(List.of("git", "-C", mirrorPath.toString(), "clean", "-fd"), null, Duration.ofMinutes(1));
+    }
+
+    private void cloneMirror(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
+        runCommand(
+                List.of("git", "clone", "--branch", branch, "--single-branch", repoUrl, mirrorPath.toString()),
+                null,
+                Duration.ofMinutes(5)
+        );
+    }
+
+    private void deleteDirectory(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return;
+        }
+        try (var stream = Files.walk(dir)) {
+            stream.sorted(Comparator.reverseOrder())
+                    .forEach(path -> {
+                        try {
+                            Files.delete(path);
+                        } catch (IOException ex) {
+                            throw new ValidationException("Failed to delete: " + path + " (" + ex.getMessage() + ")");
+                        }
+                    });
+        }
     }
 
     private boolean isGitAuthorizationError(String message) {
@@ -126,17 +154,7 @@ public class CatalogGitService {
         }
         if (process.exitValue() != 0) {
             throw new ValidationException("Command failed (" + process.exitValue() + "): " + String.join(" ", command)
-                    + ". Output: " + truncate(output, 2000));
+                    + ". Output: " + TextUtil.truncate(output, 2000));
         }
-    }
-
-    private String truncate(String value, int max) {
-        if (value == null) {
-            return "";
-        }
-        if (value.length() <= max) {
-            return value;
-        }
-        return value.substring(0, max) + "...";
     }
 }

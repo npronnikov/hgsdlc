@@ -165,7 +165,7 @@ Backend построен по **многоуровневой (layered) архи�
 
 | Класс | Роль |
 |---|---|
-| `RunEntity` | JPA `runs`; содержит `@Version`; хранит flow_snapshot_json |
+| `RunEntity` | JPA `runs`; содержит `@Version`; хранит flow_snapshot_json; поля `debugMode`, `skipGates` |
 | `NodeExecutionEntity` | JPA `node_executions`; атрибуты attempt, checkpoint, session |
 | `GateInstanceEntity` | JPA `gate_instances`; статус гейта, assignee role |
 | `GateChatMessageEntity` | JPA `gate_chat_messages`; история сообщений в гейте |
@@ -443,4 +443,3 @@ graph TD
 
 - **Транзакционное разделение** — `RuntimeStepTxService` содержит отдельно транзакционные атомарные операции (создание execution, применение перехода, запись audit). `RunStepService` вызывает их из цикла с `Propagation.NOT_SUPPORTED`, чтобы каждый шаг фиксировался независимо.
 
-- **Checkpoint перед перевыполнением** — если `node.checkpointBeforeRun = true`, `RunStepService` делает `git add -A && git commit` перед запуском агента. SHA коммита сохраняется в `NodeExecutionEntity.checkpointCommitSha` и используется для отката при rework.

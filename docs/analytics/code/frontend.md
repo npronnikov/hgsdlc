@@ -1,6 +1,6 @@
 # Frontend — документация кодовой базы
 
-> Статус: актуально на 2026-04-18. Охватывает весь код в `frontend/src/`.
+> Статус: актуально на 2026-05-16. Охватывает весь код в `frontend/src/`.
 
 ---
 
@@ -45,30 +45,40 @@ frontend/src/
 │   ├── AppShell.jsx      # Layout: сайдбар, хедер, outlet (главная оболочка)
 │   ├── ActionCenter.jsx  # Панель действий по человеческому гейту (одобрить/rework)
 │   ├── ArtifactViewer.jsx # Просмотр и редактирование артефакта запуска
+│   ├── HeaderActionsPortal.jsx # React Portal для кнопок в хедер AppShell
+│   ├── HeaderBreadcrumbChipsPortal.jsx # React Portal для чипов в breadcrumb хедера
 │   ├── HumanFormViewer.jsx # Рендеринг/редактирование human-form JSON
 │   ├── MarkdownPreview.jsx # Markdown с поддержкой Mermaid
 │   ├── StatusTag.jsx     # Цветной тег для статусов (published, draft, running…)
-│   └── flow/             # Компоненты, специфичные для редактора Flow
-│       ├── FlowNode.jsx      # ReactFlow-нода с визуальными стилями по типу
-│       ├── FlowMetaPanel.jsx # Панель метаданных flow (правая колонка)
-│       ├── NodeEditPanel.jsx # Панель редактирования выбранной ноды
-│       ├── ImportYamlModal.jsx # Модалка импорта YAML файла/текста
-│       └── TestRunModal.jsx  # Модалка быстрого тест-запуска из FlowEditor
+│   ├── flow/             # Компоненты, специфичные для редактора Flow
+│   │   ├── FlowNode.jsx      # ReactFlow-нода с визуальными стилями по типу
+│   │   ├── FlowMetaPanel.jsx # Панель метаданных flow (правая колонка)
+│   │   ├── NodeEditPanel.jsx # Панель редактирования выбранной ноды
+│   │   ├── ImportYamlModal.jsx # Модалка импорта YAML файла/текста
+│   │   └── TestRunModal.jsx  # Модалка быстрого тест-запуска из FlowEditor
+│   └── run/              # Компоненты страниц выполнения Run
+│       ├── AuditTab.jsx      # Таблица audit-событий с cursor-пагинацией и фильтрами
+│       ├── HumanGatePanel.jsx # Панель ожидающего гейта внутри FlowDebugger
+│       ├── LiveGraph.jsx     # ReactFlow-граф нод с real-time подсветкой статуса
+│       └── NodeDetailPanel.jsx # Детальная панель выполнения выбранной ноды
 │
 ├── data/
 │   └── mock.js           # Заглушки (не используются в production)
 │
 ├── hooks/
-│   └── useFlowEditor.js  # Главный хук флоу-редактора (всё состояние+действия)
+│   ├── useFlowEditor.js  # Главный хук флоу-редактора (всё состояние+действия)
+│   └── useRunPolling.js  # Polling состояния Run: run, nodeExecutions, gates; auto-interval
 │
 ├── pages/                # Страницы — по одной на маршрут
-│   └── (27 файлов, см. раздел 3)
+│   └── (29 файлов, см. раздел 3)
 │
 ├── theme/
 │   └── ThemeContext.jsx  # Context: light/dark режим, localStorage, data-theme
 │
 ├── utils/                # Утилиты без side-эффектов
+│   ├── ensureCryptoRandomUUID.js # Полифилл crypto.randomUUID для старых браузеров
 │   ├── errorMessages.js  # Таблица regex-правил → читаемые сообщения об ошибках
+│   ├── flowLayout.js     # dagre-layout для LiveGraph (edges из snapshot, авто-позиции)
 │   ├── flowSerializer.js # YAML ↔ ReactFlow nodes/edges + dagre-layout
 │   ├── flowValidator.js  # Валидация графа flow (список строк-ошибок)
 │   ├── flowVersionUtils.js # Разбор и сравнение semver (major.minor)
@@ -77,6 +87,7 @@ frontend/src/
 │   └── monacoTheme.js    # Кастомные темы Monaco (hg-light, hg-dark)
 │
 ├── App.jsx               # Корень приложения: роутинг, AuthProvider
+├── loginTransition.js    # Утилита анимации перехода после логина
 ├── main.jsx              # Точка входа: ReactDOM.createRoot
 └── styles.css            # Глобальные CSS-переменные и классы
 ```
@@ -98,8 +109,8 @@ frontend/src/
 | `RuleEditor.jsx` | `/rules/:ruleId`, `/rules/create` | ADMIN / FLOW_CONFIGURATOR | Редактор правила | Monaco-редактор Markdown (rule_markdown); preview ReactMarkdown; frontmatter-панель; версионирование (draft/publish) |
 | `Skills.jsx` | `/skills` | ADMIN / FLOW_CONFIGURATOR / TECH_APPROVER | Каталог скиллов | Аналог Rules с cursor-пагинацией; фильтр по codingAgent, skillKind, scope |
 | `SkillEditor.jsx` | `/skills/:skillId`, `/skills/create` | ADMIN / FLOW_CONFIGURATOR | Редактор скилла | Файловое дерево (Ant Design Tree) + Monaco-редактор для каждого файла пакета; обязательный SKILL.md; frontmatter; версионирование |
-| `Benchmark.jsx` | `/benchmark` | все | Список A/B бенчмарков | Таблица тест-кейсов + бенчмарк-ранов; форма создания бенчмарка (flow, codingAgent, WITH/WITHOUT skill/rule) |
-| `BenchmarkRun.jsx` | `/benchmark/:runId` | все | Детализация бенчмарка | Diff-редактор файлов (Monaco DiffEditor); оценка по критериям (correctness, code_quality, risk); дерево файлов с фильтром |
+| `Benchmark.jsx` | `/benchmark` | все | Список A/B бенчмарков | Таблица тест-кейсов; кнопка перехода в BenchmarkLab |
+| `BenchmarkLab.jsx` | `/benchmark/lab/:caseId` | все | Лаборатория бенчмарка | Панели Versions / Runs / Workbench / Info / Verdict; Monaco DiffEditor; LiveGraph arm A и B; вынесение вердикта; rerun кнопка |
 | `Requests.jsx` | `/requests` | ADMIN / TECH_APPROVER | Очередь публикации правил/скиллов | Таблица publication requests; approve/reject через API; фильтр по статусу |
 | `RunLaunch.jsx` | `/run-launch` | все | Запуск нового флоу | Выбор проекта, флоу, ветки; форма feature_request; publish_mode (branch/PR); предпросмотр флоу через ReactFlow |
 | `RunConsole.jsx` | `/run-console` | все | Консоль запусков | Режим списка (таблица + summary-карточки) и режим детализации (Timeline нод, вкладки Overview/Publish/Audit/Log); авто-обновление каждые 2 сек для активных ранов; browser Notification при открытии гейта |
@@ -114,6 +125,7 @@ frontend/src/
 | `DeltaSummary.jsx` | `/delta-summary` | все | Сводка изменений рана | Метаданные рана + список артефактов + список нод в трёх колонках |
 | `PromptPackage.jsx` | `/prompt-package` | все | Просмотр промпт-пакета | Статичная страница-заглушка (system_header) |
 | `ProductPipelineMvp.jsx` | `/product-pipeline` | PRODUCT_OWNER | Упрощённый запуск | Composer-интерфейс для PRODUCT_OWNER: ввод задачи → запуск → polling статуса с анимированными статусными фразами; inline HumanFormViewer |
+| `FlowDebugger.jsx` | `/flow-debug` | все | Отладчик Flow | Выбор flow + debug-ранов; панели Versions / Runs / Graph / Execution Timeline / Information; LiveGraph с real-time статусом нод; `NodeDetailPanel` + `HumanGatePanel`; запуск нового debug-рана |
 | `Settings.jsx` | `/settings` | ADMIN / FLOW_CONFIGURATOR | Настройки ранайма | Форма runtime settings (coding_agent, workspace_root, launch_command и др.); Monaco-редактор для shell/JSON полей |
 | `Users.jsx` | `/users` | ADMIN | Управление пользователями | Таблица пользователей; CRUD через `api/users.js`; назначение ролей (ADMIN, FLOW_CONFIGURATOR, PRODUCT_OWNER, TECH_APPROVER); смена пароля |
 
@@ -201,6 +213,30 @@ ReactFlow custom node. Используется в FlowEditor и RunLaunch.
 - Expected outputs (produced_artifacts): scope + path.
 - Transitions: on_success/on_failure (ai/command), on_submit (human_input), on_approve/on_rework (human_approval).
 
+### `HeaderActionsPortal.jsx`
+
+React Portal, монтирующий children в элемент с id `hg-header-actions-root` внутри `AppShell`. Позволяет страницам добавлять кнопки прямо в правую часть хедера без пропрокидывания пропсов.
+
+### `HeaderBreadcrumbChipsPortal.jsx`
+
+Аналогичный портал для чипов/тегов в зоне breadcrumb хедера. Используется в `FlowDebugger` и `BenchmarkLab` для отображения контекстной информации о текущем объекте.
+
+### `run/LiveGraph.jsx`
+
+Живой ReactFlow-граф нод текущего Run с real-time подсветкой статуса выполнения. Принимает `flowSnapshotJson` и список `nodeExecutions` — рендерит ноды с цветовыми индикаторами статуса (running, succeeded, failed, waiting_gate). Использует `flowLayout.js` для позиционирования. Применяется в `FlowDebugger` и `BenchmarkLab`.
+
+### `run/AuditTab.jsx`
+
+Выделенный компонент таблицы audit-событий (ранее встроен в `RunConsole`). Загружает события через `/runs/:id/audit/query` с cursor-пагинацией (limit 50), поддерживает три фильтра (eventType, actorType, nodeId).
+
+### `run/NodeDetailPanel.jsx`
+
+Боковая панель с деталями выбранной ноды: статус, attempt, checkpoint SHA, agent session ID, step summary. Открывается при клике на ноду в `LiveGraph`.
+
+### `run/HumanGatePanel.jsx`
+
+Панель активного гейта (AWAITING_DECISION / AWAITING_INPUT) внутри `FlowDebugger`. Дублирует функциональность `ActionCenter` в контексте debug-страницы — approve/rework для human_approval, submit для human_input.
+
 ### `flow/ImportYamlModal.jsx`
 
 Модальное окно импорта YAML флоу.
@@ -238,6 +274,10 @@ ReactFlow custom node. Используется в FlowEditor и RunLaunch.
 - При инициализации: сначала `localStorage`, потом `prefers-color-scheme`.
 - При изменении записывает в `localStorage` и устанавливает `data-theme` на `<html>`.
 - `toggleMode()` — переключение; используется через хук `useThemeMode()`.
+
+### Хук `useRunPolling`
+
+Инкапсулирует polling состояния Run. Принимает `runId`, параллельно запрашивает `GET /runs/:id`, `GET /runs/:id/nodes`, `GET /runs/:id/gates`. Для активных Run (created, running, waiting_gate, waiting_publish, publish_failed) автоматически опрашивает каждые 2 секунды через `setInterval`. Экспортирует `{ run, nodeExecutions, gates, loading, error, refresh }`. Используется в `FlowDebugger` и `BenchmarkLab`.
 
 ### Хук `useFlowEditor`
 
@@ -335,6 +375,18 @@ export async function apiRequest(path, options = {}) {
 
 ## 7. Ключевые утилиты
 
+### `flowLayout.js`
+
+Построение ReactFlow-графа из `flowSnapshotJson` с dagre-layout для `LiveGraph`.
+
+**`buildGraphFromSnapshot(flowSnapshotJson)`**
+- Парсит JSON-снимок флоу, строит ноды и рёбра для ReactFlow.
+- Применяет `dagre.layout` (rankdir: TB, nodesep: 80, ranksep: 140).
+- Возвращает `{ nodes, edges }` готовые для ReactFlow.
+
+**`buildEdgesFromSnapshot(nodes)`**
+- Внутренняя функция: строит рёбра по полям `onSuccess`, `onFailure`, `onSubmit`, `onApprove`, `onRework.nextNode`.
+
 ### `flowSerializer.js`
 
 Двусторонняя трансформация YAML флоу ↔ ReactFlow nodes.
@@ -353,7 +405,6 @@ export async function apiRequest(path, options = {}) {
 
 **`toNodeData(node, isStart)`**
 - Нормализует поля с разных нейминг-конвенций (snake_case / camelCase).
-- Устанавливает дефолты: `checkpointBeforeRun = true` для ai/command, `transfer_mode = 'by_ref'` для execution_context.
 
 **`buildFlowYaml()`** (в `useFlowEditor`)
 - Обратная операция: из `flowMeta` + `nodes` генерирует YAML-строку для сохранения на backend.

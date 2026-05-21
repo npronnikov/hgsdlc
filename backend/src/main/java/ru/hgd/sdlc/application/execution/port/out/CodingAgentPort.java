@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
@@ -16,6 +17,7 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,11 +28,12 @@ import java.util.*;
 public abstract class CodingAgentPort {
     private final RuleRepository ruleRepository;
     private final SkillRepository skillRepository;
-    private final RuntimeStepTxService runtimeStepTxService;
+    private final AuditTxService auditTxService;
     private final AgentPromptBuilder agentPromptBuilder;
     private final CatalogContentResolver catalogContentResolver;
     private final WorkspacePort workspacePort;
     private final SettingsService settingsService;
+    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
 
     public abstract String codingAgent();
     public abstract String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId);
@@ -45,8 +48,7 @@ public abstract class CodingAgentPort {
         Path nodeExecutionRoot,
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
         AgentSessionCommandMode sessionCommandMode,
-        String sessionId,
-        String reworkInstruction
+        String sessionId
     ) {}
 
     public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
@@ -63,39 +65,71 @@ public abstract class CodingAgentPort {
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
         Path stderrPath = nodeExecutionRoot.resolve("agent.stderr.log");
 
-        createDirectories(root);
-        createDirectories(skillsRoot);
-        ensureGitIgnoreContains(projectRoot, codingAgent().toUpperCase() + ".md");
+        createDirectoriesOrThrow(root);
+        createDirectoriesOrThrow(skillsRoot);
         deleteDirectoryContents(skillsRoot);
 
         List<RuleVersion> rules = resolveFlowRules(flowModel);
         List<SkillVersion> skills = resolveNodeSkills(flowModel, node);
-        boolean autoInitWithoutRules = shouldAutoInitWhenNoRule(flowModel, rules);
+        String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(codingAgent());
+        boolean hasFlowRules = !rules.isEmpty();
+        boolean hasProjectRules = hasProjectRules(projectRoot);
+        String rulesSource = "none";
+        boolean runInitBeforeLaunch = false;
 
-        if (!autoInitWithoutRules) {
-            writeFile(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
+        if ("flow_only".equals(rulesPolicy)) {
+            ensureGitIgnoreContains(projectRoot, codingAgent().toUpperCase() + ".md");
+            if (hasFlowRules) {
+                rulesSource = "flow";
+            }
+        } else if ("project_only".equals(rulesPolicy)) {
+            rulesSource = hasProjectRules ? "project" : "none";
+        } else if ("smart".equals(rulesPolicy)) {
+            if (hasFlowRules) {
+                ensureGitIgnoreContains(projectRoot, codingAgent().toUpperCase() + ".md");
+                rulesSource = "flow";
+            } else if (hasProjectRules) {
+                rulesSource = "project";
+            } else {
+                rulesSource = "init";
+                runInitBeforeLaunch = true;
+            }
+        } else {
+            throw new CodingAgentException("RULES_POLICY_INVALID", "Unsupported rules policy: " + rulesPolicy);
         }
-        runtimeStepTxService.appendAudit(
+
+        registerRuntimeOwnedPaths(
+                request.run(),
+                projectRoot,
+                "flow".equals(rulesSource) || "init".equals(rulesSource)
+        );
+
+        if ("flow".equals(rulesSource)) {
+            writeFileOrThrow(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
+        }
+        auditTxService.appendAudit(
             run.getId(),
             request.execution().getId(),
             null,
             "rules_materialized",
             ActorType.SYSTEM,
             "runtime",
-            mapOf(
+            Map.of(
                 "path", rulesPath.toString(),
                 "rule_refs", flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs(),
-                "materialization_mode", autoInitWithoutRules ? "agent_init" : "flow_rules"
+                "rules_policy", rulesPolicy,
+                "rules_source", rulesSource,
+                "checked_paths", List.of("AGENT.md", codingAgent().toUpperCase() + ".md")
             )
         );
 
         for (SkillVersion skill : skills) {
             Path skillDir = skillsRoot.resolve(skill.getCanonicalName());
-            createDirectories(skillDir);
+            createDirectoriesOrThrow(skillDir);
             List<SkillFileEntity> files = skillRepository.findBySkillVersionIdOrderByPathAsc(skill.getId());
             if (files.isEmpty()) {
                 Path skillFile = skillDir.resolve("SKILL.md");
-                writeFile(skillFile, catalogContentResolver.resolveSkillMarkdown(skill).getBytes(StandardCharsets.UTF_8));
+                writeFileOrThrow(skillFile, catalogContentResolver.resolveSkillMarkdown(skill).getBytes(StandardCharsets.UTF_8));
                 continue;
             }
             for (SkillFileEntity file : files) {
@@ -103,21 +137,21 @@ public abstract class CodingAgentPort {
                 if (!filePath.startsWith(skillDir)) {
                     throw new CodingAgentException("SKILL_PACKAGE_PATH_INVALID", "Skill file path escapes package root: " + file.getPath());
                 }
-                createDirectories(filePath.getParent());
-                writeFile(filePath, file.getTextContent().getBytes(StandardCharsets.UTF_8));
+                createDirectoriesOrThrow(filePath.getParent());
+                writeFileOrThrow(filePath, file.getTextContent().getBytes(StandardCharsets.UTF_8));
                 if (file.isExecutable()) {
                     setExecutable(filePath);
                 }
             }
         }
-        runtimeStepTxService.appendAudit(
+        auditTxService.appendAudit(
             run.getId(),
             request.execution().getId(),
             null,
             "skills_materialized",
             ActorType.SYSTEM,
             "runtime",
-            mapOf(
+            Map.of(
                 "skills_root", skillsRoot.toString(),
                 "skill_refs", node.getSkillRefs() == null ? List.of() : node.getSkillRefs()
             )
@@ -129,10 +163,9 @@ public abstract class CodingAgentPort {
             node,
             request.execution(),
             request.resolvedContext(),
-            request.workflowProgress(),
-            request.reworkInstruction()
+            request.workflowProgress()
         );
-        writeFile(promptPath, promptPackage.prompt().getBytes(StandardCharsets.UTF_8));
+        writeFileOrThrow(promptPath, promptPackage.prompt().getBytes(StandardCharsets.UTF_8));
 
         String launchCommand = resolveLaunchCommand(
             promptPackage.prompt(),
@@ -141,11 +174,9 @@ public abstract class CodingAgentPort {
             request.sessionCommandMode(),
             request.sessionId()
         );
-        String commandScript = launchCommand;
-        if (autoInitWithoutRules) {
-            String initCommand = resolveInitCommand(promptPackage.prompt(), promptPath, projectRoot);
-            commandScript = initCommand + " && " + launchCommand;
-        }
+        String commandScript = runInitBeforeLaunch
+                ? composeInitAndLaunchCommand(promptPackage.prompt(), promptPath, projectRoot, launchCommand)
+                : launchCommand;
         List<String> command = List.of("bash", "-lc", commandScript);
 
         return new AgentInvocationContext(
@@ -161,7 +192,7 @@ public abstract class CodingAgentPort {
     }
 
     private List<RuleVersion> resolveFlowRules(FlowModel flowModel) throws CodingAgentException {
-        String codingAgent = normalize(flowModel.getCodingAgent());
+        String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
         List<String> refs = flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs();
         List<RuleVersion> rules = new ArrayList<>();
         for (String ref : refs) {
@@ -173,7 +204,7 @@ public abstract class CodingAgentPort {
                     "RULE_NOT_FOUND",
                     "Rule not found: " + ref
                 ));
-            if (!codingAgent.equals(normalize(rule.getCodingAgent().name()))) {
+            if (!codingAgent.equals(TextUtil.normalize(rule.getCodingAgent().name()))) {
                 throw new CodingAgentException(
                     "RULE_PROVIDER_MISMATCH",
                     "Rule provider must match flow coding_agent " + codingAgent + ": " + ref
@@ -185,7 +216,7 @@ public abstract class CodingAgentPort {
     }
 
     private List<SkillVersion> resolveNodeSkills(FlowModel flowModel, NodeModel node) throws CodingAgentException {
-        String codingAgent = normalize(flowModel.getCodingAgent());
+        String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
         List<String> refs = node.getSkillRefs() == null ? List.of() : node.getSkillRefs();
         List<SkillVersion> skills = new ArrayList<>();
         for (String ref : refs) {
@@ -197,7 +228,7 @@ public abstract class CodingAgentPort {
                     "SKILL_NOT_FOUND",
                     "Skill not found: " + ref
                 ));
-            if (!codingAgent.equals(normalize(skill.getCodingAgent().name()))) {
+            if (!codingAgent.equals(TextUtil.normalize(skill.getCodingAgent().name()))) {
                 throw new CodingAgentException(
                     "SKILL_PROVIDER_MISMATCH",
                     "Skill provider must match flow coding_agent " + codingAgent + ": " + ref
@@ -224,39 +255,16 @@ public abstract class CodingAgentPort {
         return sb.toString();
     }
 
-    private boolean shouldAutoInitWhenNoRule(FlowModel flowModel, List<RuleVersion> resolvedRules) {
-        if (!settingsService.isRuntimeAgentAutoInitWhenNoRule(codingAgent())) {
+    private boolean hasProjectRules(Path projectRoot) {
+        if (projectRoot == null) {
             return false;
         }
-        if (resolvedRules != null && !resolvedRules.isEmpty()) {
-            return false;
-        }
-        List<String> refs = flowModel.getRuleRefs();
-        if (refs == null || refs.isEmpty()) {
-            return true;
-        }
-        return refs.stream().noneMatch((ref) -> ref != null && !ref.isBlank());
+        Path agentRulesPath = projectRoot.resolve(codingAgent().toUpperCase() + ".md");
+        Path commonRulesPath = projectRoot.resolve("AGENT.md");
+        return workspacePort.exists(agentRulesPath) || workspacePort.exists(commonRulesPath);
     }
 
-    private String normalize(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
-    }
-
-    private Map<String, Object> mapOf(Object... keyValues) {
-        if (keyValues == null || keyValues.length % 2 != 0) {
-            throw new IllegalArgumentException("Invalid payload map");
-        }
-        Map<String, Object> map = new LinkedHashMap<>();
-        for (int i = 0; i < keyValues.length; i += 2) {
-            map.put((String) keyValues[i], keyValues[i + 1]);
-        }
-        return map;
-    }
-
-    private void createDirectories(Path directory) throws CodingAgentException {
+    private void createDirectoriesOrThrow(Path directory) throws CodingAgentException {
         if (directory == null) {
             return;
         }
@@ -267,7 +275,23 @@ public abstract class CodingAgentPort {
         }
     }
 
-    private void writeFile(Path path, byte[] content) throws CodingAgentException {
+    private void registerRuntimeOwnedPaths(RunEntity run, Path projectRoot, boolean includeRuleMarkdownPaths) throws CodingAgentException {
+        try {
+            agentWorkspaceQuarantineService.registerRuntimeOwnedPaths(
+                    run,
+                    projectRoot,
+                    codingAgent(),
+                    includeRuleMarkdownPaths
+            );
+        } catch (RuntimeException ex) {
+            throw new CodingAgentException(
+                    "AGENT_WORKSPACE_FAILED",
+                    "Failed to register quarantine runtime-owned paths for " + codingAgent()
+            );
+        }
+    }
+
+    private void writeFileOrThrow(Path path, byte[] content) throws CodingAgentException {
         try {
             if (path.getParent() != null) {
                 workspacePort.createDirectories(path.getParent());
@@ -341,6 +365,21 @@ public abstract class CodingAgentPort {
     private String resolveInitCommand(String prompt, Path promptPath, Path projectRoot) {
         String template = settingsService.getRuntimeAgentInitCommand(codingAgent());
         return applyCommandTemplate(template, prompt, promptPath, projectRoot);
+    }
+
+    private String composeInitAndLaunchCommand(
+            String prompt,
+            Path promptPath,
+            Path projectRoot,
+            String launchCommand
+    ) {
+        String initCommand = resolveInitCommand(prompt, promptPath, projectRoot);
+        String sharedRulesPath = shellQuote("AGENT.md");
+        String agentRulesPath = shellQuote(codingAgent().toUpperCase() + ".md");
+        String guardScript = "if [ -f " + sharedRulesPath + " ] || [ -f " + agentRulesPath + " ]; then true; "
+                + "else echo 'RULES_NOT_FOUND_AFTER_INIT: agent rules are missing after init (checked AGENT.md and "
+                + codingAgent().toUpperCase() + ".md)' >&2; exit 42; fi";
+        return initCommand + " && " + guardScript + " && " + launchCommand;
     }
 
     private String applyCommandTemplate(String template, String prompt, Path promptPath, Path projectRoot) {

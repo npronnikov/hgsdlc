@@ -13,7 +13,13 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -32,7 +38,9 @@ class GitReviewServicePortTest {
         UUID runId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
@@ -41,8 +49,10 @@ class GitReviewServicePortTest {
                 gateInstanceRepository,
                 objectMapper,
                 settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
                 processExecutionPort,
-                workspacePort
+                workspacePort,
+                artifactVersionRepository
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -74,15 +84,16 @@ class GitReviewServicePortTest {
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
         Mockito.when(processExecutionPort.execute(Mockito.any()))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
                         0,
-                        " M README.md\n",
+                        "M\tREADME.md\n",
                         "",
-                        "status.out",
-                        "status.err"
+                        "tracked.out",
+                        "tracked.err"
                 ))
                 .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
                         0,
@@ -90,6 +101,13 @@ class GitReviewServicePortTest {
                         "",
                         "numstat.out",
                         "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "",
+                        "",
+                        "untracked.out",
+                        "untracked.err"
                 ));
 
         GateChangesResult result = service.collectGateChanges(gateId, reviewer);
@@ -103,12 +121,290 @@ class GitReviewServicePortTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> captor =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
-        Mockito.verify(processExecutionPort, Mockito.times(2)).execute(captor.capture());
+        Mockito.verify(processExecutionPort, Mockito.times(3)).execute(captor.capture());
         List<ProcessExecutionPort.ProcessExecutionRequest> requests = captor.getAllValues();
         Assertions.assertEquals(
-                List.of("git", "status", "--porcelain", "--untracked-files=all"),
+                List.of("git", "diff", "--name-status", "--find-renames", "HEAD", "--"),
                 requests.get(0).command()
         );
-        Assertions.assertEquals(List.of("git", "diff", "--numstat"), requests.get(1).command());
+        Assertions.assertEquals(
+                List.of("git", "diff", "--numstat", "--find-renames", "HEAD", "--"),
+                requests.get(1).command()
+        );
+        Assertions.assertEquals(
+                List.of("git", "ls-files", "--others", "--exclude-standard"),
+                requests.get(2).command()
+        );
+    }
+
+    @Test
+    void collectGateChangesExcludesCurrentAgentWorkspacePaths() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        GitReviewService service = new GitReviewService(
+                runRepository,
+                gateInstanceRepository,
+                objectMapper,
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                artifactVersionRepository
+        );
+
+        String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
+                "coding_agent", "gigacode",
+                "nodes", List.of(Map.of("id", "review-node"))
+        ));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-review-" + runId)
+                .flowSnapshotJson(flowSnapshotJson)
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeId("review-node")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.AWAITING_DECISION)
+                .openedAt(Instant.now())
+                .build();
+        User reviewer = User.builder()
+                .id(UUID.randomUUID())
+                .username("reviewer")
+                .displayName("Reviewer")
+                .role(Role.TECH_APPROVER)
+                .roles(Set.of(Role.TECH_APPROVER))
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+
+        Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
+        Mockito.when(processExecutionPort.execute(Mockito.any()))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "D\t.gigacode/skills/legacy/SKILL.md\nM\tREADME.md\n",
+                        "",
+                        "tracked.out",
+                        "tracked.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "1\t0\tREADME.md\n",
+                        "",
+                        "numstat.out",
+                        "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "",
+                        "",
+                        "untracked.out",
+                        "untracked.err"
+                ));
+
+        GateChangesResult result = service.collectGateChanges(gateId, reviewer);
+
+        Assertions.assertEquals(1, result.filesChanged());
+        Assertions.assertEquals("README.md", result.gitChanges().get(0).path());
+        Assertions.assertEquals("modified", result.gitChanges().get(0).status());
+    }
+
+    @Test
+    void focusFilePathIsRunScopeProducedArtifactWhenPresent() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        GitReviewService service = new GitReviewService(
+                runRepository,
+                gateInstanceRepository,
+                objectMapper,
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                artifactVersionRepository
+        );
+
+        String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
+                "nodes", List.of(Map.of("id", "review-node"))
+        ));
+        String workspaceRoot = "/tmp/runtime-review-" + runId;
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(workspaceRoot)
+                .flowSnapshotJson(flowSnapshotJson)
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeId("review-node")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.AWAITING_DECISION)
+                .openedAt(Instant.now())
+                .build();
+        User reviewer = User.builder()
+                .id(UUID.randomUUID())
+                .username("reviewer")
+                .displayName("Reviewer")
+                .role(Role.TECH_APPROVER)
+                .roles(Set.of(Role.TECH_APPROVER))
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+
+        ArtifactVersionEntity summaryArtifact = ArtifactVersionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("implement-change")
+                .artifactKey("summary")
+                .path(workspaceRoot + "/summary.md")
+                .scope(ArtifactScope.RUN)
+                .kind(ArtifactKind.PRODUCED)
+                .createdAt(Instant.now())
+                .build();
+
+        Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of(summaryArtifact));
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
+        Mockito.when(processExecutionPort.execute(Mockito.any()))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "M\tREADME.md\n",
+                        "",
+                        "tracked.out",
+                        "tracked.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "1\t0\tREADME.md\n",
+                        "",
+                        "numstat.out",
+                        "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "summary.md\n",
+                        "",
+                        "untracked.out",
+                        "untracked.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        1,
+                        "2\t0\tsummary.md\n",
+                        "",
+                        "untracked-numstat.out",
+                        "untracked-numstat.err"
+                ));
+
+        GateChangesResult result = service.collectGateChanges(gateId, reviewer);
+
+        Assertions.assertEquals("summary.md", result.focusFilePath());
+    }
+
+    @Test
+    void focusFilePathFallsBackToFirstModifiedWhenNoRunScopeArtifact() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        GitReviewService service = new GitReviewService(
+                runRepository,
+                gateInstanceRepository,
+                objectMapper,
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                artifactVersionRepository
+        );
+
+        String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
+                "nodes", List.of(Map.of("id", "review-node"))
+        ));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-review-" + runId)
+                .flowSnapshotJson(flowSnapshotJson)
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeId("review-node")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.AWAITING_DECISION)
+                .openedAt(Instant.now())
+                .build();
+        User reviewer = User.builder()
+                .id(UUID.randomUUID())
+                .username("reviewer")
+                .displayName("Reviewer")
+                .role(Role.TECH_APPROVER)
+                .roles(Set.of(Role.TECH_APPROVER))
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+
+        Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
+        Mockito.when(processExecutionPort.execute(Mockito.any()))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "A\tadded-file.txt\nM\tREADME.md\n",
+                        "",
+                        "tracked.out",
+                        "tracked.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "3\t0\tadded-file.txt\n1\t0\tREADME.md\n",
+                        "",
+                        "numstat.out",
+                        "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "",
+                        "",
+                        "untracked.out",
+                        "untracked.err"
+                ));
+
+        GateChangesResult result = service.collectGateChanges(gateId, reviewer);
+
+        Assertions.assertEquals("README.md", result.focusFilePath());
     }
 }

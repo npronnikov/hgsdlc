@@ -4,12 +4,13 @@ import 'reactflow/dist/style.css';
 import { Button, Card, List, Modal, Select, Space, Typography } from 'antd';
 import { BugOutlined, CompressOutlined, ExpandOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { nodeTypes } from '../components/flow/FlowNode.jsx';
 import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
 import { NodeEditPanel } from '../components/flow/NodeEditPanel.jsx';
-import { ImportYamlModal } from '../components/flow/ImportYamlModal.jsx';
 import { useFlowEditor } from '../hooks/useFlowEditor.js';
+import { configureMonacoThemes } from '../utils/monacoTheme.js';
 
 const { Title, Text } = Typography;
 
@@ -21,6 +22,18 @@ const NODE_TYPE_OPTIONS = [
   { key: 'terminal', label: 'Stop Flow' },
 ];
 
+const YAML_VIEW_OPTIONS = {
+  minimap: { enabled: false },
+  scrollBeyondLastLine: false,
+  automaticLayout: true,
+  wordWrap: 'on',
+  fontFamily: "'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace",
+  fontSize: 13,
+  lineHeight: 20,
+  tabSize: 2,
+  insertSpaces: true,
+};
+
 export default function FlowEditor() {
   const { flowId } = useParams();
   const location = useLocation();
@@ -31,6 +44,7 @@ export default function FlowEditor() {
   const {
     flowMeta, nodes, edges, onNodesChange,
     showYaml, setShowYaml,
+    rawFlowYaml,
     selectedNode, selectedNodeId, setSelectedNodeId,
     isReadOnly, isEditing, setIsEditing,
     flowWrapperRef, flowInstance, setFlowInstance,
@@ -42,6 +56,7 @@ export default function FlowEditor() {
     publishLabel, releaseLabel,
     flowVersionLabel,
     validationErrors,
+    monacoTheme,
     canEditCurrentDraft, canDeleteDraft,
     canManageCatalog,
     nextDraftVersion, currentStatus,
@@ -49,11 +64,12 @@ export default function FlowEditor() {
     addNode, removeNodeById,
     saveFlow, openPublishDialog, deleteCurrentDraft, confirmPublish,
     startDraftFromPublished,
+    beginEditDraft,
     importFlowYaml,
   } = editor;
 
-  const [importModalOpen, setImportModalOpen] = useState(false);
   const [isCanvasFullscreen, setIsCanvasFullscreen] = useState(false);
+  const [yamlEditorValue, setYamlEditorValue] = useState('');
   const canvasCardRef = useRef(null);
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
 
@@ -66,6 +82,15 @@ export default function FlowEditor() {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
   }, []);
+
+  useEffect(() => {
+    if (showYaml) {
+      const viewYaml = isEditing
+        ? editor.buildFlowYaml()
+        : (rawFlowYaml || editor.buildFlowYaml());
+      setYamlEditorValue(viewYaml);
+    }
+  }, [showYaml, isEditing, rawFlowYaml]);
 
   const toggleCanvasFullscreen = async () => {
     try {
@@ -89,7 +114,7 @@ export default function FlowEditor() {
             {canManageCatalog && !isEditing && (
               currentStatus === 'draft' ? (
                 <>
-                  <Button type="default" onClick={() => setIsEditing(true)} disabled={!canEditCurrentDraft}>
+                  <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>
                     Edit
                   </Button>
                   <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
@@ -152,20 +177,26 @@ export default function FlowEditor() {
               <div className="mono">{flowMeta.flowId || 'new-flow'}@{flowVersionLabel}</div>
             </div>
             <Space>
-              {isEditing && (
-                <Button
-                  type="default"
-                  onClick={() => setImportModalOpen(true)}
-                >
-                  Import YAML
-                </Button>
-              )}
               <Button
                 type="default"
-                onClick={() => setShowYaml((prev) => !prev)}
+                onClick={() => {
+                  if (showYaml) {
+                    setShowYaml(false);
+                    return;
+                  }
+                  setShowYaml(true);
+                }}
               >
                 {showYaml ? 'Show designer' : 'YAML view'}
               </Button>
+              {showYaml && isEditing && (
+                <Button
+                  type="primary"
+                  onClick={() => importFlowYaml(yamlEditorValue)}
+                >
+                  Apply YAML
+                </Button>
+              )}
               <Button
                 type="default"
                 icon={isCanvasFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
@@ -177,9 +208,15 @@ export default function FlowEditor() {
             </div>
             <div className="flow-canvas" ref={flowWrapperRef}>
               {showYaml ? (
-                <pre className="code-block" style={{ margin: 0, height: '100%' }}>
-                  {editor.buildFlowYaml()}
-                </pre>
+                <Editor
+                  height="100%"
+                  language="yaml"
+                  beforeMount={configureMonacoThemes}
+                  theme={monacoTheme}
+                  value={yamlEditorValue}
+                  onChange={(value) => setYamlEditorValue(value ?? '')}
+                  options={{ ...YAML_VIEW_OPTIONS, readOnly: isReadOnly }}
+                />
               ) : (
                 <ReactFlow
                   nodes={nodes}
@@ -388,11 +425,6 @@ export default function FlowEditor() {
           className="dialog-input"
         />
       </Modal>
-      <ImportYamlModal
-        open={importModalOpen}
-        onClose={() => setImportModalOpen(false)}
-        onImport={importFlowYaml}
-      />
     </div>
   );
 }

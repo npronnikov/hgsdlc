@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
 const canCreateProject = (role) => role === 'ADMIN' || role === 'FLOW_CONFIGURATOR' || role === 'PRODUCT_OWNER';
+const { TextArea } = Input;
 
 export default function Projects() {
   const { user } = useAuth();
@@ -45,6 +46,7 @@ export default function Projects() {
     setEditingProject(project);
     form.setFieldsValue({
       name: project.name,
+      description: project.description || '',
       repo_url: project.repo_url,
       default_branch: project.default_branch,
     });
@@ -65,6 +67,7 @@ export default function Projects() {
       setSubmitting(true);
       const payload = {
         name: values.name?.trim(),
+        description: values.description?.trim() || '',
         repo_url: values.repo_url?.trim(),
       };
       const trimmedBranch = values.default_branch?.trim();
@@ -218,6 +221,9 @@ export default function Projects() {
                     </Dropdown>
                   </div>
                 </div>
+                {project.description && (
+                  <div className="resource-card-description">{project.description}</div>
+                )}
                 <div className="resource-card-description mono project-repo-url">{project.repo_url}</div>
                 <div className="resource-card-footer resource-card-footer-stack">
                   <span className="resource-canonical mono">branch: {project.default_branch}</span>
@@ -257,6 +263,9 @@ export default function Projects() {
           >
             <Input />
           </Form.Item>
+          <Form.Item label="Description (optional)" name="description">
+            <TextArea rows={3} />
+          </Form.Item>
           <Form.Item label="Default branch" name="default_branch">
             <Input placeholder="main" />
           </Form.Item>
@@ -271,6 +280,10 @@ export default function Projects() {
       >
         {viewingProject && (
           <div className="form-stack">
+            <div>
+              <div className="muted">Project ID</div>
+              <div className="mono">{viewingProject.id}</div>
+            </div>
             <div>
               <div className="muted">Name</div>
               <div>{viewingProject.name}</div>
