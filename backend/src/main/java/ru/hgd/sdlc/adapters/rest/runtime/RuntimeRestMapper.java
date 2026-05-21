@@ -145,7 +145,8 @@ public class RuntimeRestMapper {
                         result.addedLines(),
                         result.removedLines(),
                         result.statusLabel()
-                )
+                ),
+                result.focusFilePath()
         );
     }
 

@@ -448,7 +448,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       setChanges(changesData.git_changes || []);
       setSummary(changesData.git_summary || { files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
       if (!selectedPath) {
-        const first = (changesData.git_changes || [])[0]?.path || '';
+        const first = changesData.focus_file_path
+          || (changesData.git_changes || [])[0]?.path
+          || '';
         setSelectedPath(first);
       }
     } catch (err) {

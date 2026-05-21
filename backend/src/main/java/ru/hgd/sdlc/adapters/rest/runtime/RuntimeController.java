@@ -559,7 +559,8 @@ public class RuntimeController {
             @JsonProperty("gate_status") String gateStatus,
             @JsonProperty("status_label") String statusLabel,
             @JsonProperty("git_changes") List<GitChangeResponse> gitChanges,
-            @JsonProperty("git_summary") GitSummaryResponse gitSummary
+            @JsonProperty("git_summary") GitSummaryResponse gitSummary,
+            @JsonProperty("focus_file_path") String focusFilePath
     ) {}
 
     public record GateDiffResponse(

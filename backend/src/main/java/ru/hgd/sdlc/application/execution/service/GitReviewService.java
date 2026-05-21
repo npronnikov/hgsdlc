@@ -1,9 +1,11 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -18,6 +20,8 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -30,6 +34,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class GitReviewService {
@@ -42,6 +47,7 @@ public class GitReviewService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final ProcessExecutionPort processExecutionPort;
     private final WorkspacePort workspacePort;
+    private final ExecutionArtifactVersionRepository artifactVersionRepository;
 
     public GitReviewService(
             ExecutionRunRepository runRepository,
@@ -50,7 +56,8 @@ public class GitReviewService {
             SettingsService settingsService,
             RunWorkspacePaths runWorkspacePaths,
             ProcessExecutionPort processExecutionPort,
-            WorkspacePort workspacePort
+            WorkspacePort workspacePort,
+            ExecutionArtifactVersionRepository artifactVersionRepository
     ) {
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
@@ -59,6 +66,7 @@ public class GitReviewService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.processExecutionPort = processExecutionPort;
         this.workspacePort = workspacePort;
+        this.artifactVersionRepository = artifactVersionRepository;
     }
 
     @Transactional(readOnly = true)
@@ -72,6 +80,7 @@ public class GitReviewService {
         String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
+        String focusFilePath = resolveFocusFilePath(gate, run, changes);
         return new GateChangesResult(
                 gate.getId(),
                 run.getId(),
@@ -81,8 +90,94 @@ public class GitReviewService {
                 changes,
                 changes.size(),
                 added,
-                removed
+                removed,
+                focusFilePath
         );
+    }
+
+    private String resolveFocusFilePath(GateInstanceEntity gate, RunEntity run, List<GitChangeEntry> changes) {
+        if (changes.isEmpty()) {
+            return null;
+        }
+        if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) {
+            return resolveApprovalFocus(run, changes);
+        }
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            return resolveInputFocus(gate, changes);
+        }
+        return changes.get(0).path();
+    }
+
+    private String resolveApprovalFocus(RunEntity run, List<GitChangeEntry> changes) {
+        Path projectRoot = resolveProjectRoot(run);
+        Set<String> changePaths = changes.stream()
+                .map(GitChangeEntry::path)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        Optional<String> runScopeFocus = artifactVersionRepository
+                .findByRunIdOrderByCreatedAtDesc(run.getId()).stream()
+                .filter((a) -> a.getScope() == ArtifactScope.RUN && a.getKind() == ArtifactKind.PRODUCED)
+                .map((a) -> toRelativePathSafe(a.getPath(), projectRoot))
+                .filter(Optional::isPresent)
+                .map(Optional::get)
+                .filter(changePaths::contains)
+                .findFirst();
+        if (runScopeFocus.isPresent()) {
+            return runScopeFocus.get();
+        }
+
+        return changes.stream()
+                .filter((c) -> "modified".equals(c.status()) && !c.binary())
+                .map(GitChangeEntry::path)
+                .findFirst()
+                .orElse(changes.get(0).path());
+    }
+
+    private String resolveInputFocus(GateInstanceEntity gate, List<GitChangeEntry> changes) {
+        String payloadJson = TextUtil.trimToNull(gate.getPayloadJson());
+        if (payloadJson == null) {
+            return changes.get(0).path();
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(payloadJson);
+            JsonNode artifacts = payload.get("human_input_artifacts");
+            if (artifacts == null || !artifacts.isArray() || artifacts.isEmpty()) {
+                return changes.get(0).path();
+            }
+            Set<String> changePaths = changes.stream()
+                    .map(GitChangeEntry::path)
+                    .collect(Collectors.toSet());
+
+            for (JsonNode artifact : artifacts) {
+                if (artifact.path("required").asBoolean(false)) {
+                    String workspacePath = TextUtil.trimToNull(artifact.path("workspace_path").asText(null));
+                    if (workspacePath != null && changePaths.contains(workspacePath)) {
+                        return workspacePath;
+                    }
+                }
+            }
+            for (JsonNode artifact : artifacts) {
+                String workspacePath = TextUtil.trimToNull(artifact.path("workspace_path").asText(null));
+                if (workspacePath != null && changePaths.contains(workspacePath)) {
+                    return workspacePath;
+                }
+            }
+            return changes.get(0).path();
+        } catch (Exception ex) {
+            return changes.get(0).path();
+        }
+    }
+
+    private Optional<String> toRelativePathSafe(String absolutePath, Path projectRoot) {
+        try {
+            Path abs = Path.of(absolutePath).normalize();
+            if (!abs.startsWith(projectRoot)) {
+                return Optional.empty();
+            }
+            return Optional.of(projectRoot.relativize(abs).toString().replace('\\', '/'));
+        } catch (Exception ex) {
+            return Optional.empty();
+        }
     }
 
     @Transactional(readOnly = true)

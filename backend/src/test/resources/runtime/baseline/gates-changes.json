@@ -1,5 +1,6 @@
 {
   "data" : {
+    "focus_file_path" : ".hgsdlc/nodes/implement-change/attempt-1/summary.md",
     "gate_id" : "<uuid>",
     "gate_kind" : "human_approval",
     "gate_status" : "awaiting_decision",

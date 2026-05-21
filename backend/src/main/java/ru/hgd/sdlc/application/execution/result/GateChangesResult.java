@@ -12,6 +12,6 @@ public record GateChangesResult(
         List<GitChangeEntry> gitChanges,
         int filesChanged,
         int addedLines,
-        int removedLines
+        int removedLines,
+        String focusFilePath
 ) {}
-
