@@ -8,7 +8,7 @@ description: >
   После выполнения каждой задачи помечает её [x] в tasks.md.
   Параллельные задачи [P] выполняются независимо. При ошибке — останавливает
   выполнение и сообщает контекст. Результат: реализованные изменения в кодовой базе.
-coding_agent: claude
+coding_agent: qwen
 team_code: SpecKit
 platform_code: BACK
 tags:
@@ -16,7 +16,7 @@ tags:
   - sdd
   - implementation
   - coding
-skill_kind: coding
+skill_kind: code
 scope: organization
 approval_status: draft
 lifecycle_status: active
