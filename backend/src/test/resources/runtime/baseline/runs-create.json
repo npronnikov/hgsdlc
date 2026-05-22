@@ -1,0 +1,16 @@
+{
+  "data" : {
+    "ai_session_mode" : "isolated_attempt_sessions",
+    "flow_canonical_name" : "baseline-flow@1.0",
+    "model_resolution" : null,
+    "resource_version" : 1,
+    "run_id" : "<uuid>",
+    "run_session_id" : null,
+    "status" : "created",
+    "warnings" : [ ]
+  },
+  "meta" : {
+    "timestamp" : "<instant>"
+  },
+  "status" : "ok"
+}

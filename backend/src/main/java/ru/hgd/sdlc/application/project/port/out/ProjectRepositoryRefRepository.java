@@ -1,0 +1,18 @@
+package ru.hgd.sdlc.application.project.port.out;
+
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ProjectRepositoryRefRepository {
+    List<ProjectRepositoryEntity> findByProjectIdOrderByAliasAsc(UUID projectId);
+
+    Optional<ProjectRepositoryEntity> findByProjectIdAndAlias(UUID projectId, String alias);
+
+    List<ProjectRepositoryEntity> saveAll(List<ProjectRepositoryEntity> repositories);
+
+    void deleteByProjectIdAndAliasIn(UUID projectId, Collection<String> aliases);
+}

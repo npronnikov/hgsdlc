@@ -1,0 +1,113 @@
+package ru.hgd.sdlc.application.execution.port.out;
+
+import org.springframework.data.domain.Pageable;
+import ru.hgd.sdlc.application.execution.result.RunListCounts;
+import ru.hgd.sdlc.application.execution.result.RunListFilter;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ExecutionRunRepository {
+    Optional<RunEntity> findById(UUID id);
+
+    List<RunEntity> findAllById(Collection<UUID> ids);
+
+    Optional<RunEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
+
+    RunEntity save(RunEntity run);
+
+    List<RunEntity> saveAll(List<RunEntity> runs);
+
+    void flush();
+
+    List<RunCleanupCandidate> findAllCleanupCandidates();
+
+    Optional<RunStatus> findStatusById(UUID id);
+
+    void markCleared(UUID id, Instant clearedAt);
+
+    List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
+
+    List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(UUID teamId);
+
+    List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(UUID teamId, Pageable pageable);
+
+    long countByStatusIn(Collection<RunStatus> statuses);
+
+    long countByStatusInAndProjectTeamId(Collection<RunStatus> statuses, UUID teamId);
+
+    long countByStatusInAndCreatedAtGreaterThanEqual(Collection<RunStatus> statuses, Instant createdAt);
+
+    long countByStatusInAndCreatedAtGreaterThanEqualAndProjectTeamId(
+            Collection<RunStatus> statuses,
+            Instant createdAt,
+            UUID teamId
+    );
+
+    boolean existsByProjectIdAndTargetBranchAndStatusIn(
+            UUID projectId,
+            String targetBranch,
+            Collection<RunStatus> statuses
+    );
+
+    Optional<BlockingRun> findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+            UUID projectId,
+            String targetBranch,
+            Collection<RunStatus> statuses
+    );
+
+    record BlockingRun(UUID id, RunStatus status, String targetBranch) {}
+
+    List<RunEntity> findRuns(RunListFilter filter, int page, int size);
+
+    RunListCounts countRuns(RunListFilter filter);
+
+    List<String> findDistinctRunCreators(UUID teamId);
+
+    List<UUID> findOldestQueuedRunIds(int limit);
+
+    List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
+
+    List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);
+
+    List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
+
+    List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
+
+    List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId, Pageable pageable);
+
+    List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId);
+
+    List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId, Pageable pageable);
+
+    List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
+            UUID projectId,
+            Instant finishedFromInclusive,
+            Instant finishedToExclusive
+    );
+
+    List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
+            String flowCanonicalName,
+            boolean debugMode,
+            Pageable pageable
+    );
+
+    List<RunEntity> findByFlowCanonicalNameAndDebugModeAndProjectTeamIdOrderByCreatedAtDesc(
+            String flowCanonicalName,
+            boolean debugMode,
+            UUID teamId,
+            Pageable pageable
+    );
+
+    boolean existsActiveByScheduleIdAndStatuses(UUID scheduleId, Collection<RunStatus> statuses);
+
+    Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
+
+    void deleteByIdIn(Collection<UUID> runIds);
+}

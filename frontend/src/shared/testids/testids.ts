@@ -1,0 +1,129 @@
+/**
+ * TESTIDS — реестр data-testid, на которые опирается e2e-сюит (frontend/src/** + e2e/**).
+ *
+ * Канон перенесён из frontend/src/testids.ts (R9). Значения заморожены: переименование
+ * сломает e2e parity-check и spec'и (3 spec-файла импортируют testids напрямую).
+ * Drift-guard: testids.drift.test.tsx проверяет, что все статические значения
+ * найдены в разметке и обратно.
+ */
+
+export const TESTIDS = {
+  gate: {
+    summaryCard: 'gate-summary-card',
+    actionDrawer: 'gate-action-drawer',
+    approveOpen: 'gate-approve-open', // открыть drawer approve (same visible text 'Approve' → disambiguation)
+    approveComment: 'gate-approve-comment', // pseudo-labeled textarea внутри drawer
+    approveConfirm: 'gate-approve-confirm',
+    submitInput: 'gate-submit-input',
+    reworkOpen: 'gate-rework-open',
+    reworkInstruction: 'gate-rework-instruction',
+    reworkConfirm: 'gate-rework-confirm',
+    takeoverStart: 'gate-takeover-start',
+    takeoverEnd: 'gate-takeover-end',
+    takeoverConfirm: 'gate-takeover-confirm',
+  },
+
+  /** Schema-driven human-input form (HumanFormViewer). fieldId/optionId — backend id (slug). */
+  humanInput: {
+    input: (fieldId: string) => `human-input-input-${fieldId}`,
+    group: (fieldId: string) => `human-input-group-${fieldId}`,
+    option: (fieldId: string, optionId: string) => `human-input-option-${fieldId}-${optionId}`,
+  },
+
+  /** Каталог сабагентов (Subagents.jsx). subagentId — бизнес-slug.
+   *  Значения catalog-rule-* сохранены как стабильные legacy-идентификаторы — НЕ переименовывать
+   *  (prefix зашит в строке-документе конвенции; rename сломает drift-guard). */
+  catalog: {
+    subagentSearch: 'catalog-rule-search',
+    subagentCard: (subagentId: string) => `catalog-rule-card-${subagentId}`,
+    subagentStatus: (subagentId: string) => `catalog-rule-status-${subagentId}`,
+  },
+
+  /** Gates inbox (GatesInbox.jsx). row — generic-repeatable (onRow), фильтруется по run_id. */
+  gatesInbox: {
+    search: 'gates-inbox-search',
+    row: 'gates-inbox-row',
+  },
+
+  /** Админка users/teams (Users.jsx). */
+  admin: {
+    newTeam: 'admin-new-team',
+    newUser: 'admin-new-user',
+    teamCard: 'admin-team-card', // generic-repeatable; filter по имени команды
+    userRow: 'admin-user-row', // generic-repeatable (две таблицы); filter по username
+    // Корни AntD Select, кормящие chooseAntSelectOption (нужен .ant-select, не combobox input):
+    accountTypeSelect: 'user-account-type',
+    teamRoleSelect: 'user-team-role',
+    teamSelect: 'user-team',
+  },
+
+  /** Проекты (Projects.jsx). */
+  project: {
+    new: 'projects-new',
+    card: 'project-card', // generic-repeatable; filter по имени
+    team: 'project-team', // корень AntD Select для lib/antd.js
+  },
+
+  /** Страница отладки флоу (FlowDebugger*). */
+  flowDebug: {
+    projectSelect: 'flow-debug-project-select', // корень AntD Select для lib/antd.js
+    runDraftOpen: 'flow-debug-run-draft-open',
+    runDraftConfirm: 'flow-debug-run-draft-confirm',
+    runDraftFeatureRequest: 'flow-debug-run-draft-feature-request',
+    runsPanel: 'flow-debug-runs-panel',
+    runsRow: 'flow-debug-runs-row', // generic-repeatable; filter по хвосту run_id
+  },
+
+  /** Детальный вид рана (RunDetailView.jsx) — чип статуса, вкладка Code (RunCodeEditor),
+   *  центральные вкладки Graph/Code/Gate (key — 'graph' | 'code' | 'gate'). */
+  run: {
+    status: 'run-status',
+    codeEditor: 'run-code-editor',
+    centerTab: (key: string) => `run-center-tab-${key}`,
+  },
+
+  /** Артефакты run'а (Artifacts.jsx). key — artifact_key (бизнес-стабильный). */
+  artifact: {
+    item: (artifactKey: string) => `artifact-item-${artifactKey}`,
+    empty: 'artifacts-empty',
+  },
+
+  /** AI-ассистент (Assistant* components). role — 'user' | 'assistant'. */
+  assistant: {
+    launcher: 'assistant-launcher', // FloatButton in AssistantOverlay (only when window closed)
+    window: 'assistant-window', // outer container of AssistantWindow
+    input: 'assistant-input', // Input.TextArea in AssistantInput
+    send: 'assistant-send', // Send Button in AssistantInput
+    close: 'assistant-close', // Close Button in AssistantWindow header
+    clear: 'assistant-clear', // Clear/Delete Button in AssistantWindow header
+    newChat: 'assistant-new-chat', // "New chat" Button in AssistantConversationBar
+    convoSelect: 'assistant-conversation-select', // conversation Select in AssistantConversationBar
+    scopeToggle: 'assistant-scope-toggle', // "all chats / this screen" toggle in the selector footer
+    bubble: (role: 'user' | 'assistant') => `assistant-bubble-${role}`, // message bubble by role
+    typing: 'assistant-typing', // the typing-indicator bubble (Spin)
+    modelSelect: 'assistant-model-select', // model Select (AssistantToolbar)
+    sessionSelect: 'assistant-session-select', // session Select (AssistantToolbar, gate mode)
+    empty: 'assistant-empty', // empty-state container
+    newMessages: 'assistant-new-messages', // "↓ N new" jump-to-bottom badge (AssistantMessageList)
+    rename: 'assistant-rename', // rename Button in AssistantConversationBar (ASSISTANT only)
+    renameInput: 'assistant-rename-input', // Input inside the rename Modal
+    readOnly: 'assistant-read-only', // read-only notice shown when a GATE conversation is selected
+    proposalCard: (id: string) => `assistant-proposal-card-${id}`, // FEAT-1 card in the message list
+    proposalAccept: (id: string) => `assistant-proposal-accept-${id}`, // Accept Button on the card
+    proposalDecline: (id: string) => `assistant-proposal-decline-${id}`, // Decline Button on the card
+  },
+
+  /** Состояние сервера (ServerStateSection + ServerStateChart, /settings). */
+  serverState: {
+    chart: 'server-state-chart', // контейнер svg-графика CPU/RAM
+    cpuLine: 'server-state-cpu-line', // path-сегменты линии CPU (разрыв при null-cpu = новый сегмент)
+    ramLine: 'server-state-ram-line', // path-сегменты линии RAM %
+    windowPrev: 'server-state-window-prev', // «‹» — окно на шаг назад
+    windowNext: 'server-state-window-next', // «›» — окно на шаг вперёд (disabled на текущем)
+    windowSize: 'server-state-window-size', // Segmented 60/15 мин
+    cpuBadge: 'server-state-cpu-badge', // легенда CPU: имя + текущее значение
+    ramBadge: 'server-state-ram-badge', // легенда RAM: имя + used/total
+  },
+} as const;
+
+export type TestIds = typeof TESTIDS;

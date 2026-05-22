@@ -1,0 +1,13 @@
+{
+  "env": {
+    "OPENAI_API_KEY": "${OPENAI_API_KEY}",
+    "CODEX_MODEL": "o4-mini"
+  },
+  "approval": {
+    "mode": "never",
+    "sandbox": "workspace-write"
+  },
+  "context": {
+    "fileName": ["AGENTS.md", "CODEX.md"]
+  }
+}

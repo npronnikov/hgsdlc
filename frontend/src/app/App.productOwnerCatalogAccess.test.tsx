@@ -1,0 +1,300 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { Suspense } from 'react';
+
+import type { AuthUser, Role } from '@shared/auth/AuthContext';
+import { canEditCatalog, canViewCatalog } from '@shared/rbac/roleModel';
+
+/**
+ * RBAC маршрутов каталога — на РЕАЛЬНОЙ таблице routes.tsx.
+ *
+ * Прошлая версия монтировала рукописную копию роутов: тест был зелёным независимо от того,
+ * что написано в routes.tsx, и регресс в реальной таблице (снятый guard, разъехавшийся
+ * список ролей) не падал. Теперь рендерится AppRoutes; страницы и shell замоканы лёгкими
+ * заглушками, чтобы не тянуть Monaco/ReactFlow и проверять именно guard'ы.
+ *
+ * authState вынесен в vi.hoisted, чтобы vi.mock мог ссылаться на него.
+ */
+const authState = vi.hoisted(() => ({
+  user: null as AuthUser | null,
+  loading: false,
+}));
+
+vi.mock('@shared/auth/AuthContext', async () => {
+  const actual = await vi.importActual<typeof import('@shared/auth/AuthContext')>(
+    '@shared/auth/AuthContext',
+  );
+  return {
+    ...actual,
+    useAuth: () => ({
+      user: authState.user,
+      loading: authState.loading,
+      token: 'stub',
+      login: vi.fn(),
+      logout: vi.fn(),
+    }),
+  };
+});
+
+// Заглушка shell: реальный AppShell тянет меню, темы и ассистента — для guard'ов достаточно Outlet.
+vi.mock('@app/shell', async () => {
+  const { Outlet } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+  return { AppShell: () => <Outlet /> };
+});
+vi.mock('@domains/assistant', () => ({ AssistantOverlay: () => null }));
+
+const page = (label: string) => () => <div>{label}</div>;
+
+vi.mock('@domains/auth', () => ({ LoginPage: page('Login page') }));
+vi.mock('@domains/overview', () => ({ OverviewPage: page('Overview page') }));
+vi.mock('@domains/catalog', () => ({
+  FlowsPage: page('Flows list page'),
+  SkillsPage: page('Skills list page'),
+  SubagentsPage: page('Subagents list page'),
+  SkillEditorPage: page('Skill detail page'),
+  SubagentEditorPage: page('Subagent detail page'),
+  RequestsPage: page('Requests page'),
+}));
+vi.mock('@domains/runtime', () => ({
+  FlowEditorPage: page('Flow detail page'),
+  FlowDebuggerPage: page('Flow debug page'),
+  RunConsolePage: page('Run console page'),
+  RunLaunchPage: page('Run launch page'),
+  SchedulePage: page('Schedule page'),
+  GatesInboxPage: page('Gates inbox page'),
+  AuditRuntimePage: page('Audit runtime page'),
+  AuditAgentPage: page('Audit agent page'),
+  AuditReviewPage: page('Audit review page'),
+  ArtifactsPage: page('Artifacts page'),
+  DeltaSummaryPage: page('Delta summary page'),
+  PromptPackagePage: page('Prompt package page'),
+  HumanGatePage: page('Human gate page'),
+}));
+vi.mock('@domains/project', () => ({
+  ProjectsPage: page('Projects page'),
+  ProjectSettingsPage: page('Project settings page'),
+  UsersPage: page('Users page'),
+  ProductPipelinePage: page('Product pipeline page'),
+}));
+vi.mock('@domains/platform', () => ({ SettingsPage: page('Settings page') }));
+
+// Импорт после vi.mock — иначе routes.tsx подтянет настоящие страницы.
+const { AppRoutes } = await import('./routes');
+
+function setUser(roles: Role[]): void {
+  authState.user = { username: 'alice', roles };
+  authState.loading = false;
+}
+
+function setNoUser(): void {
+  authState.user = null;
+  authState.loading = false;
+}
+
+function setLoading(): void {
+  authState.loading = true;
+}
+
+// AccessDenied рендерит antd <Result status="403">. Проверяем по классу, а не по тексту,
+// чтобы тест не зависел от активной локали i18n.
+function expectAccessDenied(container: HTMLElement): void {
+  expect(container.querySelector('.ant-result-403')).toBeInTheDocument();
+}
+
+function renderAt(initialPath: string): ReturnType<typeof render> {
+  return render(
+    <MemoryRouter initialEntries={[initialPath]}>
+      <Suspense fallback={<div>loading</div>}>
+        <AppRoutes />
+      </Suspense>
+    </MemoryRouter>,
+  );
+}
+
+describe('Catalog access RBAC (v2 guards)', () => {
+  beforeEach(() => {
+    setUser(['PRODUCT_OWNER']);
+  });
+
+  afterEach(() => {
+    setNoUser();
+    authState.loading = false;
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  describe('PRODUCT_OWNER', () => {
+    it('can open a skill detail route', async () => {
+      setUser(['PRODUCT_OWNER']);
+      renderAt('/skills/sample-skill');
+
+      expect(await screen.findByText('Skill detail page')).toBeInTheDocument();
+      expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
+    });
+
+    it('can open a flow detail route', async () => {
+      setUser(['PRODUCT_OWNER']);
+      renderAt('/flows/sample-flow');
+
+      expect(await screen.findByText('Flow detail page')).toBeInTheDocument();
+      expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
+    });
+
+    it('is NOT allowed on the skill create route (catalog editor only)', async () => {
+      setUser(['PRODUCT_OWNER']);
+      const { container } = renderAt('/skills/create');
+
+      // RequireAnyRole показывает экран отказа, а не молча редиректит на /overview
+      expectAccessDenied(container);
+      expect(screen.queryByText('Skill detail page')).not.toBeInTheDocument();
+      expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
+    });
+
+    it('cannot open project settings (access denied)', async () => {
+      setUser(['PRODUCT_OWNER']);
+      const { container } = renderAt('/projects/project-1/settings');
+
+      expectAccessDenied(container);
+      expect(screen.queryByText('Project settings page')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('TEAM_MEMBER', () => {
+    it('can open a skill detail route (read-only catalog access)', async () => {
+      setUser(['TEAM_MEMBER']);
+      renderAt('/skills/sample-skill');
+
+      expect(await screen.findByText('Skill detail page')).toBeInTheDocument();
+    });
+
+    it('can open a flow detail route (read-only catalog access)', async () => {
+      setUser(['TEAM_MEMBER']);
+      renderAt('/flows/sample-flow');
+
+      expect(await screen.findByText('Flow detail page')).toBeInTheDocument();
+    });
+
+    it('is NOT allowed on the skill create route', async () => {
+      setUser(['TEAM_MEMBER']);
+      const { container } = renderAt('/skills/create');
+
+      expectAccessDenied(container);
+      expect(screen.queryByText('Skill detail page')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('catalog list routes', () => {
+    it.each<[string, string]>([
+      ['/flows', 'Flows list page'],
+      ['/skills', 'Skills list page'],
+      ['/subagents', 'Subagents list page'],
+    ])('%s opens for a catalog viewer', async (path, label) => {
+      setUser(['TEAM_MEMBER']);
+      renderAt(path);
+      expect(await screen.findByText(label)).toBeInTheDocument();
+    });
+
+    it.each(['/flows', '/skills', '/subagents'])(
+      '%s is guarded for a user without catalog roles',
+      (path) => {
+        // Списочные роуты были без guard'а: пункт меню видно, список открывается,
+        // а карточка выкидывает. Гейт на списке — часть контракта, а не косметика.
+        setUser([]);
+        const { container } = renderAt(path);
+        expectAccessDenied(container);
+      },
+    );
+  });
+
+  describe('ADMIN / FLOW_CONFIGURATOR', () => {
+    it('admin can open skill create route', async () => {
+      setUser(['ADMIN']);
+      renderAt('/skills/create');
+
+      expect(await screen.findByText('Skill detail page')).toBeInTheDocument();
+    });
+
+    it('flow configurator can open skill create route', async () => {
+      setUser(['FLOW_CONFIGURATOR']);
+      renderAt('/skills/create');
+
+      expect(await screen.findByText('Skill detail page')).toBeInTheDocument();
+    });
+
+    it('admin can open project settings', async () => {
+      setUser(['ADMIN']);
+      renderAt('/projects/project-1/settings');
+
+      expect(await screen.findByText('Project settings page')).toBeInTheDocument();
+    });
+  });
+
+  describe('flow-debug route guard (план 0.2)', () => {
+    it('denies PRODUCT_OWNER', async () => {
+      setUser(['PRODUCT_OWNER']);
+      const { container } = renderAt('/flow-debug');
+      expect(screen.queryByText('Flow debug page')).toBeNull();
+      expectAccessDenied(container);
+    });
+
+    it('denies TEAM_MEMBER', async () => {
+      setUser(['TEAM_MEMBER']);
+      const { container } = renderAt('/flow-debug');
+      expect(screen.queryByText('Flow debug page')).toBeNull();
+      expectAccessDenied(container);
+    });
+
+    it.each<[string, Role[]]>([
+      ['ADMIN', ['ADMIN']],
+      ['FLOW_CONFIGURATOR', ['FLOW_CONFIGURATOR']],
+    ])('renders for %s', async (_, roles) => {
+      setUser(roles);
+      renderAt('/flow-debug');
+      expect(await screen.findByText('Flow debug page')).toBeInTheDocument();
+    });
+  });
+
+  describe('RequireAuth', () => {
+    it('redirects to /login when there is no user', async () => {
+      setNoUser();
+      renderAt('/skills/sample-skill');
+
+      expect(await screen.findByText('Login page')).toBeInTheDocument();
+      expect(screen.queryByText('Skill detail page')).not.toBeInTheDocument();
+    });
+
+    it('shows the spinner when loading', async () => {
+      setLoading();
+      const { container } = renderAt('/skills/sample-skill');
+
+      // antd Spin рендерит .ant-spin. Не должно быть ни страницы деталей, ни /login.
+      expect(container.querySelector('.ant-spin')).toBeInTheDocument();
+      expect(screen.queryByText('Skill detail page')).not.toBeInTheDocument();
+      expect(screen.queryByText('Login page')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('roleModel catalog helpers (parity with v1 CATALOG_*_ROLES)', () => {
+    it('PRODUCT_OWNER can view but cannot edit catalog', async () => {
+      const po = { roles: ['PRODUCT_OWNER'] as Role[] };
+      expect(canViewCatalog(po)).toBe(true);
+      expect(canEditCatalog(po)).toBe(false);
+    });
+
+    it('ADMIN/FLOW_CONFIGURATOR can both view and edit catalog', async () => {
+      const admin = { roles: ['ADMIN'] as Role[] };
+      const fc = { roles: ['FLOW_CONFIGURATOR'] as Role[] };
+      expect(canViewCatalog(admin)).toBe(true);
+      expect(canEditCatalog(admin)).toBe(true);
+      expect(canViewCatalog(fc)).toBe(true);
+      expect(canEditCatalog(fc)).toBe(true);
+    });
+
+    it('TEAM_MEMBER can view but cannot edit catalog', async () => {
+      const tm = { roles: ['TEAM_MEMBER'] as Role[] };
+      expect(canViewCatalog(tm)).toBe(true);
+      expect(canEditCatalog(tm)).toBe(false);
+    });
+  });
+});

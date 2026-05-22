@@ -1,0 +1,264 @@
+/**
+ * RuntimeSettingsSection — блок Runtime Settings (порт из pages/Settings.jsx).
+ * Form.Item'ы завязаны на родительский <Form form={form}> из SettingsPage.
+ * Опции «Модели по умолчанию» подтягиваются из ACP-каталога при смене coding_agent.
+ *
+ * Язык интерфейса меняется в меню профиля AppShell и не является серверной настройкой.
+ */
+
+import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
+import Editor from '@monaco-editor/react';
+import { useTranslation } from 'react-i18next';
+import { configureMonacoThemes } from '@shared/index';
+import { BASE_EDITOR_OPTIONS } from '../lib';
+import { useCodingAgentModels } from '../hooks';
+import type { AcpStatus } from '../model';
+import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
+
+interface RuntimeSettingsSectionProps {
+  readOnly: boolean;
+  codingAgentValue: string;
+  onCodingAgentChange: (value: string) => void;
+  acpStatus: AcpStatus | null;
+  agentSettingsDefaults: string;
+  monacoTheme: string;
+  onLoadAgentCommandDefaults: () => void;
+  onLoadAgentSettingsDefaults: () => void;
+}
+
+export function RuntimeSettingsSection({
+  readOnly,
+  codingAgentValue,
+  onCodingAgentChange,
+  acpStatus,
+  agentSettingsDefaults,
+  monacoTheme,
+  onLoadAgentCommandDefaults,
+  onLoadAgentSettingsDefaults,
+}: RuntimeSettingsSectionProps): JSX.Element {
+  const { t } = useTranslation();
+  // codingAgentValue/agentSettingsDefaults — используются только для документации
+  // влияния кнопок load-defaults (callback'и в SettingsPage выполняют реальный setFieldValue).
+  void codingAgentValue;
+  void agentSettingsDefaults;
+
+  const { modelOptions, modelsLoading } = useCodingAgentModels();
+
+  return (
+    <>
+      <SettingSection title={t('settingsPage.agentTitle')} desc={t('settingsPage.agentDesc')}>
+        <SettingRow label={t('settingsPage.workspaceRoot')} hint={t('settingsPage.workspaceRootHint')}>
+          <Form.Item name="workspace_root" noStyle rules={[{ required: true }]}>
+            <Input style={{ width: 280 }} placeholder="/tmp/workspace" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settingsPage.codingAgent')} hint={t('settingsPage.codingAgentHint')}>
+          <Form.Item name="coding_agent" noStyle>
+            <Select
+              style={{ width: 180 }}
+              onChange={onCodingAgentChange}
+              options={[
+                { value: 'qwen', label: 'qwen' },
+                { value: 'gigacode', label: 'gigacode' },
+                { value: 'claude', label: 'claude' },
+                { value: 'codex', label: 'codex' },
+                { value: 'opencode', label: 'opencode' },
+              ]}
+            />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settingsPage.defaultCodingModel')} hint={t('settingsPage.defaultCodingModelHint')}>
+          <Form.Item name="default_coding_model" noStyle>
+            <Select
+              style={{ width: 280 }}
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              loading={modelsLoading}
+              options={modelOptions}
+            />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settingsPage.promptLanguage')} hint={t('settingsPage.promptLanguageHint')}>
+          <Form.Item name="prompt_language" noStyle>
+            <Select
+              style={{ width: 180 }}
+              options={[
+                { value: 'en', label: t('settingsPage.langEnglish') },
+                { value: 'ru', label: t('settingsPage.langRussian') },
+              ]}
+            />
+          </Form.Item>
+        </SettingRow>
+      </SettingSection>
+
+      <SettingSection title={t('settingsPage.executionTitle')} desc={t('settingsPage.executionDesc')}>
+        <SettingRow label={t('settingsPage.aiTimeout')} hint={t('settingsPage.aiTimeoutHint')}>
+          <Form.Item name="ai_timeout_seconds" noStyle>
+            <InputNumber min={10} max={14400} style={{ width: 120 }} placeholder="900" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settingsPage.acpIdleTimeout')} hint={t('settingsPage.acpIdleTimeoutHint')}>
+          <Form.Item name="acp_idle_timeout_seconds" noStyle>
+            <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="1800" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settingsPage.acpLiveProcessLimit')} hint={t('settingsPage.acpLiveProcessLimitHint')}>
+          <Space size={10}>
+            <Form.Item name="acp_max_live_processes" noStyle>
+              <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
+            </Form.Item>
+            <Tag color={acpStatus ? 'processing' : 'default'}>
+              {acpStatus
+                ? t('settingsPage.acpLiveStatus', { live: acpStatus.live_processes, max: acpStatus.max_live_processes })
+                : t('settingsPage.acpStatusUnavailable')}
+            </Tag>
+            {acpStatus?.assistant_live_sessions != null && (
+              <Tag color="cyan" title={t('settingsPage.assistantLiveSessionsTitle')}>
+                {t('settingsPage.assistantLiveCount', { count: acpStatus.assistant_live_sessions })}
+              </Tag>
+            )}
+          </Space>
+        </SettingRow>
+        <SettingRow label={t('settings.assistantMaxSessionsLabel')} hint={t('settings.assistantMaxSessionsHint')}>
+          <Form.Item name="assistant_max_sessions" noStyle>
+            <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="2" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settings.assistantCharsPerTokenLabel')} hint={t('settings.assistantCharsPerTokenHint')}>
+          <Form.Item name="assistant_chars_per_token" noStyle>
+            <InputNumber min={1} max={20} style={{ width: 100 }} placeholder="3" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settings.assistantStalenessMarginLabel')} hint={t('settings.assistantStalenessMarginHint')}>
+          <Form.Item name="assistant_staleness_margin_tokens" noStyle>
+            <InputNumber min={1000} style={{ width: 120 }} placeholder="130000" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
+          <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
+            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
+          </Form.Item>
+        </SettingRow>
+      </SettingSection>
+
+      <div
+        style={{
+          borderTop: '1px solid color-mix(in oklab, var(--danger) 30%, transparent)',
+          paddingTop: 20,
+        }}
+      >
+        <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: 'var(--danger)' }}>
+          {t('settingsPage.dangerZone')}
+        </h3>
+        <p style={{ margin: '0 0 16px', color: 'var(--text-muted)', fontSize: 12.5 }}>
+          {t('settingsPage.dangerZoneDesc')}
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+          <div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentCommands')}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                  {t('settingsPage.agentCommandsHint')}
+                </div>
+              </div>
+              <Button
+                type="primary"
+                size="small"
+                disabled={readOnly}
+                onClick={onLoadAgentCommandDefaults}
+              >
+                {t('settingsPage.loadDefaults')}
+              </Button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <SettingRow label={t('settingsPage.loadLoginProfile')} hint={t('settingsPage.loadLoginProfileHint')}>
+                <Form.Item name="agent_login_shell_enabled" noStyle valuePropName="checked">
+                  <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
+                </Form.Item>
+              </SettingRow>
+              <SettingRowExpanded
+                label={t('settingsPage.launchCommand')}
+                hint={t('settingsPage.launchCommandHint')}
+              >
+                <Form.Item
+                  name="agent_launch_command"
+                  noStyle
+                  trigger="onChange"
+                  getValueFromEvent={(v: unknown) => (v ?? '') as string}
+                  getValueProps={(v: unknown) => ({ value: (v ?? '') as string })}
+                >
+                  <Editor
+                    height="90px"
+                    language="shell"
+                    beforeMount={configureMonacoThemes}
+                    theme={monacoTheme}
+                    options={{ ...BASE_EDITOR_OPTIONS, readOnly }}
+                  />
+                </Form.Item>
+              </SettingRowExpanded>
+            </div>
+          </div>
+
+          <div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{t('settingsPage.agentSettingsJson')}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                  {t('settingsPage.agentSettingsJsonHint')}
+                </div>
+              </div>
+              <Button
+                type="primary"
+                size="small"
+                disabled={readOnly}
+                onClick={onLoadAgentSettingsDefaults}
+              >
+                {t('settingsPage.loadDefaults')}
+              </Button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden' }}>
+                <Form.Item
+                  name="agent_settings_json"
+                  noStyle
+                  trigger="onChange"
+                  getValueFromEvent={(v: unknown) => (v ?? '') as string}
+                  getValueProps={(v: unknown) => ({ value: (v ?? '') as string })}
+                >
+                  <Editor
+                    height="260px"
+                    language="json"
+                    beforeMount={configureMonacoThemes}
+                    theme={monacoTheme}
+                    options={{ ...BASE_EDITOR_OPTIONS, readOnly }}
+                  />
+                </Form.Item>
+              </div>
+              <SettingRow label={t('settingsPage.enableSettingsInit')} hint={t('settingsPage.enableSettingsInitHint')}>
+                <Form.Item name="agent_settings_json_enabled" noStyle valuePropName="checked">
+                  <Switch />
+                </Form.Item>
+              </SettingRow>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

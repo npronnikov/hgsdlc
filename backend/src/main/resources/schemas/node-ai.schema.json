@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "node-ai-schema",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "type",
+    "execution_context",
+    "routing_type"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "type": { "type": "string", "enum": ["ai"] },
+    "execution_context": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/execution_context_entry" }
+    },
+    "instruction": { "type": "string" },
+    "model": {
+      "type": "string",
+      "description": "LLM model identifier passed as {{MODEL}} placeholder in the agent launch command. Overrides the model set in the launch command template."
+    },
+    "routing_type": { "type": "string", "enum": ["static", "dynamic"] },
+    "skill_refs": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "subagent_refs": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "mcp_refs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "response_schema": { "type": "object" },
+    "produced_artifacts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/path_requirement" }
+    },
+    "expected_mutations": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/expected_mutation_requirement" }
+    },
+    "on_success": { "$ref": "#/$defs/handler_config" },
+    "on_failure": { "$ref": "#/$defs/handler_config" },
+    "retry_policy": {
+      "type": "object",
+      "properties": {
+        "attempts": { "type": "integer", "minimum": 1 },
+        "on_errors": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      },
+      "required": ["attempts", "on_errors"],
+      "additionalProperties": false
+    }
+  },
+  "patternProperties": {
+    "^on_(?!success$|failure$)": { "$ref": "#/$defs/handler_config" }
+  },
+  "$defs": {
+    "handler_config": {
+      "type": "object",
+      "required": ["transition"],
+      "properties": {
+        "transition": { "type": "string", "minLength": 1 },
+        "max_loop_count": { "type": "integer", "minimum": 1 },
+        "session_policy": {
+          "type": "string",
+          "enum": ["new_session", "resume_previous_session"]
+        },
+        "keep_changes": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "execution_context_entry": {
+      "type": "object",
+      "required": ["type", "required"],
+      "properties": {
+        "type": { "type": "string" },
+        "path": { "type": "string" },
+        "scope": { "type": "string", "enum": ["project", "run"] },
+        "required": { "type": "boolean" },
+        "node_id": { "type": "string" },
+        "transfer_mode": { "type": "string", "enum": ["by_ref", "by_value"] }
+      }
+    },
+    "path_requirement": {
+      "type": "object",
+      "required": ["path", "required"],
+      "properties": {
+        "path": { "type": "string" },
+        "scope": { "type": "string", "enum": ["project", "run"] },
+        "required": { "type": "boolean" },
+        "modifiable": { "type": "boolean" }
+      }
+    },
+    "expected_mutation_requirement": {
+      "type": "object",
+      "required": ["path", "required"],
+      "properties": {
+        "path": { "type": "string" },
+        "scope": { "type": "string", "enum": ["project", "run"] },
+        "required": { "type": "boolean" },
+        "modifiable": { "type": "boolean" },
+        "node_id": { "type": "string" }
+      }
+    }
+  },
+  "additionalProperties": true
+}

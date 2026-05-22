@@ -1,0 +1,33 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:hgsdlc_test;DB_CLOSE_DELAY=-1;MODE=PostgreSQL
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  liquibase:
+    enabled: true
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+
+auth:
+  initialization:
+    mode: seed
+  seed-users:
+    - username: test
+      display-name: Test User
+      password: test
+      global-role: FLOW_CONFIGURATOR
+    - username: admin
+      display-name: Admin
+      password: admin
+      global-role: ADMIN
+
+catalog:
+  seed:
+    repo-url: https://git.example.com/test-owner/test-repo.git
+    default-branch: main
+
+bench:
+  scheduler:
+    enabled: false

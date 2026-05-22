@@ -1,0 +1,530 @@
+package ru.hgd.sdlc.adapters.plugin.assistant;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
+import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
+import ru.hgd.sdlc.application.assistant.service.AssistantLimits;
+import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class AssistantAcpSessionStore {
+
+    static final String ASSISTANT_WORKSPACE_PREFIX = "hgsdlc-assistant-";
+
+    private static final long HANDSHAKE_TIMEOUT_SECONDS = 240;
+    private static final Duration SET_MODEL_TIMEOUT = Duration.ofSeconds(60);
+
+    private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
+
+    private final ObjectMapper objectMapper;
+    private final SkillMaterializerPort skillMaterializer;
+    private final SettingsService settingsService;
+    private final AcpProcessManager processManager;
+
+    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> userTurnCounters = new ConcurrentHashMap<>();
+
+    public String ask(String sessionKey, String message, String model) {
+        StringBuilder collected = new StringBuilder();
+        AcpTurnListener collector = new AcpTurnListener() {
+            @Override
+            public AcpTurnPolicy turnPolicy() {
+                return READ_ONLY_LISTENER.turnPolicy();
+            }
+
+            @Override
+            public void onMessage(String chunk) {
+                if (chunk != null) {
+                    collected.append(chunk);
+                }
+            }
+        };
+        askStreaming(sessionKey, message, model, collector);
+        return collected.toString();
+    }
+
+    public String askStreaming(String sessionKey, String message, String model, AcpTurnListener listener) {
+        Session s = getOrCreate(sessionKey);
+        touch(s);
+        applyModel(s, model);
+        try {
+            String stopReason = s.getConnection()
+                    .prompt(s.getSessionId(), message, AcpTurnPolicy.ASK_AGENT, listener, limits().turnTimeout())
+                    .stopReason();
+            return stopReason;
+        } catch (AcpRuntimeException ex) {
+            log.warn("assistant turn failed [{}]: {}", ex.getMessage(), ex.toString());
+            throw ex;
+        } catch (Exception ex) {
+            log.error("assistant turn failed: {}", ex.getMessage(), ex);
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant turn failed: " + ex.getMessage());
+        }
+    }
+
+    public void cancel(String sessionKey) {
+        Session s = sessions.get(sessionKey);
+        if (s != null) {
+            s.getConnection().abortActiveTurn("client disconnected");
+        }
+    }
+
+    /** Models reported by the live session; empty until the session spawns on the first turn. */
+    public AssistantChatModels chatModels(String sessionKey) {
+        Session s = sessionKey == null ? null : sessions.get(sessionKey);
+        if (s == null || !s.getConnection().isAlive()) {
+            return AssistantChatModels.empty();
+        }
+        return new AssistantChatModels(
+                s.getAvailableModels().stream()
+                        .map(m -> new AssistantChatModels.Model(m.modelId(), m.name(), m.description()))
+                        .toList(),
+                s.getCurrentModelId());
+    }
+
+    // Gate-path semantics (AcpRuntimeAdapter.selectModel): apply only a KNOWN model — an
+    // empty list means the agent did not report models, so trust the request. A failed or
+    // unknown set_model never fails the turn: the agent keeps its current model.
+    private void applyModel(Session s, String model) {
+        if (model == null || model.equals(s.getCurrentModelId())) {
+            return;
+        }
+        List<AcpClientSideConnection.ModelInfo> available = s.getAvailableModels();
+        if (!available.isEmpty() && available.stream().noneMatch(m -> model.equals(m.modelId()))) {
+            log.debug("assistant model [{}] not reported by session; keeping current model", model);
+            return;
+        }
+        try {
+            s.getConnection().setModel(s.getSessionId(), model, SET_MODEL_TIMEOUT);
+            s.setCurrentModelId(model);
+        } catch (Exception ex) {
+            log.warn("assistant set_model failed; keeping current model: {}", ex.toString());
+        }
+    }
+
+    public void resetDedup(String sessionKey) {
+        // Clear in place: warm sessions cache this same state reference, so replacing the entry would desync them.
+        dedupStateFor(sessionKey).clear();
+    }
+
+    public ContextDedup dedupFor(String sessionKey) {
+        return new SessionDedup(dedupStateFor(sessionKey), limits().stalenessMarginChars(), limits().stalenessLargeBlockFloor());
+    }
+
+    // Use freshlyCreated from THIS call — deriving warmth separately opens an evict-between-probe-and-resolve TOCTOU.
+    public TurnContext acquire(String sessionKey) {
+        Entry resolved = getOrCreateEntry(sessionKey);
+        ContextDedup dedup = new SessionDedup(
+                resolved.session().getDedup(),
+                limits().stalenessMarginChars(),
+                limits().stalenessLargeBlockFloor()
+        );
+        return new TurnContext(dedup, resolved.freshlyCreated());
+    }
+
+    public void evict(String sessionKey) {
+        Session removed;
+        synchronized (this) {
+            removed = sessions.remove(sessionKey);
+            dedupStates.remove(sessionKey);
+        }
+        if (removed != null) {
+            closeQuiet(removed);
+        }
+    }
+
+    private Session getOrCreate(String key) {
+        return getOrCreateEntry(key).session();
+    }
+
+    private Entry getOrCreateEntry(String key) {
+        // Fast path: a live session is reused lock-free (the common warm case).
+        Session existing = sessions.get(key);
+        if (existing != null && existing.getConnection().isAlive()) {
+            touch(existing);
+            return new Entry(existing, false);
+        }
+        return createOrGetSlow(key);
+    }
+
+    // Fully serialized: spawn + cap-check + eviction under one lock avoid double-spawn and over-eviction races (JMM forbids mutating the map inside its own compute).
+    private synchronized Entry createOrGetSlow(String key) {
+        Session existing = sessions.get(key);
+        if (existing != null && existing.getConnection().isAlive()) {
+            touch(existing);
+            return new Entry(existing, false);
+        }
+        if (existing != null) {
+            dedupStateFor(key).clear();
+            closeQuiet(existing);
+        }
+        int max = limits().maxSessions();
+        if (countLiveSessionsExcluding(key) >= max) {
+            if (!evictOldestIdle(key)) {
+                // Every session is mid-turn: refuse rather than kill an in-flight stream.
+                throw new AcpRuntimeException(
+                        "ACP_ASSISTANT_BUSY",
+                        "All assistant sessions are busy",
+                        java.util.Map.of(
+                                "max_sessions", max,
+                                "retry_after_seconds", Math.max(1, limits().turnTimeout().toSeconds())
+                        )
+                );
+            }
+        }
+        // Spawn honors the combined run+assistant acp_max_live_processes, not just assistant_max_sessions.
+        int maxLive = settingsService.getAcpMaxLiveProcesses();
+        while (processManager.liveCount() >= maxLive) {
+            if (!evictOldestIdle(key)) {
+                throw new AcpRuntimeException(
+                        "ACP_ASSISTANT_BUSY",
+                        "ACP live process capacity reached",
+                        java.util.Map.of(
+                                "max_live_processes", maxLive,
+                                "live_processes", processManager.liveCount(),
+                                "retry_after_seconds", Math.max(1, limits().turnTimeout().toSeconds())
+                        )
+                );
+            }
+        }
+        Session created;
+        try {
+            created = wrap(createSession(key), key);
+        } catch (Exception ex) {
+            throw ex instanceof AcpRuntimeException acp
+                    ? acp
+                    : new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
+        }
+        // Increment before publishing: shutdown() iterates sessions unsynchronized and would otherwise close+decrement an unaccounted session (+1 leak).
+        processManager.incrementAssistantLiveCount();
+        sessions.put(key, created);
+        log.info("assistant_session_spawned conversation={} workspace={}", key, created.getWorkspace());
+        return new Entry(created, true);
+    }
+
+    private SessionDedupState dedupStateFor(String key) {
+        return dedupStates.computeIfAbsent(key, k -> new SessionDedupState());
+    }
+
+    private Session wrap(RawSession raw, String key) {
+        AcpClientSideConnection.SessionModelState models = raw.models();
+        return new Session(
+                raw.connection(),
+                raw.sessionId(),
+                raw.workspace(),
+                raw.process(),
+                System.currentTimeMillis(),
+                dedupStateFor(key),
+                models == null || models.availableModels() == null ? List.of() : models.availableModels(),
+                models == null ? null : models.currentModelId()
+        );
+    }
+
+    // Spawn seam: tests override this instead of spawning a real agent process.
+    RawSession createSession(String key) throws Exception {
+        Process process = null;
+        Path workspace = null;
+        try {
+            String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
+            String agent = codingAgent == null
+                    ? "claude"
+                    : CodingAgents.isSupported(codingAgent) ? codingAgent : "qwen";
+            String command = settingsService.getRuntimeAgentLaunchCommand(agent);
+            workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
+            try {
+                skillMaterializer.materializeInto(workspace.resolve("." + agent).resolve("skills"));
+            } catch (RuntimeException ex) {
+                log.debug("assistant page-skill materialize failed: {}", ex.toString());
+            }
+            process = new ProcessBuilder("bash", "-lc", command)
+                    .directory(workspace.toFile())
+                    .start();
+            AcpClientSideConnection connection = new AcpClientSideConnection(process, workspace, objectMapper);
+            // A mute-but-alive agent (npx stuck downloading, waiting on login) must fail into the
+            // cleanup path instead of blocking the store monitor forever. Capped below turnTimeout:
+            // a second full turn budget would push spawn+prompt past the async request-timeout.
+            Duration handshakeTimeout = Duration.ofSeconds(
+                    Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
+            connection.initialize(handshakeTimeout);
+            AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
+            return new RawSession(connection, created.sessionId(), created.models(), workspace, process);
+        } catch (Exception ex) {
+            // A throw after spawn must not leave a live agent tree or a temp workspace behind:
+            // the session is not yet in `sessions`, so no sweeper/eviction path would ever clean it.
+            if (process != null) {
+                try {
+                    processManager.destroyProcessTree(process);
+                } catch (Exception killEx) {
+                    log.debug("assistant failed-spawn process destroy failed: {}", killEx.getMessage());
+                }
+            }
+            if (workspace != null) {
+                deleteQuiet(workspace);
+            }
+            log.error("assistant session create failed: {}", ex.getMessage(), ex);
+            throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
+        }
+    }
+
+    private int countLiveSessionsExcluding(String key) {
+        int count = 0;
+        for (var entry : sessions.entrySet()) {
+            if (entry.getKey().equals(key)) {
+                continue;
+            }
+            if (entry.getValue().getConnection().isAlive()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // Turn-aware LRU: evicts oldest idle session; returns false (-> ACP_ASSISTANT_BUSY) when all are mid-turn. Caller holds the monitor.
+    private boolean evictOldestIdle(String keyToExclude) {
+        Session oldest = null;
+        String oldestKey = null;
+        for (var entry : sessions.entrySet()) {
+            if (entry.getKey().equals(keyToExclude)) {
+                continue;
+            }
+            Session s = entry.getValue();
+            if (!s.getConnection().isAlive() || s.getConnection().hasActiveTurn()) {
+                continue;
+            }
+            if (oldest == null || s.getLastUsedMillis() < oldest.getLastUsedMillis()) {
+                oldest = s;
+                oldestKey = entry.getKey();
+            }
+        }
+        if (oldestKey == null) {
+            return false;
+        }
+        dedupStates.remove(oldestKey);
+        sessions.remove(oldestKey);
+        closeQuiet(oldest);
+        return true;
+    }
+
+    private void touch(Session s) {
+        s.setLastUsedMillis(System.currentTimeMillis());
+    }
+
+    // package-visible test support: pin a session's lastUsedMillis so eviction
+    // order is deterministic in regression tests (no real-time sleeps).
+    void pinLastUsedMillisForTest(String key, long millis) {
+        Session s = sessions.get(key);
+        if (s != null) {
+            s.setLastUsedMillis(millis);
+        }
+    }
+
+    boolean hasSessionForTest(String key) {
+        return sessions.containsKey(key);
+    }
+
+    // Caller MUST pair a true result with releaseUserTurn.
+    public boolean tryAcquireUserTurn(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return true;
+        }
+        int max = limits().maxConcurrentTurnsPerUser();
+        AtomicInteger counter = userTurnCounters.computeIfAbsent(userId, k -> new AtomicInteger());
+        while (true) {
+            int current = counter.get();
+            if (current >= max) {
+                return false;
+            }
+            if (counter.compareAndSet(current, current + 1)) {
+                return true;
+            }
+        }
+    }
+
+    public void releaseUserTurn(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        // computeIfPresent drops the entry at 0; a concurrent acquire after removal gets a fresh counter, so no permit is lost.
+        userTurnCounters.computeIfPresent(userId, (k, counter) -> {
+            int next = Math.max(0, counter.get() - 1);
+            counter.set(next);
+            return next == 0 ? null : counter;
+        });
+    }
+
+    @PostConstruct
+    void cleanupOrphanWorkspaces() {
+        Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
+        if (!Files.isDirectory(tmp)) {
+            return;
+        }
+        try (var dirs = Files.newDirectoryStream(tmp, ASSISTANT_WORKSPACE_PREFIX + "*")) {
+            for (Path dir : dirs) {
+                if (Files.isDirectory(dir)) {
+                    deleteQuiet(dir);
+                }
+            }
+        } catch (IOException ex) {
+            log.debug("assistant orphan workspace cleanup failed: {}", ex.getMessage());
+        }
+    }
+
+    // Turn-aware LRU: evicts idle sessions older than turnTimeout and dead connections; never mid-turn (a later turn cold-starts and re-feeds history).
+    @Scheduled(fixedDelay = 60_000L)
+    void sweepIdleAssistantSessions() {
+        long cutoff = System.currentTimeMillis() - limits().turnTimeout().toMillis();
+        for (var entry : sessions.entrySet()) {
+            Session s = entry.getValue();
+            AcpClientSideConnection conn = s.getConnection();
+            if (!conn.isAlive() 
+                || (!conn.hasActiveTurn() && s.getLastUsedMillis() < cutoff)) {
+                evict(entry.getKey());
+            }
+        }
+    }
+
+    @PreDestroy
+    public synchronized void shutdown() {
+        for (Session s : sessions.values()) {
+            closeQuiet(s);
+        }
+        sessions.clear();
+        dedupStates.clear();
+        userTurnCounters.clear();
+    }
+
+    private void closeQuiet(Session s) {
+        try {
+            processManager.destroyProcessTree(s.getProcess());
+        } catch (Exception ex) {
+            log.debug("assistant process tree destroy failed: {}", ex.getMessage());
+        }
+        try {
+            s.getConnection().close();
+        } catch (Exception ignored) {
+        }
+        processManager.decrementAssistantLiveCount();
+        deleteQuiet(s.getWorkspace());
+    }
+
+    private static void deleteQuiet(Path dir) {
+        try (var paths = Files.walk(dir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private AssistantLimits limits() {
+        return AssistantLimits.from(settingsService);
+    }
+
+    @Getter
+    @AllArgsConstructor
+    static class Session {
+        private final AcpClientSideConnection connection;
+        private final String sessionId;
+        private final Path workspace;
+        private final Process process;
+        @Setter
+        private volatile long lastUsedMillis;
+        private final SessionDedupState dedup;
+        private final List<AcpClientSideConnection.ModelInfo> availableModels;
+        // Updated after a successful set_model so chatModels() reflects the choice.
+        @Setter
+        private volatile String currentModelId;
+    }
+
+    private record Entry(Session session, boolean freshlyCreated) {
+    }
+
+    record RawSession(
+            AcpClientSideConnection connection,
+            String sessionId,
+            AcpClientSideConnection.SessionModelState models,
+            Path workspace,
+            Process process
+    ) {
+    }
+
+    static final class SessionDedupState {
+        final ConcurrentHashMap<String, Long> offsets = new ConcurrentHashMap<>();
+        final AtomicLong cumulative = new AtomicLong();
+
+        void clear() {
+            offsets.clear();
+            cumulative.set(0L);
+        }
+    }
+
+    @RequiredArgsConstructor
+    private static final class SessionDedup implements ContextDedup {
+        private final SessionDedupState state;
+        private final long marginChars;
+        private final int largeBlockFloor;
+
+        @Override
+        public boolean seen(String hash) {
+            return hash != null && state.offsets.containsKey(hash);
+        }
+
+        @Override
+        public void record(String hash, int bodyChars) {
+            if (hash == null) {
+                return;
+            }
+            long at = state.cumulative.addAndGet(bodyChars);
+            state.offsets.put(hash, at);
+        }
+
+        @Override
+        public boolean shouldSkip(String hash, int bodyChars) {
+            if (hash == null) {
+                return false;
+            }
+            Long at = state.offsets.get(hash);
+            if (at == null) {
+                return false;
+            }
+            if (bodyChars <= largeBlockFloor) {
+                return true;
+            }
+            return (state.cumulative.get() - at) < marginChars;
+        }
+    }
+}

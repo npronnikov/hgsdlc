@@ -1,0 +1,167 @@
+---
+version: "2.0"
+status: implemented
+last_updated: 2026-07-09
+---
+
+# Спецификация: Workspace Initialization (Инициализация рабочего пространства)
+
+## Назначение
+
+Определяет, как runtime подготавливает рабочее пространство запуска и какие agent-артефакты materialize:
+
+- один раз на уровне всего Run;
+- заново на каждом входе в `ai`-ноду.
+
+См. [design.md](design.md) для структуры директорий, mapping rules files и текущей реализации в коде.
+
+---
+
+## Участники
+
+| Участник | Роль |
+|---------|------|
+| Система | Готовит checkout/workspace для Run, materialize runtime bootstrap rules, settings JSON, skills и subagents |
+| Редактор проекта | Настраивает bootstrap template на `/projects/:projectId/rules` |
+| Автор flow | Объявляет `skill_refs` и `subagent_refs` на AI-нодах |
+| Admin | Настраивает runtime coding agent и optional agent settings JSON |
+
+---
+
+## Термины
+
+| Термин | Определение |
+|--------|-----------|
+| **Project workspace** | Git-дерево проекта, в котором агент меняет код |
+| **Run scope** | Приватная runtime-директория для контекста, логов и артефактов нод |
+| **Project Rules** | Project-owned bootstrap template плюс runtime-generated repository rules section |
+| **Repository rules section** | Системная секция root rules file со ссылками на rule-файлы выбранных repositories |
+| **Skills** | Node-scoped инструкции, materialize из `skill_refs` текущей AI-ноды |
+| **Subagents** | Node-scoped provider-specific definitions, materialize из `subagent_refs` текущей AI-ноды |
+
+---
+
+## Требования
+
+### REQ-001: Рабочее пространство Run готовится один раз
+
+Система ДОЛЖНА подготовить workspace до выполнения первой ноды Run.
+
+#### Сценарий: Первый вход в workspace Run
+- **КОГДА** project root ещё не содержит `.git`
+- **ТОГДА** runtime делает checkout рабочей ветки проекта
+- **И** сохраняет baseline SHA для diff/review
+- **И** создаёт runtime-директории `.hgsdlc/...`
+
+#### Сценарий: Повторный вход в уже подготовленный workspace
+- **КОГДА** project root уже содержит `.git`
+- **ТОГДА** повторный checkout не выполняется
+- **И** runtime использует существующее подготовленное workspace
+
+---
+
+### REQ-002: Контекст Run materialize на уровне workspace bootstrap
+
+Во время bootstrap runtime ДОЛЖЕН создать run-scoped служебные директории и manifest контекста.
+
+#### Сценарий: Подготовка runtime metadata
+- **КОГДА** workspace bootstrap завершён
+- **ТОГДА** существуют директории `.hgsdlc/context`, `.hgsdlc/nodes`, `.hgsdlc/logs`
+- **И** записан `context-manifest.json`
+
+---
+
+### REQ-003: Runtime bootstrap rules materialize на уровне Run
+
+Глобальные инструкции ДОЛЖНЫ задаваться не во Flow, а на уровне проекта.
+
+#### Сценарий: Bootstrap rules file
+- **КОГДА** runtime готовит workspace Run
+- **ТОГДА** runtime записывает root rules file
+- **И** файл выбирается по coding agent:
+  - `codex` → `AGENTS.md`
+  - `opencode` → `AGENTS.md`
+  - `claude` → `CLAUDE.md`
+  - `qwen` → `QWEN.md`
+  - `gigacode` → `GIGACODE.md`
+- **И** файл содержит `rules_bootstrap_markdown`, если он задан
+- **И** файл содержит generated repository rules section
+
+#### Сценарий: Repository rules section
+- **КОГДА** Run запущен с выбранными repositories
+- **ТОГДА** generated section перечисляет только selected repository aliases
+- **И** для каждого alias перечислены `AGENTS.md` (Codex/OpenCode), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md`
+- **И** repo-local rules files не перезаписываются
+
+#### Сценарий: Пустой bootstrap template
+- **КОГДА** `rules_bootstrap_markdown` пустой или состоит только из whitespace
+- **ТОГДА** runtime всё равно materialize root rules file с generated repository rules section
+
+---
+
+### REQ-004: Agent settings JSON materialize перед AI execution
+
+Runtime ДОЛЖЕН materialize optional `settings.json` только для поддерживаемых coding agents и только если это включено в настройках.
+
+#### Сценарий: Settings JSON включён
+- **КОГДА** runtime входит в AI-ноду
+- **И** для текущего coding agent включён `agent_settings_json_enabled`
+- **ТОГДА** runtime записывает `.<agent>/settings.json`
+
+#### Сценарий: Settings JSON выключен
+- **КОГДА** опция выключена
+- **ТОГДА** runtime не пишет `settings.json`
+
+---
+
+### REQ-005: Skills пересоздаются для каждой AI-ноды
+
+Skills имеют область видимости AI-ноды и ДОЛЖНЫ materialize заново при каждом входе в неё.
+
+#### Сценарий: AI-нода с `skill_refs`
+- **КОГДА** runtime начинает выполнение AI-ноды
+- **ТОГДА** директория `.<agent>/skills/` очищается
+- **И** materialize только skills из `skill_refs` этой ноды
+
+#### Сценарий: AI-нода без `skill_refs`
+- **КОГДА** список `skill_refs` пуст
+- **ТОГДА** `.<agent>/skills/` остаётся пустой после очистки
+
+---
+
+### REQ-006: Subagents пересоздаются для каждой AI-ноды
+
+Subagents имеют область видимости AI-ноды и ДОЛЖНЫ materialize заново при каждом входе в неё.
+
+#### Сценарий: AI-нода с `subagent_refs`
+- **КОГДА** runtime начинает выполнение AI-ноды
+- **ТОГДА** provider-specific agents directory materialize заново
+- **И** записываются только subagents из `subagent_refs` этой ноды
+
+#### Сценарий: AI-нода без `subagent_refs`
+- **КОГДА** список `subagent_refs` пуст
+- **ТОГДА** runtime не создаёт лишний runtime-only subagent state
+
+---
+
+### REQ-007: Materialization runtime state применяется только к AI-нодам
+
+Command, gate и terminal-ноды НЕ ДОЛЖНЫ materialize node-scoped agent state.
+
+#### Сценарий: Command-нода
+- **КОГДА** выполняется `command`-нода
+- **ТОГДА** runtime не materialize skills, subagents или agent settings для node-scoped state
+
+#### Сценарий: Human gate или terminal
+- **КОГДА** выполняется `human_input`, `human_approval` или `terminal`
+- **ТОГДА** node-scoped agent materialization не выполняется
+
+---
+
+## Ограничения и инварианты
+
+1. `rule_refs` больше не является частью контракта Flow.
+2. Глобальные инструкции задаются только через `Project Rules`.
+3. `skill_refs` и `subagent_refs` допустимы только на `ai`-нодах.
+4. Skills и subagents не переносятся между AI-нодами автоматически.
+5. Codex rules file — `AGENTS.md`, а не `CODEX.md`.

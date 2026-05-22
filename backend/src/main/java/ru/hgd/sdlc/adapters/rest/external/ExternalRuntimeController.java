@@ -1,0 +1,144 @@
+package ru.hgd.sdlc.adapters.rest.external;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
+import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.util.Map;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/external/v1")
+public class ExternalRuntimeController {
+    private final ExecutionCommandUseCase executionCommandUseCase;
+    private final ProjectRepository projectRepository;
+    private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
+    private final RuntimeRestMapper mapper;
+
+    public ExternalRuntimeController(ExecutionCommandUseCase executionCommandUseCase,
+                                     ProjectRepository projectRepository,
+                                     ProjectRepositoryRefRepository projectRepositoryRefRepository,
+                                     RuntimeRestMapper mapper) {
+        this.executionCommandUseCase = executionCommandUseCase;
+        this.projectRepository = projectRepository;
+        this.projectRepositoryRefRepository = projectRepositoryRefRepository;
+        this.mapper = mapper;
+    }
+
+    @PostMapping("/runs/launch")
+    @Idempotent(scope = "runs.external.launch")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RuntimeController.RunCreateResponse launchRun(
+            @RequestBody ExternalLaunchRequest request,
+            @AuthenticationPrincipal ApiKeyPrincipal principal
+    ) {
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        if (request.flowCanonicalName() == null || request.flowCanonicalName().isBlank()) {
+            throw new ValidationException("flow_canonical_name is required");
+        }
+
+        if (!principal.allowedProjectIds().contains(request.projectId().toString())) {
+            throw new ForbiddenException("This API key is not authorized for project: " + request.projectId());
+        }
+
+        Project project = projectRepository.findById(request.projectId())
+                .orElseThrow(() -> new NotFoundException("Project not found: " + request.projectId()));
+
+        String targetBranch = projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(project.getId()).stream()
+                .findFirst()
+                .map(repository -> repository.getDefaultBranch())
+                .orElse("main");
+
+        String publishMode = request.publishMode() != null ? request.publishMode() : "branch";
+        String aiSessionMode = request.aiSessionMode() != null ? request.aiSessionMode() : "isolated_attempt_sessions";
+
+        CreateRunCommand command = new CreateRunCommand(
+                request.projectId(),
+                targetBranch,
+                request.flowCanonicalName(),
+                request.featureRequest(),
+                RunLaunchSource.EXTERNAL_API.apiValue(),
+                aiSessionMode,
+                publishMode,
+                request.gateMode(),
+                request.workBranch(),
+                request.prCommitStrategy(),
+                request.env(),
+                request.outboundHooks() == null ? java.util.List.of() : request.outboundHooks().stream()
+                        .map(hook -> new ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry(hook.hookId()))
+                        .toList(),
+                request.debugMode(),
+                null,
+                null,
+                request.repositoryAliases(),
+                request.repositoryAliasMapping(),
+                request.flowRepositoryAlias(),
+                request.repositoryBranchOverrides(),
+                request.runModel(),
+                false
+        );
+
+        RunEntity run = executionCommandUseCase.createRun(command, null);
+        RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            UUID createdRunId = run.getId();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    executionCommandUseCase.dispatchStartRun(createdRunId);
+                }
+            });
+        } else {
+            executionCommandUseCase.dispatchStartRun(run.getId());
+        }
+        return created;
+    }
+
+    record ExternalLaunchRequest(
+            @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("feature_request") String featureRequest,
+            @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("gate_mode") String gateMode,
+            @JsonProperty("ai_session_mode") String aiSessionMode,
+            @JsonProperty("work_branch") String workBranch,
+            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("env") Map<String, Object> env,
+            @JsonProperty("outbound_hooks") java.util.List<ExternalRunOutboundHookRequest> outboundHooks,
+            @JsonProperty("debug_mode") Boolean debugMode,
+            @JsonProperty("repository_aliases") java.util.List<String> repositoryAliases,
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
+            @JsonProperty("run_model") String runModel
+    ) {}
+
+    record ExternalRunOutboundHookRequest(@JsonProperty("hook_id") UUID hookId) {}
+
+    @ExceptionHandler(ForbiddenException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ErrorResponse handleForbidden(ForbiddenException ex) {
+        return new ErrorResponse(ex.getMessage());
+    }
+
+    record ErrorResponse(@JsonProperty("error") String error) {}
+}

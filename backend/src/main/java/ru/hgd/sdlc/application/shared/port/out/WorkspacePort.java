@@ -1,0 +1,65 @@
+package ru.hgd.sdlc.application.shared.port.out;
+
+import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.file.CopyOption;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
+import java.util.List;
+
+public interface WorkspacePort {
+    boolean exists(Path path);
+
+    boolean isDirectory(Path path);
+
+    void createDirectories(Path path) throws IOException;
+
+    void write(Path path, byte[] content) throws IOException;
+
+    void writeString(Path path, String content, Charset charset, OpenOption... options) throws IOException;
+
+    String readString(Path path, Charset charset) throws IOException;
+
+    byte[] readAllBytes(Path path) throws IOException;
+
+    long size(Path path) throws IOException;
+
+    void copy(Path source, Path target, CopyOption... options) throws IOException;
+
+    void deleteIfExists(Path path) throws IOException;
+
+    List<Path> listRegularFilesRecursively(Path root) throws IOException;
+
+    /** Immediate children (files and directories) of a directory, non-recursive. */
+    List<Path> listDirectChildren(Path dir) throws IOException;
+
+    List<Path> listDescendantsReverse(Path root) throws IOException;
+
+    List<Path> glob(Path base, String pattern) throws IOException;
+
+    ReadChunkResult readChunk(Path path, long offset, int maxBytes) throws IOException;
+
+    /**
+     * Reads a file descriptor-relative to a trusted directory without following symlinks in any path component.
+     * Implementations must fail closed when their filesystem provider cannot offer race-safe directory traversal.
+     */
+    SecureReadResult readFileSecurely(Path trustedRoot, Path path, long maxBytes) throws IOException;
+
+    record ReadChunkResult(
+            long normalizedOffset,
+            long fileLength,
+            byte[] data,
+            int bytesRead
+    ) {}
+
+    record SecureReadResult(
+            long size,
+            byte[] content
+    ) {}
+
+    class SecureFileAccessUnavailableException extends IOException {
+        public SecureFileAccessUnavailableException() {
+            super("Secure file access is unavailable");
+        }
+    }
+}

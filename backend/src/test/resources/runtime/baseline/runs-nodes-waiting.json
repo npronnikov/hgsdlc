@@ -1,0 +1,47 @@
+{
+  "data" : [ {
+    "agent_session_id" : null,
+    "attempt_no" : 1,
+    "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/base",
+    "effective_model" : null,
+    "error_code" : null,
+    "error_message" : null,
+    "finished_at" : "<instant>",
+    "node_execution_id" : "<uuid>",
+    "node_id" : "implement-change",
+    "node_kind" : "command",
+    "pre_attempt_created_at" : "<instant>",
+    "pre_attempt_sha" : "<hex>",
+    "requested_model" : null,
+    "resource_version" : 2,
+    "run_id" : "<uuid>",
+    "started_at" : "<instant>",
+    "status" : "succeeded",
+    "step_summary_json" : null,
+    "token_usage" : null
+  }, {
+    "agent_session_id" : null,
+    "attempt_no" : 1,
+    "checkpoint_ref" : null,
+    "effective_model" : null,
+    "error_code" : null,
+    "error_message" : null,
+    "finished_at" : null,
+    "node_execution_id" : "<uuid>",
+    "node_id" : "review-change",
+    "node_kind" : "human_approval",
+    "pre_attempt_created_at" : null,
+    "pre_attempt_sha" : null,
+    "requested_model" : null,
+    "resource_version" : 1,
+    "run_id" : "<uuid>",
+    "started_at" : "<instant>",
+    "status" : "waiting_gate",
+    "step_summary_json" : null,
+    "token_usage" : null
+  } ],
+  "meta" : {
+    "timestamp" : "<instant>"
+  },
+  "status" : "ok"
+}

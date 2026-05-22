@@ -1,0 +1,35 @@
+id: stderr-smoke
+version: "0.1"
+canonical_name: stderr-smoke@0.1
+title: Stderr smoke (одна AI-нода для проверки agent.stderr.log)
+description: >
+  Минимальный флоу для проверки вкладки stderr в Node log: единственная ai-нода
+  с безобидным заданием реальному кодинг-агенту и terminal. Всё, что процесс
+  агента пишет в stderr, попадает в agent.stderr.log и отображается в UI
+  (сегмент stderr во вкладке Node log), если содержимое непустое.
+start_node_id: ai-hello
+failure_node_id: terminal-done
+fail_on_missing_declared_output: false
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: ai-hello
+    title: Поздороваться и осмотреться в репозитории
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      Осмотрись в репозитории (корень, один уровень). Затем запиши однострочный файл
+      notes/stderr-smoke.txt с текстом "stderr-smoke ok" и заверши работу.
+      Больше ничего менять не нужно.
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: terminal-done
+
+  - id: terminal-done
+    title: Завершение
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

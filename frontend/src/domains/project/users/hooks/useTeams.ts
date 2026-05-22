@@ -1,0 +1,99 @@
+/**
+ * useTeams — state-хук для UsersPage. Инкапсулирует load, create/update/archive/restore team.
+ *
+ * Порт дословный из state-блока pages/Users.jsx (team-часть).
+ */
+
+import { useCallback } from 'react';
+import { Modal } from 'antd';
+import { useTranslation } from 'react-i18next';
+import { message } from '@shared/index';
+import {
+  type AdminTeam,
+  type CreateTeamPayload,
+  type UpdateTeamPayload,
+  listAdminTeams,
+  createTeam as apiCreateTeam,
+  updateTeam as apiUpdateTeam,
+} from '../api';
+
+export interface TeamFormValues {
+  name?: string;
+  default_team?: boolean;
+  status?: string;
+}
+
+export interface UseTeamsApi {
+  load: () => Promise<AdminTeam[]>;
+  submit: (team: AdminTeam | null, values: TeamFormValues) => Promise<void>;
+  confirmStatusChange: (team: AdminTeam, status: string) => Promise<void>;
+}
+
+export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
+  const { t } = useTranslation();
+  const load = useCallback(async (): Promise<AdminTeam[]> => {
+    return listAdminTeams();
+  }, []);
+
+  const submit = useCallback(
+    async (team: AdminTeam | null, values: TeamFormValues) => {
+      try {
+        if (team) {
+          await apiUpdateTeam(team.id, {
+            name: (values.name || '').trim(),
+            status: values.status,
+            resource_version: team.resource_version ?? null,
+          });
+          message.success(t('users.teamUpdated'));
+        } else {
+          await apiCreateTeam({
+            name: (values.name || '').trim(),
+          });
+          message.success(t('users.teamCreated'));
+        }
+        await reload();
+      } catch (err) {
+        // Серверная ошибка (конфликт resource_version при rename и т.п.):
+        // показываем тост (порт Users.jsx:425) и пробрасываем, чтобы
+        // страница не закрывала модал и не звала reload.
+        message.errorFrom(err as Error, t('users.failedSaveTeam'));
+        throw err;
+      }
+    },
+    [reload, t],
+  );
+
+  const confirmStatusChange = useCallback(
+    async (team: AdminTeam, status: string) => {
+      const isArchive = status === 'archived';
+      Modal.confirm({
+        title: isArchive
+          ? t('users.archiveTeamTitle', { name: team.name })
+          : t('users.restoreTeamTitle', { name: team.name }),
+        content: isArchive
+          ? t('users.archiveTeamContent')
+          : t('users.restoreTeamContent'),
+        okText: isArchive ? t('users.archive') : t('users.restore'),
+        okButtonProps: isArchive ? { danger: true } : undefined,
+        cancelText: t('common.cancel'),
+        onOk: async () => {
+          try {
+            await apiUpdateTeam(team.id, {
+              status,
+              resource_version: team.resource_version ?? null,
+            });
+            message.success(isArchive ? t('users.teamArchived') : t('users.teamRestored'));
+            await reload();
+          } catch (err) {
+            message.errorFrom(err as Error, t('users.failedUpdateTeam'));
+          }
+        },
+      });
+    },
+    [reload, t],
+  );
+
+  return { load, submit, confirmStatusChange };
+}
+
+export type { CreateTeamPayload, UpdateTeamPayload };

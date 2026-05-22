@@ -1,0 +1,159 @@
+package ru.hgd.sdlc;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaConstructor;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchCondition;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
+import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+
+import java.util.Arrays;
+
+class ArchitectureTest {
+    private static final JavaClasses CLASSES = new ClassFileImporter()
+            .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+            .importPackages("ru.hgd.sdlc");
+
+    /** Max tolerated constructor parameter count in the assistant module (god-class prevention, #12). */
+    private static final int GOD_CLASS_CTOR_CEILING = 12;
+
+    @Test
+    void domainMustNotDependOnSpringJacksonOrOuterLayers() {
+        noClasses()
+                .that()
+                .resideInAPackage("ru.hgd.sdlc.domain..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "org.springframework..",
+                        "com.fasterxml..",
+                        "ru.hgd.sdlc.application..",
+                        "ru.hgd.sdlc.adapters..",
+                        "ru.hgd.sdlc.bootstrap..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void applicationMustNotDependOnAdaptersOrWebJpaDetails() {
+        noClasses()
+                .that()
+                .resideInAPackage("ru.hgd.sdlc.application..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "ru.hgd.sdlc.adapters..",
+                        "ru.hgd.sdlc.bootstrap..",
+                        "jakarta.persistence..",
+                        "org.springframework.web..")
+                .check(CLASSES);
+    }
+
+    /**
+     * God-class prevention for the assistant module (#12): no class may have a
+     * constructor with more than {@code GOD_CLASS_CTOR_CEILING} parameters. The
+     * original {@code AssistantPageContextService} had 17 collaborators before
+     * decomposition; this ceiling keeps a re-growth (re-accumulating injected
+     * collaborators in one class) from slipping through review unnoticed.
+     */
+    @Test
+    void assistantClassesMustStayBelowGodClassConstructorCeiling() {
+        int ceiling = GOD_CLASS_CTOR_CEILING;
+        ArchCondition<JavaClass> atMostCtorParams = new ArchCondition<JavaClass>(
+                "have at most " + ceiling + " constructor parameters (god-class prevention)") {
+            @Override
+            public void check(JavaClass clazz, ConditionEvents events) {
+                for (JavaConstructor ctor : clazz.getConstructors()) {
+                    int n = ctor.getRawParameterTypes().size();
+                    if (n > ceiling) {
+                        events.add(SimpleConditionEvent.violated(
+                                clazz, clazz.getSimpleName() + " constructor has " + n
+                                        + " parameters (> " + ceiling + ")"));
+                    }
+                }
+            }
+        };
+        classes()
+                .that().resideInAPackage("..application.assistant..")
+                .should(atMostCtorParams)
+                .check(CLASSES);
+    }
+
+    @Test
+    void restControllersMustNotDependOnPersistenceAdapters() {
+        noClasses()
+                .that()
+                .resideInAPackage("ru.hgd.sdlc.adapters.rest..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("ru.hgd.sdlc.adapters.persistence..", "..infrastructure..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void analyticsAdaptersUsePortsAndOwnTheirTransportModels() {
+        noClasses().that().resideInAPackage("ru.hgd.sdlc.adapters.rest.analytics..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "ru.hgd.sdlc.adapters.rest.project..",
+                        "ru.hgd.sdlc.application.analytics",
+                        "ru.hgd.sdlc.application.project.service..")
+                .check(CLASSES);
+        noClasses().that().resideInAPackage("ru.hgd.sdlc.application.analytics.result..")
+                .should().dependOnClassesThat().resideInAnyPackage("com.fasterxml..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void codebaseMustNotDependOnLegacyPackages() {
+        noClasses()
+                .that()
+                .resideInAPackage("ru.hgd.sdlc..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage(
+                        "ru.hgd.sdlc.common..",
+                        "ru.hgd.sdlc.auth..",
+                        "ru.hgd.sdlc.flow..",
+                        "ru.hgd.sdlc.runtime..",
+                        "ru.hgd.sdlc.rule..",
+                        "ru.hgd.sdlc.skill..",
+                        "ru.hgd.sdlc.project..",
+                        "ru.hgd.sdlc.publication..",
+                        "ru.hgd.sdlc.settings..",
+                        "ru.hgd.sdlc.dashboard..",
+                        "ru.hgd.sdlc.idempotency..",
+                        "ru.hgd.sdlc.platform..",
+                        "ru.hgd.sdlc.api..")
+                .check(CLASSES);
+    }
+
+    @Test
+    void projectDomainMustNotContainLegacyRepositoryMirrorFields() {
+        var fieldNames = Arrays.stream(Project.class.getDeclaredFields())
+                .map(java.lang.reflect.Field::getName)
+                .toList();
+
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("repoUrl"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("defaultBranch"));
+    }
+
+    @Test
+    void runDomainMustNotContainPerRepositoryPublishDetailFields() {
+        var fieldNames = Arrays.stream(RunEntity.class.getDeclaredFields())
+                .map(java.lang.reflect.Field::getName)
+                .toList();
+
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("publishCommitSha"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("pushStatus"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("prStatus"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("prUrl"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("prNumber"));
+    }
+}

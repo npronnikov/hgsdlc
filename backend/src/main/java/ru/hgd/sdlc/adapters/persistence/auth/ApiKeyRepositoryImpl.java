@@ -1,0 +1,48 @@
+package ru.hgd.sdlc.adapters.persistence.auth;
+
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
+import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Transactional
+public class ApiKeyRepositoryImpl implements ApiKeyRepository {
+    private final ApiKeyJpaRepository jpa;
+
+    public ApiKeyRepositoryImpl(ApiKeyJpaRepository jpa) {
+        this.jpa = jpa;
+    }
+
+    @Override
+    public ApiKeyEntity save(ApiKeyEntity entity) {
+        return jpa.save(entity);
+    }
+
+    @Override
+    public Optional<ApiKeyEntity> findById(UUID id) {
+        return jpa.findById(id);
+    }
+
+    @Override
+    public Optional<ApiKeyEntity> findByKeyPrefix(String keyPrefix) {
+        return jpa.findByKeyPrefix(keyPrefix);
+    }
+
+    @Override
+    public List<ApiKeyEntity> findAll() {
+        return jpa.findAllByOrderByCreatedAtDesc();
+    }
+
+    @Override
+    public void flush() {
+        jpa.flush();
+    }
+
+    @Override
+    public void deleteExpiredRevokedBefore(java.time.Instant threshold) {
+        jpa.deleteByExpiresAtBeforeAndRevokedAtIsNotNull(threshold);
+    }
+}

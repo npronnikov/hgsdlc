@@ -1,0 +1,1 @@
+"""Outgoing webhook notification adapter."""

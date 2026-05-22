@@ -1,0 +1,310 @@
+{
+  "data" : {
+    "events" : [ {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "run_completed",
+      "gate_id" : null,
+      "node_execution_id" : null,
+      "payload" : {
+        "terminal_status" : "completed"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "publish_commit_succeeded",
+      "gate_id" : null,
+      "node_execution_id" : null,
+      "payload" : {
+        "publish_commit_sha" : "<hex>"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "publish_started",
+      "gate_id" : null,
+      "node_execution_id" : null,
+      "payload" : {
+        "publish_mode" : "local"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "run_waiting_publish",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "publish_mode" : "local",
+        "work_branch" : "run/<uuid>"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "node_execution_succeeded",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "node_id" : "complete",
+        "node_kind" : "terminal"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "node_execution_started",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "attempt_no" : 1,
+        "node_id" : "complete",
+        "node_kind" : "terminal"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "transition_applied",
+      "gate_id" : "<uuid>",
+      "node_execution_id" : null,
+      "payload" : {
+        "target_node_id" : "complete",
+        "transition" : "on_approve"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "node_execution_succeeded",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "node_id" : "review-change",
+        "node_kind" : "human_approval"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "test",
+      "actor_type" : "human",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "gate_approved",
+      "gate_id" : "<uuid>",
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "comment" : "Looks good",
+        "reviewed_artifact_version_ids" : [ ]
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "gate_approve_commit_created",
+      "gate_id" : "<uuid>",
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "commit_sha" : "<hex>",
+        "repositories" : [ {
+          "alias" : "main",
+          "commit_sha" : "<hex>",
+          "status" : "committed"
+        } ]
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "gate_opened",
+      "gate_id" : "<uuid>",
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "assignee_role" : "FLOW_CONFIGURATOR",
+        "gate_kind" : "human_approval"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "node_execution_started",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "attempt_no" : 1,
+        "node_id" : "review-change",
+        "node_kind" : "human_approval"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "transition_applied",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "target_node_id" : "review-change",
+        "transition" : "on_success"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "node_execution_succeeded",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "node_id" : "implement-change",
+        "node_kind" : "command"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "command_invocation_finished",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "exit_code" : 0,
+        "stderr" : "",
+        "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stderr.log",
+        "stdout" : "",
+        "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/command.stdout.log"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "artifact_version_created",
+      "gate_id" : null,
+      "node_execution_id" : null,
+      "payload" : {
+        "artifact_key" : "README",
+        "artifact_version_id" : "<uuid>",
+        "kind" : "mutation",
+        "path" : "<path>/workspace/<uuid>/main/README.md",
+        "scope" : "project",
+        "version_no" : 1
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "artifact_version_created",
+      "gate_id" : null,
+      "node_execution_id" : null,
+      "payload" : {
+        "artifact_key" : "summary",
+        "artifact_version_id" : "<uuid>",
+        "kind" : "produced",
+        "path" : "<path>/workspace/<uuid>/.hgsdlc/nodes/implement-change/attempt-1/summary.md",
+        "scope" : "run",
+        "version_no" : 1
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "command_invocation_started",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "execution_context" : [ ],
+        "node_id" : "implement-change"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "checkpoint_created",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "repositories" : [ {
+          "alias" : "main",
+          "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/base",
+          "created" : true,
+          "pre_attempt_sha" : "<hex>"
+        } ]
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    }, {
+      "actor_id" : "runtime",
+      "actor_type" : "system",
+      "event_id" : "<uuid>",
+      "event_time" : "<instant>",
+      "event_type" : "node_execution_started",
+      "gate_id" : null,
+      "node_execution_id" : "<uuid>",
+      "payload" : {
+        "attempt_no" : 1,
+        "node_id" : "implement-change",
+        "node_kind" : "command"
+      },
+      "run_id" : "<uuid>",
+      "sequence_no" : "<seq>"
+    } ],
+    "has_more" : true,
+    "next_cursor" : "<seq>"
+  },
+  "meta" : {
+    "timestamp" : "<instant>"
+  },
+  "status" : "ok"
+}

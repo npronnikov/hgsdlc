@@ -1,0 +1,157 @@
+/**
+ * API-граница кластера gate. Все POST-мутации идут через apiRequest с заголовком
+ * идемпотентности (idempotencyHeader) — замена v1-uuidv4, раскиданной по UI в 9 местах.
+ *
+ * Сюда же вынесены GET run/gate/changes/chat/chat-models — ранее тоже дублировались в useGate.
+ * В UI/hooks НИКАКИХ apiRequest напрямую (машинная граница ui→api): только gateApi.
+ */
+
+import { apiRequest, withIdempotencyKey } from '@shared/index';
+import { buildSubmitInputPayload } from '@domains/runtime/lib';
+import type {
+  GateArtifact,
+  Gate,
+  GateChangesResponse,
+  GateRun,
+  ChatModelOption,
+  ChatSessionOption,
+  TakeoverCompletionMode,
+} from '../model/types';
+
+// ───────── GET ─────────
+
+export function loadRun(runId: string): Promise<GateRun> {
+  return apiRequest<GateRun>(`/runs/${runId}`);
+}
+
+export function loadGate(gateId: string): Promise<Gate> {
+  return apiRequest<Gate>(`/gates/${gateId}`);
+}
+
+export function loadGateChanges(gateId: string): Promise<GateChangesResponse> {
+  return apiRequest<GateChangesResponse>(`/gates/${gateId}/changes`);
+}
+
+export interface ChatModelsResponse {
+  available_models?: ChatModelOption[];
+  available_sessions?: ChatSessionOption[];
+  current_model_id?: string;
+  current_session_id?: string;
+  [k: string]: unknown;
+}
+
+// ───────── POST ─────────
+
+export interface ApproveRequest {
+  expectedGateVersion: number | string;
+  comment: string;
+  reviewedArtifactVersionIds?: string[];
+}
+
+export function approveGate(gateId: string, params: ApproveRequest): Promise<unknown> {
+  return apiRequest(`/gates/${gateId}/approve`, {
+    method: 'POST',
+    headers: withIdempotencyKey(),
+    body: JSON.stringify({
+      expected_gate_version: params.expectedGateVersion,
+      comment: params.comment,
+      reviewed_artifact_version_ids: params.reviewedArtifactVersionIds ?? [],
+    }),
+  });
+}
+
+export interface ReworkRequest {
+  expectedGateVersion: number | string;
+  comment: string;
+  instruction: string;
+  keepChanges: boolean;
+  sessionPolicy: string;
+  reviewedArtifactVersionIds?: string[];
+}
+
+export function reworkGate(gateId: string, params: ReworkRequest): Promise<unknown> {
+  return apiRequest(`/gates/${gateId}/request-rework`, {
+    method: 'POST',
+    headers: withIdempotencyKey(),
+    body: JSON.stringify({
+      expected_gate_version: params.expectedGateVersion,
+      comment: params.comment,
+      instruction: params.instruction,
+      keep_changes: params.keepChanges,
+      session_policy: params.sessionPolicy,
+      reviewed_artifact_version_ids: params.reviewedArtifactVersionIds ?? [],
+    }),
+  });
+}
+
+export interface TakeoverStartRequest {
+  expectedGateVersion: number | string;
+  comment: string | null;
+  takeoverMode: string;
+}
+
+export function takeoverStart(gateId: string, params: TakeoverStartRequest): Promise<unknown> {
+  return apiRequest(`/gates/${gateId}/takeover/start`, {
+    method: 'POST',
+    headers: withIdempotencyKey(),
+    body: JSON.stringify({
+      expected_gate_version: params.expectedGateVersion,
+      comment: params.comment,
+      takeover_mode: params.takeoverMode,
+    }),
+  });
+}
+
+export interface TakeoverEndRequest {
+  expectedGateVersion: number | string;
+  comment: string | null;
+  expectedRemoteHeadSha: string | null;
+  allowUnchangedTakeover: boolean;
+  completionMode: TakeoverCompletionMode;
+}
+
+export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise<unknown> {
+  return apiRequest(`/gates/${gateId}/takeover/continue`, {
+    method: 'POST',
+    headers: withIdempotencyKey(),
+    body: JSON.stringify({
+      expected_gate_version: params.expectedGateVersion,
+      comment: params.comment,
+      expected_remote_head_sha: params.expectedRemoteHeadSha,
+      allow_unchanged_takeover: params.allowUnchangedTakeover,
+      completion_mode: params.completionMode,
+    }),
+  });
+}
+
+export interface SubmitInputEdit {
+  artifactKey?: string;
+  path: string;
+  scope?: string;
+  content: string;
+}
+
+export interface SubmitInputRequest {
+  expectedGateVersion: number | string;
+  comment: string;
+  edits: SubmitInputEdit[];
+}
+
+export function submitInput(gateId: string, params: SubmitInputRequest): Promise<unknown> {
+  return apiRequest(`/gates/${gateId}/submit-input`, {
+    method: 'POST',
+    headers: withIdempotencyKey(),
+    body: JSON.stringify(buildSubmitInputPayload(params)),
+  });
+}
+
+// ───────── Экстрактор артефактов ─────────
+
+/** Достаёт из gate.payload.human_input_artifacts безопасно-типизированный массив. */
+export function extractArtifacts(gate: Gate | null): GateArtifact[] {
+  if (!gate?.payload) {
+    return [];
+  }
+  const list = (gate.payload as { human_input_artifacts?: unknown }).human_input_artifacts;
+  return Array.isArray(list) ? (list as GateArtifact[]) : [];
+}

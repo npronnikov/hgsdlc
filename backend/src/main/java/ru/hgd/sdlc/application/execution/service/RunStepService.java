@@ -1,0 +1,509 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+public class RunStepService {
+    private static final Logger log = LoggerFactory.getLogger(RunStepService.class);
+    private static final int DEFAULT_MAX_TICK_ITERATIONS = 128;
+    private static final String CAPACITY_REQUEUE_REASON = "capacity_requeue";
+
+    private final ExecutionRunRepository runRepository;
+    private final ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private final RunStateTxService runStateTxService;
+    private final NodeExecutionTxService nodeExecutionTxService;
+    private final AuditTxService auditTxService;
+    private final ObjectMapper objectMapper;
+    private final NodeExecutionRouter nodeExecutionRouter;
+    private final JsonPayloads jsonPayloads;
+    private final CheckpointService checkpointService;
+    private final RevisitOrchestrationService revisitOrchestrationService;
+    private final RunGateOrchestrationService runGateOrchestrationService;
+    private final AiNodeExecutionService aiNodeExecutionService;
+    private final CommandNodeExecutionService commandNodeExecutionService;
+    private final AcpProcessLifecyclePort acpProcessLifecyclePort;
+    private final int maxTickIterations;
+
+    public RunStepService(
+            ExecutionRunRepository runRepository,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            RunStateTxService runStateTxService,
+            NodeExecutionTxService nodeExecutionTxService,
+            AuditTxService auditTxService,
+            ObjectMapper objectMapper,
+            NodeExecutionRouter nodeExecutionRouter,
+            JsonPayloads jsonPayloads,
+            CheckpointService checkpointService,
+            RevisitOrchestrationService revisitOrchestrationService,
+            RunGateOrchestrationService runGateOrchestrationService,
+            AiNodeExecutionService aiNodeExecutionService,
+            CommandNodeExecutionService commandNodeExecutionService,
+            AcpProcessLifecyclePort acpProcessLifecyclePort,
+            @Value("${runtime.max-tick-iterations:128}") Integer maxTickIterations
+    ) {
+        this.runRepository = runRepository;
+        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.runStateTxService = runStateTxService;
+        this.nodeExecutionTxService = nodeExecutionTxService;
+        this.auditTxService = auditTxService;
+        this.objectMapper = objectMapper;
+        this.nodeExecutionRouter = nodeExecutionRouter;
+        this.jsonPayloads = jsonPayloads;
+        this.checkpointService = checkpointService;
+        this.revisitOrchestrationService = revisitOrchestrationService;
+        this.runGateOrchestrationService = runGateOrchestrationService;
+        this.aiNodeExecutionService = aiNodeExecutionService;
+        this.commandNodeExecutionService = commandNodeExecutionService;
+        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
+        this.maxTickIterations = maxTickIterations == null ? DEFAULT_MAX_TICK_ITERATIONS : maxTickIterations;
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void processRunStep(UUID runId) {
+        int iterations = 0;
+        while (iterations < maxTickIterations) {
+            iterations++;
+            RunEntity run = getRunEntity(runId);
+            if (run.getStatus() != RunStatus.RUNNING) {
+                return;
+            }
+            boolean continueLoop = executeCurrentNode(run);
+            if (!continueLoop) {
+                return;
+            }
+        }
+        RunEntity run = getRunEntity(runId);
+        failRun(run, "RUNTIME_TICK_OVERFLOW", "Max tick iterations exceeded");
+    }
+
+    private boolean executeCurrentNode(RunEntity run) {
+        if (isRunCancelled(run.getId())) {
+            return false;
+        }
+        FlowModel flowModel = parseFlowSnapshot(run);
+        NodeModel node;
+        try {
+            node = requireNode(flowModel, run.getCurrentNodeId());
+        } catch (ValidationException | NodeFailureException ex) {
+            failRun(run, "INVALID_FLOW_SNAPSHOT", ex.getMessage());
+            return false;
+        }
+        String nodeKind = normalizeNodeKind(node);
+        if (NodeKind.AI.equals(nodeKind) && !acpProcessLifecyclePort.hasCapacity(run.getId())) {
+            runStateTxService.markRunQueued(run.getId(), "acp_capacity");
+            return false;
+        }
+        NodeExecutionEntity execution = createNodeExecution(run, node, nodeKind);
+
+        try {
+            createCheckpointBeforeExecution(run, execution);
+            return nodeExecutionRouter.execute(this, run, node, execution, nodeKind);
+        } catch (ValidationException ex) {
+            NodeFailureException checkpointFailure = new NodeFailureException(
+                    "CHECKPOINT_CREATION_FAILED",
+                    ex.getMessage(),
+                    "checkpoint_creation_failed",
+                    Map.of("error", ex.getMessage())
+            );
+            checkpointFailure.initCause(ex);
+            nodeExecutionTxService.markNodeExecutionFailed(
+                    run.getId(),
+                    execution.getId(),
+                    checkpointFailure.errorCode,
+                    checkpointFailure.getMessage(),
+                    checkpointFailure.auditEventType,
+                    checkpointFailure.getDetails()
+            );
+            failRun(run, checkpointFailure.errorCode, checkpointFailure.getMessage());
+            return false;
+        } catch (CapacityUnavailableException ex) {
+            nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "capacity_requeue");
+            runStateTxService.markRunQueued(run.getId(), "acp_capacity");
+            return false;
+        } catch (NodeFailureException ex) {
+            nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
+                    ex.auditEventType, ex.getDetails());
+            if (isRunCancelled(run.getId())) {
+                return false;
+            }
+            if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)) {
+                try {
+                    if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
+                        return true;
+                    }
+                    boolean transitioned = applyImplicitFailureTransition(run, flowModel, execution, node, ex);
+                    if (!transitioned) {
+                        failRun(run, ex.errorCode, ex.getMessage());
+                        return false;
+                    }
+                    return true;
+                } catch (NodeFailureException retryEx) {
+                    log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
+                    failRun(run, retryEx.errorCode, retryEx.getMessage());
+                    return false;
+                } catch (RuntimeException retryEx) {
+                    log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
+                    failRun(run, "RETRY_PATH_FAILED", retryEx.getMessage());
+                    return false;
+                }
+            }
+            failRun(run, ex.errorCode, ex.getMessage());
+            return false;
+        }
+    }
+
+    private boolean scheduleAutoRetryIfEligible(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            String errorCode) {
+        RetryPolicy retryPolicy = resolveAiRetryPolicy(node);
+        if (retryPolicy == null) {
+            return false;
+        }
+
+        String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(errorCode));
+        if (normalizedErrorCode.isBlank() || !retryPolicy.onErrors().contains(normalizedErrorCode)) {
+            return false;
+        }
+
+        int consecutiveFailures = countConsecutiveRetryableFailures(run.getId(), node.getId(), retryPolicy.onErrors());
+        int usedRetries = Math.max(0, consecutiveFailures - 1);
+        if (usedRetries >= retryPolicy.attempts()) {
+            auditTxService.appendAudit(
+                    run.getId(),
+                    execution.getId(),
+                    null,
+                    AuditEvent.NODE_AUTO_RETRY_EXHAUSTED,
+                    ActorType.SYSTEM,
+                    "runtime",
+                    jsonPayloads.mapOf(
+                            "node_id", node.getId(),
+                            "error_code", errorCode,
+                            "attempts", retryPolicy.attempts(),
+                            "used_retries", usedRetries
+                    ));
+            return false;
+        }
+
+        int retryNo = usedRetries + 1;
+        auditTxService.appendAudit(
+                run.getId(),
+                execution.getId(),
+                null,
+                AuditEvent.NODE_AUTO_RETRY_SCHEDULED,
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "node_id", node.getId(),
+                        "error_code", errorCode,
+                        "attempts", retryPolicy.attempts(),
+                        "used_retries", usedRetries,
+                        "retry_no", retryNo
+                ));
+        RevisitDecision retryDecision = new RevisitDecision(
+                node.getId(),
+                "retry",
+                node.getId(),
+                false,
+                ReworkSessionPolicy.RESUME_PREVIOUS_SESSION,
+                null,
+                null
+        );
+        revisitOrchestrationService.revisit(run, execution.getId(), null, retryDecision);
+        return true;
+    }
+
+    private int countConsecutiveRetryableFailures(UUID runId, String nodeId, Set<String> retryableErrors) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, nodeId);
+        int consecutiveFailures = 0;
+        for (NodeExecutionEntity candidate : executions) {
+            if (isCapacityRequeueCancellation(candidate)) {
+                continue;
+            }
+            if (candidate.getStatus() != NodeExecutionStatus.FAILED) {
+                break;
+            }
+            String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(candidate.getErrorCode()));
+            if (normalizedErrorCode.isBlank() || !retryableErrors.contains(normalizedErrorCode)) {
+                break;
+            }
+            consecutiveFailures++;
+        }
+        return consecutiveFailures;
+    }
+
+    private boolean isCapacityRequeueCancellation(NodeExecutionEntity execution) {
+        return execution != null
+                && execution.getStatus() == NodeExecutionStatus.CANCELLED
+                && CAPACITY_REQUEUE_REASON.equals(TextUtil.normalize(TextUtil.trimToNull(execution.getErrorCode())));
+    }
+
+    private RetryPolicy resolveAiRetryPolicy(NodeModel node) {
+        if (node == null || node.getRetryPolicy() == null || !node.getRetryPolicy().isObject()) {
+            return null;
+        }
+        JsonNode retryPolicy = node.getRetryPolicy();
+        JsonNode attemptsNode = retryPolicy.get("attempts");
+        JsonNode onErrorsNode = retryPolicy.get("on_errors");
+        if (attemptsNode == null || !attemptsNode.canConvertToInt()) {
+            return null;
+        }
+        int attempts = attemptsNode.asInt();
+        if (attempts < 1 || onErrorsNode == null || !onErrorsNode.isArray() || onErrorsNode.isEmpty()) {
+            return null;
+        }
+        Set<String> onErrors = new LinkedHashSet<>();
+        for (JsonNode onErrorNode : onErrorsNode) {
+            String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(onErrorNode.asText(null)));
+            if (!normalizedErrorCode.isBlank()) {
+                onErrors.add(normalizedErrorCode);
+            }
+        }
+        if (onErrors.isEmpty()) {
+            return null;
+        }
+        return new RetryPolicy(attempts, onErrors);
+    }
+
+    public boolean executeAiNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return aiNodeExecutionService.execute(this, run, node, execution);
+    }
+
+    public boolean executeCommandNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return commandNodeExecutionService.execute(this, run, node, execution);
+    }
+
+    public boolean skipOrOpenGate(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            GateKind gateKind,
+            GateStatus initialStatus) {
+        return runGateOrchestrationService.skipOrOpenGate(this, run, node, execution, gateKind, initialStatus);
+    }
+
+    public boolean completeTerminalNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return runGateOrchestrationService.completeTerminalNode(run, node, execution);
+    }
+
+    void applyTransition(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            GateInstanceEntity gate,
+            String targetNodeId,
+            String transitionLabel) {
+        applyTransition(run, execution, gate, targetNodeId, transitionLabel, null);
+    }
+
+    void applyTransition(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            GateInstanceEntity gate,
+            String targetNodeId,
+            String transitionLabel,
+            Map<String, Object> auditPayloadDetails) {
+        if (targetNodeId == null || targetNodeId.isBlank()) {
+            throw new NodeFailureException(
+                    "INVALID_TRANSITION",
+                    "Transition target is missing for " + transitionLabel,
+                    false);
+        }
+        FlowModel flowModel = parseFlowSnapshot(run);
+        requireNode(flowModel, targetNodeId);
+        runStateTxService.applyTransition(
+                run.getId(),
+                execution == null ? null : execution.getId(),
+                gate == null ? null : gate.getId(),
+                targetNodeId,
+                transitionLabel,
+                auditPayloadDetails);
+    }
+
+    boolean isRunCancelled(UUID runId) {
+        return runRepository.findById(runId)
+                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
+                .orElse(false);
+    }
+
+    ExecutionNodeExecutionRepository nodeExecutionRepository() {
+        return nodeExecutionRepository;
+    }
+
+    String normalizeNodeKind(NodeModel node) {
+        String kind = TextUtil.trimToNull(node.getNodeKind());
+        if (kind == null) {
+            kind = TextUtil.trimToNull(node.getType());
+        }
+        if (kind == null && node.getGateKind() != null) {
+            kind = node.getGateKind();
+        }
+        if (kind == null) {
+            return "";
+        }
+        String normalized = TextUtil.normalize(kind);
+        if (NodeKind.EXTERNAL_COMMAND.equals(normalized)) {
+            return NodeKind.COMMAND;
+        }
+        return normalized;
+    }
+
+    private void failRun(RunEntity run, String errorCode, String message) {
+        runStateTxService.failRun(run.getId(), errorCode, message);
+        acpProcessLifecyclePort.stop(run.getId(), "run failed: " + errorCode);
+    }
+
+    private NodeExecutionEntity createNodeExecution(RunEntity run, NodeModel node, String nodeKind) {
+        int attempt = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), node.getId())
+                .map(NodeExecutionEntity::getAttemptNo)
+                .orElse(0) + 1;
+        return nodeExecutionTxService.createNodeExecution(run.getId(), node.getId(), nodeKind, attempt);
+    }
+
+    private void createCheckpointBeforeExecution(RunEntity run, NodeExecutionEntity execution) {
+        checkpointService.takePreAttemptCheckpoint(run, execution);
+    }
+
+    FlowModel parseFlowSnapshot(RunEntity run) {
+        try {
+            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Invalid run flow_snapshot_json");
+        }
+    }
+
+    private NodeModel requireNode(FlowModel flowModel, String nodeId) {
+        if (flowModel.getNodes() == null) {
+            throw new ValidationException("Flow nodes are empty");
+        }
+        for (NodeModel node : flowModel.getNodes()) {
+            if (nodeId != null && nodeId.equals(node.getId())) {
+                return node;
+            }
+        }
+        throw new NodeFailureException("INVALID_TRANSITION", "Node not found in flow: " + nodeId, false);
+    }
+
+    private RunEntity getRunEntity(UUID runId) {
+        return runRepository.findById(runId)
+                .orElseThrow(() -> new ValidationException("Run not found: " + runId));
+    }
+
+    private boolean applyImplicitFailureTransition(
+            RunEntity run,
+            FlowModel flowModel,
+            NodeExecutionEntity execution,
+            NodeModel failedNode,
+            NodeFailureException failure
+    ) {
+        String failureNodeId = TextUtil.trimToNull(flowModel == null ? null : flowModel.getFailureNodeId());
+        if (failureNodeId == null) {
+            return false;
+        }
+        NodeModel failureNodeModel;
+        try {
+            failureNodeModel = requireNode(flowModel, failureNodeId);
+        } catch (NodeFailureException ex) {
+            return false;
+        }
+        if (!NodeKind.TERMINAL.equals(normalizeNodeKind(failureNodeModel))) {
+            return false;
+        }
+        Map<String, Object> payloadDetails = new HashMap<>();
+        payloadDetails.put("failed_node_id", failedNode == null ? null : failedNode.getId());
+        payloadDetails.put("error_code", failure.getErrorCode());
+        payloadDetails.put("error_message", failure.getMessage());
+        applyTransition(
+                run,
+                execution,
+                null,
+                failureNodeId,
+                TransitionName.IMPLICIT_FAILURE,
+                payloadDetails
+        );
+        return true;
+    }
+
+    private record RetryPolicy(
+            int attempts,
+            Set<String> onErrors) {
+    }
+
+    public static class NodeFailureException extends RuntimeException {
+        private final String errorCode;
+        private final String auditEventType;
+        private final Map<String, Object> details;
+
+        public NodeFailureException(String errorCode, String message, boolean validationFailure) {
+            this(errorCode, message, validationFailure, Map.of());
+        }
+
+        public NodeFailureException(String errorCode, String message, boolean validationFailure,
+                                    Map<String, Object> details) {
+            this(errorCode, message,
+                    validationFailure ? AuditEvent.NODE_VALIDATION_FAILED : AuditEvent.NODE_EXECUTION_FAILED,
+                    details);
+        }
+
+        public NodeFailureException(String errorCode, String message, String auditEventType,
+                                    Map<String, Object> details) {
+            super(message);
+            this.errorCode = errorCode;
+            this.auditEventType = auditEventType;
+            this.details = details == null ? Map.of() : details;
+        }
+
+        public String getErrorCode() {
+            return errorCode;
+        }
+
+        public String getAuditEventType() {
+            return auditEventType;
+        }
+
+        public Map<String, Object> getDetails() {
+            return details;
+        }
+    }
+}

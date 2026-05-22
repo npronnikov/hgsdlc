@@ -1,0 +1,190 @@
+package ru.hgd.sdlc.adapters.rest;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authorization.AuthorizationDeniedException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.domain.shared.*;
+
+import java.util.HashMap;
+import java.util.Map;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(RunModelException.class)
+    public ResponseEntity<ApiError> handleRunModel(RunModelException ex) {
+        HttpStatus status = switch (ex.getErrorCode()) {
+            case "CODING_AGENT_MODEL_CATALOG_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
+            case "RUN_MODEL_CONFIRMATION_STALE" -> HttpStatus.CONFLICT;
+            default -> HttpStatus.BAD_REQUEST;
+        };
+        return ResponseEntity.status(status).body(ApiError.of(ex.getErrorCode(), ex.getMessage()));
+    }
+
+    @ExceptionHandler(ValidationException.class)
+    public ResponseEntity<ApiError> handleValidation(ValidationException ex) {
+        // Multi-error sources (e.g. FlowValidator) keep message = first error for existing
+        // consumers and mirror the full list into details.errors for clients that show all.
+        Map<String, Object> details = ex.getErrors() == null ? null : Map.of("errors", ex.getErrors());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiError.of("validation_error", ex.getMessage(), details));
+    }
+
+    @ExceptionHandler(NotFoundException.class)
+    public ResponseEntity<ApiError> handleNotFound(NotFoundException ex) {
+        return error(HttpStatus.NOT_FOUND, "not_found", ex.getMessage());
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<ApiError> handleConflict(ConflictException ex) {
+        return error(HttpStatus.CONFLICT, "conflict", ex.getMessage());
+    }
+
+    @ExceptionHandler(AcpProcessLimitReachedException.class)
+    public ResponseEntity<ApiError> handleAcpProcessLimitReached(AcpProcessLimitReachedException ex) {
+        // Message routed through the ERROR_MESSAGES whitelist (never ex.getMessage(), which may be built
+        // from the cause and carry launch command / workspace / OS text) — same #5 sanitization as handleAcpRuntime.
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(ex.getErrorCode(), AssistantStreamHandler.safeErrorMessage(ex), ex.getDetails()));
+    }
+
+    @ExceptionHandler(CapacityUnavailableException.class)
+    public ResponseEntity<ApiError> handleCapacityUnavailable(CapacityUnavailableException ex) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiError.of(ex.getErrorCode(), AssistantStreamHandler.safeErrorMessage(ex), ex.getDetails()));
+    }
+
+    @ExceptionHandler(AcpRuntimeException.class)
+    public ResponseEntity<ApiError> handleAcpRuntime(AcpRuntimeException ex) {
+        // ACP_ASSISTANT_BUSY carries retry_after_seconds in its details (#2): surface
+        // it as the standard HTTP Retry-After header so clients back off rather than
+        // hammer a saturated assistant pool, and preserve the specific error code.
+        String code = ex.getErrorCode() != null ? ex.getErrorCode() : "acp_error";
+        Map<String, Object> details = ex.getDetails();
+        long retryAfter = retryAfterSeconds(details);
+        var bodyBuilder = ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE);
+        if (retryAfter > 0) {
+            bodyBuilder.header("Retry-After", Long.toString(retryAfter));
+        }
+        // Only echo client-safe detail keys back; the store may populate capacity
+        // internals (max_sessions / max_live_processes / live_processes) which are
+        // a real-time load signal an attacker must not read. Message is routed through the
+        // same ERROR_MESSAGES whitelist as the stream path — never the raw ex.getMessage(),
+        // which is built from the cause and may carry the launch command / workspace / OS text.
+        return bodyBuilder.body(ApiError.of(code, AssistantStreamHandler.safeErrorMessage(ex), clientSafeDetails(details)));
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ApiError> handleForbidden(ForbiddenException ex) {
+        return error(HttpStatus.FORBIDDEN, "forbidden", ex.getMessage());
+    }
+
+    @ExceptionHandler({AuthorizationDeniedException.class, AccessDeniedException.class})
+    public ResponseEntity<ApiError> handleAccessDenied(RuntimeException ex) {
+        return error(HttpStatus.FORBIDDEN, "forbidden", ex.getMessage());
+    }
+
+    @ExceptionHandler(UnprocessableEntityException.class)
+    public ResponseEntity<ApiError> handleUnprocessable(UnprocessableEntityException ex) {
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, "unprocessable_entity", ex.getMessage());
+    }
+
+    @ExceptionHandler(AuthException.class)
+    public ResponseEntity<ApiError> handleAuth(AuthException ex) {
+        return error(HttpStatus.UNAUTHORIZED, "unauthorized", ex.getMessage());
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiError> handleInvalidArguments(MethodArgumentNotValidException ex) {
+        Map<String, Object> details = new HashMap<>();
+        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
+            details.put(fieldError.getField(), fieldError.getDefaultMessage());
+        }
+        ApiError body = ApiError.of("validation_error", "Validation failed", details);
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ApiError> handleMissingHeader(MissingRequestHeaderException ex) {
+        String message = "Missing required header: " + ex.getHeaderName();
+        return error(HttpStatus.BAD_REQUEST, "validation_error", message);
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiError> handleIllegalArgument(IllegalArgumentException ex) {
+        return error(HttpStatus.BAD_REQUEST, "validation_error", ex.getMessage());
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiError> handleNoResourceFound(NoResourceFoundException ex) {
+        return error(HttpStatus.NOT_FOUND, "not_found", ex.getMessage());
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiError> handleUnhandled(Exception ex) {
+        log.error("request_failed error_code=internal_error handler=global_exception", ex);
+        return error(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error");
+    }
+
+    private ResponseEntity<ApiError> error(HttpStatus status, String code, String message) {
+        return ResponseEntity.status(status).body(ApiError.of(code, message));
+    }
+
+    private static long retryAfterSeconds(Map<String, Object> details) {
+        if (details == null || details.isEmpty()) {
+            return 0;
+        }
+        Object value = details.get("retry_after_seconds");
+        if (value instanceof Number number) {
+            return Math.max(0, number.longValue());
+        }
+        if (value != null) {
+            try {
+                return Math.max(0, Long.parseLong(value.toString()));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Detail keys that are safe to echo to the client. Anything else (capacity
+     * internals such as max_sessions / max_live_processes / live_processes) is
+     * dropped from the response body and stays server-side.
+     */
+    private static final java.util.Set<String> CLIENT_SAFE_DETAIL_KEYS = java.util.Set.of("retry_after_seconds");
+
+    private static Map<String, Object> clientSafeDetails(Map<String, Object> details) {
+        if (details == null || details.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> safe = null;
+        for (String key : CLIENT_SAFE_DETAIL_KEYS) {
+            Object value = details.get(key);
+            if (value != null) {
+                if (safe == null) {
+                    safe = new HashMap<>();
+                }
+                safe.put(key, value);
+            }
+        }
+        return safe;
+    }
+}

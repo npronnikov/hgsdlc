@@ -1,0 +1,189 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: human-guided-sdlc
+  # StreamingResponseBody (assistant NDJSON/SSE) runs as an async MVC request;
+  # without this the container default (30s) kills every turn slower than 30s.
+  # Must stay above the assistant turn timeout (default 600s) or slow turns are
+  # cut mid-stream again.
+  mvc:
+    async:
+      request-timeout: 660000
+  shell:
+    interactive:
+      enabled: false
+    noninteractive:
+      enabled: false
+    script:
+      enabled: false
+  # default pool size is 1 — workspace cleanup (file deletion) would block
+  # run dispatch and other @Scheduled jobs on the same thread
+  task:
+    scheduling:
+      pool:
+        size: 4
+  datasource:
+    url: ${DB_URL:jdbc:h2:mem:hgsdlc;DB_CLOSE_DELAY=-1;MODE=PostgreSQL}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  liquibase:
+    enabled: true
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+    drop-first: ${DB_RESET:false}
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+app:
+  version: 2.1.0
+  nightly: false
+
+auth:
+  session-ttl-seconds: 86400
+  initialization:
+    mode: bootstrap
+  bootstrap:
+    username: ${INITIAL_ADMIN_USERNAME:}
+    password-file: ${INITIAL_ADMIN_PASSWORD_FILE:}
+
+assistant:
+  chat:
+    # 0 = keep chats forever
+    retention-days: 30
+
+logging:
+  file:
+    name: logs/app.log
+  pattern:
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n%wEx"
+  logback:
+    rollingpolicy:
+      file-name-pattern: logs/app.%d{yyyy-MM-dd}.%i.log
+      max-file-size: 10MB
+      max-history: 14
+      total-size-cap: 1GB
+  level:
+    ru.hgd.sdlc.runtime.application.ClaudeCodingAgentStrategy: DEBUG
+
+catalog:
+  seed:
+    repo-url: https://gitverse.ru/kakvsbere/hgsdlc-catalog.git
+    default-branch: main
+
+runtime:
+  model-names-cache:
+    ttl: 24h
+    refresh-on-miss-min-age: 1h
+  # Коды ошибок подготовки и выполнения flow, без REST API, чата и публикации.
+  # Классификация предварительная: для неоднозначных кодов учитывайте errorMessage и аудит.
+  # Комментарий «неоднозначный» сохраняет отметку из исходной классификации.
+  human_error_codes:
+    - CHECKOUT_FAILED # неоднозначный
+    - UNSUPPORTED_NODE_KIND
+    - INVALID_ROUTING_TYPE
+    - INVALID_TRANSITION
+    - TRANSITION_NOT_FOUND # неоднозначный
+    - MAX_LOOP_COUNT_EXCEEDED # неоднозначный
+    - RUNTIME_TICK_OVERFLOW # неоднозначный
+    - PATH_POLICY_VIOLATION
+    - GLOB_RESULT_TOO_LARGE
+    - MISSING_EXECUTION_CONTEXT # неоднозначный
+    - REWORK_BASELINE_MISSING # неоднозначный
+    - NODE_VALIDATION_FAILED # неоднозначный
+    - NODE_SUMMARY_VALIDATION_FAILED # неоднозначный
+    - TEMPLATE_SYNTAX_ERROR # неоднозначный
+    - TEMPLATE_VAR_UNRESOLVED
+    - CODING_AGENT_MISMATCH
+    - UNSUPPORTED_CODING_AGENT
+    - RUN_MODEL_UNAVAILABLE # неоднозначный
+    - SKILL_NOT_FOUND
+    - SKILL_PROVIDER_MISMATCH
+    - SKILL_PACKAGE_PATH_INVALID
+    - SUBAGENT_NOT_FOUND
+    - SUBAGENT_PROVIDER_MISMATCH
+    - SUBAGENT_FILE_PATH_INVALID
+    - COMMAND_EXECUTION_FAILED # неоднозначный
+
+  application_error_codes:
+    - RUNTIME_CRASHED
+    - RETRY_PATH_FAILED
+    - INVALID_FLOW_SNAPSHOT # неоднозначный
+    - ACP_PROCESS_START_FAILED # неоднозначный
+    - ACP_PROCESS_TERMINATED
+    - ACP_TIMEOUT # неоднозначный
+    - ACP_CALL_FAILED
+    - ACP_REQUEST_FAILED # неоднозначный
+    - ACP_IO_FAILED
+    - ACP_TURN_ALREADY_ACTIVE
+    - ACP_CALLBACK_WITHOUT_TURN
+    - ACP_FILE_READ_FAILED
+    - ACP_FILE_WRITE_FAILED
+    - ACP_PROMPT_READ_FAILED
+    - ACP_PATH_DENIED # неоднозначный
+    - AGENT_SESSION_RESUME_FAILED # неоднозначный
+    - AGENT_WORKSPACE_FAILED # неоднозначный
+    - CHECKPOINT_CREATION_FAILED # неоднозначный
+    - REVISIT_WORKSPACE_RESET_FAILED
+    - REWORK_BASELINE_COPY_FAILED
+    - MCP_CONFIG_MATERIALIZATION_FAILED # неоднозначный
+  retryable-node-error-codes:
+    - NODE_VALIDATION_FAILED
+    - AGENT_EXECUTION_FAILED
+    - AGENT_SESSION_RESUME_FAILED
+    - ACP_REQUEST_FAILED
+    - ACP_TIMEOUT
+    - NODE_SUMMARY_VALIDATION_FAILED
+    - MAX_LOOP_COUNT_EXCEEDED
+    - COMMAND_EXECUTION_FAILED
+  # Approximate budget for all execution_context artifact_ref entries with transfer_mode=by_value per node run.
+  max-inline-artifact-tokens: 16384
+  scheduler:
+    run-schedules:
+      dispatch-interval-ms: ${RUN_SCHEDULE_DISPATCH_INTERVAL_MS:15000}
+      dispatch-initial-delay-ms: ${RUN_SCHEDULE_DISPATCH_INITIAL_DELAY_MS:10000}
+
+scm:
+  # Timeout for each SCM API request (create, find, and fetch PR).
+  request-timeout: ${SCM_REQUEST_TIMEOUT:30s}
+  providers:
+    github:
+      enabled: true
+      default-provider: true
+      default-api-base-url: https://api.github.com
+      ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
+      api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
+    gitea:
+      enabled: true
+      default-api-base-url: https://api.gitverse.ru
+      ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
+      api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
+    bitbucket:
+      enabled: true
+      default-api-base-url: ""
+      ui-pr-path: ^/(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
+      api-pr-path: ^/(?:rest/api/1\.0/)?(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
+    bitbucket-cloud:
+      enabled: true
+      default-api-base-url: https://api.bitbucket.org/2.0
+      ui-pr-path: ^/([^/]+)/([^/]+)/pull-requests/(\d+)$
+      api-pr-path: ^/repositories/([^/]+)/([^/]+)/pullrequests/(\d+)$
+
+---
+spring:
+  config:
+    activate:
+      on-profile: postgres
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/hgsdlc}
+    username: ${DB_USERNAME:hgsdlc}
+    password: ${DB_PASSWORD:hgsdlc}
+  h2:
+    console:
+      enabled: false

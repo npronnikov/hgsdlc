@@ -1,0 +1,262 @@
+package ru.hgd.sdlc.runtime;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class NodeLogEndpointTest {
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private ExecutionRunRepository runRepository;
+
+    @Autowired
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
+
+    @TempDir
+    Path tempDir;
+
+    private String authToken;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        String loginPayload = objectMapper.writeValueAsString(new LoginPayload("test", "test"));
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginPayload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        authToken = objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
+    @Test
+    void aiNodeLogStreamsParsedDeltasByOffset() throws Exception {
+        RunEntity run = createRun();
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.RUNNING);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+
+        String logContent = """
+                {"type":"system","subtype":"init"}
+                {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"П"}}}
+                {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"ривет"}}}
+                {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":" мир"}}}
+                {"type":"result","result":"!"}
+                """;
+        String tailWithoutNewline = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"?\"}}}";
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), logContent + tailWithoutNewline, StandardCharsets.UTF_8);
+
+        String firstResponseBody = mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("offset", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("Привет мир!"))
+                .andExpect(jsonPath("$.data.running").value(true))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        JsonNode firstResponse = objectMapper.readTree(firstResponseBody);
+        long firstOffset = firstResponse.path("data").path("offset").asLong();
+        long expectedFirstOffset = (logContent).getBytes(StandardCharsets.UTF_8).length;
+        org.junit.jupiter.api.Assertions.assertEquals(expectedFirstOffset, firstOffset);
+
+                mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("offset", String.valueOf(firstOffset)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("?"))
+                .andExpect(jsonPath("$.data.offset").value((int) (expectedFirstOffset + tailWithoutNewline.getBytes(StandardCharsets.UTF_8).length)))
+                .andExpect(jsonPath("$.data.running").value(true));
+    }
+
+    @Test
+    void aiNodeLogIncludesNonJsonLines() throws Exception {
+        RunEntity run = createRun();
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), "plain stderr-like warning\n", StandardCharsets.UTF_8);
+
+                mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("plain stderr-like warning\n"))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    @Test
+    void codexAiNodeLogRendersReasoningAndMessagesByRawOffset() throws Exception {
+        RunEntity run = createRun("{\"coding_agent\":\"codex\"}");
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "codex-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("codex-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+
+        String logContent = """
+                {"type":"thread.started","thread_id":"019e75cd-25f5-7090-bae7-7896b190476b"}
+                {"type":"item.completed","item":{"id":"item_reasoning","type":"reasoning","text":"Изучаю проект"}}
+                {"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Что делает проект"}}
+                {"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"pwd","aggregated_output":"/tmp/workspace\\n","exit_code":0,"status":"completed"}}
+                {"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"rg missing","aggregated_output":"not found\\n","exit_code":1,"status":"failed"}}
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Готово"}]}
+                """;
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), logContent, StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("offset", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("Изучаю проект\nЧто делает проект\nГотово\n"))
+                .andExpect(jsonPath("$.data.offset").value(logContent.getBytes(StandardCharsets.UTF_8).length))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    @Test
+    void claudeAiNodeLogHidesToolUseAndRendersAgentText() throws Exception {
+        RunEntity run = createRun("{\"coding_agent\":\"claude\"}");
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "claude-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("claude-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+
+        String logContent = """
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls /tmp/workspace","description":"List project root"}}]}}
+                {"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"README.md","is_error":false}]}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готовлю архитектурную документацию."}]}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готово. Создал docs/architecture.md."}]}}
+                {"type":"result","subtype":"success","is_error":false,"result":"Готово. Создал docs/architecture.md."}
+                """;
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), logContent, StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("offset", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("""
+                        Bash: List project root
+                        $ ls /tmp/workspace
+                        Assistant: Готовлю архитектурную документацию.
+                        Assistant: Готово. Создал docs/architecture.md.
+                        """))
+                .andExpect(jsonPath("$.data.offset").value(logContent.getBytes(StandardCharsets.UTF_8).length))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    @Test
+    void aiNodeStderrSourceReturnsRawStderrLog() throws Exception {
+        RunEntity run = createRun();
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "ai-writer", "ai", 1, NodeExecutionStatus.FAILED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("ai-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), "agent finished\n", StandardCharsets.UTF_8);
+        // a JSON-looking line pins the RAW routing: the AI stdout parser would render it as plain text
+        String stderrContent = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\","
+                + "\"delta\":{\"type\":\"text_delta\",\"text\":\"masked\"}}}\nfatal: agent crashed\n";
+        Files.writeString(nodeDir.resolve("agent.stderr.log"), stderrContent, StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value(stderrContent))
+                .andExpect(jsonPath("$.data.offset").value(stderrContent.getBytes(StandardCharsets.UTF_8).length))
+                .andExpect(jsonPath("$.data.running").value(false));
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("agent finished\n"))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    @Test
+    void commandNodeStderrSourceReturnsCommandStderrLog() throws Exception {
+        RunEntity run = createRun();
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "cmd", "command", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("cmd").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+        Files.writeString(nodeDir.resolve("command.stderr.log"), "rm: nonexistent\n", StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("source", "stderr"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("rm: nonexistent\n"))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    private RunEntity createRun() {
+        return createRun("{}");
+    }
+
+    private RunEntity createRun(String flowSnapshotJson) {
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .flowCanonicalName("test-flow")
+                .flowSnapshotJson(flowSnapshotJson)
+                .status(RunStatus.RUNNING)
+                .currentNodeId("node-1")
+                .featureRequest("test feature request")
+                .workspaceRoot(tempDir.toString())
+                .createdBy("test")
+                .createdAt(Instant.now())
+                .build();
+        return runRepository.save(run);
+    }
+
+    private NodeExecutionEntity createNodeExecution(
+            UUID runId,
+            String nodeId,
+            String nodeKind,
+            int attemptNo,
+            NodeExecutionStatus status
+    ) {
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId(nodeId)
+                .nodeKind(nodeKind)
+                .attemptNo(attemptNo)
+                .status(status)
+                .startedAt(Instant.now())
+                .build();
+        return nodeExecutionRepository.save(execution);
+    }
+
+    private record LoginPayload(String username, String password) {}
+}

@@ -1,0 +1,104 @@
+{
+  "data" : [ {
+    "acp_process_command" : null,
+    "acp_process_last_seen_at" : null,
+    "acp_process_pid" : null,
+    "acp_process_started_at" : null,
+    "acp_process_status" : null,
+    "ai_session_mode" : "isolated_attempt_sessions",
+    "cleared_at" : null,
+    "created_at" : "<instant>",
+    "created_by" : "test",
+    "current_gate" : {
+      "assignee_role" : "FLOW_CONFIGURATOR",
+      "chat_conversation_id" : null,
+      "chat_title" : null,
+      "closed_at" : null,
+      "gate_id" : "<uuid>",
+      "gate_kind" : "human_approval",
+      "node_execution_id" : "<uuid>",
+      "node_id" : "review-change",
+      "opened_at" : "<instant>",
+      "payload" : {
+        "git_changes" : [ {
+          "added" : 1,
+          "is_binary" : false,
+          "path" : "README.md",
+          "removed" : 0,
+          "status" : "modified",
+          "workspace_path" : "main/README.md"
+        } ],
+        "git_summary" : {
+          "added_lines" : 1,
+          "files_changed" : 1,
+          "removed_lines" : 0,
+          "status_label" : "Ready for review"
+        },
+        "review_base_head_sha" : "<hex>",
+        "review_base_head_shas" : {
+          "main" : "<hex>"
+        },
+        "rework_discard_available" : true,
+        "rework_keep_changes" : true,
+        "rework_keep_changes_selectable" : true,
+        "rework_mode" : "keep",
+        "run_scope_changes" : [ {
+          "checksum" : "<checksum>",
+          "path" : "nodes/implement-change/attempt-1/summary.md",
+          "size_bytes" : "<size>",
+          "status" : "present"
+        } ],
+        "user_instructions" : "Review snapshot changes."
+      },
+      "resource_version" : 0,
+      "run_id" : "<uuid>",
+      "status" : "awaiting_decision"
+    },
+    "current_node_id" : "review-change",
+    "debug_mode" : false,
+    "error_code" : null,
+    "error_message" : null,
+    "feature_request" : "Snapshot baseline request",
+    "finished_at" : null,
+    "flow_canonical_name" : "baseline-flow@1.0",
+    "flow_snapshot" : null,
+    "launch_source" : "run_console",
+    "mcp_warnings" : [ ],
+    "model_resolution" : null,
+    "pr_commit_strategy" : null,
+    "project_id" : "<uuid>",
+    "publish_error_step" : null,
+    "publish_mode" : "local",
+    "publish_status" : "pending",
+    "repositories" : [ {
+      "alias" : "main",
+      "base_head_sha" : "<hex>",
+      "pr_number" : null,
+      "pr_status" : "skipped",
+      "pr_url" : null,
+      "publish_commit_sha" : null,
+      "publish_status" : "pending",
+      "push_status" : "skipped",
+      "repo_url" : "file://<path>/remote-repo.git/",
+      "target_branch" : "main",
+      "work_branch" : "run/<uuid>"
+    } ],
+    "resource_version" : 5,
+    "retryable_node_error_codes" : [ "NODE_VALIDATION_FAILED", "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED", "ACP_REQUEST_FAILED", "ACP_TIMEOUT", "NODE_SUMMARY_VALIDATION_FAILED", "MAX_LOOP_COUNT_EXCEEDED", "COMMAND_EXECUTION_FAILED" ],
+    "run_id" : "<uuid>",
+    "run_session_id" : null,
+    "started_at" : "<instant>",
+    "status" : "waiting_gate",
+    "target_branch" : "main",
+    "team_id" : "00000000-0000-0000-0000-000000000001",
+    "team_name" : "Default Team",
+    "token_usage" : null,
+    "user_files" : [ ],
+    "work_branch" : "run/<uuid>",
+    "workspace_root" : "<path>/workspace/<uuid>"
+  } ],
+  "meta" : {
+    "timestamp" : "<instant>"
+  },
+  "status" : "ok"
+}

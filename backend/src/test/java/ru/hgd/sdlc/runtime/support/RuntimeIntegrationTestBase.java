@@ -1,0 +1,601 @@
+package ru.hgd.sdlc.runtime.support;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.domain.team.Team;
+import ru.hgd.sdlc.domain.team.TeamStatus;
+
+public abstract class RuntimeIntegrationTestBase {
+    private static final Pattern ON_FAILURE_TRANSITION_PATTERN = Pattern.compile(
+            "(?m)^\\s*on_failure:\\s*\\R\\s*transition:\\s*([^\\s#]+)\\s*$"
+    );
+    private static final Pattern START_NODE_PATTERN = Pattern.compile("(?m)^(\\s*start_node_id:\\s*[^\\n]+\\n)");
+    private static final Pattern ON_FAILURE_BLOCK_PATTERN = Pattern.compile(
+            "(?m)^([ \\t]*)on_failure:\\s*\\R\\1\\s+transition:\\s*[^\\n]*\\n?"
+    );
+
+    @Autowired
+    protected MockMvc mockMvc;
+
+    @Autowired
+    protected ObjectMapper objectMapper;
+
+    @Autowired
+    protected JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    protected SettingsService settingsService;
+
+    @Autowired
+    protected ScmProviderConfigService scmProviderConfigService;
+
+    @Autowired
+    protected ProjectRepository projectRepository;
+
+    @Autowired
+    protected WorkflowJpaRepository flowVersionRepository;
+
+    @Autowired
+    protected ExecutionRunRepository runRepository;
+
+    @Autowired
+    protected ExecutionGateInstanceRepository gateInstanceRepository;
+
+    @Autowired
+    protected ExecutionAuditEventRepository auditEventRepository;
+
+    @Autowired
+    protected TeamRepository teamRepository;
+
+    @Autowired
+    protected UserRepository userRepository;
+
+    @Autowired
+    protected PasswordEncoder passwordEncoder;
+
+    @TempDir
+    protected Path tempDir;
+
+    protected void resetRuntimeData() {
+        List<String> statements = List.of(
+                // bench-таблицы раньше projects: FK benchmark_tasks.project_id
+                "DELETE FROM benchmark_suite_cells",
+                "DELETE FROM benchmark_suites",
+                "DELETE FROM benchmark_judge_cache",
+                "DELETE FROM benchmark_tasks",
+                "DELETE FROM gate_conversation_link",
+                "DELETE FROM run_workspace_cleanup_log",
+                "DELETE FROM server_metric_samples",
+                "DELETE FROM assistant_chat_messages",
+                "DELETE FROM assistant_proposals",
+                "DELETE FROM assistant_conversations",
+                "DELETE FROM publication_approvals",
+                "DELETE FROM publication_jobs",
+                "DELETE FROM publication_requests",
+                "DELETE FROM outbound_hook_record",
+                "DELETE FROM run_inbound_hook",
+                "DELETE FROM run_outbound_hook",
+                "DELETE FROM audit_events",
+                "DELETE FROM artifact_versions",
+                "DELETE FROM gate_instances",
+                "DELETE FROM node_executions",
+                "DELETE FROM run_repositories",
+                "DELETE FROM runs",
+                "DELETE FROM run_schedules",
+                "DELETE FROM inbound_hook",
+                "DELETE FROM outbound_hook",
+                "DELETE FROM flows",
+                "DELETE FROM project_repositories",
+                "DELETE FROM projects",
+                "DELETE FROM scm_providers",
+                "DELETE FROM idempotency_keys",
+                "DELETE FROM system_settings"
+        );
+        for (String sql : statements) {
+            jdbcTemplate.execute(sql);
+        }
+    }
+
+    protected void configureRuntime(Path workspaceRoot, String catalogRepoUrl) {
+        UUID catalogProviderId = scmProviderConfigService.create(
+                "Runtime Provider " + UUID.randomUUID(),
+                "github",
+                "https://api.github.com",
+                "Runtime Test",
+                "test-token"
+        ).id();
+        settingsService.updateWorkspaceRoot(workspaceRoot.toAbsolutePath().toString(), "test");
+        settingsService.updateRuntimeCodingAgent("codex", "test");
+        settingsService.updateAiTimeoutSeconds(60, "test");
+        settingsService.updateCatalogSettings(
+                catalogRepoUrl == null ? "" : catalogRepoUrl,
+                "main",
+                true,
+                "pr",
+                "",
+                "",
+                "",
+                "",
+                "",
+                catalogProviderId,
+                "Runtime Test",
+                "runtime-test@example.com",
+                "test"
+        );
+    }
+
+    protected String loginAsTestUser() throws Exception {
+        return login("test", "test");
+    }
+
+    protected String loginAsAdmin() throws Exception {
+        return login("admin", "admin");
+    }
+
+    protected String login(String username, String password) throws Exception {
+        String loginPayload = objectMapper.writeValueAsString(Map.of(
+                "username", username,
+                "password", password
+        ));
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginPayload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        return objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
+    protected Project createProject(String repoUrl) {
+        return createProject(repoUrl, Project.DEFAULT_TEAM_ID);
+    }
+
+    protected Project createProject(String repoUrl, UUID teamId) {
+        Instant now = Instant.now();
+        UUID scmProviderId = createRuntimeScmProvider();
+        Project project = Project.builder()
+                .id(UUID.randomUUID())
+                .name("Runtime Test Project")
+                .teamId(teamId)
+                .scmProviderId(scmProviderId)
+                .status(ProjectStatus.ACTIVE)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        Project saved = projectRepository.save(project);
+        jdbcTemplate.update(
+                """
+                INSERT INTO project_repositories (
+                    id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'main', ?, ?, ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                saved.getId(),
+                repoUrl,
+                "main",
+                saved.getCreatedAt(),
+                saved.getUpdatedAt()
+        );
+        return saved;
+    }
+
+    protected UUID createRuntimeScmProvider() {
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        jdbcTemplate.update(
+                """
+                INSERT INTO scm_providers (
+                    id, name, scm_provider, api_base_url, username, api_token, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'github', 'https://api.github.com', 'git-bot', 'test-token', ?, ?, 0)
+                """,
+                id,
+                "Runtime Provider " + id,
+                now,
+                now
+        );
+        return id;
+    }
+
+    protected String projectRepoUrl(Project project) {
+        return jdbcTemplate.queryForObject(
+                "SELECT repo_url FROM project_repositories WHERE project_id = ? ORDER BY alias LIMIT 1",
+                String.class,
+                project.getId()
+        );
+    }
+
+    protected Team createTeam(String name) {
+        Instant now = Instant.now();
+        Team team = Team.builder()
+                .id(UUID.randomUUID())
+                .name("Team " + name)
+                .defaultTeam(false)
+                .status(TeamStatus.ACTIVE)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        return teamRepository.save(team);
+    }
+
+    protected User createTeamUser(String username, String password, TeamRole teamRole, UUID teamId) {
+        Instant now = Instant.now();
+        Role legacyRole = switch (teamRole) {
+            case PRODUCT_OWNER -> Role.PRODUCT_OWNER;
+            case TEAM_MEMBER -> Role.TEAM_MEMBER;
+        };
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .username(username)
+                .displayName(username)
+                .globalRole((GlobalRole) null)
+                .teamRole(teamRole)
+                .teamId(teamId)
+                .role(legacyRole)
+                .roles(java.util.Set.of(legacyRole))
+                .passwordHash(passwordEncoder.encode(password))
+                .enabled(true)
+                .createdAt(now)
+                .build();
+        return userRepository.save(user);
+    }
+
+    protected FlowVersion createPublishedFlow(String flowId, String flowYaml, String startNodeId) {
+        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.PUBLISHED);
+    }
+
+    protected FlowVersion createDraftFlow(String flowId, String flowYaml, String startNodeId) {
+        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.DRAFT);
+    }
+
+    private FlowVersion createFlowVersion(String flowId, String flowYaml, String startNodeId, FlowStatus status) {
+        String normalizedFlowYaml = normalizeLegacyFlowYaml(flowYaml, startNodeId);
+        String version = "1.0";
+        Instant now = Instant.now();
+        String sourcePath = "flows/" + flowId + "/" + version;
+        materializeFlowToMirror(sourcePath, normalizedFlowYaml);
+        FlowVersion flow = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId(flowId)
+                .version(version)
+                .canonicalName(flowId + "@" + version)
+                .status(status)
+                .title(flowId)
+                .description("runtime test flow")
+                .startNodeId(startNodeId)
+                .codingAgent("codex")
+                .flowYaml(normalizedFlowYaml)
+                .checksum(null)
+                .teamCode("qa")
+                .platformCode("BACK")
+                .tags(List.of("runtime", "test"))
+                .flowKind("analysis")
+                .riskLevel("low")
+                .approvalStatus(FlowApprovalStatus.PUBLISHED)
+                .approvedBy("test")
+                .approvedAt(now)
+                .publishedAt(now)
+                .sourceRef("local")
+                .sourcePath(sourcePath)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .publicationStatus(PublicationStatus.PUBLISHED)
+                .scope("organization")
+                .publishedCommitSha(null)
+                .publishedPrUrl(null)
+                .lastPublishError(null)
+                .savedBy("test")
+                .savedAt(now)
+                .build();
+        return flowVersionRepository.save(flow);
+    }
+
+    private String normalizeLegacyFlowYaml(String flowYaml, String startNodeId) {
+        if (flowYaml == null || flowYaml.isBlank()) {
+            return flowYaml;
+        }
+        String normalized = flowYaml;
+        if (!normalized.contains("\nfailure_node_id:")) {
+            String failureNodeId = detectFailureNodeId(normalized, startNodeId);
+            Matcher startNodeMatcher = START_NODE_PATTERN.matcher(normalized);
+            if (startNodeMatcher.find()) {
+                normalized = startNodeMatcher.replaceFirst(startNodeMatcher.group(1) + "failure_node_id: " + failureNodeId + "\n");
+            }
+        }
+        normalized = ON_FAILURE_BLOCK_PATTERN.matcher(normalized).replaceAll("");
+        normalized = ensureAiRoutingType(normalized);
+        return normalized;
+    }
+
+    private String detectFailureNodeId(String flowYaml, String fallback) {
+        Matcher onFailureMatcher = ON_FAILURE_TRANSITION_PATTERN.matcher(flowYaml);
+        if (onFailureMatcher.find()) {
+            return onFailureMatcher.group(1);
+        }
+
+        String[] lines = flowYaml.split("\\R");
+        String currentNodeId = null;
+        String firstTerminalNodeId = null;
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("- id:")) {
+                currentNodeId = trimmed.substring("- id:".length()).trim();
+                continue;
+            }
+            if ("type: terminal".equals(trimmed) && currentNodeId != null && !currentNodeId.isBlank()) {
+                firstTerminalNodeId = currentNodeId;
+                break;
+            }
+        }
+        if (firstTerminalNodeId != null && !firstTerminalNodeId.isBlank()) {
+            return firstTerminalNodeId;
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback;
+        }
+        return "complete";
+    }
+
+    private String ensureAiRoutingType(String flowYaml) {
+        String[] lines = flowYaml.split("\\R", -1);
+        StringBuilder out = new StringBuilder(flowYaml.length() + 128);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            out.append(line);
+            if (i < lines.length - 1) {
+                out.append('\n');
+            }
+
+            String trimmed = line.trim();
+            if (!"type: ai".equals(trimmed)) {
+                continue;
+            }
+            String indent = line.substring(0, line.indexOf("type: ai"));
+            String next = i + 1 < lines.length ? lines[i + 1].trim() : "";
+            if (next.startsWith("routing_type:")) {
+                continue;
+            }
+            out.append(indent).append("routing_type: static");
+            if (i < lines.length - 1) {
+                out.append('\n');
+            }
+        }
+        return out.toString();
+    }
+
+    private void materializeFlowToMirror(String sourcePath, String flowYaml) {
+        try {
+            Path mirrorRoot = resolveCatalogMirrorRoot();
+            Path flowFile = mirrorRoot.resolve(sourcePath).resolve("FLOW.yaml").normalize();
+            Files.createDirectories(flowFile.getParent());
+            Files.writeString(flowFile, flowYaml, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to materialize flow yaml in catalog mirror", ex);
+        }
+    }
+
+    private Path resolveCatalogMirrorRoot() {
+        String repoUrl = settingsService.getCatalogRepoUrl();
+        String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
+        return Path.of(settingsService.getWorkspaceRoot()).toAbsolutePath().normalize()
+                .resolve(".catalog-repo")
+                .resolve(suffix);
+    }
+
+    protected Path initGitRemoteRepo() {
+        try {
+            Path seedRepo = tempDir.resolve("seed-repo");
+            Path remoteRepo = tempDir.resolve("remote-repo.git");
+            Files.createDirectories(seedRepo);
+            runCommand(tempDir, "git", "init", seedRepo.toAbsolutePath().toString());
+            runCommand(seedRepo, "git", "config", "user.email", "runtime-test@example.com");
+            runCommand(seedRepo, "git", "config", "user.name", "Runtime Test");
+            Files.writeString(
+                    seedRepo.resolve("README.md"),
+                    "# Runtime integration test\n",
+                    StandardCharsets.UTF_8
+            );
+            runCommand(seedRepo, "git", "add", ".");
+            runCommand(seedRepo, "git", "commit", "-m", "Initial commit");
+            runCommand(seedRepo, "git", "branch", "-M", "main");
+            runCommand(tempDir, "git", "init", "--bare", remoteRepo.toAbsolutePath().toString());
+            runCommand(seedRepo, "git", "remote", "add", "origin", remoteRepo.toAbsolutePath().toString());
+            runCommand(seedRepo, "git", "push", "-u", "origin", "main");
+            // Bare-репозиторий создаётся с HEAD → init.defaultBranch (на CI это часто
+            // master). Без явного указания клон (например в commitFileToRemote) чекаутил
+            // бы master и пушил фикстуры в неверную ветку, а run работает с main. Жёстко
+            // выставляем HEAD удалёнки на main, чтобы клоны были детерминированы на любой ОС.
+            runCommand(remoteRepo, "git", "symbolic-ref", "HEAD", "refs/heads/main");
+            return remoteRepo;
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to initialize git fixture repository", ex);
+        }
+    }
+
+    protected UUID createRunViaApi(String token, UUID projectId, String flowCanonicalName, String featureRequest) throws Exception {
+        return createRunViaApi(token, projectId, flowCanonicalName, featureRequest, "isolated_attempt_sessions");
+    }
+
+    protected UUID createRunViaApi(
+            String token,
+            UUID projectId,
+            String flowCanonicalName,
+            String featureRequest,
+            String aiSessionMode
+    ) throws Exception {
+        return createRunViaApi(token, projectId, flowCanonicalName, featureRequest, aiSessionMode, null);
+    }
+
+    protected UUID createRunViaApi(
+            String token,
+            UUID projectId,
+            String flowCanonicalName,
+            String featureRequest,
+            String aiSessionMode,
+            String gateMode
+    ) throws Exception {
+        return createRunViaApi(token, projectId, flowCanonicalName, featureRequest, aiSessionMode, gateMode, null);
+    }
+
+    protected UUID createRunViaApi(
+            String token,
+            UUID projectId,
+            String flowCanonicalName,
+            String featureRequest,
+            String aiSessionMode,
+            String gateMode,
+            Map<String, Object> env
+    ) throws Exception {
+        String idempotencyKey = UUID.randomUUID().toString();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("project_id", projectId);
+        payload.put("flow_canonical_name", flowCanonicalName);
+        payload.put("feature_request", featureRequest);
+        payload.put("ai_session_mode", aiSessionMode);
+        payload.put("publish_mode", "local");
+        if (gateMode != null && !gateMode.isBlank()) {
+            payload.put("gate_mode", gateMode);
+        }
+        if (env != null) {
+            payload.put("env", env);
+        }
+        String body = objectMapper.writeValueAsString(payload);
+        MvcResult result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", idempotencyKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
+    }
+
+    protected RunEntity waitForRunStatus(UUID runId, Duration timeout, RunStatus... statuses) {
+        List<RunStatus> expected = List.of(statuses);
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        while (System.currentTimeMillis() < deadline) {
+            RunEntity run = runRepository.findById(runId)
+                    .orElseThrow(() -> new IllegalStateException("Run not found: " + runId));
+            if (expected.contains(run.getStatus())) {
+                return run;
+            }
+            sleep(50);
+        }
+        RunEntity current = runRepository.findById(runId).orElse(null);
+        Assertions.fail("Run did not reach expected status " + expected + ", current="
+                + (current == null ? "null" : current.getStatus()));
+        return null;
+    }
+
+    protected GateInstanceEntity waitForGateStatus(UUID runId, Duration timeout, GateStatus... statuses) {
+        List<GateStatus> expected = List.of(statuses);
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        while (System.currentTimeMillis() < deadline) {
+            GateInstanceEntity gate = gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId)
+                    .stream()
+                    .findFirst()
+                    .orElse(null);
+            if (gate != null && expected.contains(gate.getStatus())) {
+                return gate;
+            }
+            sleep(50);
+        }
+        Assertions.fail("Gate did not reach expected status " + expected);
+        return null;
+    }
+
+    protected JsonNode parseJson(String body) throws Exception {
+        return objectMapper.readTree(body);
+    }
+
+    protected String encodeBase64(String value) {
+        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    protected String readBody(MvcResult result) {
+        try {
+            return result.getResponse().getContentAsString();
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to read response body", ex);
+        }
+    }
+
+    private void runCommand(Path workDir, String... command) throws IOException {
+        Process process = new ProcessBuilder(command)
+                .directory(workDir.toFile())
+                .redirectErrorStream(true)
+                .start();
+        String output;
+        try (var input = process.getInputStream()) {
+            output = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        try {
+            int exitCode = process.waitFor();
+            if (exitCode != 0) {
+                throw new IllegalStateException("Command failed (" + String.join(" ", command) + "):\n" + output);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Command interrupted: " + String.join(" ", command), ex);
+        }
+    }
+
+    private void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting", ex);
+        }
+    }
+}

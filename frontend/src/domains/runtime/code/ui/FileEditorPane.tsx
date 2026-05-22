@@ -1,0 +1,541 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Alert, Button, Segmented, Space, Spin, Typography } from 'antd';
+import { useTranslation } from 'react-i18next';
+import DiffViewer from './DiffViewer';
+import FilePreview, { previewKindForPath } from './FilePreview';
+import FormArtifactEditor from './FormArtifactEditor';
+import type { CodeContextMenuContext, CodeDecoration, DataSourceAdapter, DiffResult, FileData } from '../model/types';
+
+const { Text } = Typography;
+const PATH_ELLIPSIS = '...';
+
+interface ComputedStyleLike {
+  font?: string;
+  fontStyle?: string;
+  fontVariant?: string;
+  fontWeight?: string;
+  fontSize?: string;
+  lineHeight?: string;
+  fontFamily?: string;
+}
+
+function languageFromPath(path?: string | null): string | undefined {
+  if (!path) return undefined;
+  const ext = path.split('.').pop()?.toLowerCase();
+  const map: Record<string, string> = {
+    java: 'java',
+    js: 'javascript',
+    jsx: 'javascript',
+    ts: 'typescript',
+    tsx: 'typescript',
+    py: 'python',
+    json: 'json',
+    yaml: 'yaml',
+    yml: 'yaml',
+    xml: 'xml',
+    html: 'html',
+    css: 'css',
+    scss: 'scss',
+    md: 'markdown',
+    sql: 'sql',
+    sh: 'shell',
+    go: 'go',
+    rs: 'rust',
+  };
+  return ext ? map[ext] : undefined;
+}
+
+function buildFontShorthand(style: ComputedStyleLike): string {
+  if (style.font) return style.font;
+  return [
+    style.fontStyle,
+    style.fontVariant,
+    style.fontWeight,
+    `${style.fontSize}/${style.lineHeight}`,
+    style.fontFamily,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function formatPathForWidth(
+  path: string,
+  maxWidth: number,
+  measureText: (value: string) => number,
+): string {
+  if (!path || maxWidth <= 0 || measureText(path) <= maxWidth) {
+    return path;
+  }
+
+  const normalizedPath = String(path);
+  const separators = /[\\/]/;
+  const segments = normalizedPath.split(separators);
+  const fileName = segments[segments.length - 1] || normalizedPath;
+
+  if (measureText(fileName) > maxWidth) {
+    const suffix = `${PATH_ELLIPSIS}${fileName}`;
+    if (measureText(suffix) <= maxWidth) {
+      return suffix;
+    }
+
+    let low = 0;
+    let high = fileName.length;
+    let best = fileName.slice(-1);
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const candidate = `${PATH_ELLIPSIS}${fileName.slice(-mid)}`;
+      if (measureText(candidate) <= maxWidth) {
+        best = candidate;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return best;
+  }
+
+  const separatorIndex = Math.max(
+    normalizedPath.lastIndexOf('/'),
+    normalizedPath.lastIndexOf('\\'),
+  );
+  const directory = separatorIndex >= 0 ? normalizedPath.slice(0, separatorIndex) : '';
+  const compactFileName = `${PATH_ELLIPSIS}/${fileName}`;
+
+  if (!directory || measureText(compactFileName) > maxWidth) {
+    return compactFileName;
+  }
+
+  let low = 0;
+  let high = directory.length;
+  let best = compactFileName;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const prefix = directory.slice(0, mid);
+    const candidate = prefix ? `${prefix}/${PATH_ELLIPSIS}/${fileName}` : compactFileName;
+    if (measureText(candidate) <= maxWidth) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  return best;
+}
+
+type ReworkMenuState = { open: false; x: number; y: number; ctx: null } | {
+  open: true;
+  x: number;
+  y: number;
+  ctx: CodeContextMenuContext | null;
+};
+
+interface ReworkContextMenuProps {
+  reworkMenu: ReworkMenuState;
+  contextMenu?: (ctx: CodeContextMenuContext) => void;
+  onClose: () => void;
+}
+
+/**
+ * "Request Rework" popup + click-outside backdrop — вынесено из JSX Source/Diff веток (DRY),
+ * т.к. обе вкладки теперь предоставляют идентичное контекстное меню поверх DiffViewer.
+ */
+function ReworkContextMenu({ reworkMenu, contextMenu, onClose }: ReworkContextMenuProps): JSX.Element | null {
+  const { t } = useTranslation();
+  if (!reworkMenu.open || !contextMenu) return null;
+  return (
+    <>
+      <div
+        className="human-gate-rework-context-menu"
+        style={{
+          position: 'fixed',
+          left: reworkMenu.x,
+          top: reworkMenu.y,
+          zIndex: 1500,
+          background: 'var(--surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 6,
+          padding: 6,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
+        }}
+      >
+        <Button
+          type="text"
+          danger
+          onClick={() => {
+            onClose();
+            if (reworkMenu.ctx) contextMenu(reworkMenu.ctx);
+          }}
+        >
+          {t('gate.requestReworkTitle')}
+        </Button>
+      </div>
+      <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1400 }} />
+    </>
+  );
+}
+
+type EditMode = 'readonly' | 'direct-save' | 'buffered';
+type DiffMode = 'side-by-side' | 'inline' | 'patch';
+type ViewMode = 'diff' | 'file';
+type ActiveTab = 'diff' | 'source' | 'preview';
+
+export interface FileEditorPaneProps {
+  selectedPath?: string | null;
+  viewMode: ViewMode;
+  viewData?: (DiffResult & FileData) | null;
+  viewVersion?: number;
+  viewLoading?: boolean;
+  viewError?: string;
+  diffMode: DiffMode;
+  onDiffModeChange: (mode: DiffMode) => void;
+  editMode?: EditMode;
+  editedContent?: string;
+  isDirty?: boolean;
+  onEdit?: (value: string | undefined) => void;
+  onSave?: () => Promise<boolean> | boolean;
+  onRevert?: () => void;
+  saving?: boolean;
+  saveError?: string;
+  dataSource: DataSourceAdapter;
+  hasChanges?: boolean;
+  forms?: boolean;
+  decorations?: CodeDecoration[];
+  contextMenu?: (ctx: CodeContextMenuContext) => void;
+  isActionFile?: boolean;
+  fileEditable?: boolean;
+}
+
+/**
+ * Правый пейн код-поверхности: тумблер Diff | Source | Preview, заголовок с diff-режимом
+ * и Save/Revert + просмотрщик/редактор/preview.
+ *
+ * Перенос frontend/src/components/code/FileEditorPane.jsx — 1:1.
+ */
+export default function FileEditorPane({
+  selectedPath,
+  viewMode,
+  viewData,
+  viewVersion,
+  viewLoading = false,
+  viewError = '',
+  diffMode,
+  onDiffModeChange,
+  editMode = 'readonly',
+  editedContent,
+  isDirty = false,
+  onEdit,
+  onSave,
+  onRevert,
+  saving = false,
+  saveError = '',
+  dataSource,
+  hasChanges = true,
+  forms = false,
+  decorations,
+  contextMenu,
+  isActionFile = false,
+  fileEditable = true,
+}: FileEditorPaneProps): JSX.Element {
+  const { t } = useTranslation();
+  const editable = editMode !== 'readonly' && fileEditable;
+  const isFormRecord = forms && !!viewData?.isForm;
+  const previewKind = previewKindForPath(selectedPath);
+  const canPreview = !isFormRecord && !!previewKind;
+  const canDiff = !isFormRecord && !!hasChanges && !!selectedPath;
+  const [reworkMenu, setReworkMenu] = useState<ReworkMenuState>({
+    open: false,
+    x: 0,
+    y: 0,
+    ctx: null,
+  });
+
+  // Файл, ждущий действия и редактируемый, всегда открываем в Source (чтобы сразу редактировать).
+  const openEditable = editable && isActionFile && !isFormRecord;
+  // Визуальные форматы (mermaid .mmd, .dbml, изображения svg/png/jpeg) открываем сразу в Preview —
+  // их редко смотрят как исходник/дифф. Markdown исключён: его чаще читают как текст/дифф. Для
+  // action-файла Preview не навязываем (нужно редактировать).
+  const previewFirst = canPreview && previewKind !== 'markdown' && !openEditable;
+
+  const defaultTab: ActiveTab = openEditable
+    ? 'source'
+    : previewFirst
+      ? 'preview'
+      : viewMode === 'diff' && canDiff
+        ? 'diff'
+        : 'source';
+  const [activeTab, setActiveTab] = useState<ActiveTab>(defaultTab);
+
+  // Tracks the previous selectedPath/viewMode so the effect below can tell a real *transition*
+  // (new file opened, or parent explicitly flipped viewMode) apart from an unrelated re-render
+  // that merely recomputes canDiff/canPreview (e.g. polling refreshes `hasChanges`). Only a
+  // transition should pull activeTab onto viewMode; a stable viewMode must never override a
+  // manual Preview/Source selection made by the user.
+  const prevSelectedPathRef = useRef<string | null | undefined>(selectedPath);
+  const prevViewModeRef = useRef<ViewMode>(viewMode);
+  const pathContainerRef = useRef<HTMLDivElement | null>(null);
+  const [displayPath, setDisplayPath] = useState(selectedPath || '—');
+
+  useEffect(() => {
+    const pathChanged = selectedPath !== prevSelectedPathRef.current;
+    const viewModeChanged = viewMode !== prevViewModeRef.current;
+
+    if (pathChanged || viewModeChanged) {
+      // Real transition (new file selected, and/or parent-driven viewMode changed): follow the
+      // same default-tab rule as initial mount (preview-first for visual formats, else viewMode).
+      setActiveTab(defaultTab);
+    } else if (activeTab === 'diff' && !canDiff) {
+      // No transition — only invalidate the current tab if it became unavailable.
+      setActiveTab('source');
+    } else if (activeTab === 'preview' && !canPreview) {
+      setActiveTab('source');
+    }
+
+    prevSelectedPathRef.current = selectedPath;
+    prevViewModeRef.current = viewMode;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPath, viewMode, canDiff, canPreview]);
+
+  const showEditActions = editable && (isFormRecord || activeTab === 'source') && !!selectedPath;
+
+  useLayoutEffect(() => {
+    const node = pathContainerRef.current;
+    if (!node) {
+      setDisplayPath(selectedPath || '—');
+      return undefined;
+    }
+
+    let frameId: number | null = null;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+
+    const recalculate = () => {
+      if (!selectedPath || !context || !pathContainerRef.current) {
+        setDisplayPath(selectedPath || '—');
+        return;
+      }
+
+      const containerNode = pathContainerRef.current;
+      const textNode = (containerNode.firstElementChild as HTMLElement) || containerNode;
+      const availableWidth = containerNode.clientWidth;
+      if (availableWidth <= 0) {
+        setDisplayPath(selectedPath);
+        return;
+      }
+
+      context.font = buildFontShorthand(window.getComputedStyle(textNode) as unknown as ComputedStyleLike);
+      const measureText = (value: string) => context.measureText(value).width;
+      setDisplayPath(formatPathForWidth(selectedPath, availableWidth, measureText));
+    };
+
+    const scheduleRecalculate = () => {
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+      }
+      frameId = requestAnimationFrame(() => {
+        frameId = null;
+        recalculate();
+      });
+    };
+
+    scheduleRecalculate();
+
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(scheduleRecalculate);
+      observer.observe(node);
+    }
+    window.addEventListener('resize', scheduleRecalculate);
+
+    return () => {
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+      }
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleRecalculate);
+    };
+  }, [selectedPath, activeTab, diffMode, showEditActions, canDiff]);
+
+  const tabOptions: Array<{ label: string; value: ActiveTab }> = [];
+  if (canDiff) tabOptions.push({ label: t('code.tabDiff'), value: 'diff' });
+  tabOptions.push({ label: t('code.tabSource'), value: 'source' });
+  if (canPreview) tabOptions.push({ label: t('code.tabPreview'), value: 'preview' });
+  // Save имеет смысл только когда data source умеет писать на диск (direct-save). В buffered-режиме
+  // (гейт) правки авто-копятся в буфере и уходят на «Submit input» — отдельная кнопка Save там
+  // ничего не делала и только путала; оставляем Revert (сброс правок файла) + подсказку.
+  const canSave = editMode === 'direct-save';
+
+  // Паритет с удалённым монолитом (HumanGatePanel): контекстное меню "Request Rework" должно
+  // закрываться не только по клику на overlay, но и по скроллу где угодно на странице (capture),
+  // иначе меню "плавает" оторванным от курсора при скролле списка файлов/диффа.
+  useEffect(() => {
+    if (!reworkMenu.open) {
+      return undefined;
+    }
+    const close = () => setReworkMenu({ open: false, x: 0, y: 0, ctx: null });
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [reworkMenu.open]);
+
+  return (
+    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+      <div
+        style={{
+          padding: '6px 10px',
+          borderBottom: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+        }}
+      >
+        <div ref={pathContainerRef} style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+          <Text
+            className="mono"
+            title={selectedPath || ''}
+            style={{ display: 'block', minWidth: 0, fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden' }}
+          >
+            {displayPath}
+          </Text>
+        </div>
+        {selectedPath && tabOptions.length > 1 && (
+          <Segmented size="small" value={activeTab} onChange={setActiveTab} options={tabOptions} />
+        )}
+        {activeTab === 'diff' && selectedPath && (
+          <Segmented
+            size="small"
+            value={diffMode}
+            onChange={onDiffModeChange}
+            options={[
+              { label: t('code.diffSideBySide'), value: 'side-by-side' },
+              { label: t('code.diffInline'), value: 'inline' },
+              { label: t('code.diffPatch'), value: 'patch' },
+            ]}
+          />
+        )}
+        {showEditActions && (
+          <Space size={6}>
+            {saveError && <Text type="danger" style={{ fontSize: 12 }}>{saveError}</Text>}
+            {!canSave && isDirty && (
+              <Text type="secondary" style={{ fontSize: 12 }}>{t('code.editsAppliedOnSubmit')}</Text>
+            )}
+            <Button size="small" onClick={onRevert} disabled={!isDirty || saving}>{t('code.revertBtn')}</Button>
+            {canSave && (
+              <Button size="small" type="primary" onClick={onSave} disabled={!isDirty} loading={saving}>
+                {t('common.save')}
+              </Button>
+            )}
+          </Space>
+        )}
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflow: activeTab === 'preview' ? 'auto' : 'hidden' }}>
+        {!selectedPath ? (
+          <DiffViewer mode="file" content={null} emptyText={t('code.selectFileToViewChanges')} />
+        ) : viewLoading ? (
+          <div role="status" style={{ height: '100%', display: 'grid', placeItems: 'center' }}>
+            <Space direction="vertical" align="center">
+              <Spin />
+              <Text type="secondary">{t('common.loading')}</Text>
+            </Space>
+          </div>
+        ) : viewError ? (
+          <div style={{ padding: 16 }}>
+            <Alert
+              type="error"
+              showIcon
+              message={t('code.failedToLoadFile')}
+              description={viewError}
+            />
+          </div>
+        ) : isFormRecord ? (
+          <FormArtifactEditor
+            content={isDirty ? (editedContent ?? '') : (viewData?.content ?? '')}
+            onChange={editable ? onEdit : undefined}
+            readOnly={!editable}
+          />
+        ) : activeTab === 'preview' ? (
+          <div style={{ padding: 12 }}>
+            <FilePreview path={selectedPath} dataSource={dataSource}
+              content={isDirty ? editedContent : viewData?.content ?? viewData?.modified_content} />
+          </div>
+        ) : activeTab === 'source' ? (
+          <div style={{ position: 'relative', height: '100%' }}>
+            <DiffViewer
+              mode="file"
+              viewKey={selectedPath}
+              viewVersion={viewVersion}
+              language={viewData?.language}
+              content={isDirty ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
+              readOnly={!editable}
+              onChange={editable ? onEdit : undefined}
+              binary={!!viewData?.is_binary}
+              tooLarge={!!viewData?.too_large}
+              deleted={!!viewData?.deleted}
+              decorations={decorations}
+              onContextMenu={
+                contextMenu
+                  ? (ctx) => {
+                      setReworkMenu({
+                        open: true,
+                        x: ctx.x,
+                        y: ctx.y,
+                        ctx: { ...ctx, path: selectedPath },
+                      });
+                    }
+                  : undefined
+              }
+            />
+            <ReworkContextMenu
+              reworkMenu={reworkMenu}
+              contextMenu={contextMenu}
+              onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
+            />
+          </div>
+        ) : (
+          // Diff-вкладка (гейт human_approval открывает файлы через openDiff → viewMode='diff' →
+          // эта вкладка активна ПО УМОЛЧАНИЮ) — декорации/контекстное меню должны быть доступны
+          // здесь так же, как на Source, иначе ревьюер на дефолтной вкладке не видит rework-маркеры
+          // и не может добавить rework-запрос без ручного переключения на Source (регресс).
+          <div style={{ position: 'relative', height: '100%' }}>
+            <DiffViewer
+              mode="diff"
+              viewKey={selectedPath}
+              viewVersion={viewVersion}
+              diffMode={diffMode}
+              language={languageFromPath(selectedPath)}
+              // Когда есть несохранённые правки (buffered/direct-save), дифф должен считаться от
+              // отредактированного буфера, а не от серверного modified_content — иначе Diff-вкладка
+              // расходится с тем, что показывает Source. Серверный patch при этом устаревает, поэтому
+              // в patch-режиме его не показываем (side-by-side/inline пересчитываются Monaco сами).
+              patch={isDirty ? undefined : viewData?.patch}
+              originalContent={viewData?.original_content}
+              modifiedContent={isDirty ? editedContent ?? '' : viewData?.modified_content}
+              binary={!!viewData?.is_binary}
+              tooLarge={!!viewData?.too_large}
+              deleted={!!viewData?.deleted}
+              decorations={decorations}
+              onContextMenu={
+                contextMenu
+                  ? (ctx) => {
+                      setReworkMenu({
+                        open: true,
+                        x: ctx.x,
+                        y: ctx.y,
+                        ctx: { ...ctx, path: selectedPath },
+                      });
+                    }
+                  : undefined
+              }
+            />
+            <ReworkContextMenu
+              reworkMenu={reworkMenu}
+              contextMenu={contextMenu}
+              onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,13 @@
+{
+  "name": "hgsdlc",
+  "version": "0.0.1",
+  "description": "Cross-platform hgsdlc CLI",
+  "license": "UNLICENSED",
+  "private": true,
+  "bin": {
+    "hgsdlc": "bin/hgsdlc.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

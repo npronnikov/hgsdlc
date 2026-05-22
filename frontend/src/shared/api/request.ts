@@ -1,0 +1,291 @@
+/**
+ * Единый транспорт к бэкенду. Контракт сохранён дословно из frontend/src/api/request.js:
+ *   - префикс /api;
+ *   - Bearer из localStorage['authToken'];
+ *   - разворот конверта { status:'ok', data } → data;
+ *   - 401 (кроме /auth/*) → событие UNAUTHORIZED_EVENT (подписан AuthProvider).
+ */
+
+export const API_PREFIX = '/api';
+export const TOKEN_KEY = 'authToken';
+
+export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
+
+export function notifyUnauthorized(path: string): void {
+  if (typeof window === 'undefined') return;
+  if (typeof path === 'string' && path.startsWith('/auth/')) return;
+  localStorage.removeItem(TOKEN_KEY);
+  window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+}
+
+// Единственная копия текста 401-ошибки: на неё завязан контракт
+// useAssistantProposalEvents (message.startsWith('401')).
+export function unauthorizedError(text: string): Error {
+  return new Error(text || '401-Unauthorized: user is not authorized');
+}
+
+export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
+  body?: BodyInit | Record<string, unknown> | null;
+}
+
+interface ApiErrorEnvelope {
+  status?: string;
+  error?: {
+    code?: string;
+    message?: string;
+    details?: { errors?: unknown } | null;
+  };
+}
+
+/**
+ * Ошибка конверта { status:'error', error:{...} }. message — дословно прежний
+ * формат (`code: message` / `message`); errors[] — полный список ошибок валидации
+ * из error.details.errors, когда бэкенд отдаёт все (например, FlowValidator).
+ */
+export class ApiRequestError extends Error {
+  readonly code?: string;
+  readonly status: number;
+  readonly errors: string[];
+
+  constructor(message: string, code: string | undefined, errors: string[], status: number) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.code = code;
+    this.errors = errors;
+    this.status = status;
+  }
+}
+
+function envelopeError(payload: ApiErrorEnvelope, statusText: string, status: number): ApiRequestError {
+  const code = payload?.error?.code;
+  const message = payload?.error?.message || statusText;
+  const rawErrors = payload?.error?.details?.errors;
+  const errors = Array.isArray(rawErrors)
+    ? rawErrors.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : [];
+  return new ApiRequestError(code ? `${code}: ${message}` : message, code, errors, status);
+}
+
+function toBody(body: ApiRequestOptions['body']): BodyInit | null {
+  if (body == null) return null;
+  if (typeof body === 'string') return body;
+  return JSON.stringify(body);
+}
+
+export async function apiRequest<T = unknown>(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<T> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) ?? {}),
+  };
+
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(`${API_PREFIX}${path}`, {
+    method: options.method,
+    headers,
+    body: toBody(options.body),
+    signal: options.signal,
+    credentials: options.credentials,
+    mode: options.mode,
+    cache: options.cache,
+  } as RequestInit);
+
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized(path);
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const payload = (await response.json()) as ApiErrorEnvelope;
+      if (payload?.status === 'error') {
+        throw envelopeError(payload, response.statusText, response.status);
+      }
+    }
+
+    const text = await response.text();
+    if (response.status === 401) throw unauthorizedError(text);
+    throw new Error(text || response.statusText);
+  }
+
+  if (response.status === 204) return null as T;
+
+  const contentType = response.headers.get('content-type');
+  if (contentType && contentType.includes('application/json')) {
+    const payload = (await response.json()) as { status?: string; data?: unknown };
+    if (payload?.status === 'ok' && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+      return payload.data as T;
+    }
+    return payload as T;
+  }
+
+  return (await response.text()) as unknown as T;
+}
+
+/**
+ * Blob-ответ с теми же гарантиями, что у apiRequest: Bearer из localStorage,
+ * /api-префикс, 401 (кроме /auth/*) → UNAUTHORIZED_EVENT. Фикс двух auth-bypass
+ * багов v1 (runCodeDataSource/gateCodeDataSource звали сырой fetch без 401-logout).
+ */
+export async function apiRequestBlob(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<Blob> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const headers: Record<string, string> = { ...((options.headers as Record<string, string>) ?? {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(`${API_PREFIX}${path}`, {
+    method: options.method,
+    headers,
+    signal: options.signal,
+    credentials: options.credentials,
+    mode: options.mode,
+    cache: options.cache,
+  } as RequestInit);
+
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized(path);
+    const text = await response.text();
+    if (response.status === 401) throw unauthorizedError(text);
+    // статус вешаем на ошибку: потребители (например, экспорт бенчмарка) классифицируют по нему
+    const err = new Error(text || response.statusText) as Error & { status: number };
+    err.status = response.status;
+    throw err;
+  }
+
+  return response.blob();
+}
+
+/**
+ * NDJSON-streaming транспорт (сырой fetch + ReadableStream). В отличие от apiRequest,
+ * стримящий эндпоинт отдаёт 'application/x-ndjson' — по одному JSON-объекту на строку,
+ * с flush после каждой — и НЕ оборачивает их в конверт { status:'ok', data }. Каждая
+ * распарсенная строка передаётся в onEvent. Повторяет Bearer/401-логику apiRequest;
+ * отменяется через AbortSignal (переключение треда / кнопка stop).
+ *
+ * Ошибки, возникшие ПОСЛЕ того, как байты уже потекли, бэкенд присылает in-band
+ * строкой {"type":"error",...} (servlet-level JSON-error разрушил бы стрим), поэтому
+ * они проходят через onEvent, а не через throw.
+ */
+export interface StreamAssistantEvent {
+  type: string;
+  text?: string;
+  stopReason?: string;
+  code?: string;
+  message?: string;
+}
+
+export async function streamAssistantChat({
+  url,
+  body,
+  signal,
+  onEvent,
+  headers: extraHeaders,
+}: {
+  url: string;
+  body: unknown;
+  signal: AbortSignal;
+  onEvent: (event: StreamAssistantEvent) => void;
+  /** Extra request headers (e.g. Idempotency-Key); merged over the defaults. */
+  headers?: Record<string, string>;
+}): Promise<boolean> {
+  const token = localStorage.getItem(TOKEN_KEY);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...extraHeaders,
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  if (!response.ok) {
+    const path = url.startsWith(API_PREFIX) ? url.slice(API_PREFIX.length) : url;
+    if (response.status === 401) notifyUnauthorized(path);
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const payload = (await response.json()) as ApiErrorEnvelope;
+      if (payload?.status === 'error') {
+        throw envelopeError(payload, response.statusText, response.status);
+      }
+    }
+    const text = await response.text();
+    if (response.status === 401) throw unauthorizedError(text);
+    throw new Error(text || response.statusText);
+  }
+
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/x-ndjson')) {
+    throw new Error(`Unexpected stream content-type: ${contentType || 'missing'}`);
+  }
+  if (!response.body) {
+    throw new Error('Stream response has no body');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  // Логический конец стрима: протокол шлёт явный терминал ({done} или {error}).
+  // Полагаться на закрытие транспорта НЕЛЬЗЯ — Vite-дев-прокси (и некоторые
+  // prod-прокси) не форвардят завершение chunked-ответа, и fetch-reader тогда
+  // никогда не получает read.done=true → Promise не резолвится, индикатор
+  // загрузки зависает. Поэтому заканчиваем по терминальному событию сами.
+  let finished = false;
+
+  const handleLine = (line: string): void => {
+    const trimmedLine = line.trim();
+    if (!trimmedLine) return;
+    let event: StreamAssistantEvent;
+    try {
+      event = JSON.parse(trimmedLine) as StreamAssistantEvent;
+    } catch {
+      // Пропускаем малформированную NDJSON-строку — строки самодостаточны.
+      return;
+    }
+    onEvent(event);
+    if (event.type === 'done' || event.type === 'error') {
+      finished = true;
+    }
+  };
+
+  try {
+    let read = await reader.read();
+    while (!read.done) {
+      buffer += decoder.decode(read.value, { stream: true });
+      let newlineIndex = buffer.indexOf('\n');
+      while (newlineIndex !== -1) {
+        handleLine(buffer.slice(0, newlineIndex));
+        buffer = buffer.slice(newlineIndex + 1);
+        if (finished) break;
+        newlineIndex = buffer.indexOf('\n');
+      }
+      if (finished) break;
+      read = await reader.read();
+    }
+    if (!finished) {
+      // Транспорт закрылся без явного терминала — дочищаем хвост байтов без
+      // завершающего '\n' (обрыв сети / усечённый стрим).
+      buffer += decoder.decode();
+      handleLine(buffer);
+    }
+  } finally {
+    // Отпускаем reader. Если закончили по {done}/{error}, а транспорт ещё висит
+    // (Vite-прокси), это разрывает fetch-стрим и даёт Promise разрешиться.
+    // На уже закрытом стриме (read.done) cancel() — безусловный no-op.
+    try {
+      await reader.cancel();
+    } catch {
+      // reader уже отпущен/отменён — игнорируем.
+    }
+  }
+  // false = транспорт закрылся (или висит) без {done}/{error} — ход оборван
+  // на середине; вызывающий должен показать ошибку, а не молча зависнуть.
+  return finished;
+}

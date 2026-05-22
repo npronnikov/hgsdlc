@@ -1,0 +1,288 @@
+import { describe, it, expect } from 'vitest';
+
+import { validateFlow, validateFlowIssues } from './flowValidator';
+import type { FlowGraphNode, FlowNodeData, FlowMetadata } from './types';
+
+function nodeWithMutation(path: string, scope = 'project'): FlowGraphNode {
+  const data: FlowNodeData = {
+    type: 'command' as never,
+    onSuccess: 'end',
+    executionContext: [],
+    expectedMutations: [{ path, scope, required: true }],
+    producedArtifacts: [],
+  };
+  return { id: 'ai', data } as FlowGraphNode;
+}
+
+function terminalNode(): FlowGraphNode {
+  const data: FlowNodeData = {
+    type: 'terminal' as never,
+    executionContext: [],
+  };
+  return { id: 'end', data } as FlowGraphNode;
+}
+
+function baseMeta(overrides: Partial<FlowMetadata>): FlowMetadata {
+  return {
+    flowId: 'f1',
+    title: 't',
+    description: '',
+    startNodeId: 'ai',
+    failureNodeId: 'end',
+    codingAgent: 'codex',
+    teamCode: '',
+    platformCode: '',
+    tags: [],
+    flowKind: '',
+    riskLevel: '',
+    scope: '',
+    forkedFrom: '',
+    lifecycleStatus: '',
+    publicationStatus: '',
+    failOnMissingDeclaredOutput: false,
+    failOnMissingExpectedMutation: false,
+    multirepository: false,
+    responseSchema: '',
+    ...overrides,
+  };
+}
+
+describe('flowValidator multirepository project paths', () => {
+  it('requires alias:path for project paths when multirepository is enabled', () => {
+    const errors = validateFlow(
+      [nodeWithMutation('src/App.java'), terminalNode()],
+      baseMeta({ multirepository: true }),
+      [],
+      [],
+    );
+
+    expect(
+      errors.includes('multirepository project path must use alias:path: ai -> src/App.java'),
+    ).toBe(true);
+  });
+
+  it('rejects alias:path for project paths when multirepository is disabled', () => {
+    const errors = validateFlow(
+      [nodeWithMutation('backend:src/App.java'), terminalNode()],
+      baseMeta({ multirepository: false }),
+      [],
+      [],
+    );
+
+    expect(
+      errors.includes('single-repository project path must not use alias:path: ai -> backend:src/App.java'),
+    ).toBe(true);
+  });
+});
+
+describe('flowValidator cyclic on_success max_loop_count', () => {
+  it('accepts cyclic on_success when parsed max_loop_count is present', () => {
+    const data: FlowNodeData = {
+      type: 'ai' as never,
+      routingType: 'static',
+      instruction: 'Apply change proposal',
+      onSuccess: 'ai-apply-change-proposal',
+      onSuccessMaxLoopCount: 5,
+      executionContext: [],
+      expectedMutations: [],
+      producedArtifacts: [],
+    };
+    const errors = validateFlow(
+      [
+        { id: 'ai-apply-change-proposal', data } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({
+        startNodeId: 'ai-apply-change-proposal',
+        failureNodeId: 'end',
+      }),
+      [],
+      [],
+    );
+
+    expect(
+      errors.includes('max_loop_count is required for cyclic transition on_success on node: ai-apply-change-proposal'),
+    ).toBe(false);
+  });
+});
+
+describe('flowValidator mcp refs', () => {
+  it('allows mcp_refs only for AI nodes', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'prepare-context',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'command' as never,
+            mcpRefs: ['github'],
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'prepare-context', failureNodeId: 'end' }),
+      [],
+      [],
+    );
+
+    expect(errors).toContain('mcp_refs are allowed only for AI nodes: prepare-context');
+  });
+
+  it('reports an MCP ref that is absent from the loaded server catalog', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'implement',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'ai' as never,
+            mcpRefs: ['github'],
+            instruction: 'Implement',
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'implement', failureNodeId: 'end' }),
+      [],
+      [],
+      undefined,
+      [],
+      true,
+    );
+
+    expect(errors).toContain('MCP server not found: github');
+  });
+
+  it('reports an MCP ref that points to a disabled server', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'implement',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'ai' as never,
+            mcpRefs: ['GitHub'],
+            instruction: 'Implement',
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'implement', failureNodeId: 'end' }),
+      [],
+      [],
+      undefined,
+      [{
+        key: 'github',
+        name: 'github',
+        description: '',
+        scope: 'organization',
+        status: 'disabled',
+        version: '',
+        canonical: 'github',
+        enabled: false,
+      }],
+      true,
+    );
+
+    expect(errors).toContain('MCP server is disabled: GitHub');
+  });
+
+  it('does not report missing MCP refs before the server catalog is loaded', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'implement',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'ai' as never,
+            mcpRefs: ['github'],
+            instruction: 'Implement',
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'implement', failureNodeId: 'end' }),
+      [],
+      [],
+      undefined,
+      [],
+      false,
+    );
+
+    expect(errors).not.toContain('MCP server not found: github');
+  });
+});
+
+describe('flowValidator structured issues', () => {
+  it('associates a node validation issue with the node that caused it', () => {
+    const issues = validateFlowIssues(
+      [
+        {
+          id: 'prepare-context',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'command' as never,
+            mcpRefs: ['github'],
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'prepare-context', failureNodeId: 'end' }),
+      [],
+      [],
+    );
+
+    expect(issues).toContainEqual({
+      message: 'mcp_refs are allowed only for AI nodes: prepare-context',
+      nodeId: 'prepare-context',
+    });
+  });
+
+  it('links a flow-level reference error to the existing referenced node', () => {
+    const issues = validateFlowIssues(
+      [nodeWithMutation('src/App.java'), terminalNode()],
+      baseMeta({ failureNodeId: 'ai' }),
+      [],
+      [],
+    );
+
+    expect(issues).toContainEqual({
+      message: 'failure_node_id must reference terminal node: ai',
+      nodeId: 'ai',
+    });
+  });
+
+  it('links a duplicate ID error to the duplicated node ID', () => {
+    const issues = validateFlowIssues(
+      [terminalNode(), terminalNode()],
+      baseMeta({ startNodeId: 'end', failureNodeId: 'end' }),
+      [],
+      [],
+    );
+
+    expect(issues).toContainEqual({
+      message: 'Duplicate node ID: end',
+      nodeId: 'end',
+    });
+  });
+});

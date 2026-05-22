@@ -1,0 +1,570 @@
+package ru.hgd.sdlc.adapters.plugin.agent.acp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+import org.springframework.context.ApplicationEventPublisher;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+class AcpProcessManagerTest {
+    @TempDir
+    Path tempDir;
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
+    void failedSpawnWritesStderrDumpBeforeRethrowing() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
+        );
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(64);
+        Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude"))
+                .thenReturn("echo agent-crashed 1>&2; sleep 1");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Path stderrDump = tempDir.resolve("agent.stderr.log");
+
+        AcpRuntimeException ex = Assertions.assertThrows(
+                AcpRuntimeException.class,
+                () -> manager.ensureRunProcess(run, "claude", java.util.List.of(), java.util.Map.of(), "", stderrDump)
+        );
+
+        Assertions.assertEquals("ACP_PROCESS_TERMINATED", ex.getErrorCode());
+        Assertions.assertTrue(java.nio.file.Files.readString(stderrDump).contains("agent-crashed"));
+    }
+
+    @Test
+    void transientModelProbeUsesSharedCapacityAndPublishesRelease() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
+        );
+        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+
+        manager.acquireTransientSlot();
+
+        Assertions.assertEquals(1, manager.liveCount());
+        Assertions.assertThrows(AcpProcessLimitReachedException.class, manager::acquireTransientSlot);
+
+        manager.releaseTransientSlot();
+
+        Assertions.assertEquals(0, manager.liveCount());
+        Mockito.verify(eventPublisher).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
+    }
+
+    @Test
+    void hasCapacitySuspendsLeastRecentlySeenIdleGateProcessWhenLimitIsReached() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
+        );
+        UUID idleGateRunId = UUID.randomUUID();
+        Process idleProcess = Mockito.mock(Process.class);
+        ProcessHandle parent = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        stubTrackedProcess(idleProcess, parent, 9001L);
+        putProcess(manager, new AcpRunProcess(
+                idleGateRunId,
+                "qwen",
+                "qwen --acp",
+                idleProcess,
+                connection,
+                Path.of("/tmp/run-idle-gate"),
+                Instant.parse("2026-07-15T00:00:00Z"),
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-15T00:00:01Z"))
+        ));
+        RunEntity idleGateRun = RunEntity.builder()
+                .id(idleGateRunId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(9001L)
+                .acpProcessStatus(AcpProcessStatus.IDLE)
+                .build();
+        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.when(runRepository.findById(idleGateRunId)).thenReturn(java.util.Optional.of(idleGateRun));
+
+        boolean hasCapacity = manager.hasCapacity(UUID.randomUUID());
+
+        Assertions.assertTrue(hasCapacity);
+        Assertions.assertEquals(AcpProcessStatus.SUSPENDED, idleGateRun.getAcpProcessStatus());
+        Assertions.assertNull(idleGateRun.getAcpProcessPid());
+        Mockito.verify(connection).close();
+        Mockito.verify(eventPublisher).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
+    }
+
+    @Test
+    void ensureRunProcessFailsFastWhenLiveProcessLimitIsReached() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
+        );
+        UUID liveRunId = UUID.randomUUID();
+        Process liveProcess = Mockito.mock(Process.class);
+        Mockito.when(liveProcess.isAlive()).thenReturn(true);
+        Mockito.when(liveProcess.pid()).thenReturn(1001L);
+        putProcess(manager, new AcpRunProcess(
+                liveRunId,
+                "qwen",
+                "qwen --acp",
+                liveProcess,
+                Mockito.mock(AcpClientSideConnection.class),
+                Path.of("/tmp/run-a"),
+                Instant.parse("2026-07-15T00:00:00Z"),
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-15T00:00:01Z"))
+        ));
+        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        RunEntity secondRun = RunEntity.builder().id(UUID.randomUUID()).build();
+
+        AcpProcessLimitReachedException ex = Assertions.assertThrows(
+                AcpProcessLimitReachedException.class,
+                () -> manager.ensureRunProcess(secondRun, "codex")
+        );
+
+        Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", ex.getErrorCode());
+        Assertions.assertEquals(1, ex.getDetails().get("max_live_processes"));
+        Assertions.assertEquals(1, ex.getDetails().get("live_processes"));
+        Assertions.assertEquals(secondRun.getId().toString(), ex.getDetails().get("run_id"));
+        Assertions.assertEquals("codex", ex.getDetails().get("coding_agent"));
+        Mockito.verify(settingsService, Mockito.never()).getRuntimeAgentLaunchCommand(Mockito.anyString());
+        Mockito.verifyNoInteractions(runWorkspacePaths);
+        Mockito.verify(runRepository).findById(liveRunId);
+    }
+
+    @Test
+    void configureProcessEnvironmentUsesRunScopedCodexHomeForCodex() {
+        AcpProcessManager manager = new AcpProcessManager(
+                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(ExecutionRunRepository.class),
+                new ObjectMapper()
+        );
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        ProcessBuilder builder = new ProcessBuilder("true");
+        Path workspaceRoot = tempDir.resolve("run-root").toAbsolutePath().normalize();
+
+        manager.configureProcessEnvironment(builder, run, "codex", workspaceRoot);
+
+        Assertions.assertEquals(runId.toString(), builder.environment().get("HGSDLC_ACP_RUN_ID"));
+        Assertions.assertEquals(workspaceRoot.toString(), builder.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
+        Assertions.assertEquals(workspaceRoot.resolve(".codex-home").toString(), builder.environment().get("CODEX_HOME"));
+    }
+
+    @Test
+    void configureProcessEnvironmentCopiesCodexAuthIntoRunScopedCodexHome() throws Exception {
+        AcpProcessManager manager = new AcpProcessManager(
+                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(ExecutionRunRepository.class),
+                new ObjectMapper()
+        );
+        Path sourceHome = tempDir.resolve("source-codex-home");
+        Path workspaceRoot = tempDir.resolve("run-root");
+        Files.createDirectories(sourceHome);
+        Files.writeString(sourceHome.resolve("auth.json"), "{\"mode\":\"test\"}");
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        ProcessBuilder builder = new ProcessBuilder("true");
+        builder.environment().put("CODEX_HOME", sourceHome.toString());
+
+        manager.configureProcessEnvironment(builder, run, "codex", workspaceRoot);
+
+        Path targetAuth = workspaceRoot.resolve(".codex-home/auth.json");
+        Assertions.assertEquals("{\"mode\":\"test\"}", Files.readString(targetAuth));
+        Assertions.assertEquals(workspaceRoot.resolve(".codex-home").toString(), builder.environment().get("CODEX_HOME"));
+    }
+
+    @Test
+    void configureProcessEnvironmentLeavesCodexHomeUntouchedForOtherAgents() {
+        AcpProcessManager manager = new AcpProcessManager(
+                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(ExecutionRunRepository.class),
+                new ObjectMapper()
+        );
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        ProcessBuilder builder = new ProcessBuilder("true");
+        builder.environment().put("CODEX_HOME", "/Users/example/.codex");
+
+        manager.configureProcessEnvironment(builder, run, "qwen", Path.of("/tmp/run-root"));
+
+        Assertions.assertEquals("/Users/example/.codex", builder.environment().get("CODEX_HOME"));
+    }
+
+    @Test
+    void sweeperSuspendsIdleGateProcessWithoutChangingRunStatus() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        UUID runId = UUID.randomUUID();
+        Process process = Mockito.mock(Process.class);
+        ProcessHandle parent = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(process.isAlive()).thenReturn(true);
+        Mockito.when(process.pid()).thenReturn(1001L);
+        Mockito.when(process.toHandle()).thenReturn(parent);
+        Mockito.when(parent.pid()).thenReturn(1001L);
+        Mockito.when(parent.descendants()).thenReturn(Stream.empty());
+        Mockito.when(parent.isAlive()).thenReturn(true, false);
+        putProcess(manager, new AcpRunProcess(
+                runId,
+                "qwen",
+                "qwen --acp",
+                process,
+                connection,
+                Path.of("/tmp/run-a"),
+                Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.EPOCH)
+        ));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(1001L)
+                .acpProcessStatus(AcpProcessStatus.IDLE)
+                .build();
+        Mockito.when(settingsService.getAcpGateIdleTimeoutSeconds()).thenReturn(30);
+        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
+        AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, runRepository, settingsService);
+
+        sweeper.sweepIdleGateProcesses();
+
+        Assertions.assertEquals(RunStatus.WAITING_GATE, run.getStatus());
+        Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
+        Assertions.assertNull(run.getAcpProcessPid());
+        Mockito.verify(connection).close();
+        Mockito.verify(parent).destroy();
+        Mockito.verify(runRepository).save(run);
+    }
+
+    @Test
+    void stopForceKillsDescendantThatSurvivesGracefulTermination() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        UUID runId = UUID.randomUUID();
+        Process process = Mockito.mock(Process.class);
+        ProcessHandle parent = Mockito.mock(ProcessHandle.class);
+        ProcessHandle child = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(process.isAlive()).thenReturn(true);
+        Mockito.when(process.pid()).thenReturn(2000L);
+        Mockito.when(process.toHandle()).thenReturn(parent);
+        Mockito.when(process.descendants()).thenReturn(Stream.of(child));
+        Mockito.when(process.waitFor(Mockito.anyLong(), Mockito.eq(TimeUnit.SECONDS))).thenReturn(true);
+        Mockito.when(parent.pid()).thenReturn(2000L);
+        Mockito.when(parent.descendants()).thenReturn(Stream.of(child));
+        Mockito.when(parent.isAlive()).thenReturn(false);
+        Mockito.when(child.pid()).thenReturn(2001L);
+        Mockito.when(child.isAlive()).thenReturn(true);
+        putProcess(manager, new AcpRunProcess(
+                runId,
+                "qwen",
+                "qwen --acp",
+                process,
+                connection,
+                Path.of("/tmp/run-a"),
+                Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.ACTIVE, Instant.EPOCH)
+        ));
+
+        manager.stop(runId, "test stop");
+
+        Mockito.verify(connection).close();
+        Mockito.verify(child).destroy();
+        Mockito.verify(child).destroyForcibly();
+    }
+
+    @Test
+    void shutdownStopsIdleAndActiveTrackedProcesses() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
+        );
+        UUID idleRunId = UUID.randomUUID();
+        UUID activeRunId = UUID.randomUUID();
+        Process idleProcess = Mockito.mock(Process.class);
+        Process activeProcess = Mockito.mock(Process.class);
+        ProcessHandle idleParent = Mockito.mock(ProcessHandle.class);
+        ProcessHandle activeParent = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection idleConnection = Mockito.mock(AcpClientSideConnection.class);
+        AcpClientSideConnection activeConnection = Mockito.mock(AcpClientSideConnection.class);
+        stubTrackedProcess(idleProcess, idleParent, 3001L);
+        stubTrackedProcess(activeProcess, activeParent, 3002L);
+        putProcess(manager, new AcpRunProcess(
+                idleRunId,
+                "qwen",
+                "qwen --acp",
+                idleProcess,
+                idleConnection,
+                Path.of("/tmp/run-idle"),
+                Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.EPOCH)
+        ));
+        putProcess(manager, new AcpRunProcess(
+                activeRunId,
+                "codex",
+                "codex --acp",
+                activeProcess,
+                activeConnection,
+                Path.of("/tmp/run-active"),
+                Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.ACTIVE, Instant.EPOCH)
+        ));
+        RunEntity idleRun = RunEntity.builder()
+                .id(idleRunId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(3001L)
+                .acpProcessStatus(AcpProcessStatus.IDLE)
+                .build();
+        RunEntity activeRun = RunEntity.builder()
+                .id(activeRunId)
+                .status(RunStatus.RUNNING)
+                .acpProcessPid(3002L)
+                .acpProcessStatus(AcpProcessStatus.ACTIVE)
+                .build();
+        Mockito.when(runRepository.findById(idleRunId)).thenReturn(java.util.Optional.of(idleRun));
+        Mockito.when(runRepository.findById(activeRunId)).thenReturn(java.util.Optional.of(activeRun));
+
+        manager.shutdown();
+
+        Mockito.verify(idleConnection).close();
+        Mockito.verify(activeConnection).close();
+        Mockito.verify(idleParent).destroy();
+        Mockito.verify(activeParent).destroy();
+        Assertions.assertEquals(AcpProcessStatus.STOPPED, idleRun.getAcpProcessStatus());
+        Assertions.assertEquals(AcpProcessStatus.STOPPED, activeRun.getAcpProcessStatus());
+        Assertions.assertNull(idleRun.getAcpProcessPid());
+        Assertions.assertNull(activeRun.getAcpProcessPid());
+        Mockito.verify(runRepository).save(idleRun);
+        Mockito.verify(runRepository).save(activeRun);
+        Mockito.verify(eventPublisher, Mockito.never()).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
+    }
+
+    @Test
+    void cleanupOrphanForceKillsRecordedProcessTree() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        Process orphan = new ProcessBuilder(ProcessShells.bashCommand(
+                "trap '' TERM; bash -lc \"trap '' TERM; sleep 30\" & wait"
+        )).start();
+        List<Long> descendantPids = List.of();
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(orphan.pid())
+                .acpProcessStatus(AcpProcessStatus.ACTIVE)
+                .build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
+        try {
+            descendantPids = waitForDescendantPids(orphan);
+            Instant recordedStartedAt = orphan.info().startInstant().orElse(Instant.now());
+            String recordedCommand = orphan.info()
+                    .commandLine()
+                    .orElse(orphan.info().command().orElse(ProcessShells.bashExecutable()));
+
+            AcpProcessLifecyclePort.CleanupResult result = manager.cleanupOrphan(
+                    runId,
+                    orphan.pid(),
+                    recordedStartedAt,
+                    recordedCommand
+            );
+
+            Assertions.assertEquals(AcpProcessLifecyclePort.CleanupResult.CLEANED, result);
+            Assertions.assertTrue(orphan.waitFor(2, TimeUnit.SECONDS));
+            Assertions.assertFalse(ProcessHandle.of(orphan.pid()).map(ProcessHandle::isAlive).orElse(false));
+            for (Long descendantPid : descendantPids) {
+                Assertions.assertFalse(ProcessHandle.of(descendantPid).map(ProcessHandle::isAlive).orElse(false));
+            }
+            Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
+            Assertions.assertNull(run.getAcpProcessPid());
+            Mockito.verify(runRepository).save(run);
+        } finally {
+            for (Long descendantPid : descendantPids) {
+                ProcessHandle.of(descendantPid).ifPresent(ProcessHandle::destroyForcibly);
+            }
+            orphan.descendants().forEach(ProcessHandle::destroyForcibly);
+            orphan.destroyForcibly();
+        }
+    }
+
+    @Test
+    void cleanupOrphanSkipsLivePidWhenRecordedIdentityDoesNotMatch() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        ProcessBuilder orphanBuilder = new ProcessBuilder(ProcessShells.bashCommand("sleep 30"));
+        ProcessShells.configureBashEnvironment(orphanBuilder);
+        Process orphan = orphanBuilder.start();
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(orphan.pid())
+                .acpProcessStatus(AcpProcessStatus.ACTIVE)
+                .build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
+        try {
+            AcpProcessLifecyclePort.CleanupResult result = manager.cleanupOrphan(
+                    runId,
+                    orphan.pid(),
+                    Instant.EPOCH,
+                    "definitely-not-the-recorded-command"
+            );
+
+            Assertions.assertEquals(AcpProcessLifecyclePort.CleanupResult.SKIPPED, result);
+            Assertions.assertTrue(ProcessHandle.of(orphan.pid()).map(ProcessHandle::isAlive).orElse(false));
+            Assertions.assertEquals(AcpProcessStatus.ACTIVE, run.getAcpProcessStatus());
+            Assertions.assertEquals(orphan.pid(), run.getAcpProcessPid());
+            Mockito.verify(runRepository, Mockito.never()).save(run);
+        } finally {
+            orphan.destroyForcibly();
+        }
+    }
+
+    @Test
+    void cleanupOrphanClearsStaleMetadataWhenPidDoesNotExist() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(Long.MAX_VALUE)
+                .acpProcessStatus(AcpProcessStatus.ACTIVE)
+                .build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
+
+        AcpProcessLifecyclePort.CleanupResult result = manager.cleanupOrphan(
+                runId,
+                Long.MAX_VALUE,
+                Instant.parse("2026-07-16T00:00:00Z"),
+                "qwen --acp"
+        );
+
+        Assertions.assertEquals(AcpProcessLifecyclePort.CleanupResult.CLEANED, result);
+        Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
+        Assertions.assertNull(run.getAcpProcessPid());
+        Mockito.verify(runRepository).save(run);
+    }
+
+    private List<Long> waitForDescendantPids(Process process) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            List<Long> descendants = process.descendants()
+                    .map(ProcessHandle::pid)
+                    .toList();
+            if (!descendants.isEmpty()) {
+                return descendants;
+            }
+            Thread.sleep(25);
+        }
+        Assertions.fail("Timed out waiting for orphan descendant process");
+        return List.of();
+    }
+
+    private void stubTrackedProcess(Process process, ProcessHandle parent, long pid) {
+        Mockito.when(process.isAlive()).thenReturn(true);
+        Mockito.when(process.pid()).thenReturn(pid);
+        Mockito.when(process.toHandle()).thenReturn(parent);
+        Mockito.when(parent.pid()).thenReturn(pid);
+        Mockito.when(parent.descendants()).thenReturn(Stream.empty());
+        Mockito.when(parent.isAlive()).thenReturn(true, false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void putProcess(AcpProcessManager manager, AcpRunProcess process) throws Exception {
+        Field field = AcpProcessManager.class.getDeclaredField("processes");
+        field.setAccessible(true);
+        ConcurrentHashMap<UUID, AcpRunProcess> processes =
+                (ConcurrentHashMap<UUID, AcpRunProcess>) field.get(manager);
+        processes.put(process.runId(), process);
+    }
+}

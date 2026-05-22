@@ -1,0 +1,243 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
+import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
+import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
+import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
+import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
+import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
+import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
+import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
+import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
+import ru.hgd.sdlc.application.execution.result.RunModelPreflightResult;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
+
+@Service
+public class RuntimeCommandService implements
+        ExecutionCommandUseCase,
+        ExecutionStartUseCase,
+        ExecutionCancelUseCase,
+        ExecutionInputUseCase,
+        ExecutionApproveUseCase,
+        ExecutionReworkUseCase {
+    private static final Logger log = LoggerFactory.getLogger(RuntimeCommandService.class);
+
+    private final RunLifecycleService runLifecycleService;
+    private final RunStepService runStepService;
+    private final GateDecisionService gateDecisionService;
+    private final RunPublishService runPublishService;
+    private final GateAskService gateAskService;
+    private final RunCleanupService runCleanupService;
+    private final RunWorkspaceCleanupService runWorkspaceCleanupService;
+    private final TaskExecutor taskExecutor;
+    private final AuthorizationService authorizationService;
+    private final RunCodeEditService runCodeEditService;
+    private RunModelPreflightUseCase runModelPreflightUseCase;
+
+    public RuntimeCommandService(
+            RunLifecycleService runLifecycleService,
+            RunStepService runStepService,
+            GateDecisionService gateDecisionService,
+            RunPublishService runPublishService,
+            GateAskService gateAskService,
+            RunCleanupService runCleanupService,
+            RunWorkspaceCleanupService runWorkspaceCleanupService,
+            TaskExecutor taskExecutor,
+            AuthorizationService authorizationService,
+            RunCodeEditService runCodeEditService
+    ) {
+        this.runLifecycleService = runLifecycleService;
+        this.runStepService = runStepService;
+        this.gateDecisionService = gateDecisionService;
+        this.runPublishService = runPublishService;
+        this.gateAskService = gateAskService;
+        this.runCleanupService = runCleanupService;
+        this.runWorkspaceCleanupService = runWorkspaceCleanupService;
+        this.taskExecutor = taskExecutor;
+        this.authorizationService = authorizationService;
+        this.runCodeEditService = runCodeEditService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setRunModelPreflightUseCase(RunModelPreflightUseCase runModelPreflightUseCase) {
+        this.runModelPreflightUseCase = runModelPreflightUseCase;
+    }
+
+    @Override
+    public RunModelPreflightResult preflight(RunModelPreflightCommand command, User user) {
+        return runModelPreflightUseCase.preflight(command, user);
+    }
+
+    public GateAskResult askGate(UUID gateId, String question, String selectedDiff) {
+        return gateAskService.ask(gateId, question, selectedDiff, null);
+    }
+
+    public GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model) {
+        return gateAskService.ask(gateId, question, selectedDiff, model);
+    }
+
+    public GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model, String sessionId) {
+        return gateAskService.ask(gateId, question, selectedDiff, model, sessionId);
+    }
+
+    public void streamGateAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            Consumer<GateAskStreamEvent> eventConsumer
+    ) {
+        gateAskService.streamAsk(gateId, question, selectedDiff, model, eventConsumer);
+    }
+
+    public void streamGateAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            String sessionId,
+            Consumer<GateAskStreamEvent> eventConsumer
+    ) {
+        gateAskService.streamAsk(gateId, question, selectedDiff, model, sessionId, eventConsumer);
+    }
+
+    public List<GateChatMessageView> getGateChatHistory(UUID gateId) {
+        return gateAskService.getChatHistory(gateId);
+    }
+
+    public GateChatModelStateResult getGateChatModelState(UUID gateId) {
+        return gateAskService.getChatModelState(gateId);
+    }
+
+    public GateChatModelStateResult getGateChatModelState(UUID gateId, String sessionId) {
+        return gateAskService.getChatModelState(gateId, sessionId);
+    }
+
+    public RunEntity createRun(CreateRunCommand command, User user) {
+        return runLifecycleService.createRun(command, user);
+    }
+
+    public void startRun(UUID runId) {
+        runLifecycleService.startRun(runId);
+    }
+
+    public RunEntity resumeRun(UUID runId) {
+        return runLifecycleService.resumeRun(runId);
+    }
+
+    public RunEntity cancelRun(UUID runId, User user) {
+        return runLifecycleService.cancelRun(runId, user);
+    }
+
+    public GateActionResult submitInput(UUID gateId, SubmitInputCommand command, User user) {
+        return gateDecisionService.submitInput(gateId, command, user);
+    }
+
+    public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, User user) {
+        return gateDecisionService.approveGate(gateId, command, user);
+    }
+
+    public GateActionResult requestRework(UUID gateId, ReworkGateCommand command, User user) {
+        return gateDecisionService.requestRework(gateId, command, user);
+    }
+
+    public GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user) {
+        return gateDecisionService.startTakeover(gateId, command, user);
+    }
+
+    public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
+        return gateDecisionService.completeTakeover(gateId, command, user);
+    }
+
+    public void recoverActiveRuns() {
+        runLifecycleService.recoverActiveRuns();
+    }
+
+    public RunEntity recoverCrashedRun(UUID runId, User user) {
+        RunEntity run = runLifecycleService.recoverCrashedRun(runId, user);
+        dispatchProcessRunStep(runId);
+        return run;
+    }
+
+    public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
+        return runCleanupService.purgeRunsBefore(command);
+    }
+
+    @Override
+    public CleanupWorkspaceResult cleanupWorkspaces(CleanupWorkspacesCommand command) {
+        return runWorkspaceCleanupService.cleanupWorkspaces(command);
+    }
+
+    public void processRunStep(UUID runId) {
+        runStepService.processRunStep(runId);
+    }
+
+    public RunEntity retryRun(UUID runId, User user) {
+        return runLifecycleService.retryRun(runId, user);
+    }
+
+    public RunEntity retryPublish(UUID runId, User user) {
+        return runPublishService.retryPublish(runId, user == null ? "system" : user.getUsername());
+    }
+
+    public void dispatchStartRun(UUID runId) {
+        taskExecutor.execute(() -> {
+            try {
+                startRun(runId);
+            } catch (Exception ex) {
+                log.error("async_run_failed operation=start_run run_id={}", runId, ex);
+            }
+        });
+    }
+
+    public void dispatchProcessRunStep(UUID runId) {
+        try {
+            taskExecutor.execute(() -> {
+                try {
+                    processRunStep(runId);
+                } catch (Exception ex) {
+                    log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            log.warn(
+                    "async_run_dispatch_rejected operation=process_run_step run_id={} "
+                            + "error_code=task_submission_rejected error_category={}",
+                    runId,
+                    ex.getClass().getSimpleName()
+            );
+        }
+    }
+
+    @Override
+    public SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user) {
+        authorizationService.requireRunOperate(runId, user);
+        return runCodeEditService.saveFile(runId, path, content, baseHash);
+    }
+}

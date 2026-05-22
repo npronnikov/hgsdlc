@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220%200%2064%2064%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%232dd4bf%22/%3E%3Ctext x=%2232%22 y=%2241%22 text-anchor=%22middle%22 font-family=%22Arial,sans-serif%22 font-size=%2225%22 font-weight=%22900%22 fill=%22%23042f2e%22%3EHG%3C/text%3E%3C/svg%3E">
+  <title>SDLC Platform CLI</title>
+  <style>
+    :root {
+      --primary: #2dd4bf;
+      --primary-strong: #14b8a6;
+      --indigo: #818cf8;
+      --text: #e5eefb;
+      --text-strong: #f8fafc;
+      --text-muted: #9aa8bc;
+      --surface: #111827;
+      --surface-2: #0f172a;
+      --surface-soft: rgba(15, 23, 42, 0.74);
+      --border: rgba(148, 163, 184, 0.22);
+      --shadow: 0 24px 80px -46px rgba(0, 0, 0, 0.92);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--text);
+      background: #070b12;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+    }
+
+    a {
+      color: inherit;
+    }
+
+    .download-shell {
+      position: relative;
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: minmax(320px, 520px) 1fr;
+      background:
+        linear-gradient(135deg, #080d16 0%, #0f172a 44%, #111827 100%);
+    }
+
+    .download-card {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 24px;
+      min-width: 0;
+      padding: 64px;
+      border-right: 1px solid var(--border);
+      background:
+        linear-gradient(168deg, rgba(17, 24, 39, 0.96) 0%, rgba(15, 23, 42, 0.92) 100%);
+      box-shadow: var(--shadow);
+    }
+
+    .brand {
+      display: grid;
+      gap: 8px;
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      position: relative;
+      isolation: isolate;
+      display: inline-grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      min-width: 40px;
+      min-height: 40px;
+      aspect-ratio: 1 / 1;
+      overflow: hidden;
+      border-radius: 12px;
+      border: 1px solid rgba(45, 212, 191, 0.36);
+      background: var(--primary);
+      color: #042f2e;
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.2);
+      will-change: transform, filter, border-radius;
+    }
+
+    .brand-mark.logo-anim-fill::after {
+      content: "";
+      position: absolute;
+      inset: -48%;
+      background: linear-gradient(
+        135deg,
+        transparent 38%,
+        color-mix(in srgb, var(--primary), #ffffff 34%) 50%,
+        transparent 62%
+      );
+      opacity: 0;
+      transform: translate(-38%, -38%);
+      pointer-events: none;
+      animation: hgLogoDiagonalSweep 10s ease-out infinite;
+    }
+
+    @keyframes hgLogoDiagonalSweep {
+      0% {
+        opacity: 0;
+        transform: translate(-38%, -38%);
+      }
+      18% {
+        opacity: 0.9;
+      }
+      72% {
+        opacity: 0.46;
+        transform: translate(28%, 28%);
+      }
+      100% {
+        opacity: 0;
+        transform: translate(42%, 42%);
+      }
+    }
+
+    .brand-title {
+      margin: 0;
+      color: var(--text-strong);
+      font-size: 30px;
+      line-height: 1.12;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+
+    .brand-subtitle {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 15px;
+      line-height: 1.5;
+    }
+
+    .download-panel {
+      display: grid;
+      gap: 16px;
+      padding: 24px;
+      border: 1px solid var(--border);
+      background:
+        linear-gradient(180deg, rgba(15, 23, 42, 0.92), rgba(17, 24, 39, 0.88));
+      box-shadow: 0 20px 42px -34px rgba(0, 0, 0, 0.86);
+    }
+
+    .download-panel h2 {
+      margin: 0;
+      color: var(--text-strong);
+      font-size: 20px;
+      line-height: 1.25;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+
+    .download-panel p {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    .download-actions {
+      display: grid;
+      gap: 18px;
+    }
+
+    .download-panel,
+    .download-actions,
+    .install-section,
+    .bash-card {
+      min-width: 0;
+    }
+
+    .install-section {
+      display: grid;
+      gap: 12px;
+      padding: 0;
+    }
+
+    .install-section h3 {
+      margin: 0;
+      color: var(--text-strong);
+      font-size: 15px;
+      line-height: 1.35;
+      font-weight: 740;
+      letter-spacing: 0;
+    }
+
+    .install-section p {
+      font-size: 13px;
+    }
+
+    .command-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .install-command {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: #020617;
+      color: #ccfbf1;
+      font: 13px/1.55 "SF Mono", "Fira Mono", Menlo, Consolas, monospace;
+      white-space: nowrap;
+    }
+
+    .bash-card {
+      position: relative;
+      padding: 18px;
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 12px;
+      background: rgba(2, 6, 23, 0.36);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.02);
+    }
+
+    .bash-card pre {
+      border: 0;
+      padding: 0 44px 0 0;
+      background: transparent;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+
+    .copy-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-width: 112px;
+      min-height: 42px;
+      padding: 0 12px;
+      border: 1px solid rgba(45, 212, 191, 0.26);
+      background:
+        linear-gradient(180deg, rgba(20, 184, 166, 0.13), rgba(15, 23, 42, 0.92));
+      color: #ccfbf1;
+      font: 740 13px/1 Inter, ui-sans-serif, system-ui, sans-serif;
+      cursor: pointer;
+      box-shadow: 0 12px 24px -22px rgba(45, 212, 191, 0.9);
+    }
+
+    .copy-button:hover,
+    .copy-button:focus {
+      border-color: rgba(45, 212, 191, 0.58);
+      background:
+        linear-gradient(180deg, rgba(20, 184, 166, 0.2), rgba(15, 23, 42, 0.96));
+      color: var(--text-strong);
+    }
+
+    .bash-card .copy-icon-button {
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      width: 26px;
+      min-width: 26px;
+      height: 26px;
+      min-height: 26px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.4);
+      box-shadow: none;
+      transition: color 100ms ease;
+    }
+
+    .bash-card .copy-icon-button:hover,
+    .bash-card .copy-icon-button:focus {
+      background: transparent;
+      color: rgba(255, 255, 255, 0.6);
+    }
+
+    .bash-card .copy-icon-button:focus-visible {
+      outline: 2px solid rgba(45, 212, 191, 0.56);
+      outline-offset: 2px;
+    }
+
+    .bash-card .copy-icon-button.is-copied {
+      color: var(--primary);
+    }
+
+    .copy-icon-button .copy-button-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
+    .copy-button-mark {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 16px;
+      height: 16px;
+      flex: 0 0 16px;
+    }
+
+    .copy-button-mark svg {
+      grid-area: 1 / 1;
+      display: block;
+      width: 16px;
+      height: 16px;
+      transition: opacity 100ms ease;
+    }
+
+    .copy-check-mark {
+      opacity: 0;
+    }
+
+    .copy-icon-button.is-copied .copy-duplicate-mark {
+      opacity: 0;
+    }
+
+    .copy-icon-button.is-copied .copy-check-mark {
+      opacity: 1;
+    }
+
+    .download-bg {
+      position: relative;
+      z-index: 1;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 78% 32%, rgba(45, 212, 191, 0.14) 0%, rgba(45, 212, 191, 0) 48%),
+        radial-gradient(circle at 58% 75%, rgba(129, 140, 248, 0.12) 0%, rgba(129, 140, 248, 0) 52%),
+        linear-gradient(135deg, #0b1120 0%, #101827 46%, #07111d 100%);
+    }
+
+    .download-grid {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background-image:
+        linear-gradient(rgba(226, 232, 240, 0.055) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(226, 232, 240, 0.055) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95), rgba(0, 0, 0, 0.48));
+    }
+
+    .download-hero {
+      position: relative;
+      z-index: 2;
+      min-height: 100vh;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      gap: 18px;
+      padding: 48px;
+      text-align: center;
+    }
+
+    .hero-kicker {
+      position: relative;
+      margin: 0;
+      padding-bottom: 16px;
+      color: var(--primary);
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.3;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+    }
+
+    .hero-kicker::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: 0;
+      width: 56px;
+      height: 2px;
+      transform: translateX(-50%);
+      background: linear-gradient(90deg, transparent, var(--primary), transparent);
+      opacity: 0.5;
+    }
+
+    .hero-title {
+      margin: 0;
+      max-width: 760px;
+      color: var(--text-strong);
+      font-size: clamp(34px, 5vw, 58px);
+      line-height: 1.1;
+      font-weight: 760;
+      letter-spacing: 0;
+    }
+
+    .hero-title span {
+      background: linear-gradient(135deg, #f8fafc 0%, #cbd5e1 36%, #2dd4bf 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero-subtext {
+      margin: 0;
+      max-width: 700px;
+      color: #b6c3d5;
+      font-size: 18px;
+      line-height: 1.55;
+    }
+
+    .hero-points {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      max-width: 780px;
+      margin-top: 4px;
+    }
+
+    .hero-point {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 36px;
+      padding: 8px 14px;
+      border: 1px solid rgba(15, 23, 42, 0.15);
+      background: var(--surface-soft);
+      color: #dbeafe;
+      font-size: 13px;
+      line-height: 1.35;
+      box-shadow: 0 10px 24px -20px rgba(15, 23, 42, 0.5);
+      backdrop-filter: blur(4px);
+    }
+
+    .runtime-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1px;
+      width: min(760px, 100%);
+      margin-top: 18px;
+      overflow: hidden;
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: rgba(148, 163, 184, 0.16);
+      text-align: left;
+    }
+
+    .runtime-item {
+      display: grid;
+      gap: 5px;
+      min-height: 92px;
+      padding: 16px;
+      background: rgba(15, 23, 42, 0.74);
+      backdrop-filter: blur(5px);
+    }
+
+    .runtime-item strong {
+      font-size: 13px;
+      line-height: 1.3;
+    }
+
+    .runtime-item span {
+      color: #aebbd0;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    @media (max-width: 900px) {
+      .download-shell {
+        grid-template-columns: 1fr;
+      }
+
+      .download-card {
+        padding: 40px 24px;
+      }
+
+      .download-hero {
+        min-height: auto;
+        padding: 42px 24px 56px;
+      }
+
+      .hero-title {
+        font-size: clamp(30px, 10vw, 44px);
+      }
+
+      .hero-subtext {
+        font-size: 16px;
+      }
+
+      .runtime-strip {
+        grid-template-columns: 1fr;
+      }
+
+      .command-row {
+        grid-template-columns: 1fr;
+      }
+
+      .copy-button {
+        min-height: 38px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="download-shell">
+    <section class="download-card" aria-label="Скачать CLI">
+      <div class="brand">
+        <div class="brand-row">
+          <div class="brand-mark logo-anim-fill" aria-hidden="true">HG</div>
+          <h1 class="brand-title">SDLC Platform</h1>
+        </div>
+        <p class="brand-subtitle">Managed flow execution for Git-based engineering work</p>
+      </div>
+
+      <div class="download-panel">
+        <h2>Установка CLI в один клик</h2>
+        <p>
+          Команда установит <strong>hgsdlc</strong> через npm, подготовит локальную директорию платформы
+          и настроит окружение для запуска CLI-сценариев.
+        </p>
+        <div class="download-actions">
+          <section class="install-section" aria-label="Установка CLI">
+            <p>Скопируйте команду и выполните ее в терминале.</p>
+            <div class="bash-card">
+              <pre class="install-command"><code id="install-command">npm exec --yes --package=/cli/hgsdlc-cli-latest.tgz -- hgsdlc install</code></pre>
+              <button class="copy-button copy-icon-button" type="button" data-copy-target="install-command" aria-label="Копировать команду"><span class="copy-button-mark" aria-hidden="true"><svg class="copy-duplicate-mark" width="16" height="16" viewBox="0 0 18 18" fill="none" focusable="false"><path d="M14.25 5.25H7.25C6.14543 5.25 5.25 6.14543 5.25 7.25V14.25C5.25 15.3546 6.14543 16.25 7.25 16.25H14.25C15.3546 16.25 16.25 15.3546 16.25 14.25V7.25C16.25 6.14543 15.3546 5.25 14.25 5.25Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M2.80103 11.998L1.77203 5.07397C1.61003 3.98097 2.36403 2.96397 3.45603 2.80197L10.38 1.77297C11.313 1.63397 12.19 2.16297 12.528 3.00097" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></svg><svg class="copy-check-mark" width="16" height="16" viewBox="0 0 18 18" fill="none" focusable="false"><path d="M2.75 9.5L6.5 13.25L15.25 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="copy-button-label">Копировать</span></button>
+            </div>
+            <p>После установки автоматически запустится <strong>hgsdlc doctor</strong>. При необходимости установите gigacode командой <strong>hgsdlc setup</strong>.</p>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section class="download-bg" aria-label="Описание платформы">
+      <div class="download-grid" aria-hidden="true"></div>
+      <div class="download-hero">
+        <p class="hero-kicker">Human Guided Development</p>
+        <h2 class="hero-title"><span>AI runtime под контролем инженерной команды</span></h2>
+        <p class="hero-subtext">
+          SDLC Platform связывает Git-процессы, агентские сценарии, артефакты выполнения и human approval gates
+          в управляемый контур разработки.
+        </p>
+        <div class="hero-points">
+          <span class="hero-point">Controlled runtime</span>
+          <span class="hero-point">Versioned flows</span>
+          <span class="hero-point">Human approval</span>
+          <span class="hero-point">Traceable artifacts</span>
+        </div>
+        <div class="runtime-strip" aria-label="Возможности платформы">
+          <div class="runtime-item">
+            <strong>Запуск flow</strong>
+            <span>Единый CLI для старта сценариев и получения результата в привычном окружении.</span>
+          </div>
+          <div class="runtime-item">
+            <strong>Контроль доступа</strong>
+            <span>Роли, approval gates и аудит действий сохраняют человека в критическом пути.</span>
+          </div>
+          <div class="runtime-item">
+            <strong>Артефакты</strong>
+            <span>Логи, файлы и результаты выполнения остаются воспроизводимыми и проверяемыми.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const cliTarballUrl = new URL('/cli/hgsdlc-cli-latest.tgz', window.location.href).href;
+    document.getElementById('install-command').textContent = `npm exec --yes --package=${cliTarballUrl} -- hgsdlc install`;
+
+    async function copyText(value) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(value);
+        return;
+      }
+
+      const textarea = document.createElement('textarea');
+      textarea.value = value;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '0';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      textarea.setSelectionRange(0, textarea.value.length);
+      try {
+        if (!document.execCommand('copy')) {
+          throw new Error('copy command was rejected');
+        }
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+
+    document.querySelectorAll('[data-copy-target]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const target = document.getElementById(button.dataset.copyTarget);
+        const value = target ? target.textContent.trim() : '';
+        if (!value) return;
+
+        const label = button.querySelector('.copy-button-label');
+        try {
+          await copyText(value);
+          button.classList.add('is-copied');
+          if (label) label.textContent = 'Скопировано';
+          setTimeout(() => {
+            button.classList.remove('is-copied');
+            if (label) label.textContent = 'Копировать';
+          }, 3000);
+        } catch {
+          if (target) {
+            const selection = window.getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(target);
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
+          if (label) label.textContent = 'Выделите';
+          setTimeout(() => {
+            if (label) label.textContent = 'Копировать';
+          }, 3000);
+        }
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,584 @@
+/**
+ * McpServersSection — state-full блок MCP Servers.
+ * UI держит форму-конструктор, useMcpServers инкапсулирует API-вызовы,
+ * lib/mcpConfigBuilder отвечает за преобразование формы в backend config.
+ */
+
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import type { ColumnsType } from 'antd/es/table';
+import { useTranslation } from 'react-i18next';
+import { HeaderActionsPortal } from '@app/shell';
+import { isFormValidationError } from '@shared/index';
+import { useMcpServers } from '../hooks';
+import {
+  DEFAULT_MCP_FORM_VALUES,
+  buildMcpConfigFromForm,
+  mcpConfigToFormValues,
+} from '../lib';
+import type { McpNamedValueFormEntry, McpServer, McpServerFormValues, McpServerPreviewMode } from '../model';
+import { SettingSection } from './SettingSection';
+
+const { Text } = Typography;
+const MCP_CONNECTION_TYPE_OPTIONS = [
+  { value: 'LOCAL_COMMAND', label: 'STDIO' },
+  { value: 'REMOTE_ENDPOINT', label: 'HTTP' },
+];
+
+interface McpServersSectionProps {
+  readOnly: boolean;
+}
+
+export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Element {
+  const { t } = useTranslation();
+  const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
+  const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
+    { value: 'DEFAULT', label: t('settingsPage.defaultConfig') },
+    { value: 'codex', label: 'Codex' },
+    { value: 'qwen', label: 'Qwen' },
+    { value: 'gigacode', label: 'Gigacode' },
+    { value: 'claude', label: 'Claude' },
+  ];
+  const [form] = Form.useForm<McpServerFormValues>();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<McpServer | null>(null);
+  const [jsonPreview, setJsonPreview] = useState(JSON.stringify(buildMcpConfigFromForm(DEFAULT_MCP_FORM_VALUES), null, 2));
+  const [jsonPreviewError, setJsonPreviewError] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<McpServerPreviewMode>('DEFAULT');
+  const [agentPreview, setAgentPreview] = useState({ path: '', content: '', format: '' });
+  const [agentPreviewLoading, setAgentPreviewLoading] = useState(false);
+  const [agentPreviewError, setAgentPreviewError] = useState<string | null>(null);
+  const applyingJsonPreviewRef = useRef(false);
+  const connectionType = Form.useWatch('connection_type', form) || 'LOCAL_COMMAND';
+  const authType = Form.useWatch('auth_type', form) || 'NONE';
+  const serverName = Form.useWatch('canonical_name', form) || '';
+
+  const openModal = (server: McpServer | null = null): void => {
+    setEditing(server);
+    const values = mcpConfigToFormValues(server);
+    form.setFieldsValue(values);
+    setJsonPreview(JSON.stringify(buildMcpConfigFromForm(values), null, 2));
+    setJsonPreviewError(null);
+    setPreviewMode('DEFAULT');
+    setAgentPreview({ path: '', content: '', format: '' });
+    setAgentPreviewError(null);
+    setModalOpen(true);
+  };
+
+  const closeModal = (): void => {
+    setModalOpen(false);
+    setEditing(null);
+    setJsonPreviewError(null);
+    setPreviewMode('DEFAULT');
+    setAgentPreview({ path: '', content: '', format: '' });
+    setAgentPreviewError(null);
+    setAgentPreviewLoading(false);
+    form.resetFields();
+  };
+
+  const handleOk = async (): Promise<void> => {
+    try {
+      if (jsonPreviewError) {
+        return;
+      }
+      const values = await form.validateFields();
+      await submit(values, editing);
+      closeModal();
+    } catch (err) {
+      if (isFormValidationError(err)) return;
+      // Toast для ошибки сохранения уже показан в submit(); проглатываем,
+      // чтобы не получить unhandled promise rejection.
+    }
+  };
+
+  const handlePreviewChange = (text: string): void => {
+    setJsonPreview(text);
+    try {
+      const parsed = JSON.parse(text);
+      const metadata = form.getFieldsValue(['canonical_name', 'description']);
+      applyingJsonPreviewRef.current = true;
+      form.setFieldsValue({
+        ...mcpConfigToFormValues({ config: parsed }),
+        canonical_name: metadata.canonical_name,
+        description: metadata.description,
+      });
+      applyingJsonPreviewRef.current = false;
+      setJsonPreviewError(null);
+    } catch {
+      applyingJsonPreviewRef.current = false;
+      setJsonPreviewError(t('settingsPage.previewMustBeValidJson'));
+    }
+  };
+
+  useEffect(() => {
+    if (!modalOpen || previewMode === 'DEFAULT') {
+      setAgentPreviewLoading(false);
+      setAgentPreviewError(null);
+      return;
+    }
+    const canonicalName = serverName.trim();
+    if (!canonicalName) {
+      setAgentPreview({ path: '', content: '', format: '' });
+      setAgentPreviewError(t('settingsPage.enterServerNameForPreview'));
+      setAgentPreviewLoading(false);
+      return;
+    }
+    let parsedConfig: unknown;
+    try {
+      parsedConfig = JSON.parse(jsonPreview);
+    } catch {
+      setAgentPreview({ path: '', content: '', format: '' });
+      setAgentPreviewError(t('settingsPage.defaultConfigMustBeValidJson'));
+      setAgentPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setAgentPreviewLoading(true);
+    setAgentPreviewError(null);
+    void renderPreview({
+      coding_agent: previewMode,
+      canonical_name: canonicalName,
+      config: parsedConfig,
+    }).then((preview) => {
+      if (cancelled) return;
+      setAgentPreview({
+        path: preview.path || '',
+        content: preview.content || '',
+        format: preview.format || '',
+      });
+    }).catch((err) => {
+      if (cancelled) return;
+      setAgentPreview({ path: '', content: '', format: '' });
+      setAgentPreviewError(err instanceof Error ? err.message : t('settingsPage.failedToRenderMcpPreview'));
+    }).finally(() => {
+      if (!cancelled) {
+        setAgentPreviewLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [jsonPreview, modalOpen, previewMode, renderPreview, serverName, t]);
+
+  const confirmDelete = (server: McpServer): void => {
+    Modal.confirm({
+      title: t('settingsPage.deleteMcpServerTitle'),
+      content: server.canonical_name,
+      okText: t('common.delete'),
+      okButtonProps: { danger: true },
+      onOk: () => remove(server),
+    });
+  };
+
+  const columns: ColumnsType<McpServer> = [
+    {
+      title: t('settingsPage.serverName'),
+      dataIndex: 'canonical_name',
+      align: 'center',
+      render: (value: string) => <Text strong>{value}</Text>,
+    },
+    {
+      title: t('settingsPage.connectionType'),
+      dataIndex: 'transport',
+      width: 150,
+      align: 'center',
+      render: (value: string) => <Tag>{value}</Tag>,
+    },
+    {
+      title: t('settingsPage.commandOrEndpoint'),
+      align: 'center',
+      render: (_value: unknown, row: McpServer) => {
+        const value = formatCommandOrEndpoint(row);
+        return value ? <Text code>{value}</Text> : <Text type="secondary">{t('settingsPage.none')}</Text>;
+      },
+    },
+    {
+      title: t('settingsPage.description'),
+      dataIndex: 'description',
+      align: 'center',
+      render: (value?: string) => value ? <Text>{value}</Text> : <Text type="secondary">{t('settingsPage.none')}</Text>,
+    },
+    {
+      title: t('settingsPage.enabled'),
+      dataIndex: 'enabled',
+      width: 100,
+      align: 'center',
+      render: (enabled: boolean, row: McpServer) => (
+        <Switch
+          checked={enabled}
+          onChange={(checked) => void toggleEnabled(row, checked)}
+          disabled={readOnly}
+        />
+      ),
+    },
+    {
+      title: '',
+      width: 150,
+      align: 'center',
+      render: (_value: unknown, row: McpServer) => (
+        <Space size={6}>
+          <Button size="small" onClick={() => openModal(row)} disabled={readOnly}>
+            {t('common.edit')}
+          </Button>
+          <Button size="small" danger onClick={() => confirmDelete(row)} disabled={readOnly}>
+            {t('common.delete')}
+          </Button>
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Button onClick={() => openModal()} disabled={readOnly}>
+            {t('settingsPage.addMcpServer')}
+          </Button>
+        </div>
+      </HeaderActionsPortal>
+
+      <SettingSection
+        title={t('settingsPage.serverDefinitions')}
+        desc={t('settingsPage.serverDefinitionsDesc')}
+        last
+      >
+        <Table<McpServer>
+          rowKey="id"
+          size="small"
+          loading={loading}
+          pagination={false}
+          dataSource={servers}
+          columns={columns}
+        />
+      </SettingSection>
+
+      <Modal
+        title={editing ? t('settingsPage.editMcpServer') : t('settingsPage.addMcpServer')}
+        open={modalOpen}
+        onCancel={closeModal}
+        onOk={() => void handleOk()}
+        okText={editing ? t('common.save') : t('settingsPage.add')}
+        confirmLoading={saving}
+        okButtonProps={{ disabled: readOnly || Boolean(jsonPreviewError) }}
+        width={1160}
+      >
+        <Form<McpServerFormValues>
+          form={form}
+          layout="vertical"
+          disabled={readOnly}
+          initialValues={DEFAULT_MCP_FORM_VALUES}
+          onValuesChange={(_, allValues) => {
+            if (applyingJsonPreviewRef.current) {
+              return;
+            }
+            setJsonPreview(JSON.stringify(buildMcpConfigFromForm(allValues), null, 2));
+            setJsonPreviewError(null);
+          }}
+        >
+          <div className="mcp-builder-form-grid">
+            <div className="mcp-builder-constructor" data-testid="mcp-modal-constructor">
+              <Row gutter={16}>
+                <Col xs={24} md={12}>
+                  <Form.Item
+                    label={t('settingsPage.serverName')}
+                    name="canonical_name"
+                    rules={[
+                      { required: true, message: t('settingsPage.enterServerName') },
+                      { pattern: /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/, message: t('settingsPage.lowercasePattern') },
+                    ]}
+                  >
+                    <Input placeholder="github" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} md={12}>
+                  <Form.Item label={t('settingsPage.connectionType')} name="connection_type" rules={[{ required: true }]}>
+                    <Select options={MCP_CONNECTION_TYPE_OPTIONS} />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Form.Item label={t('settingsPage.description')} name="description">
+                <Input placeholder={t('settingsPage.repositoryIssueContextPlaceholder')} />
+              </Form.Item>
+              {connectionType === 'LOCAL_COMMAND' && (
+                <>
+                  <Form.Item label={t('settingsPage.command')} name="command" rules={[{ required: true, message: t('settingsPage.enterCommand') }]}>
+                    <Input placeholder="npx" />
+                  </Form.Item>
+                  <McpArgumentsEditor />
+                  <McpNamedValuesEditor title={t('settingsPage.environment')} name="environment" addLabel={t('settingsPage.addEnv')} testId="mcp-environment-section" />
+                  <McpCustomFieldsEditor />
+                </>
+              )}
+              {connectionType === 'REMOTE_ENDPOINT' && (
+                <>
+                  <Form.Item label={t('settingsPage.endpointUrl')} name="url" rules={[{ required: true, message: t('settingsPage.enterEndpointUrl') }]}>
+                    <Input placeholder="https://mcp.example.com/mcp" />
+                  </Form.Item>
+                  <Form.Item label={t('settingsPage.authentication')} name="auth_type">
+                    <Select
+                      options={[
+                        { value: 'NONE', label: t('settingsPage.noAuth') },
+                        { value: 'BEARER', label: t('settingsPage.bearerToken') },
+                      ]}
+                    />
+                  </Form.Item>
+                  {authType === 'BEARER' && (
+                    <Form.Item label={t('settingsPage.bearerToken')} name="auth_token">
+                      <Input.Password placeholder={form.getFieldValue('auth_secret_id') ? t('settingsPage.configured') : t('settingsPage.tokenValue')} visibilityToggle={false} />
+                    </Form.Item>
+                  )}
+                  <McpNamedValuesEditor title={t('settingsPage.headers')} name="headers" addLabel={t('settingsPage.addHeader')} testId="mcp-headers-section" />
+                  <McpCustomFieldsEditor />
+                </>
+              )}
+            </div>
+            <div className="mcp-builder-preview" data-testid="mcp-modal-preview">
+              <div className="mcp-builder-preview-title">{t('settingsPage.generatedConfigPreview')}</div>
+              <Form.Item label={t('settingsPage.previewMode')} className="mcp-builder-preview-mode">
+                <Select
+                  aria-label={t('settingsPage.previewMode')}
+                  value={previewMode}
+                  options={mcpPreviewModeOptions}
+                  onChange={(value) => setPreviewMode(value)}
+                />
+              </Form.Item>
+              {previewMode === 'DEFAULT' ? (
+                <>
+                  <McpJsonPreviewEditor value={jsonPreview} onChange={handlePreviewChange} />
+                  {jsonPreviewError ? <Text type="danger">{jsonPreviewError}</Text> : null}
+                </>
+              ) : (
+                <>
+                  {agentPreview.path ? <Text code>{agentPreview.path}</Text> : null}
+                  <McpJsonPreviewEditor
+                    value={agentPreviewLoading ? t('settingsPage.renderingPreview') : agentPreview.content}
+                    onChange={() => undefined}
+                    ariaLabel={t('settingsPage.generatedConfigPreview')}
+                    readOnly
+                  />
+                  {agentPreviewError ? <Text type="danger">{agentPreviewError}</Text> : null}
+                </>
+              )}
+            </div>
+          </div>
+        </Form>
+      </Modal>
+    </>
+  );
+}
+
+function formatCommandOrEndpoint(server: McpServer): string {
+  const connection = connectionOf(server);
+  if (isRemoteConnection(server)) {
+    return textValue(connection.url);
+  }
+  const command = textValue(connection.command);
+  const args = arrayValue(connection.args).map(textValue).filter(Boolean);
+  return [command, ...args].filter(Boolean).join(' ');
+}
+
+function isRemoteConnection(server: McpServer): boolean {
+  const type = textValue(connectionOf(server).type).toUpperCase();
+  if (type) {
+    return type === 'REMOTE_ENDPOINT';
+  }
+  return server.transport === 'HTTP';
+}
+
+function connectionOf(server: McpServer): Record<string, unknown> {
+  return asRecord(asRecord(server.config).connection);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function arrayValue(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function textValue(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function McpArgumentsEditor(): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <Form.List name="arguments">
+      {(fields, { add, remove }) => (
+        <McpInlineSection
+          title={t('settingsPage.arguments')}
+          addLabel={t('settingsPage.addArgument')}
+          onAdd={() => add({ value: '' })}
+          testId="mcp-arguments-section"
+          emptyText={t('settingsPage.noArguments')}
+        >
+          {fields.map(({ key, name: fieldName, ...restField }) => (
+            <div key={key} className="mcp-inline-row mcp-inline-row--single">
+              <div className="mcp-inline-cell">
+                <Form.Item {...restField} name={[fieldName, 'value']} noStyle>
+                  <Input />
+                </Form.Item>
+              </div>
+              <Button className="mcp-inline-row-remove" aria-label={t('settingsPage.removeArgument')} icon={<DeleteOutlined />} size="small" danger onClick={() => remove(fieldName)} />
+            </div>
+          ))}
+        </McpInlineSection>
+      )}
+    </Form.List>
+  );
+}
+
+function McpJsonPreviewEditor({
+  value,
+  onChange,
+  ariaLabel,
+  readOnly = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel?: string;
+  readOnly?: boolean;
+}): JSX.Element {
+  const { t } = useTranslation();
+  const lineCount = Math.max(1, String(value || '').split('\n').length);
+  const lineNumbersRef = useRef<HTMLDivElement | null>(null);
+  const lineNumbers = Array.from({ length: lineCount }, (_, index) => index + 1);
+
+  return (
+    <div className="mcp-json-preview-editor-wrap">
+      <div className="mcp-json-preview-line-numbers" data-testid="mcp-json-preview-line-numbers" aria-hidden="true" ref={lineNumbersRef}>
+        {lineNumbers.map((line) => <div key={line}>{line}</div>)}
+      </div>
+      <Input.TextArea
+        aria-label={ariaLabel ?? t('settingsPage.generatedJsonPreview')}
+        readOnly={readOnly}
+        value={value}
+        autoSize={{ minRows: 22 }}
+        className="mcp-builder-preview-editor"
+        onScroll={(event) => {
+          if (lineNumbersRef.current) {
+            lineNumbersRef.current.scrollTop = event.currentTarget.scrollTop;
+          }
+        }}
+        onChange={(event) => {
+          if (!readOnly) {
+            onChange(event.target.value);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+function McpCustomFieldsEditor(): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <McpNamedValuesEditor
+      title={t('settingsPage.customFields')}
+      name="custom_fields"
+      addLabel={t('settingsPage.addField')}
+      testId="mcp-custom-fields-section"
+      plainOnly
+    />
+  );
+}
+
+function McpNamedValuesEditor({
+  title,
+  name,
+  addLabel,
+  testId,
+  plainOnly = false,
+}: {
+  title: string;
+  name: 'environment' | 'headers' | 'custom_fields';
+  addLabel: string;
+  testId: string;
+  plainOnly?: boolean;
+}): JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <Form.List name={name}>
+      {(fields, { add, remove }) => (
+        <McpInlineSection
+          title={title}
+          addLabel={addLabel}
+          onAdd={() => add({ kind: 'PLAIN' } satisfies Partial<McpNamedValueFormEntry>)}
+          testId={testId}
+          emptyText={t('settingsPage.noEntries')}
+        >
+          {fields.map(({ key, name: fieldName, ...restField }) => (
+            <div key={key} className={`mcp-inline-row ${plainOnly ? 'mcp-inline-row--custom' : 'mcp-inline-row--named'}`}>
+              <div className="mcp-inline-cell mcp-inline-cell-name">
+                <Form.Item {...restField} name={[fieldName, 'name']} rules={[{ required: true, message: t('settingsPage.nameRequired') }]} noStyle>
+                  <Input />
+                </Form.Item>
+              </div>
+              {!plainOnly && (
+                <div className="mcp-inline-cell mcp-inline-cell-kind">
+                  <Form.Item {...restField} name={[fieldName, 'kind']} noStyle>
+                    <Select
+                      options={[
+                        { value: 'PLAIN', label: t('settingsPage.plain') },
+                        { value: 'SECRET', label: t('settingsPage.secret') },
+                      ]}
+                    />
+                  </Form.Item>
+                </div>
+              )}
+              <div className="mcp-inline-cell mcp-inline-cell-value">
+                <Form.Item shouldUpdate noStyle>
+                  {({ getFieldValue }) => {
+                    const kind = plainOnly ? 'PLAIN' : getFieldValue([name, fieldName, 'kind']) || 'PLAIN';
+                    return (
+                      <Form.Item {...restField} name={[fieldName, 'value']} noStyle>
+                        {kind === 'SECRET'
+                          ? <Input.Password visibilityToggle={false} />
+                          : <Input />}
+                      </Form.Item>
+                    );
+                  }}
+                </Form.Item>
+              </div>
+              <Button className="mcp-inline-row-remove" aria-label={`${t('common.remove')} ${title}`} icon={<DeleteOutlined />} size="small" danger onClick={() => remove(fieldName)} />
+            </div>
+          ))}
+        </McpInlineSection>
+      )}
+    </Form.List>
+  );
+}
+
+function McpInlineSection({
+  title,
+  addLabel,
+  onAdd,
+  testId,
+  emptyText,
+  children,
+}: {
+  title: string;
+  addLabel: string;
+  onAdd: () => void;
+  testId: string;
+  emptyText: string;
+  children: ReactNode;
+}): JSX.Element {
+  const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
+  return (
+    <section className="mcp-inline-section" data-testid={testId}>
+      <div className="mcp-inline-section-header">
+        <div className="mcp-inline-section-title">{title}</div>
+        <Button size="small" icon={<PlusOutlined />} onClick={onAdd}>
+          {addLabel}
+        </Button>
+      </div>
+      <Space direction="vertical" style={{ width: '100%' }} size={8}>
+        {hasChildren ? children : <Text type="secondary" className="mcp-inline-empty">{emptyText}</Text>}
+      </Space>
+    </section>
+  );
+}

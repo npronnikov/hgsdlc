@@ -1,0 +1,801 @@
+package ru.hgd.sdlc.adapters.rest.settings;
+
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class SettingsControllerTest {
+    private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Test
+    void runtimeAndAgentCommandUseEnvelopeContract() throws Exception {
+        String token = loginAsAdmin();
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.workspace_root").exists())
+                .andExpect(jsonPath("$.data.coding_agent").exists())
+                .andExpect(jsonPath("$.data.agent_init_command").doesNotExist());
+
+        mockMvc.perform(get("/api/settings/runtime/agent-command")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("coding_agent", "qwen"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.coding_agent").value("qwen"))
+                .andExpect(jsonPath("$.data.agent_launch_command").exists())
+                .andExpect(jsonPath("$.data.agent_init_command").doesNotExist());
+    }
+
+    @Test
+    void runtimeSettingsReadableForAuthenticatedTeamMember() throws Exception {
+        String token = loginAsTeamMember();
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.workspace_root").exists())
+                .andExpect(jsonPath("$.data.coding_agent").exists());
+    }
+
+    @Test
+    void runtimeSettingsUpdateRequiresOperatorRole() throws Exception {
+        String token = loginAsTeamMember();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "workspace_root", "/tmp/hgsdlc",
+                "coding_agent", "codex",
+                "ai_timeout_seconds", 60
+        ));
+
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void partialRuntimeSettingsPutKeepsUnspecifiedFields() throws Exception {
+        String token = loginAsAdmin();
+        String fullPayload = objectMapper.writeValueAsString(Map.of(
+                "workspace_root", "/tmp/partial-put-check",
+                "coding_agent", "qwen",
+                "ai_timeout_seconds", 900
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(fullPayload))
+                .andExpect(status().isOk());
+
+        String partialPayload = objectMapper.writeValueAsString(Map.of(
+                "workspace_cleanup_cron", "0 0 13 * * *"
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(partialPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_root").value("/tmp/partial-put-check"))
+                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 13 * * *"));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_root").value("/tmp/partial-put-check"))
+                .andExpect(jsonPath("$.data.workspace_cleanup_cron").value("0 0 13 * * *"));
+    }
+
+    @Test
+    void serverMetricSettingsPersistKeepAndValidateThroughRuntimeApi() throws Exception {
+        String token = loginAsAdmin();
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(10))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(7));
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "server_metric_interval_seconds", 30,
+                "server_metric_retention_days", 14
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
+
+        String keepPayload = objectMapper.writeValueAsString(Map.of(
+                "ai_timeout_seconds", 900
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(keepPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.server_metric_interval_seconds").value(30))
+                .andExpect(jsonPath("$.data.server_metric_retention_days").value(14));
+
+        String intervalTooSmall = objectMapper.writeValueAsString(Map.of(
+                "server_metric_interval_seconds", 4
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(intervalTooSmall))
+                .andExpect(status().isBadRequest());
+
+        String intervalTooLarge = objectMapper.writeValueAsString(Map.of(
+                "server_metric_interval_seconds", 3601
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(intervalTooLarge))
+                .andExpect(status().isBadRequest());
+
+        String retentionZero = objectMapper.writeValueAsString(Map.of(
+                "server_metric_retention_days", 0
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(retentionZero))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void defaultCodingModelRoundTripsAndClearsThroughRuntimeApi() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "workspace_root", "/tmp/default-model-check",
+                "coding_agent", "qwen",
+                "ai_timeout_seconds", 900,
+                "default_coding_model", "e2e-default"
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value("e2e-default"));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value("e2e-default"));
+
+        String partialKeepPayload = objectMapper.writeValueAsString(Map.of(
+                "ai_timeout_seconds", 900
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(partialKeepPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value("e2e-default"));
+
+        String clearPayload = objectMapper.writeValueAsString(Map.of(
+                "default_coding_model", ""
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value(nullValue()));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.default_coding_model").value(nullValue()));
+    }
+
+    @Test
+    void benchJudgeFlowRoundTripsKeepsAndClearsThroughRuntimeApi() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "bench_judge_flow", "bench-judge@1.0"
+        ));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bench_judge_flow").value("bench-judge@1.0"));
+
+        // частичный PUT без поля — значение сохраняется
+        String keepPayload = objectMapper.writeValueAsString(Map.of("ai_timeout_seconds", 900));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(keepPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bench_judge_flow").value("bench-judge@1.0"));
+
+        String clearPayload = objectMapper.writeValueAsString(Map.of("bench_judge_flow", ""));
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bench_judge_flow").value(nullValue()));
+    }
+
+    @Test
+    void codingAgentModelsEndpointReturnsCatalogForExplicitAndDefaultAgent() throws Exception {
+        String token = loginAsAdmin();
+
+        mockMvc.perform(get("/api/settings/coding-agent/models")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("coding_agent", "qwen"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.models[0].model_id").value("e2e-default"))
+                .andExpect(jsonPath("$.data.models[0].name").value("E2E Default"));
+
+        mockMvc.perform(get("/api/settings/coding-agent/models")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.models[0].model_id").value("e2e-default"));
+    }
+
+    @Test
+    void mcpServerCreateRequiresAdminRole() throws Exception {
+        String token = loginAsTeamMember();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "canonical_name", "github",
+                "description", "GitHub MCP",
+                "enabled", true,
+                "config", Map.of("connection", Map.of(
+                        "type", "LOCAL_COMMAND",
+                        "command", "npx"
+                ))
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminCanCreateAndListMcpServer() throws Exception {
+        String token = loginAsAdmin();
+        String name = "github-" + Instant.now().toEpochMilli();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "canonical_name", name.toUpperCase(),
+                "description", "GitHub MCP",
+                "enabled", true,
+                "config", Map.of(
+                        "connection", Map.of(
+                                "type", "LOCAL_COMMAND",
+                                "command", "npx"
+                        ),
+                        "environment", List.of(Map.of(
+                                "name", "GITHUB_TOKEN",
+                                "value", Map.of(
+                                        "kind", "SECRET",
+                                        "value", "ghp_secret"
+                                )
+                        ))
+                )
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.canonical_name").value(name))
+                .andExpect(jsonPath("$.data.transport").value("STDIO"))
+                .andExpect(jsonPath("$.data.required_env[0]").value("GITHUB_TOKEN"))
+                .andExpect(jsonPath("$.data.config.environment[0].value.secret_id").exists())
+                .andExpect(jsonPath("$.data.config.environment[0].value.configured").doesNotExist())
+                .andExpect(jsonPath("$.data.config.environment[0].value.value").doesNotExist());
+
+        mockMvc.perform(get("/api/settings/mcp-servers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.canonical_name=='" + name + "')]").exists());
+    }
+
+    @Test
+    void adminCanRenderMcpServerAgentPreview() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "coding_agent", "codex",
+                "canonical_name", "github",
+                "config", Map.of(
+                        "connection", Map.of(
+                                "type", "LOCAL_COMMAND",
+                                "command", "npx",
+                                "args", List.of("-y", "@modelcontextprotocol/server-github"),
+                                "cwd", "${PROJECT_ROOT}"
+                        ),
+                        "environment", List.of(Map.of(
+                                "name", "MODE",
+                                "value", Map.of(
+                                        "kind", "PLAIN",
+                                        "value", "readonly"
+                                )
+                        ))
+                )
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers/render-preview")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.coding_agent").value("codex"))
+                .andExpect(jsonPath("$.data.format").value("toml"))
+                .andExpect(jsonPath("$.data.path").value(".codex-home/config.toml"))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("[mcp_servers.github]")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("command = \"npx\"")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("\"MODE\" = \"readonly\"")))
+                .andExpect(jsonPath("$.data.additional_cli_args").isArray());
+    }
+
+    @Test
+    void mcpServerJsonAgentPreviewIsPrettyPrinted() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "coding_agent", "qwen",
+                "canonical_name", "github",
+                "config", Map.of(
+                        "connection", Map.of(
+                                "type", "LOCAL_COMMAND",
+                                "command", "npx",
+                                "args", List.of("-y", "@modelcontextprotocol/server-github")
+                        )
+                )
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers/render-preview")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.coding_agent").value("qwen"))
+                .andExpect(jsonPath("$.data.format").value("json"))
+                .andExpect(jsonPath("$.data.path").value(".qwen/settings.json"))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("{\n  \"mcpServers\"")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("\n    \"github\"")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("{\"mcpServers\""))));
+    }
+
+    @Test
+    void runtimeResponsesOmitLegacyScmCredentials() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.ofEntries(
+                Map.entry("catalog_repo_url", "git@example.com:org/repo.git"),
+                Map.entry("catalog_default_branch", "main"),
+                Map.entry("catalog_verify_checksum", false),
+                Map.entry("publish_mode", "direct_push"),
+                Map.entry("git_ssh_private_key", "private-key"),
+                Map.entry("git_ssh_public_key", "public-key"),
+                Map.entry("git_ssh_passphrase", "ssh-passphrase"),
+                Map.entry("git_certificate", "certificate-body"),
+                Map.entry("git_certificate_key", "certificate-key"),
+                Map.entry("git_username", "git-user"),
+                Map.entry("scm_provider", "github"),
+                Map.entry("scm_api_base_url", "https://api.github.com"),
+                Map.entry("scm_api_token", "token-value"),
+                Map.entry("local_git_username", "Local User"),
+                Map.entry("local_git_email", "local@example.com")
+        ));
+
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.git_ssh_private_key").value("***"))
+                .andExpect(jsonPath("$.data.git_ssh_public_key").value("public-key"))
+                .andExpect(jsonPath("$.data.git_ssh_passphrase").value("***"))
+                .andExpect(jsonPath("$.data.git_certificate_key").value("***"))
+                .andExpect(jsonPath("$.data.git_username").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_provider").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_base_url").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_token").doesNotExist());
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.git_ssh_private_key").value("***"))
+                .andExpect(jsonPath("$.data.git_ssh_public_key").value("public-key"))
+                .andExpect(jsonPath("$.data.git_ssh_passphrase").value("***"))
+                .andExpect(jsonPath("$.data.git_certificate_key").value("***"))
+                .andExpect(jsonPath("$.data.git_username").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_provider").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_base_url").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_token").doesNotExist());
+    }
+
+    @Test
+    void publishModesEndpointHidesLocalInRunLaunchContext() throws Exception {
+        String token = loginAsTestUser();
+
+        mockMvc.perform(get("/api/settings/publish-modes")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("context", "run_launch"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.options[*].code")
+                        .value(org.hamcrest.Matchers.hasItems("branch", "direct_push", "pr")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='branch')].label")
+                        .value(org.hamcrest.Matchers.hasItem("Branch")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='direct_push')].label")
+                        .value(org.hamcrest.Matchers.hasItem("Direct push")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='pr')].label")
+                        .value(org.hamcrest.Matchers.hasItem("PR")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='local')]").doesNotExist());
+    }
+
+    @Test
+    void publishModesUseSelectedProjectProviderInsteadOfLegacyCatalogCredentials() throws Exception {
+        String token = loginAsAdmin();
+        String providerId = createScmProvider(token, "Publish Modes Provider " + Instant.now().toEpochMilli());
+        UUID projectId = createProject(token, "Publish Modes Project " + Instant.now().toEpochMilli(), providerId);
+        String clearLegacyPayload = objectMapper.writeValueAsString(Map.of(
+                "catalog_repo_url", "git@example.com:org/catalog.git",
+                "catalog_default_branch", "main",
+                "catalog_scm_provider_id", providerId,
+                "scm_provider", "github",
+                "scm_api_base_url", "",
+                "scm_api_token", ""
+        ));
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearLegacyPayload))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/settings/publish-modes")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("context", "run_launch")
+                        .queryParam("project_id", projectId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.options[?(@.code=='pr')].enabled")
+                        .value(org.hamcrest.Matchers.hasItem(true)));
+    }
+
+    @Test
+    void apiKeysListIsReadableForAuthenticatedNonAdminUser() throws Exception {
+        String token = loginAsTestUser();
+
+        mockMvc.perform(get("/api/settings/api-keys")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data").isArray());
+    }
+
+    @Test
+    void apiKeysListIncludesAllowedProjectNames() throws Exception {
+        String operatorToken = loginAsTestUser();
+        String adminToken = loginAsAdmin();
+        String projectName = "API Key Project " + Instant.now().toEpochMilli();
+        UUID projectId = createProject(operatorToken, projectName);
+
+        String createKeyPayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Key for " + projectName,
+                "expires_at", Instant.now().plusSeconds(3600).toString(),
+                "allowed_project_ids", Set.of(projectId.toString())
+        ));
+
+        mockMvc.perform(post("/api/settings/api-keys")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createKeyPayload))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/settings/api-keys")
+                        .header("Authorization", "Bearer " + operatorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].allowed_projects[*].id")
+                        .value(org.hamcrest.Matchers.hasItem(projectId.toString())))
+                .andExpect(jsonPath("$.data[*].allowed_projects[*].name")
+                        .value(org.hamcrest.Matchers.hasItem(projectName)));
+    }
+
+    @Test
+    void scmProvidersCrudMasksTokenAndReturnsConfiguredProvider() throws Exception {
+        String token = loginAsAdmin();
+        String providerName = "GitHub Enterprise " + Instant.now().toEpochMilli();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", providerName,
+                "scm_provider", "github",
+                "api_base_url", "https://github.example.com/api/v3",
+                "username", "git-bot",
+                "api_token", "secret-token"
+        ));
+
+        String createBody = mockMvc.perform(post("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.name").value(providerName))
+                .andExpect(jsonPath("$.data.scm_provider").value("github"))
+                .andExpect(jsonPath("$.data.api_base_url").value("https://github.example.com/api/v3"))
+                .andExpect(jsonPath("$.data.username").value("git-bot"))
+                .andExpect(jsonPath("$.data.token_masked").value(true))
+                .andExpect(jsonPath("$.data.api_token").doesNotExist())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String providerId = objectMapper.readTree(createBody).path("data").path("id").asText();
+        String updatePayload = objectMapper.writeValueAsString(Map.of(
+                "name", providerName + " Updated",
+                "scm_provider", "github",
+                "api_base_url", "https://github.example.com/api/v3",
+                "username", "git-ci",
+                "api_token", ""
+        ));
+
+        mockMvc.perform(patch("/api/settings/scm-providers/{providerId}", providerId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updatePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value(providerName + " Updated"))
+                .andExpect(jsonPath("$.data.username").value("git-ci"))
+                .andExpect(jsonPath("$.data.token_masked").value(false))
+                .andExpect(jsonPath("$.data.api_token").doesNotExist());
+
+        mockMvc.perform(get("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data[*].id").value(org.hamcrest.Matchers.hasItem(providerId)))
+                .andExpect(jsonPath("$.data[*].name").value(org.hamcrest.Matchers.hasItem(providerName + " Updated")))
+                .andExpect(jsonPath("$.data[*].api_token").doesNotExist());
+    }
+
+    @Test
+    void catalogSettingsPersistSelectedScmProviderId() throws Exception {
+        String token = loginAsAdmin();
+        String providerId = createScmProvider(token, "Catalog Provider " + Instant.now().toEpochMilli());
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "catalog_repo_url", "git@example.com:org/catalog.git",
+                "catalog_default_branch", "main",
+                "catalog_verify_checksum", true,
+                "catalog_scm_provider_id", providerId,
+                "local_git_username", "Local User",
+                "local_git_email", "local@example.com"
+        ));
+
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.catalog_scm_provider_id").value(providerId));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.catalog_scm_provider_id").value(providerId));
+    }
+
+    @Test
+    void deleteScmProviderClearsProjectAndCatalogReferences() throws Exception {
+        String token = loginAsAdmin();
+        String providerId = createScmProvider(token, "Provider To Delete " + Instant.now().toEpochMilli());
+        String projectName = "Provider Delete Project " + Instant.now().toEpochMilli();
+        UUID projectId = createProject(token, projectName, providerId);
+        String catalogPayload = objectMapper.writeValueAsString(Map.of(
+                "catalog_repo_url", "git@example.com:org/catalog.git",
+                "catalog_default_branch", "main",
+                "catalog_verify_checksum", true,
+                "catalog_scm_provider_id", providerId,
+                "local_git_username", "Local User",
+                "local_git_email", "local@example.com"
+        ));
+
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(catalogPayload))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/settings/scm-providers/{providerId}", providerId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].id").value(not(hasItem(providerId))));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.catalog_scm_provider_id").value(nullValue()));
+
+        mockMvc.perform(get("/api/projects/{projectId}", projectId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.scm_provider_id").value(nullValue()));
+    }
+
+    private String loginAsTestUser() throws Exception {
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "username", "test",
+                "password", "test"
+        ));
+
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
+    private String loginAsAdmin() throws Exception {
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "username", "admin",
+                "password", "admin"
+        ));
+
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
+    private String loginAsTeamMember() throws Exception {
+        String adminToken = loginAsAdmin();
+        String username = "settings-member-" + Instant.now().toEpochMilli();
+        String password = "password123";
+        String createBody = objectMapper.writeValueAsString(Map.of(
+                "username", username,
+                "display_name", "Settings Team Member",
+                "password", password,
+                "roles", java.util.List.of("FLOW_CONFIGURATOR")
+        ));
+
+        String createResponse = mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String userId = objectMapper.readTree(createResponse).path("data").path("id").asText();
+        String updateBody = objectMapper.writeValueAsString(Map.of(
+                "team_role", "TEAM_MEMBER",
+                "team_id", DEFAULT_TEAM_ID
+        ));
+
+        mockMvc.perform(patch("/api/admin/users/{userId}", userId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateBody))
+                .andExpect(status().isOk());
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "username", username,
+                "password", password
+        ));
+
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
+    private UUID createProject(String token, String projectName) throws Exception {
+        String providerId = createScmProvider(token, "Project Helper Provider " + Instant.now().toEpochMilli());
+        return createProject(token, projectName, providerId);
+    }
+
+    private UUID createProject(String token, String projectName, String providerId) throws Exception {
+        String createPayload = objectMapper.writeValueAsString(Map.of(
+                "name", projectName,
+                "description", "Project for API key name resolution",
+                "scm_provider_id", providerId,
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://example.com/" + projectName.replace(' ', '-').toLowerCase() + ".git",
+                        "default_branch", "main"
+                ))
+        ));
+
+        String createBody = mockMvc.perform(post("/api/projects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return UUID.fromString(objectMapper.readTree(createBody).path("data").path("id").asText());
+    }
+
+    private String createScmProvider(String token, String name) throws Exception {
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", name,
+                "scm_provider", "github",
+                "api_base_url", "https://api.example.com",
+                "username", "git-bot",
+                "api_token", "secret-token"
+        ));
+
+        String response = mockMvc.perform(post("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response).path("data").path("id").asText();
+    }
+}

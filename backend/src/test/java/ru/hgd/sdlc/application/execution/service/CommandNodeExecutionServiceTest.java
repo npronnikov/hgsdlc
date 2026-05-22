@@ -1,0 +1,286 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+class CommandNodeExecutionServiceTest {
+
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private NodeExecutionSupportService nodeExecutionSupportService;
+    private AuditTxService auditTxService;
+    private NodeExecutionTxService nodeExecutionTxService;
+    private ProcessExecutionPort processExecutionPort;
+    private SettingsService settingsService;
+    private RunWorkspacePaths runWorkspacePaths;
+    private WorkspaceFs workspaceFs;
+    private RevisitOrchestrationService revisitOrchestrationService;
+    private CommandNodeExecutionService service;
+
+    @BeforeEach
+    void setUp() {
+        nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        nodeExecutionSupportService = Mockito.mock(NodeExecutionSupportService.class);
+        auditTxService = Mockito.mock(AuditTxService.class);
+        nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
+        processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        settingsService = Mockito.mock(SettingsService.class);
+        runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        workspaceFs = Mockito.mock(WorkspaceFs.class);
+        revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
+
+        service = new CommandNodeExecutionService(
+                new InstructionTemplateRenderer(),
+                new StepContextResolver(nodeExecutionRepository, new ObjectMapper()),
+                nodeExecutionSupportService,
+                auditTxService,
+                new JsonPayloads(new ObjectMapper()),
+                nodeExecutionTxService,
+                processExecutionPort,
+                settingsService,
+                runWorkspacePaths,
+                workspaceFs,
+                revisitOrchestrationService,
+                new ObjectMapper()
+        );
+    }
+
+    @Test
+    void executeRendersRunFeatureRequestIntoShellCommandBeforeLaunchingProcess() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .featureRequest("Implement template rendering")
+                .flowSnapshotJson("""
+                        {"nodes":[{"id":"draft","node_kind":"command"}]}
+                        """)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("command")
+                .instruction("echo ${run.feature_request}")
+                .build();
+        NodeExecutionEntity execution = commandExecution(runId, "draft");
+
+        stubSharedExecutionSetup(run, node, execution);
+
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> requestCaptor =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
+                .thenThrow(new IOException("stop after capture"));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
+        Assertions.assertEquals(
+                defaultShellCommand("echo Implement template rendering"),
+                requestCaptor.getValue().command()
+        );
+        Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
+    }
+
+    @Test
+    void executeRendersPreviousStepSummaryValuesIntoShellCommandBeforeLaunchingProcess() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .flowSnapshotJson("""
+                        {"nodes":[
+                          {"id":"prev_node","node_kind":"command"},
+                          {"id":"draft","node_kind":"command"}
+                        ]}
+                        """)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("command")
+                .instruction("echo ${step.prev_node.value}")
+                .build();
+        NodeExecutionEntity execution = commandExecution(runId, "draft");
+        NodeExecutionEntity previousExecution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("prev_node")
+                .nodeKind("command")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .startedAt(Instant.now())
+                .stepSummaryJson("""
+                        {"value":"rendered-from-summary"}
+                        """)
+                .build();
+
+        stubSharedExecutionSetup(run, node, execution);
+        Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        runId, "prev_node", NodeExecutionStatus.SUCCEEDED))
+                .thenReturn(Optional.of(previousExecution));
+        Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        runId, "draft", NodeExecutionStatus.SUCCEEDED))
+                .thenReturn(Optional.empty());
+
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> requestCaptor =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
+                .thenThrow(new IOException("stop after capture"));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
+        Assertions.assertEquals(
+                defaultShellCommand("echo rendered-from-summary"),
+                requestCaptor.getValue().command()
+        );
+        Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
+    }
+
+    @Test
+    void executeDoesNotCdIntoProjectRootWhenInstructionReferencesRunScope() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .flowSnapshotJson("""
+                        {"nodes":[{"id":"draft","node_kind":"command"}]}
+                        """)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("command")
+                .instruction("cat .hgsdlc/nodes/draft/attempt-1/report.md")
+                .build();
+        NodeExecutionEntity execution = commandExecution(runId, "draft");
+
+        stubSharedExecutionSetup(run, node, execution);
+
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> requestCaptor =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
+                .thenThrow(new IOException("stop after capture"));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
+        Assertions.assertEquals(
+                defaultShellCommand("cat .hgsdlc/nodes/draft/attempt-1/report.md"),
+                requestCaptor.getValue().command()
+        );
+        Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
+    }
+
+    @Test
+    void customHandlerWithoutSessionPolicyDefaultsRevisitToNewSession() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .flowSnapshotJson("""
+                        {"nodes":[{"id":"route-command","node_kind":"command"}]}
+                        """)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("route-command")
+                .nodeKind("command")
+                .instruction("true")
+                .handlers(Map.of(
+                        "on_branch", HandlerConfig.builder()
+                                .transition("next")
+                                .keepChanges(true)
+                                .build()
+                ))
+                .build();
+        NodeExecutionEntity execution = commandExecution(runId, "route-command");
+        String stepSummaryJson = "{\"route\":\"on_branch\"}";
+
+        stubSharedExecutionSetup(run, node, execution);
+        Mockito.when(processExecutionPort.execute(Mockito.any()))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(0, "", "", "stdout.log", "stderr.log"));
+        Mockito.when(nodeExecutionSupportService.extractStepSummary(run, execution, ""))
+                .thenReturn(stepSummaryJson);
+        Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson))
+                .thenReturn("on_branch");
+        RunStepService stepService = Mockito.mock(RunStepService.class);
+        Mockito.when(stepService.isRunCancelled(runId)).thenReturn(false);
+        ArgumentCaptor<RevisitDecision> decisionCaptor = ArgumentCaptor.forClass(RevisitDecision.class);
+
+        boolean continueLoop = service.execute(stepService, run, node, execution);
+
+        Assertions.assertTrue(continueLoop);
+        Mockito.verify(revisitOrchestrationService).revisit(
+                Mockito.eq(run),
+                Mockito.eq(execution.getId()),
+                Mockito.isNull(),
+                decisionCaptor.capture()
+        );
+        Assertions.assertEquals(ReworkSessionPolicy.NEW_SESSION, decisionCaptor.getValue().sessionPolicy());
+    }
+
+    private void stubSharedExecutionSetup(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution))
+                .thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
+        Mockito.when(nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations())).thenReturn(Map.of());
+        Mockito.when(nodeExecutionSupportService.snapshotGlobProducedArtifacts(run, execution, node.getProducedArtifacts()))
+                .thenReturn(Map.of());
+        Mockito.when(nodeExecutionSupportService.snapshotExplicitProducedArtifacts(run, execution, node.getProducedArtifacts()))
+                .thenReturn(Map.of());
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-execution"));
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-workspace"));
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-workspace"));
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(Path.of("/tmp/run-workspace/main"));
+    }
+
+    private NodeExecutionEntity commandExecution(UUID runId, String nodeId) {
+        return NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId(nodeId)
+                .nodeKind("command")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+    }
+
+    private List<String> defaultShellCommand(String instruction) {
+        return List.of("bash", "-lc", instruction);
+    }
+}

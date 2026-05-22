@@ -1,0 +1,311 @@
+/**
+ * Типы для домена platform/settings. Соответствие полей runtime-settings/webhooks/api-keys.
+ */
+
+export interface ScmProviderOption {
+  value: string;
+  label: string;
+  default_provider?: boolean;
+  default_api_base_url?: string;
+}
+
+export interface ScmProviderConfig {
+  id: string;
+  enabled?: boolean;
+  name: string;
+  scm_provider: string;
+  api_base_url?: string;
+  username?: string;
+  token_masked?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AcpStatus {
+  live_processes: number;
+  max_live_processes: number;
+  /** Live assistant (in-app chat) ACP sessions — same capacity knob as run
+   *  processes once rank#1 unifies the runtimes. Optional: older backends omit
+   *  it, in which case the tag is hidden. */
+  assistant_live_sessions?: number;
+}
+
+/** GET /settings/coding-agent/models — модель ACP-каталога для дропдауна. */
+export interface CodingAgentModel {
+  model_id: string;
+  name?: string | null;
+  description?: string | null;
+}
+
+export interface RuntimeSettingsData {
+  workspace_root?: string;
+  coding_agent?: string;
+  default_coding_model?: string | null;
+  ai_timeout_seconds?: number;
+  acp_idle_timeout_seconds?: number;
+  acp_max_live_processes?: number;
+  assistant_max_sessions?: number;
+  assistant_chars_per_token?: number;
+  assistant_staleness_margin_tokens?: number;
+  allow_parallel_runs?: boolean;
+  prompt_language?: string;
+  agent_launch_command?: string;
+  agent_settings_json?: string;
+  agent_settings_json_enabled?: boolean | null;
+  agent_settings_json_template?: string;
+  agent_login_shell_enabled?: boolean;
+  disk_min_free_gb?: number;
+  workspace_retention_days_terminal?: number;
+  workspace_retention_days_active?: number;
+  workspace_cleanup_cron?: string;
+  server_metric_interval_seconds?: number;
+  server_metric_retention_days?: number;
+  catalog_repo_url?: string;
+  catalog_default_branch?: string;
+  catalog_verify_checksum?: boolean;
+  catalog_scm_provider_id?: string;
+  git_username?: string;
+  scm_provider?: string;
+  scm_api_base_url?: string;
+  scm_api_token?: string;
+  local_git_username?: string;
+  local_git_email?: string;
+  scm_providers?: ScmProviderOption[];
+  [key: string]: unknown;
+}
+
+export interface SettingsFormValues {
+  workspace_root: string;
+  coding_agent: string;
+  default_coding_model?: string;
+  ai_timeout_seconds: number;
+  acp_idle_timeout_seconds: number;
+  acp_max_live_processes: number;
+  assistant_max_sessions: number;
+  assistant_chars_per_token: number;
+  assistant_staleness_margin_tokens: number;
+  allow_parallel_runs: boolean;
+  prompt_language: string;
+  agent_launch_command: string;
+  agent_settings_json: string;
+  agent_settings_json_enabled: boolean;
+  agent_login_shell_enabled: boolean;
+  catalog_repo_url: string;
+  catalog_default_branch: string;
+  catalog_verify_checksum: boolean;
+  catalog_scm_provider_id: string;
+  git_username: string;
+  scm_provider: string;
+  scm_api_base_url: string;
+  scm_api_token: string;
+  local_git_username: string;
+  local_git_email: string;
+}
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  key_prefix?: string;
+  allowed_project_ids?: string[];
+  allowed_projects?: { id: string; name?: string }[];
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ApiKeyCreateResponse {
+  api_key?: string;
+  key?: { api_key?: string };
+  [key: string]: unknown;
+}
+
+export interface CatalogRepairResult {
+  status?: string;
+  mode?: string;
+  scanned_skills?: number;
+  scanned_subagents?: number;
+  scanned_flows?: number;
+  inserted?: number;
+  updated?: number;
+  skipped?: number;
+  errors?: { path?: string; message?: string }[];
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface WebhookSettings {
+  inbound_enabled: boolean;
+  outbound_enabled: boolean;
+}
+
+export interface OutboundWebhook {
+  id: string;
+  name: string;
+  display_name?: string;
+  event?: string;
+  method?: string;
+  url?: string;
+  header_name?: string;
+  token_masked?: boolean;
+  [key: string]: unknown;
+}
+
+export interface InboundWebhook {
+  id: string;
+  name: string;
+  display_name?: string;
+  inbound_url?: string;
+  require_api_key?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ProviderFormValues {
+  name: string;
+  scm_provider: string;
+  api_base_url: string;
+  username: string;
+  api_token: string;
+}
+
+export interface OutboundHookFormValues {
+  name: string;
+  display_name: string;
+  event: string;
+  method: string;
+  url: string;
+  header_name?: string;
+  token?: string;
+}
+
+export interface InboundHookFormValues {
+  name: string;
+  display_name: string;
+  require_api_key: boolean;
+}
+
+export type McpTransport = 'STDIO' | 'HTTP';
+export type McpConnectionType = 'LOCAL_COMMAND' | 'REMOTE_ENDPOINT';
+export type McpValueKind = 'PLAIN' | 'SECRET';
+export type McpAuthType = 'NONE' | 'BEARER';
+
+/** GET /settings/mcp-servers record (ответ бэкенда). */
+export interface McpServer {
+  id: string;
+  canonical_name: string;
+  description?: string | null;
+  enabled: boolean;
+  transport: McpTransport;
+  config?: Record<string, unknown> | null;
+  required_env?: string[];
+  resource_version: number;
+  [key: string]: unknown;
+}
+
+/** Тело POST/PUT /settings/mcp-servers. config — распарсенный JSON-объект. */
+export interface McpServerPayload {
+  canonical_name: string;
+  description: string | null;
+  enabled: boolean;
+  transport?: McpTransport;
+  config: unknown;
+  resource_version?: number;
+}
+
+export type McpServerPreviewMode = 'DEFAULT' | 'codex' | 'qwen' | 'gigacode' | 'claude';
+
+export interface McpServerPreviewPayload {
+  coding_agent: Exclude<McpServerPreviewMode, 'DEFAULT'>;
+  canonical_name: string;
+  config: unknown;
+}
+
+export interface McpServerPreview {
+  coding_agent: string;
+  format: 'json' | 'toml' | string;
+  path: string;
+  content: string;
+  additional_cli_args: string[];
+}
+
+export interface McpArgumentFormEntry {
+  value?: string;
+}
+
+export interface McpNamedValueFormEntry {
+  name?: string;
+  kind?: McpValueKind;
+  value?: string;
+  secret_id?: string;
+}
+
+export interface McpCustomFieldFormEntry {
+  name?: string;
+  value?: string;
+}
+
+/** Значения формы создания/редактирования MCP-сервера. */
+export interface McpServerFormValues {
+  canonical_name: string;
+  description: string;
+  connection_type: McpConnectionType;
+  command: string;
+  arguments: McpArgumentFormEntry[];
+  url: string;
+  auth_type: McpAuthType;
+  auth_token: string;
+  auth_secret_id?: string;
+  environment: McpNamedValueFormEntry[];
+  headers: McpNamedValueFormEntry[];
+  custom_fields: McpCustomFieldFormEntry[];
+}
+
+export type WorkspaceCleanupReason = 'age' | 'low_space';
+
+/** Строка лога очистки воркспейса рана (GET /runtime/workspace-cleanup). */
+export interface WorkspaceCleanupLogEntry {
+  run_id: string;
+  run_status: string;
+  size_bytes: number;
+  reason: WorkspaceCleanupReason;
+  cleaned_at: string;
+  triggered_by: string;
+}
+
+export interface DiskSpaceInfo {
+  free_bytes: number;
+  total_bytes: number;
+}
+
+export interface WorkspaceCleanupStatus {
+  log: WorkspaceCleanupLogEntry[];
+  disk: DiskSpaceInfo;
+}
+
+export interface WorkspaceCleanupRunResult {
+  deleted_run_count: number;
+  bytes_freed: number;
+  skipped: boolean;
+  disk: DiskSpaceInfo;
+}
+
+/** Текущие значения настроек секции «Состояние сервера» (PUT /settings/runtime отправляет только их). */
+export interface ServerStateSettings {
+  disk_min_free_gb: number;
+  workspace_retention_days_terminal: number;
+  workspace_retention_days_active: number;
+  workspace_cleanup_cron: string;
+  server_metric_interval_seconds: number;
+  server_metric_retention_days: number;
+}
+
+/** Строка таблицы server_metric_samples (GET /runtime/server-state/metrics), ASC по captured_at. */
+export interface ServerMetricSample {
+  captured_at: string;
+  cpu_percent: number | null;
+  mem_used_bytes: number;
+  mem_total_bytes: number;
+}
+
+export interface ServerStateMetrics {
+  samples: ServerMetricSample[];
+}

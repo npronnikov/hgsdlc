@@ -1,0 +1,149 @@
+# ============================================
+# Root Level
+# ============================================
+
+# Build outputs
+/build/
+/dist/
+/out/
+node_modules/
+
+# Environment files
+.env
+.env.*
+!.env.example
+!deploy/.env.prod.example
+
+# Secrets (never commit)
+secrets/
+*.pem
+*.key
+
+# IDE
+.idea/
+.claude/
+.qwen/
+.superpowers/
+/.gigaide/
+.agents/
+.vscode/
+*.iml
+*.swp
+*.swo
+*~
+
+# Eclipse
+.project
+.classpath
+.factorypath
+.settings/
+bin/
+!cli/npm/hgsdlc-cli/bin/
+!cli/npm/hgsdlc-cli/bin/*.js
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Python
+__pycache__/
+
+# ============================================
+# Backend (Java/Gradle)
+# ============================================
+
+# Gradle
+backend/.gradle/
+backend/build/
+backend/out/
+backend/.cxx/
+.gradle/
+build/
+
+# Compiled class files
+backend/**/*.class
+*.class
+
+# JAR files
+backend/**/*.jar
+*.jar
+!backend/gradle/wrapper/*.jar
+
+# War files
+*.war
+
+# Package Files
+*.nar
+*.zip
+*.tar.gz
+*.rar
+
+# Virtual machine crash logs
+hs_err_pid*
+replay_pid*
+
+# ============================================
+# Frontend (Node.js)
+# ============================================
+
+# Dependencies
+frontend/node_modules/
+
+# Build outputs
+frontend/dist/
+frontend/build/
+frontend/.next/
+frontend/out/
+
+# Logs
+frontend/npm-debug.log*
+frontend/yarn-debug.log*
+frontend/yarn-error.log*
+frontend/.pnpm-debug.log*
+
+# Testing
+frontend/.nyc_output/
+frontend/coverage/
+
+# Cache
+frontend/.cache/
+frontend/.parcel-cache/
+frontend/.vite/
+
+# TypeScript
+frontend/*.tsbuildinfo
+
+# ============================================
+# Docker
+# ============================================
+
+docker-compose.override.yml
+
+# ============================================
+# .claude (Claude Code)
+# ============================================
+
+# Worktrees (temporary)
+.claude/worktrees/
+.worktrees/
+
+# Memory can be kept or ignored depending on preference
+# .claude/memory/
+
+# Catalog repository
+/catalog-repo/*
+/demo/*
+
+
+# ============================================
+# BMAD, SpecKit, OpenSpec, Superpowers
+# ============================================
+_bmad/*
+.claude/skills/bmad-*
+.cursor/skills/bmad-*
+.superpowers/*
+acp/*

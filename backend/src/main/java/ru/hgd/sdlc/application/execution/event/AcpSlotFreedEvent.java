@@ -1,0 +1,4 @@
+package ru.hgd.sdlc.application.execution.event;
+
+public record AcpSlotFreedEvent() {
+}

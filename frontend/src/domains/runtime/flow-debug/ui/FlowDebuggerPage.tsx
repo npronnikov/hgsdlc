@@ -1,0 +1,394 @@
+/**
+ * FlowDebuggerPage — тонкий композитор страницы debug-режима flow.
+ *
+ * Порт v1 FlowDebugger.jsx на архитектуру frontend: state-логика делегирована
+ * в useFlowDebugger (композитор
+ * всей state-машинки — load/run/publish/retry/stop/recover), презентационные
+ * секции — в отдельные компоненты:
+ *   - FlowDebuggerHeader  — header-actions (Select/Stop/Run/Publish/Retry/Recover/Views)
+ *   - VersionsSidePanel   — левая колонка, список версий
+ *   - RunsSidePanel       — левая колонка, список debug-runs
+ *   - GraphCenterPanel    — центральная карточка с табами (graph/code/gate/edit)
+ *   - ExecutionInfoPanel  — нижняя info-панель с drag-resize
+ *   - TimelineSidePanel   — правая колонка, execution timeline
+ *   - RunDraftModal       — модалка запуска debug-run
+ *
+ * Композитор владеет:
+ *   - centerTab state (graph/code/gate/edit) — его мутируют табы/модалки
+ *   - isDraftDirty state — выставляет DraftYamlEditor через onDirtyChange
+ *   - visiblePanels + infoPanelHeightPx state (layout-local, не в hook)
+ *   - refs (centerColumn/graphPanel/infoPanel) + useFullscreen на них
+ *   - route-парсинг из URL (flowId/runId) + URL-синхронизация выборов панели
+ *     (runId/flowId, replace-семантика) — URL остаётся источником контекста ассистента
+ *
+ * Контракт DOM/className/testid 1:1 с v1.
+ * Машиная граница (R5): композитор НЕ вызывает apiRequest. Все POST — в
+ * debug/api/flowDebugApi.ts (через useFlowDebugger и useDraftYaml).
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Alert, Badge, Button, Modal, Spin, Tag, Typography, Space } from 'antd';
+import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import {
+  getMonacoThemeName,
+  useFullscreen,
+  useThemeMode,
+  readStoredVisiblePanels,
+  storeVisiblePanels,
+} from '@shared/index';
+import { HeaderBreadcrumbChipsPortal } from '@app/shell';
+
+import { useFlowDebugger } from '../hooks/useFlowDebugger';
+import {
+  FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY,
+  runStatusColor,
+} from '../lib/flowDebuggerFormat';
+import { readStoredInfoPanelHeight } from '@domains/runtime/lib';
+import { FlowDebuggerHeader } from './FlowDebuggerHeader';
+import { GraphCenterPanel } from './GraphCenterPanel';
+import { ExecutionInfoPanel } from './ExecutionInfoPanel';
+import { VersionsSidePanel, type VersionItem } from './VersionsSidePanel';
+import { RunsSidePanel, type RunListItem } from './RunsSidePanel';
+import { TimelineSidePanel } from './TimelineSidePanel';
+import { RunDraftModal } from './RunDraftModal';
+
+const { Text } = Typography;
+
+type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
+
+const FLOW_DEBUGGER_PANEL_KEYS = ['versions', 'runs', 'graph', 'timeline', 'info'] as const;
+const HIDDEN_PANELS_STORAGE_KEY = 'flowDebugger.hiddenPanels';
+
+export function FlowDebuggerPage(): JSX.Element {
+  const { t } = useTranslation();
+  const { isDark } = useThemeMode();
+  const monacoTheme = getMonacoThemeName(isDark);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const flowParam = searchParams.get('flowId');
+  const preferredRunId = searchParams.get('runId');
+  const baseFlowId = flowParam?.split('@')[0];
+  const flowIdIsCanonical = !!flowParam?.includes('@');
+
+  // URL — источник контекста ассистента (run:{id} / flow-debug:{flowId}): выборы панели
+  // пишутся в query с replace-семантикой (Back не листает выборы), прочие params сохраняются.
+  const replaceQueryParam = useCallback((key: string, value: string) => {
+    if (searchParams.get(key) === value) return;
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set(key, value);
+      return next;
+    }, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  // Layout-local state (composer-owned; hook doesn't need them).
+  const [centerTab, setCenterTab] = useState<CenterTab>('graph');
+  const [isDraftDirty, setIsDraftDirty] = useState(false);
+  const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
+    readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, FLOW_DEBUGGER_PANEL_KEYS));
+  const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
+    readStoredInfoPanelHeight(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY),
+  );
+
+  useEffect(() => {
+    storeVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, FLOW_DEBUGGER_PANEL_KEYS, visiblePanels);
+  }, [visiblePanels]);
+
+  const centerColumnRef = useRef<HTMLDivElement>(null);
+  const graphPanelRef = useRef<HTMLDivElement>(null);
+  const infoPanelRef = useRef<HTMLDivElement>(null);
+  const mountedDraftContentKeyRef = useRef('');
+  const [isGraphFullscreen, toggleGraphFullscreen] = useFullscreen(graphPanelRef);
+  const [isInfoFullscreen, toggleInfoFullscreen] = useFullscreen(infoPanelRef);
+
+  const dbg = useFlowDebugger({
+    route: { flowParam, preferredRunId, baseFlowId, flowIdIsCanonical },
+    centerTab,
+    setCenterTab: (tab) => setCenterTab(tab as CenterTab),
+    isDraftDirty,
+    setIsDraftDirty,
+    syncRunIdToUrl: (runId) => replaceQueryParam('runId', runId),
+  });
+  const {
+    rawVersions, debugRuns, projects, debugCanonicalName,
+    draftVersion, hasDraft, selectedProjectId, selectedRunId, setSelectedRunId,
+    run, nodeExecutions, isActive, refresh,
+    loading, loadError, starting, stopping, recovering, publishing, applyingVersion,
+    runIsActive, runCompleted, runFailed, runFailedNonRetryable, hasPublicationRequest, launchBlocked,
+    publishLabel, releaseLabel,
+    runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars,
+    runDraftForm,
+    infoScope, setInfoScope,
+    selectedNode, selectedNodeExec,
+    setSelectedProjectId, projectNameById, breadcrumbProjectText,
+    openRunDraftDialog, confirmRunDraft, publishDraftAction,
+    retryRunAction, stopRunAction, recoverRunAction,
+    refreshDebugRuns, handleVersionClick, handleNodeClick, handleTimelineSelectExec,
+    loadFlowData,
+  } = dbg;
+
+  const hidePanel = (panelKey: string): void => {
+    setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
+  };
+  const togglePanel = (panelKey: string): void => {
+    setVisiblePanels((prev) => (prev.includes(panelKey)
+      ? prev.filter((key) => key !== panelKey)
+      : [...prev, panelKey]));
+  };
+
+  const isGraphPanelVisible = visiblePanels.includes('graph');
+  const isInfoPanelVisible = visiblePanels.includes('info');
+  const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
+  const hasResizableCenterPanels = isGraphPanelVisible && isInfoPanelVisible;
+
+  const debugRunsWithLiveStatus = useMemo<RunListItem[]>(() => {
+    if (!run?.run_id) return debugRuns;
+    return debugRuns.map((item) => (
+      item.run_id === run.run_id
+        ? {
+          ...item,
+          status: run.status || item.status,
+          started_at: run.started_at ?? item.started_at,
+          finished_at: run.finished_at ?? item.finished_at,
+        }
+        : item
+    ));
+  }, [debugRuns, run]);
+
+  const centerColumnStyle = (hasResizableCenterPanels && infoPanelHeightPx != null && Number.isFinite(infoPanelHeightPx) && infoPanelHeightPx > 0)
+    ? ({ '--run-console-info-panel-height': `${infoPanelHeightPx}px` } as CSSProperties)
+    : undefined;
+
+  // Драфт опубликован и нового нет — страница инертна, показываем end-state в header
+  const draftPublishedEndState = !hasDraft && rawVersions.length > 0;
+
+  // Полноэкранный спиннер — только первичная загрузка. Повторные loadFlowData (после
+  // save/publish/apply) НЕ размонтируют страницу: иначе теряется несохранённый YAML драфта.
+  const hasLoadedOnceRef = useRef(false);
+  if (!loading && !loadError) hasLoadedOnceRef.current = true;
+  // страница переиспользуется при смене flow — латч сбрасываем; @version-часть flowId
+  // (её пишет выбор версии) базу не меняет и полноэкранный спиннер не включает
+  useEffect(() => {
+    hasLoadedOnceRef.current = false;
+  }, [baseFlowId]);
+  if (loading && !hasLoadedOnceRef.current) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh' }}>
+        <Spin size="large" />
+      </div>
+    );
+  }
+
+  if (loadError && !hasLoadedOnceRef.current) {
+    return (
+      <Alert
+        type="error"
+        message={loadError}
+        style={{ margin: 24 }}
+        action={(
+          <Button size="small" danger onClick={() => { void loadFlowData(); }}>
+            {t('flowDebug.btnRetryLoad')}
+          </Button>
+        )}
+      />
+    );
+  }
+
+  const gateTab: { key: CenterTab; label: ReactNode } | null = run?.current_gate?.gate_id
+    ? {
+      key: 'gate',
+      label: (
+        <Space size={4}>
+          <Badge status="processing" />
+          <span>Gate</span>
+        </Space>
+      ),
+    }
+    : null;
+
+  const tabs: Array<{ key: CenterTab; label: ReactNode }> = [
+    { key: 'graph', label: t('flowDebug.panelGraph') },
+    ...(selectedRunId ? [{ key: 'code' as const, label: t('flowDebug.tabCode') as ReactNode }] : []),
+    ...(gateTab ? [gateTab] : []),
+    { key: 'edit', label: t('flowDebug.tabEditDraft') },
+  ];
+
+  // гейт закрылся извне, а таб ещё на нём — показываем граф вместо пустого центра
+  const effectiveCenterTab: CenterTab = centerTab === 'gate' && !run?.current_gate?.gate_id ? 'graph' : centerTab;
+  // смена контента драфта на сервере (save/apply бампит resource_version/saved_at) → ремоунт редактора;
+  // пока драфт dirty, ключ заморожен — ремоунт за время save-roundtrip съедал бы ввод, набранный вслед
+  const draftContentKey = draftVersion
+    ? `${draftVersion.version}:${draftVersion.resource_version ?? draftVersion.saved_at ?? ''}`
+    : 'none';
+  if (!isDraftDirty) mountedDraftContentKeyRef.current = draftContentKey;
+
+  return (
+    <div className="flow-debugger-page">
+      {loadError && hasLoadedOnceRef.current && (
+        <Alert
+          type="error"
+          message={loadError}
+          style={{ margin: 12 }}
+          action={(
+            <Button size="small" danger onClick={() => { void loadFlowData(); }}>
+              {t('flowDebug.btnRetryLoad')}
+            </Button>
+          )}
+        />
+      )}
+      <HeaderBreadcrumbChipsPortal>
+        {breadcrumbProjectText && (
+          <Text type="secondary" style={{ whiteSpace: 'nowrap' }}>{breadcrumbProjectText}</Text>
+        )}
+        {run && (
+          <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
+        )}
+      </HeaderBreadcrumbChipsPortal>
+
+      <FlowDebuggerHeader
+        projects={projects}
+        selectedProjectId={selectedProjectId}
+        setSelectedProjectId={setSelectedProjectId}
+        selectedRunId={selectedRunId}
+        debugCanonicalName={debugCanonicalName}
+        hasDraft={hasDraft}
+        baseFlowId={baseFlowId}
+        draftPublishedEndState={draftPublishedEndState}
+        runIsActive={runIsActive}
+        runCompleted={runCompleted}
+        runFailed={runFailed}
+        runFailedNonRetryable={runFailedNonRetryable}
+        runCrashed={run?.status === 'crashed'}
+        starting={starting}
+        stopping={stopping}
+        recovering={recovering}
+        publishing={publishing}
+        hasPublicationRequest={hasPublicationRequest}
+        launchBlocked={launchBlocked}
+        publishLabel={publishLabel}
+        releaseLabel={releaseLabel}
+        visiblePanels={visiblePanels}
+        onOpenRunDraft={() => { void openRunDraftDialog(); }}
+        onStopRun={() => { void stopRunAction(); }}
+        onPublishDraft={(opts) => {
+          if (isDraftDirty) {
+            Modal.confirm({
+              title: t('flowDebug.confirmPublishDirtyTitle'),
+              content: t('flowDebug.confirmPublishDirtyBody'),
+              okButtonProps: { danger: true },
+              onOk: () => publishDraftAction(opts),
+            });
+            return;
+          }
+          void publishDraftAction(opts);
+        }}
+        onRetryRun={() => { void retryRunAction(); }}
+        onRecoverRun={() => { void recoverRunAction(); }}
+        onTogglePanel={togglePanel}
+      />
+
+      <div className="flow-debugger-body">
+        {(visiblePanels.includes('versions') || visiblePanels.includes('runs')) && (
+          <div className="flow-debugger-left-column">
+            {visiblePanels.includes('versions') && (
+              <VersionsSidePanel
+                versions={rawVersions as VersionItem[]}
+                applyingVersion={applyingVersion}
+                onVersionClick={(item) => {
+                  // выбор версии пишем в URL как canonical name@version (контекст ассистента её читает)
+                  const canonical = item.canonical_name || (baseFlowId ? `${baseFlowId}@${item.version}` : null);
+                  if (canonical) replaceQueryParam('flowId', canonical);
+                  handleVersionClick(item);
+                }}
+                onHide={() => hidePanel('versions')}
+              />
+            )}
+            {visiblePanels.includes('runs') && (
+              <RunsSidePanel
+                runs={debugRunsWithLiveStatus}
+                selectedRunId={selectedRunId}
+                projectNameById={projectNameById}
+                onSelectRun={setSelectedRunId}
+                onRefresh={() => { void refreshDebugRuns(); }}
+                onHide={() => hidePanel('runs')}
+              />
+            )}
+          </div>
+        )}
+
+        {(isGraphPanelVisible || isInfoPanelVisible) && (
+          <div
+            ref={centerColumnRef}
+            className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
+            style={centerColumnStyle}
+          >
+            {isGraphPanelVisible && (
+              <GraphCenterPanel
+                graphPanelRef={graphPanelRef}
+                isGraphFullscreen={isGraphFullscreen}
+                toggleGraphFullscreen={toggleGraphFullscreen}
+                onHideGraph={() => hidePanel('graph')}
+                centerTab={effectiveCenterTab}
+                setCenterTab={setCenterTab}
+                tabs={tabs}
+                run={run}
+                nodeExecutions={nodeExecutions}
+                isActive={isActive}
+                selectedRunId={selectedRunId}
+                onNodeClick={handleNodeClick}
+                onRefreshAfterGateResolve={async () => { await refresh(); }}
+                baseFlowId={baseFlowId}
+                draftVersion={draftVersion}
+                draftContentKey={mountedDraftContentKeyRef.current}
+                monacoTheme={monacoTheme}
+                onDraftSaved={() => { void loadFlowData(); }}
+                onDraftDirtyChange={setIsDraftDirty}
+              />
+            )}
+
+            {isInfoPanelVisible && (
+              <ExecutionInfoPanel
+                centerColumnRef={centerColumnRef}
+                infoPanelRef={infoPanelRef}
+                infoPanelHeightPx={infoPanelHeightPx}
+                setInfoPanelHeightPx={setInfoPanelHeightPx}
+                isInfoFullscreen={isInfoFullscreen}
+                toggleInfoFullscreen={toggleInfoFullscreen}
+                hasResizableCenterPanels={hasResizableCenterPanels}
+                hidePanel={() => hidePanel('info')}
+                infoScope={infoScope}
+                setInfoScope={setInfoScope}
+                selectedNode={selectedNode}
+                selectedNodeExec={selectedNodeExec}
+                selectedRunId={selectedRunId}
+                run={run}
+                nodeExecutions={nodeExecutions}
+                onRunUpdated={async () => {
+                  await refresh();
+                  await refreshDebugRuns();
+                }}
+              />
+            )}
+          </div>
+        )}
+
+        {visiblePanels.includes('timeline') && (
+          <TimelineSidePanel
+            nodeExecutions={nodeExecutions}
+            onSelectExec={handleTimelineSelectExec}
+            onHide={() => hidePanel('timeline')}
+          />
+        )}
+      </div>
+
+      <RunDraftModal
+        open={runDraftModalOpen}
+        starting={starting}
+        runDraftForm={runDraftForm}
+        runDraftRequiredEnvVars={runDraftRequiredEnvVars}
+        onOk={() => { void confirmRunDraft(); }}
+        onCancel={() => setRunDraftModalOpen(false)}
+      />
+    </div>
+  );
+}

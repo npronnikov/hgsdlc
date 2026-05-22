@@ -1,0 +1,82 @@
+package ru.hgd.sdlc.application.execution.port.out;
+
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+public interface AcpRuntimePort {
+    AcpTurnResult executeNodeTurn(NodeTurnRequest request);
+
+    AcpTurnResult executeAskTurn(AskTurnRequest request, AcpTurnListener listener);
+
+    void cancelTurn(CancelTurnRequest request);
+
+    AcpSessionModels loadSessionModels(SessionModelsRequest request);
+
+    record NodeTurnRequest(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            String codingAgent,
+            Path runWorkspaceRoot,
+            Path promptPath,
+            Path stdoutPath,
+            Path stderrPath,
+            String requestedModel,
+            AiSessionMode sessionMode,
+            AcpSessionOperation sessionOperation,
+            String sessionId,
+            String resumeStrategy,
+            String sessionLookup,
+            List<String> additionalCliArgs,
+            Map<String, String> environment,
+            String mcpConfigFingerprint
+    ) {
+        public NodeTurnRequest {
+            additionalCliArgs = additionalCliArgs == null ? List.of() : List.copyOf(additionalCliArgs);
+            environment = environment == null ? Map.of() : Map.copyOf(environment);
+            mcpConfigFingerprint = mcpConfigFingerprint == null ? "" : mcpConfigFingerprint;
+        }
+    }
+
+    record AskTurnRequest(
+            RunEntity run,
+            UUID gateId,
+            String codingAgent,
+            Path runWorkspaceRoot,
+            String prompt,
+            Path stdoutPath,
+            Path stderrPath,
+            String requestedModel,
+            String sessionId
+    ) {
+    }
+
+    record CancelTurnRequest(
+            RunEntity run,
+            UUID gateId,
+            String codingAgent,
+            Path runWorkspaceRoot,
+            String sessionId
+    ) {
+    }
+
+    record SessionModelsRequest(
+            RunEntity run,
+            UUID gateId,
+            String codingAgent,
+            Path runWorkspaceRoot,
+            String sessionId
+    ) {
+    }
+}
