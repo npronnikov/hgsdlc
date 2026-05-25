@@ -71,6 +71,7 @@ public class ExternalRuntimeController {
                 request.featureRequest(),
                 aiSessionMode,
                 publishMode,
+                request.gateMode(),
                 request.workBranch(),
                 request.prCommitStrategy(),
                 request.debugMode()
@@ -98,6 +99,7 @@ public class ExternalRuntimeController {
             @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
