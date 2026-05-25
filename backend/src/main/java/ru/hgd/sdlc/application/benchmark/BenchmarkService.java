@@ -310,6 +310,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 runARootPath.toString(),
                 createdBy,
                 now,
+                RunGateMode.REQUIRE_ALL_GATES,
                 false,
                 false
         );
@@ -334,6 +335,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 runBRootPath.toString(),
                 createdBy,
                 now,
+                RunGateMode.REQUIRE_ALL_GATES,
                 false,
                 false
         );
