@@ -486,6 +486,7 @@ export default function Settings() {
         rules_policy: data?.rules_policy || defaultRulesPolicy(),
         agent_settings_json: typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
         agent_settings_json_enabled: Boolean(data?.agent_settings_json_enabled),
+        agent_login_shell_enabled: data?.agent_login_shell_enabled ?? true,
         catalog_repo_url: data?.catalog_repo_url || DEFAULT_CATALOG_REPO_URL,
         catalog_default_branch: data?.catalog_default_branch || 'main',
         catalog_verify_checksum: data?.catalog_verify_checksum ?? true,
@@ -514,6 +515,7 @@ export default function Settings() {
         rules_policy: defaultRulesPolicy(),
         agent_settings_json: '',
         agent_settings_json_enabled: false,
+        agent_login_shell_enabled: true,
         catalog_repo_url: DEFAULT_CATALOG_REPO_URL,
         catalog_default_branch: 'main',
         catalog_verify_checksum: true,
@@ -588,6 +590,7 @@ export default function Settings() {
             rules_policy: values.rules_policy ?? defaultRulesPolicy(),
             agent_settings_json: values.agent_settings_json,
             agent_settings_json_enabled: values.agent_settings_json_enabled ?? null,
+            agent_login_shell_enabled: values.agent_login_shell_enabled ?? true,
           }),
         });
       }
@@ -769,6 +772,11 @@ export default function Settings() {
                           </Button>
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <SettingRow label="Load login profile" hint="On: use `bash -lc` (loads login profile). Off: use `bash -c` only.">
+                            <Form.Item name="agent_login_shell_enabled" noStyle valuePropName="checked">
+                              <Switch checkedChildren="On" unCheckedChildren="Off" />
+                            </Form.Item>
+                          </SettingRow>
                           <SettingRowExpanded
                             label="Launch command"
                             hint="Placeholders: {{PROMPT}}, {{PROMPT_FILE}}"

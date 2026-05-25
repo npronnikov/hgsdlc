@@ -113,7 +113,7 @@ public class GateAskService {
         try {
             result = processExecutionPort.execute(new ProcessExecutionPort.ProcessExecutionRequest(
                     run.getId(),
-                    List.of("bash", "-lc", command),
+                    toShellCommand(command),
                     resolveProjectRoot(run),
                     settingsService.getAiTimeoutSeconds(),
                     stdoutPath,
@@ -261,6 +261,11 @@ public class GateAskService {
             return "''";
         }
         return "'" + value.replace("'", "'\"'\"'") + "'";
+    }
+
+    private List<String> toShellCommand(String commandScript) {
+        String bashMode = settingsService.isAgentLoginShellEnabled() ? "-lc" : "-c";
+        return List.of("bash", bashMode, commandScript);
     }
 
     private String readResource(Resource resource) {

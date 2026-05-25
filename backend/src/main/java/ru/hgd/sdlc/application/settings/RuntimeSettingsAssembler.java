@@ -70,6 +70,7 @@ public class RuntimeSettingsAssembler {
                 strOr(all, settingsJsonKey, ""),
                 agentTemplateLoader.loadTemplate(codingAgent),
                 boolOr(all, settingsJsonEnabledKey, false),
+                boolOr(all, SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY, true),
                 strOr(all, SettingsService.CATALOG_REPO_URL_KEY, ""),
                 strOr(all, SettingsService.CATALOG_DEFAULT_BRANCH_KEY, ""),
                 boolOr(all, SettingsService.CATALOG_VERIFY_CHECKSUM_KEY, true),
@@ -136,6 +137,7 @@ public class RuntimeSettingsAssembler {
             String rulesPolicy,
             String agentSettingsJson,
             Boolean agentSettingsJsonEnabled,
+            Boolean agentLoginShellEnabled,
             String actorId
     ) {
         SystemSetting workspaceSetting = systemSettingStore.updateWorkspaceRoot(workspaceRoot, actorId);
@@ -173,11 +175,17 @@ public class RuntimeSettingsAssembler {
                 : systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent);
         SystemSetting settingsJsonEnabledSetting = systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(
                 normalizedAgent, normalizedAgentSettingsJsonEnabled, actorId);
+        boolean normalizedAgentLoginShellEnabled = agentLoginShellEnabled != null
+                ? agentLoginShellEnabled
+                : systemSettingStore.isAgentLoginShellEnabled();
+        SystemSetting loginShellEnabledSetting = systemSettingStore.updateAgentLoginShellEnabled(
+                normalizedAgentLoginShellEnabled, actorId);
 
         systemSettingStore.latestOf(
                 workspaceSetting, codingAgentSetting, aiTimeoutSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
-                initCommandSetting, rulesPolicySetting, settingsJsonSetting, settingsJsonEnabledSetting
+                initCommandSetting, rulesPolicySetting, settingsJsonSetting, settingsJsonEnabledSetting,
+                loginShellEnabledSetting
         );
 
         return getRuntimeSettings();

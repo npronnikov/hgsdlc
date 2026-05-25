@@ -11,6 +11,7 @@ public record UpdateRuntimeSettingsCommand(
         String rulesPolicy,
         String agentSettingsJson,
         Boolean agentSettingsJsonEnabled,
+        Boolean agentLoginShellEnabled,
         String actorId
 ) {
 }

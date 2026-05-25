@@ -148,6 +148,45 @@ class SettingsServiceTest {
     }
 
     @Test
+    void agentLoginShellFlagDefaultsToTrueAndCanBeDisabled() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+        Assertions.assertTrue(service.isAgentLoginShellEnabled());
+        Assertions.assertTrue(service.getRuntimeSettings().agentLoginShellEnabled());
+
+        service.updateRuntimeSettings(
+                "/tmp/workspace",
+                "qwen",
+                900,
+                false,
+                "en",
+                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen -p \"/init\" --approval-mode yolo",
+                "smart",
+                "",
+                false,
+                false,
+                "tester"
+        );
+
+        Assertions.assertEquals("false", storage.get(SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY).getSettingValue());
+        Assertions.assertFalse(service.isAgentLoginShellEnabled());
+        Assertions.assertFalse(service.getRuntimeSettings().agentLoginShellEnabled());
+    }
+
+    @Test
     void updateCatalogSettingsKeepsExistingValuesWhenFieldsAreMissing() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);

@@ -177,7 +177,7 @@ public abstract class CodingAgentPort {
         String commandScript = runInitBeforeLaunch
                 ? composeInitAndLaunchCommand(promptPackage.prompt(), promptPath, projectRoot, launchCommand)
                 : launchCommand;
-        List<String> command = List.of("bash", "-lc", commandScript);
+        List<String> command = toShellCommand(commandScript);
 
         return new AgentInvocationContext(
             projectRoot,
@@ -387,6 +387,11 @@ public abstract class CodingAgentPort {
             .replace("{{PROMPT_FILE}}", shellQuote(promptPath == null ? "" : promptPath.toString()))
             .replace("{{PROMPT}}", shellQuote(prompt))
             .replace("{{PROJECT_ROOT}}", shellQuote(projectRoot == null ? "" : projectRoot.toString()));
+    }
+
+    private List<String> toShellCommand(String script) {
+        String bashMode = settingsService.isAgentLoginShellEnabled() ? "-lc" : "-c";
+        return List.of("bash", bashMode, script);
     }
 
     protected String shellQuote(String value) {
