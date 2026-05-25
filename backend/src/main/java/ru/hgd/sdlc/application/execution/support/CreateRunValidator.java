@@ -62,10 +62,13 @@ public class CreateRunValidator {
         if ("local".equals(normalized)) {
             return RunPublishMode.LOCAL;
         }
+        if ("direct_push".equals(normalized)) {
+            return RunPublishMode.DIRECT_PUSH;
+        }
         if ("pr".equals(normalized)) {
             return RunPublishMode.PR;
         }
-        throw new ValidationException("publish_mode must be local, branch or pr");
+        throw new ValidationException("publish_mode must be local, branch, direct_push or pr");
     }
 
     public PrCommitStrategy resolvePrCommitStrategy(RunPublishMode publishMode, String rawStrategy) {

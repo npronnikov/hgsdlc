@@ -155,7 +155,7 @@ public class RunLifecycleService {
         String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), command.targetBranch());
         RunPublishStatus initialPublishStatus = RunPublishStatus.PENDING;
         RunPublishStatus initialPushStatus = switch (publishMode) {
-            case PR, BRANCH -> RunPublishStatus.PENDING;
+            case PR, BRANCH, DIRECT_PUSH -> RunPublishStatus.PENDING;
             case LOCAL -> RunPublishStatus.SKIPPED;
         };
         RunPublishStatus initialPrStatus = publishMode == RunPublishMode.PR
