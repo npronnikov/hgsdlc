@@ -83,6 +83,7 @@ export default function RunLaunch() {
           project_id: initialProjectId || undefined,
           target_branch: initialProject?.default_branch || 'main',
           ai_session_mode: 'isolated_attempt_sessions',
+          gate_mode: 'require_all_gates',
           publish_mode: 'branch',
           pr_commit_strategy: 'squash',
         });
@@ -175,6 +176,7 @@ export default function RunLaunch() {
           flow_canonical_name: selectedFlowCanonical,
           feature_request: values.feature_request,
           ai_session_mode: values.ai_session_mode,
+          gate_mode: values.gate_mode,
           publish_mode: values.publish_mode,
           work_branch: values.work_branch?.trim() || undefined,
           pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
@@ -305,6 +307,24 @@ export default function RunLaunch() {
                         />
                       </Form.Item>
                     </Col>
+                    <Col xs={24} md={12}>
+                      <Form.Item
+                        label="Gate mode"
+                        name="gate_mode"
+                        rules={[{ required: true, message: 'Select gate mode' }]}
+                        initialValue="require_all_gates"
+                      >
+                        <Select
+                          options={[
+                            { value: 'skip_all_gates', label: 'Skip all gates' },
+                            { value: 'require_all_gates', label: 'Require all gates' },
+                            { value: 'require_po_gates_only', label: 'Require PO gates only' },
+                          ]}
+                        />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Row gutter={12}>
                     <Col xs={24} md={12}>
                       <Form.Item
                         label="Work branch"
