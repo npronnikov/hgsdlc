@@ -7,13 +7,13 @@ description: >
   Режим свободного исследования: thinking partner для проработки идей,
   изучения текущих спецификаций (openspec/specs/) и выявления скоупа
   предстоящего изменения. Не реализует код — только помогает думать.
-coding_agent: claude
+coding_agent: qwen
 team_code: Demo
 platform_code: BACK
 tags:
   - openspec
-  - explore
   - planning
+  - analysis
 skill_kind: planning
 scope: organization
 approval_status: draft

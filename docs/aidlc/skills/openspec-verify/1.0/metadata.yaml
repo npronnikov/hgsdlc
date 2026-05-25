@@ -8,13 +8,14 @@ description: >
   полнота (все задачи и требования покрыты), корректность (код соответствует
   спекам), согласованность (следует решениям из design.md).
   Формирует отчёт с CRITICAL / WARNING / SUGGESTION приоритетами.
-coding_agent: claude
+coding_agent: qwen
 team_code: Demo
 platform_code: BACK
 tags:
   - openspec
-  - verify
   - review
+  - quality
+  - analysis
 skill_kind: review
 scope: organization
 approval_status: draft

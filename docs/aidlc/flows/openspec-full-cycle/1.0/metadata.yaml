@@ -8,12 +8,12 @@ description: >
   создание delta-specs и артефактов изменения → апрув → реализация кода →
   верификация → финальный акцепт → актуализация документации и архивирование.
   Результат: реализованная фича + актуализированные openspec/specs/.
-coding_agent: claude
+coding_agent: qwen
 team_code: Demo
 platform_code: BACK
 tags:
   - openspec
-  - spec-driven
+  - sdd
   - full-cycle
   - documentation
 scope: organization
