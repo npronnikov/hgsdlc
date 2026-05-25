@@ -70,7 +70,8 @@ public class PublishPipelineTxService {
         if (run.getPublishMode() == RunPublishMode.PR) {
             run.setPushStatus(RunPublishStatus.PENDING);
             run.setPrStatus(RunPublishStatus.PENDING);
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH) {
+        } else if (run.getPublishMode() == RunPublishMode.BRANCH
+                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
             run.setPushStatus(RunPublishStatus.PENDING);
             run.setPrStatus(RunPublishStatus.SKIPPED);
         } else {
@@ -112,7 +113,8 @@ public class PublishPipelineTxService {
             if (run.getPrStatus() == RunPublishStatus.FAILED) {
                 run.setPrStatus(RunPublishStatus.PENDING);
             }
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH) {
+        } else if (run.getPublishMode() == RunPublishMode.BRANCH
+                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
             if (run.getPushStatus() == RunPublishStatus.FAILED || run.getPushStatus() == RunPublishStatus.SKIPPED) {
                 run.setPushStatus(RunPublishStatus.PENDING);
             }
@@ -245,7 +247,8 @@ public class PublishPipelineTxService {
         if (run.getPublishMode() == RunPublishMode.PR) {
             run.setPushStatus(RunPublishStatus.SUCCEEDED);
             run.setPrStatus(RunPublishStatus.SUCCEEDED);
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH) {
+        } else if (run.getPublishMode() == RunPublishMode.BRANCH
+                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
             run.setPushStatus(RunPublishStatus.SUCCEEDED);
             run.setPrStatus(RunPublishStatus.SKIPPED);
         } else {
