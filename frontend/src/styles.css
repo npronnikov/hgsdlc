@@ -2774,6 +2774,25 @@ body {
   margin-top: 0;
 }
 
+.run-launch-publish-mode-item {
+  margin-bottom: 6px;
+}
+
+.run-launch-warning-item {
+  margin-top: 8px;
+  margin-bottom: 12px;
+}
+
+.run-launch-warning-tag.ant-tag {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  white-space: normal;
+  color: var(--text);
+  line-height: 1.5;
+}
+
 .run-launch-preview-card .ant-card-body {
   display: flex;
   flex-direction: column;

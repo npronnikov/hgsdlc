@@ -289,6 +289,7 @@ export default function RunLaunch() {
                   <Row gutter={12}>
                     <Col xs={24} md={12}>
                       <Form.Item
+                        className="run-launch-publish-mode-item"
                         label="Publish mode"
                         name="publish_mode"
                         rules={[{ required: true, message: 'Select publish mode' }]}
@@ -314,10 +315,11 @@ export default function RunLaunch() {
                     </Col>
                   </Row>
                   {publishModeValue === 'direct_push' && (
-                    <Card size="small" className="run-launch-warning-card">
-                      <Tag color="warning">Warning</Tag>
-                      If target branch changes before publish, run will fail with PUBLISH_FAILED.
-                    </Card>
+                    <Form.Item className="run-launch-warning-item">
+                      <Tag color="warning" className="run-launch-warning-tag">
+                        Warning: If target branch changes before publish, run will fail with PUBLISH_FAILED.
+                      </Tag>
+                    </Form.Item>
                   )}
                   {prModeEnabled && publishModeValue === 'pr' && (
                     <Form.Item
