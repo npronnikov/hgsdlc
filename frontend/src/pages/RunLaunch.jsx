@@ -313,6 +313,12 @@ export default function RunLaunch() {
                       </Form.Item>
                     </Col>
                   </Row>
+                  {publishModeValue === 'direct_push' && (
+                    <Card size="small" className="run-launch-warning-card">
+                      <Tag color="warning">Warning</Tag>
+                      If target branch changes before publish, run will fail with PUBLISH_FAILED.
+                    </Card>
+                  )}
                   {prModeEnabled && publishModeValue === 'pr' && (
                     <Form.Item
                       label="PR commit strategy"
