@@ -91,6 +91,9 @@ function publishHeadline(run) {
   if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
     return 'Published to branch';
   }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
+    return 'Published directly to target branch';
+  }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
     return 'Published locally';
   }
@@ -116,6 +119,9 @@ function publishSubtitle(run) {
   if (run.publish_mode === 'branch') {
     return 'Runtime prepares final commit and pushes work branch without creating pull request.';
   }
+  if (run.publish_mode === 'direct_push') {
+    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
+  }
   if (run.publish_mode === 'local') {
     return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
   }
@@ -124,6 +130,13 @@ function publishSubtitle(run) {
   }
   return 'Publish mode is not set for this run.';
 }
+
+const DIRECT_PUSH_ERROR_HINTS = {
+  TARGET_BRANCH_MOVED: 'Target branch moved before publish. Retry the run after syncing with latest target branch state.',
+  TARGET_PUSH_REJECTED: 'Remote rejected direct push (non-fast-forward or policy). Re-run from fresh branch state.',
+  TARGET_PUSH_AUTH_FAILED: 'Authentication failed for direct push. Check SCM credentials and permissions.',
+  TARGET_SYNC_FAILED: 'Failed to fetch target branch before push. Check network/remote availability.',
+};
 
 function parseCanonicalSkillRef(skillRef) {
   if (!skillRef) {
@@ -575,6 +588,9 @@ export default function NodeDetailPanel({
     }
 
     const publishPhaseVisible = isPublishPhaseVisible(run);
+    const directPushErrorHint = run?.publish_mode === 'direct_push'
+      ? DIRECT_PUSH_ERROR_HINTS[run?.error_code] || null
+      : null;
     const publishStages = [
       {
         key: 'publish',
@@ -586,7 +602,9 @@ export default function NodeDetailPanel({
         key: 'push',
         label: 'Push',
         status: publishPhaseVisible ? run?.push_status : null,
-        hint: 'Push work branch to remote',
+        hint: run?.publish_mode === 'direct_push'
+          ? 'Push HEAD directly to target branch'
+          : 'Push work branch to remote',
       },
       {
         key: 'pr',
@@ -711,6 +729,9 @@ export default function NodeDetailPanel({
                   <Text>
                     <Text strong>Step:</Text> {run?.publish_error_step || '—'}
                   </Text>
+                  {directPushErrorHint && (
+                    <Text type="warning">{directPushErrorHint}</Text>
+                  )}
                   <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
                 </Space>
               </Card>
