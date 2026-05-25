@@ -19,6 +19,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.util.List;
@@ -146,9 +147,15 @@ public class RunGateOrchestrationService {
     }
 
     private boolean shouldSkipGate(RunEntity run, NodeModel node) {
-        if (!run.isSkipGates()) {
-            return false;
-        }
+        RunGateMode gateMode = run.getGateMode() == null ? RunGateMode.REQUIRE_ALL_GATES : run.getGateMode();
+        return switch (gateMode) {
+            case REQUIRE_ALL_GATES -> false;
+            case SKIP_ALL_GATES -> true;
+            case REQUIRE_PO_GATES_ONLY -> isNotPoGate(node);
+        };
+    }
+
+    private boolean isNotPoGate(NodeModel node) {
         List<String> allowedRoles = node.getAllowedRoles();
         if (allowedRoles == null || allowedRoles.isEmpty()) {
             return true;
