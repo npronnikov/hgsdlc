@@ -144,7 +144,13 @@ public class RunPublishService {
                 publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
             }
 
-            if (run.getPublishMode() == RunPublishMode.PR || run.getPublishMode() == RunPublishMode.BRANCH) {
+            if (run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
+                run = getRun(runId);
+                if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
+                    pushTargetBranchDirect(run);
+                    publishPipelineTxService.markPublishPushSucceeded(runId);
+                }
+            } else if (run.getPublishMode() == RunPublishMode.PR || run.getPublishMode() == RunPublishMode.BRANCH) {
                 run = getRun(runId);
                 if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
                     pushWorkBranch(run);
@@ -257,30 +263,73 @@ public class RunPublishService {
     }
 
     private void pushWorkBranch(RunEntity run) {
-        Project project = resolveProject(run.getProjectId());
-        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
-        if (repoUrl == null) {
-            throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Project repo_url is empty");
-        }
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        Path root = resolveProjectRoot(run);
-        List<String> command = new ArrayList<>(List.of("git", "-C", root.toString()));
-        String token = TextUtil.trimToNull(settings.scmApiToken());
-        if (isHttpRepoUrl(repoUrl) && token != null) {
-            String username = TextUtil.trimToNull(settings.gitUsername());
-            if (username == null) {
-                username = DEFAULT_PUSH_USER;
-            }
-            command.add("-c");
-            command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, token));
-        }
-        command.addAll(List.of("push", "--set-upstream", "origin", run.getWorkBranch()));
+        List<String> command = buildPushCommand(run, List.of("push", "--set-upstream", "origin", run.getWorkBranch()));
         runGitOrThrow(
                 run,
                 "final_push",
                 command,
                 "push"
         );
+    }
+
+    private void pushTargetBranchDirect(RunEntity run) {
+        publishPipelineTxService.appendPublishAuditEvent(
+                run.getId(),
+                "publish_target_sync_started",
+                Map.of("target_branch", run.getTargetBranch())
+        );
+        fetchTargetBranch(run);
+        publishPipelineTxService.appendPublishAuditEvent(
+                run.getId(),
+                "publish_target_sync_finished",
+                Map.of("target_branch", run.getTargetBranch())
+        );
+        ensureHeadContainsTarget(run);
+        publishPipelineTxService.appendPublishAuditEvent(
+                run.getId(),
+                "publish_target_ff_check_passed",
+                Map.of("target_branch", run.getTargetBranch())
+        );
+        publishPipelineTxService.appendPublishAuditEvent(
+                run.getId(),
+                "publish_target_push_started",
+                Map.of("target_branch", run.getTargetBranch())
+        );
+        runGitOrThrowWithMapper(
+                run,
+                "push_target_branch",
+                buildPushCommand(run, List.of("push", "origin", "HEAD:" + run.getTargetBranch())),
+                "push",
+                this::mapDirectPushError
+        );
+        publishPipelineTxService.appendPublishAuditEvent(
+                run.getId(),
+                "publish_target_push_finished",
+                Map.of("target_branch", run.getTargetBranch())
+        );
+    }
+
+    private void fetchTargetBranch(RunEntity run) {
+        Path root = resolveProjectRoot(run);
+        runGitOrThrowWithMapper(
+                run,
+                "fetch_target_branch",
+                List.of("git", "-C", root.toString(), "fetch", "origin", run.getTargetBranch()),
+                "push",
+                result -> new PublishException("push", "TARGET_SYNC_FAILED", "Failed to fetch target branch")
+        );
+    }
+
+    private void ensureHeadContainsTarget(RunEntity run) {
+        Path root = resolveProjectRoot(run);
+        CommandResult result = runGit(
+                run,
+                "ff_check_target_branch",
+                List.of("git", "-C", root.toString(), "merge-base", "--is-ancestor", "origin/" + run.getTargetBranch(), "HEAD")
+        );
+        if (result.exitCode() != 0) {
+            throw new PublishException("push", "TARGET_BRANCH_MOVED", "Target branch moved and is not ancestor of HEAD");
+        }
     }
 
     private ScmApiClient.PrResult createOrFindPullRequest(RunEntity run) {
@@ -341,6 +390,54 @@ public class RunPublishService {
                         + "; stderr_log=" + result.stderrPath()
                         + "; stderr=" + TextUtil.truncate(result.stderr(), 2000)
         );
+    }
+
+    private CommandResult runGitOrThrowWithMapper(
+            RunEntity run,
+            String opName,
+            List<String> command,
+            String step,
+            java.util.function.Function<CommandResult, PublishException> errorMapper
+    ) {
+        CommandResult result = runGit(run, opName, command);
+        if (result.exitCode() == 0) {
+            return result;
+        }
+        throw errorMapper.apply(result);
+    }
+
+    private PublishException mapDirectPushError(CommandResult result) {
+        String stderr = TextUtil.trimToNull(result.stderr());
+        String normalized = stderr == null ? "" : stderr.toLowerCase(Locale.ROOT);
+        if (normalized.contains("non-fast-forward") || normalized.contains("fetch first")) {
+            return new PublishException("push", "TARGET_PUSH_REJECTED", "Push rejected: target branch changed");
+        }
+        if (normalized.contains("authentication") || normalized.contains("permission denied") || normalized.contains("403")) {
+            return new PublishException("push", "TARGET_PUSH_AUTH_FAILED", "Push authentication failed");
+        }
+        return new PublishException("push", "TARGET_PUSH_REJECTED", "Push rejected by remote policy");
+    }
+
+    private List<String> buildPushCommand(RunEntity run, List<String> pushArgs) {
+        Project project = resolveProject(run.getProjectId());
+        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
+        if (repoUrl == null) {
+            throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Project repo_url is empty");
+        }
+        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
+        Path root = resolveProjectRoot(run);
+        List<String> command = new ArrayList<>(List.of("git", "-C", root.toString()));
+        String token = TextUtil.trimToNull(settings.scmApiToken());
+        if (isHttpRepoUrl(repoUrl) && token != null) {
+            String username = TextUtil.trimToNull(settings.gitUsername());
+            if (username == null) {
+                username = DEFAULT_PUSH_USER;
+            }
+            command.add("-c");
+            command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, token));
+        }
+        command.addAll(pushArgs);
+        return command;
     }
 
     private CommandResult runGit(RunEntity run, String opName, List<String> command) {

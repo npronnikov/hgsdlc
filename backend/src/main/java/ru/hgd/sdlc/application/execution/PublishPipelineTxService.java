@@ -266,6 +266,19 @@ public class PublishPipelineTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void appendPublishAuditEvent(UUID runId, String eventType, Object payload) {
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                eventType,
+                ActorType.SYSTEM,
+                "runtime",
+                payload
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity resetPublishForRetry(UUID runId, String actorId) {
         RunEntity run = getRun(runId);
         if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {
