@@ -229,6 +229,75 @@ function normalizePath(value) {
   return String(value || '').trim().replace(/\\/g, '/');
 }
 
+function hasGlobSyntax(value) {
+  return /[*?[\]]/.test(String(value || ''));
+}
+
+function escapeRegexChar(value) {
+  return value.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+}
+
+function globToRegex(glob) {
+  const source = normalizePath(glob);
+  let pattern = '';
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i];
+    if (char === '*') {
+      const next = source[i + 1];
+      if (next === '*') {
+        const after = source[i + 2];
+        if (after === '/') {
+          pattern += '(?:.*/)?';
+          i += 2;
+          continue;
+        }
+        pattern += '.*';
+        i += 1;
+        continue;
+      }
+      pattern += '[^/]*';
+      continue;
+    }
+    if (char === '?') {
+      pattern += '[^/]';
+      continue;
+    }
+    if (char === '[') {
+      const closeIndex = source.indexOf(']', i + 1);
+      if (closeIndex > i + 1) {
+        pattern += source.slice(i, closeIndex + 1);
+        i = closeIndex;
+        continue;
+      }
+    }
+    pattern += escapeRegexChar(char);
+  }
+  return new RegExp(`^${pattern}$`);
+}
+
+function globMatchesPath(path, pattern) {
+  const normalizedPath = normalizePath(path).replace(/^\/+/, '');
+  const normalizedPattern = normalizePath(pattern).replace(/^\/+/, '');
+  if (!normalizedPath || !normalizedPattern) {
+    return false;
+  }
+  try {
+    const regex = globToRegex(normalizedPattern);
+    if (regex.test(normalizedPath)) {
+      return true;
+    }
+    const segments = normalizedPath.split('/');
+    for (let i = 1; i < segments.length; i += 1) {
+      if (regex.test(segments.slice(i).join('/'))) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function pathMatchesDeclaration(artifactPath, declaredPath) {
   const normalizedDeclared = normalizePath(declaredPath);
   if (!normalizedDeclared) {
@@ -237,6 +306,9 @@ function pathMatchesDeclaration(artifactPath, declaredPath) {
   const normalizedArtifact = normalizePath(artifactPath);
   if (normalizedArtifact === normalizedDeclared) {
     return true;
+  }
+  if (hasGlobSyntax(normalizedDeclared)) {
+    return globMatchesPath(normalizedArtifact, normalizedDeclared);
   }
   return normalizedArtifact.endsWith(`/${normalizedDeclared}`);
 }

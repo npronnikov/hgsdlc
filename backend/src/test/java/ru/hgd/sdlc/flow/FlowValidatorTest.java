@@ -427,6 +427,85 @@ class FlowValidatorTest {
     }
 
     @Test
+    void producedArtifactsGlobInFileNameIsForbidden() {
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .handlers(aiHandlers("done"))
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("spec/*/*.md").scope("project").required(true).build()
+                ))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("done")
+                .nodes(List.of(ai, done))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("glob in file name is forbidden")));
+    }
+
+    @Test
+    void executionContextArtifactRefGlobInFileNameIsForbidden() {
+        NodeModel source = NodeModel.builder()
+                .id("source")
+                .type("command")
+                .instruction("generate")
+                .handlers(Map.of("on_success", hc("consumer")))
+                .executionContext(List.of())
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().path("spec/feature/tasks.md").scope("project").required(true).build()
+                ))
+                .build();
+        NodeModel consumer = NodeModel.builder()
+                .id("consumer")
+                .type("ai")
+                .routingType("static")
+                .instruction("consume")
+                .handlers(aiHandlers("done"))
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder()
+                                .type("artifact_ref")
+                                .scope("project")
+                                .path("spec/*/*.md")
+                                .required(true)
+                                .nodeId("source")
+                                .build()
+                ))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("source")
+                .failureNodeId("done")
+                .nodes(List.of(source, consumer, done))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("glob in file name is forbidden")));
+    }
+
+    @Test
     void reworkDiscardRequiresCheckpointEnabledTargetNode() {
         NodeModel executor = NodeModel.builder()
                 .id("executor")

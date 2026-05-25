@@ -493,6 +493,9 @@ public class FlowValidator {
             if (entry.getPath() == null || entry.getPath().isBlank()) {
                 errors.add("execution_context path is required: " + node.getId());
             } else {
+                if (isGlobInFileName(entry.getPath())) {
+                    errors.add("execution_context glob in file name is forbidden: " + node.getId() + " -> " + entry.getPath());
+                }
                 String scope = normalize(entry.getScope());
                 if (scope == null) {
                     errors.add("execution_context scope is required: " + node.getId());
@@ -524,6 +527,8 @@ public class FlowValidator {
                 }
                 if (entry.getPath() == null || entry.getPath().isBlank()) {
                     errors.add("produced_artifacts path is required: " + node.getId());
+                } else if (isGlobInFileName(entry.getPath())) {
+                    errors.add("produced_artifacts glob in file name is forbidden: " + node.getId() + " -> " + entry.getPath());
                 }
                 String scope = normalize(entry.getScope());
                 if (scope == null) {
@@ -775,6 +780,25 @@ public class FlowValidator {
             return null;
         }
         return trimmed;
+    }
+
+    private boolean isGlobInFileName(String path) {
+        String normalized = normalizePath(path);
+        if (normalized == null) {
+            return false;
+        }
+        int slash = normalized.lastIndexOf('/');
+        String fileName = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+        if (fileName.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < fileName.length(); i++) {
+            char ch = fileName.charAt(i);
+            if (ch == '*' || ch == '?' || ch == '[' || ch == ']') {
+                return true;
+            }
+        }
+        return false;
     }
 
     private record HumanInputArtifactExpectation(
