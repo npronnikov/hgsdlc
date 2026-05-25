@@ -119,6 +119,10 @@ public class RuntimeSettingsAssembler {
             options.add(new SettingsService.PublishModeOption("local", "Local (commit only)"));
         }
         options.add(new SettingsService.PublishModeOption("branch", includeLocal ? "Branch (push branch)" : "Branch"));
+        options.add(new SettingsService.PublishModeOption(
+                "direct_push",
+                includeLocal ? "Direct Push (target branch)" : "Direct Push"
+        ));
         if (prAvailable) {
             options.add(new SettingsService.PublishModeOption("pr", includeLocal ? "PR (push + create PR)" : "Pull Request"));
         }
