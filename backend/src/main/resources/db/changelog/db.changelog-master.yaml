@@ -103,3 +103,5 @@ databaseChangeLog:
       file: db/changelog/056-api-key-allowed-projects.sql
   - include:
       file: db/changelog/057-node-checkpoint-ref.sql
+  - include:
+      file: db/changelog/058-runtime-gate-mode.sql
