@@ -10,6 +10,7 @@
     "payload" : {
       "ai_session_mode" : "isolated_attempt_sessions",
       "flow_canonical_name" : "baseline-flow@1.0",
+      "gate_mode" : "require_all_gates",
       "pr_commit_strategy" : null,
       "project_id" : "<uuid>",
       "publish_mode" : "local",

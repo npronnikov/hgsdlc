@@ -7,6 +7,7 @@ import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -62,10 +63,26 @@ public class CreateRunValidator {
         if ("local".equals(normalized)) {
             return RunPublishMode.LOCAL;
         }
+        if ("direct_push".equals(normalized)) {
+            return RunPublishMode.DIRECT_PUSH;
+        }
         if ("pr".equals(normalized)) {
             return RunPublishMode.PR;
         }
-        throw new ValidationException("publish_mode must be local, branch or pr");
+        throw new ValidationException("publish_mode must be local, branch, direct_push or pr");
+    }
+
+    public RunGateMode resolveGateMode(String rawMode) {
+        String trimmed = TextUtil.trimToNull(rawMode);
+        if (trimmed == null) {
+            return RunGateMode.REQUIRE_ALL_GATES;
+        }
+        String normalized = TextUtil.normalize(trimmed);
+        try {
+            return RunGateMode.fromApiValue(normalized);
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException("Unsupported gate_mode: " + normalized);
+        }
     }
 
     public PrCommitStrategy resolvePrCommitStrategy(RunPublishMode publishMode, String rawStrategy) {

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 
 import java.util.List;
@@ -16,4 +17,6 @@ public interface ExecutionArtifactVersionRepository {
     Optional<ArtifactVersionEntity> findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(UUID runId, String artifactKey);
 
     List<ArtifactVersionEntity> findByRunIdOrderByCreatedAtDesc(UUID runId);
+
+    List<ArtifactVersionEntity> findByRunIdAndNodeIdAndKind(UUID runId, String nodeId, ArtifactKind kind);
 }

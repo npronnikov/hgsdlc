@@ -21,6 +21,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
@@ -94,6 +95,7 @@ public class RunStateTxService {
             String workspaceRoot,
             String createdBy,
             Instant createdAt,
+            RunGateMode gateMode,
             boolean skipGates,
             boolean debugMode
     ) {
@@ -118,6 +120,7 @@ public class RunStateTxService {
                 .workspaceRoot(workspaceRoot)
                 .createdBy(createdBy)
                 .createdAt(createdAt)
+                .gateMode(gateMode)
                 .skipGates(skipGates)
                 .debugMode(debugMode)
                 .build();
@@ -136,11 +139,62 @@ public class RunStateTxService {
                         "ai_session_mode", aiSessionMode == null ? null : aiSessionMode.apiValue(),
                         "run_session_id", runSessionId,
                         "publish_mode", publishMode == null ? null : publishMode.name().toLowerCase(Locale.ROOT),
+                        "gate_mode", gateMode == null ? null : gateMode.name().toLowerCase(Locale.ROOT),
                         "work_branch", workBranch,
                         "pr_commit_strategy", prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT)
                 )
         );
         return entity;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity createRun(
+            UUID runId,
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String flowSnapshotJson,
+            AiSessionMode aiSessionMode,
+            String runSessionId,
+            RunPublishMode publishMode,
+            String workBranch,
+            PrCommitStrategy prCommitStrategy,
+            RunPublishStatus publishStatus,
+            RunPublishStatus pushStatus,
+            RunPublishStatus prStatus,
+            String currentNodeId,
+            String featureRequest,
+            String contextFileManifestJson,
+            String workspaceRoot,
+            String createdBy,
+            Instant createdAt,
+            boolean skipGates,
+            boolean debugMode
+    ) {
+        return createRun(
+                runId,
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                flowSnapshotJson,
+                aiSessionMode,
+                runSessionId,
+                publishMode,
+                workBranch,
+                prCommitStrategy,
+                publishStatus,
+                pushStatus,
+                prStatus,
+                currentNodeId,
+                featureRequest,
+                contextFileManifestJson,
+                workspaceRoot,
+                createdBy,
+                createdAt,
+                skipGates ? RunGateMode.SKIP_ALL_GATES : RunGateMode.REQUIRE_ALL_GATES,
+                skipGates,
+                debugMode
+        );
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

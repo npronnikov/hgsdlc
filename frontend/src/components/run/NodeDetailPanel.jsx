@@ -91,6 +91,9 @@ function publishHeadline(run) {
   if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
     return 'Published to branch';
   }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
+    return 'Published directly to target branch';
+  }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
     return 'Published locally';
   }
@@ -116,6 +119,9 @@ function publishSubtitle(run) {
   if (run.publish_mode === 'branch') {
     return 'Runtime prepares final commit and pushes work branch without creating pull request.';
   }
+  if (run.publish_mode === 'direct_push') {
+    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
+  }
   if (run.publish_mode === 'local') {
     return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
   }
@@ -124,6 +130,13 @@ function publishSubtitle(run) {
   }
   return 'Publish mode is not set for this run.';
 }
+
+const DIRECT_PUSH_ERROR_HINTS = {
+  TARGET_BRANCH_MOVED: 'Target branch moved before publish. Retry the run after syncing with latest target branch state.',
+  TARGET_PUSH_REJECTED: 'Remote rejected direct push (non-fast-forward or policy). Re-run from fresh branch state.',
+  TARGET_PUSH_AUTH_FAILED: 'Authentication failed for direct push. Check SCM credentials and permissions.',
+  TARGET_SYNC_FAILED: 'Failed to fetch target branch before push. Check network/remote availability.',
+};
 
 function parseCanonicalSkillRef(skillRef) {
   if (!skillRef) {
@@ -216,6 +229,75 @@ function normalizePath(value) {
   return String(value || '').trim().replace(/\\/g, '/');
 }
 
+function hasGlobSyntax(value) {
+  return /[*?[\]]/.test(String(value || ''));
+}
+
+function escapeRegexChar(value) {
+  return value.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+}
+
+function globToRegex(glob) {
+  const source = normalizePath(glob);
+  let pattern = '';
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i];
+    if (char === '*') {
+      const next = source[i + 1];
+      if (next === '*') {
+        const after = source[i + 2];
+        if (after === '/') {
+          pattern += '(?:.*/)?';
+          i += 2;
+          continue;
+        }
+        pattern += '.*';
+        i += 1;
+        continue;
+      }
+      pattern += '[^/]*';
+      continue;
+    }
+    if (char === '?') {
+      pattern += '[^/]';
+      continue;
+    }
+    if (char === '[') {
+      const closeIndex = source.indexOf(']', i + 1);
+      if (closeIndex > i + 1) {
+        pattern += source.slice(i, closeIndex + 1);
+        i = closeIndex;
+        continue;
+      }
+    }
+    pattern += escapeRegexChar(char);
+  }
+  return new RegExp(`^${pattern}$`);
+}
+
+function globMatchesPath(path, pattern) {
+  const normalizedPath = normalizePath(path).replace(/^\/+/, '');
+  const normalizedPattern = normalizePath(pattern).replace(/^\/+/, '');
+  if (!normalizedPath || !normalizedPattern) {
+    return false;
+  }
+  try {
+    const regex = globToRegex(normalizedPattern);
+    if (regex.test(normalizedPath)) {
+      return true;
+    }
+    const segments = normalizedPath.split('/');
+    for (let i = 1; i < segments.length; i += 1) {
+      if (regex.test(segments.slice(i).join('/'))) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function pathMatchesDeclaration(artifactPath, declaredPath) {
   const normalizedDeclared = normalizePath(declaredPath);
   if (!normalizedDeclared) {
@@ -224,6 +306,9 @@ function pathMatchesDeclaration(artifactPath, declaredPath) {
   const normalizedArtifact = normalizePath(artifactPath);
   if (normalizedArtifact === normalizedDeclared) {
     return true;
+  }
+  if (hasGlobSyntax(normalizedDeclared)) {
+    return globMatchesPath(normalizedArtifact, normalizedDeclared);
   }
   return normalizedArtifact.endsWith(`/${normalizedDeclared}`);
 }
@@ -575,6 +660,9 @@ export default function NodeDetailPanel({
     }
 
     const publishPhaseVisible = isPublishPhaseVisible(run);
+    const directPushErrorHint = run?.publish_mode === 'direct_push'
+      ? DIRECT_PUSH_ERROR_HINTS[run?.error_code] || null
+      : null;
     const publishStages = [
       {
         key: 'publish',
@@ -586,7 +674,9 @@ export default function NodeDetailPanel({
         key: 'push',
         label: 'Push',
         status: publishPhaseVisible ? run?.push_status : null,
-        hint: 'Push work branch to remote',
+        hint: run?.publish_mode === 'direct_push'
+          ? 'Push HEAD directly to target branch'
+          : 'Push work branch to remote',
       },
       {
         key: 'pr',
@@ -711,6 +801,9 @@ export default function NodeDetailPanel({
                   <Text>
                     <Text strong>Step:</Text> {run?.publish_error_step || '—'}
                   </Text>
+                  {directPushErrorHint && (
+                    <Text type="warning">{directPushErrorHint}</Text>
+                  )}
                   <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
                 </Space>
               </Card>

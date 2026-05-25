@@ -213,6 +213,9 @@ function publishHeadline(run) {
   if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
     return 'Published to branch';
   }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
+    return 'Published directly to target branch';
+  }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
     return 'Published locally (legacy mode)';
   }
@@ -234,6 +237,9 @@ function publishSubtitle(run) {
   }
   if (run.publish_mode === 'branch') {
     return 'Runtime prepares final commit and pushes work branch without creating pull request.';
+  }
+  if (run.publish_mode === 'direct_push') {
+    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
   }
   if (run.publish_mode === 'local') {
     return 'Legacy mode: runtime prepares a final local commit without push and without PR.';

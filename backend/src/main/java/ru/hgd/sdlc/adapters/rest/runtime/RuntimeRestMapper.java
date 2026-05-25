@@ -24,6 +24,7 @@ public class RuntimeRestMapper {
                 request.featureRequest(),
                 request.aiSessionMode(),
                 request.publishMode(),
+                request.gateMode(),
                 request.workBranch(),
                 request.prCommitStrategy(),
                 request.debugMode()

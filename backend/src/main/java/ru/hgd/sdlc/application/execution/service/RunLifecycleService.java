@@ -151,11 +151,12 @@ public class RunLifecycleService {
         String runSessionId = aiSessionMode == AiSessionMode.SHARED_RUN_SESSION ? UUID.randomUUID().toString() : null;
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         createRunValidator.validatePublishModeAvailability(publishMode);
+        RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
         String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), command.targetBranch());
         RunPublishStatus initialPublishStatus = RunPublishStatus.PENDING;
         RunPublishStatus initialPushStatus = switch (publishMode) {
-            case PR, BRANCH -> RunPublishStatus.PENDING;
+            case PR, BRANCH, DIRECT_PUSH -> RunPublishStatus.PENDING;
             case LOCAL -> RunPublishStatus.SKIPPED;
         };
         RunPublishStatus initialPrStatus = publishMode == RunPublishMode.PR
@@ -186,7 +187,8 @@ public class RunLifecycleService {
                 runWorkspaceRoot.toString(),
                 identityPort.resolveActorId(user),
                 clockPort.now(),
-                createRunValidator.resolveSkipGates(user),
+                gateMode,
+                gateMode == RunGateMode.SKIP_ALL_GATES,
                 debugMode
         );
     }

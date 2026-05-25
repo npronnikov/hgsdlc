@@ -108,6 +108,11 @@ public class RunEntity {
     @Builder.Default
     private boolean skipGates = false;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "gate_mode", nullable = false, length = 32)
+    @Builder.Default
+    private RunGateMode gateMode = RunGateMode.REQUIRE_ALL_GATES;
+
     @Column(name = "created_by", nullable = false, length = 128)
     private String createdBy;
 

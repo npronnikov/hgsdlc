@@ -478,6 +478,7 @@ export default function FlowDebugger() {
           publish_mode: normalizedPublishMode,
           pr_commit_strategy: normalizedPublishMode === 'pr' ? 'squash' : undefined,
           work_branch: resolvedWorkBranch,
+          gate_mode: 'require_all_gates',
           debug_mode: true,
         }),
       });

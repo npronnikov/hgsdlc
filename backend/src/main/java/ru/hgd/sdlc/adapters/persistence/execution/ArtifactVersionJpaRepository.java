@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 
 import java.util.List;
@@ -13,4 +14,6 @@ public interface ArtifactVersionJpaRepository extends JpaRepository<ArtifactVers
     Optional<ArtifactVersionEntity> findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(UUID runId, String artifactKey);
 
     List<ArtifactVersionEntity> findByRunIdOrderByCreatedAtDesc(UUID runId);
+
+    List<ArtifactVersionEntity> findByRunIdAndNodeIdAndKind(UUID runId, String nodeId, ArtifactKind kind);
 }

@@ -288,6 +288,7 @@ public class RuntimeController {
             @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("debug_mode") Boolean debugMode
