@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -322,15 +323,29 @@ public abstract class RuntimeIntegrationTestBase {
             String featureRequest,
             String aiSessionMode
     ) throws Exception {
+        return createRunViaApi(token, projectId, flowCanonicalName, featureRequest, aiSessionMode, null);
+    }
+
+    protected UUID createRunViaApi(
+            String token,
+            UUID projectId,
+            String flowCanonicalName,
+            String featureRequest,
+            String aiSessionMode,
+            String gateMode
+    ) throws Exception {
         String idempotencyKey = UUID.randomUUID().toString();
-        String body = objectMapper.writeValueAsString(Map.of(
-                "project_id", projectId,
-                "target_branch", "main",
-                "flow_canonical_name", flowCanonicalName,
-                "feature_request", featureRequest,
-                "ai_session_mode", aiSessionMode,
-                "publish_mode", "local"
-        ));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("project_id", projectId);
+        payload.put("target_branch", "main");
+        payload.put("flow_canonical_name", flowCanonicalName);
+        payload.put("feature_request", featureRequest);
+        payload.put("ai_session_mode", aiSessionMode);
+        payload.put("publish_mode", "local");
+        if (gateMode != null && !gateMode.isBlank()) {
+            payload.put("gate_mode", gateMode);
+        }
+        String body = objectMapper.writeValueAsString(payload);
         MvcResult result = mockMvc.perform(post("/api/runs")
                         .header("Authorization", "Bearer " + token)
                         .header("Idempotency-Key", idempotencyKey)

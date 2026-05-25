@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -18,6 +19,7 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
@@ -91,6 +93,49 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.run_id").isString())
                 .andExpect(jsonPath("$.data.status").isString())
                 .andExpect(jsonPath("$.data.flow_canonical_name").value(flow.getCanonicalName()));
+    }
+
+    @Test
+    void createRunAcceptsGateModePayload() throws Exception {
+        var flow = createPublishedFlow("ctrl-gate-mode-flow", terminalOnlyFlowYaml("ctrl-gate-mode-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Gate mode payload test",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "gate_mode", "require_po_gates_only"
+        ));
+
+        var result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertEquals(RunGateMode.REQUIRE_PO_GATES_ONLY, run.getGateMode());
+    }
+
+    @Test
+    void createRunDefaultsGateModeToRequireAll() throws Exception {
+        var flow = createPublishedFlow("ctrl-default-gate-mode-flow", terminalOnlyFlowYaml("ctrl-default-gate-mode-flow"), "complete");
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Default gate mode payload test",
+                "isolated_attempt_sessions",
+                null
+        );
+        var run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertEquals(RunGateMode.REQUIRE_ALL_GATES, run.getGateMode());
     }
 
     @Test

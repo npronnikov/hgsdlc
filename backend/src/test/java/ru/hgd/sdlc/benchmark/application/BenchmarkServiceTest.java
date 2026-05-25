@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -331,6 +332,7 @@ class BenchmarkServiceTest {
                 Mockito.anyString(),
                 Mockito.eq("tester"),
                 Mockito.any(Instant.class),
+                Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
                 Mockito.eq(false),
                 Mockito.eq(false)
         );

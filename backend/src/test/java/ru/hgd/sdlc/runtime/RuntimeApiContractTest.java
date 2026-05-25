@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -403,6 +404,8 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         );
         assertTrue(runIds.contains(firstDebugRun.toString()));
         assertTrue(runIds.contains(secondDebugRun.toString()));
+        assertEquals(RunGateMode.REQUIRE_ALL_GATES, runRepository.findById(firstDebugRun).orElseThrow().getGateMode());
+        assertEquals(RunGateMode.REQUIRE_ALL_GATES, runRepository.findById(secondDebugRun).orElseThrow().getGateMode());
 
         mockMvc.perform(get("/api/runs/debug")
                         .param("canonicalName", flow.getCanonicalName())
@@ -411,6 +414,36 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].debug_mode").value(true));
+    }
+
+    @Test
+    void createRunAcceptsRequirePoGatesOnly() throws Exception {
+        var flow = createPublishedFlow("gate-mode-contract-flow", terminalOnlyFlowYaml("gate-mode-contract-flow"), "complete");
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Gate mode require PO only contract",
+                "isolated_attempt_sessions",
+                "require_po_gates_only"
+        );
+        assertEquals(RunGateMode.REQUIRE_PO_GATES_ONLY, runRepository.findById(runId).orElseThrow().getGateMode());
+    }
+
+    @Test
+    void createRunDefaultsGateModeToRequireAll() throws Exception {
+        var flow = createPublishedFlow("gate-mode-default-contract-flow", terminalOnlyFlowYaml("gate-mode-default-contract-flow"), "complete");
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Gate mode default contract",
+                "isolated_attempt_sessions",
+                null
+        );
+        assertEquals(RunGateMode.REQUIRE_ALL_GATES, runRepository.findById(runId).orElseThrow().getGateMode());
     }
 
     @Test
@@ -756,6 +789,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "feature_request", featureRequest,
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
+                "gate_mode", "require_all_gates",
                 "debug_mode", true
         ));
         MvcResult result = mockMvc.perform(post("/api/runs")
