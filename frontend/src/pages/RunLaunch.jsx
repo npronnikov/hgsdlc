@@ -8,6 +8,7 @@ import LiveGraph from '../components/run/LiveGraph.jsx';
 import 'reactflow/dist/style.css';
 import { parse as parseYaml } from 'yaml';
 import { v4 as uuidv4 } from 'uuid';
+import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 
 function parseFlowSnapshot(flowYaml) {
   if (!flowYaml) {
@@ -41,6 +42,7 @@ export default function RunLaunch() {
   const [selectedFlowId, setSelectedFlowId] = useState(null);
   const [selectedFlowCanonical, setSelectedFlowCanonical] = useState(null);
   const [launchConfig, setLaunchConfig] = useState(null);
+  const [requiredEnvVars, setRequiredEnvVars] = useState([]);
   const [publishModeOptions, setPublishModeOptions] = useState([{ value: 'branch', label: 'Branch' }]);
   const [launching, setLaunching] = useState(false);
   const projectIdValue = Form.useWatch('project_id', form);
@@ -129,6 +131,8 @@ export default function RunLaunch() {
   useEffect(() => {
     if (!selectedFlowId) {
       setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
+      setRequiredEnvVars([]);
+      form.setFieldValue('env', {});
       return;
     }
     const flow = flows.find((item) => item.flow_id === selectedFlowId);
@@ -140,9 +144,12 @@ export default function RunLaunch() {
         setLaunchConfig((prev) => ({ ...(prev || {}), loading: true }));
         const flowDetails = await apiRequest(`/flows/${selectedFlowId}`);
         const { snapshot, rawNodes } = parseFlowSnapshot(flowDetails.flow_yaml);
+        const keys = collectRequiredEnvVarsFromNodes(rawNodes);
         const skills = Array.from(new Set(
           rawNodes.flatMap((node) => node.skill_refs || [])
         ));
+        setRequiredEnvVars(keys);
+        form.setFieldValue('env', {});
         setLaunchConfig({
           loading: false,
           flow: flowDetails,
@@ -152,11 +159,13 @@ export default function RunLaunch() {
         });
       } catch (err) {
         message.error(err.message || 'Failed to load launch configuration');
+        setRequiredEnvVars([]);
+        form.setFieldValue('env', {});
         setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
       }
     };
     loadLaunchConfig();
-  }, [selectedFlowId, flows]);
+  }, [form, selectedFlowId, flows]);
 
   const handleLaunch = async () => {
     try {
@@ -180,6 +189,7 @@ export default function RunLaunch() {
           publish_mode: values.publish_mode,
           work_branch: values.work_branch?.trim() || undefined,
           pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
+          env: buildEnvObject(values.env || {}),
         }),
       });
       localStorage.setItem('lastRunId', response.run_id);
@@ -285,6 +295,24 @@ export default function RunLaunch() {
                       placeholder="Describe the requested change"
                     />
                   </Form.Item>
+                  {requiredEnvVars.length > 0 && (
+                    <Card
+                      size="small"
+                      title="Environment variables"
+                      style={{ marginBottom: 16 }}
+                    >
+                      {requiredEnvVars.map((key) => (
+                        <Form.Item
+                          key={key}
+                          label={`env.${key}`}
+                          name={['env', key]}
+                          rules={[{ required: true, whitespace: true, message: `Enter value for env.${key}` }]}
+                        >
+                          <Input />
+                        </Form.Item>
+                      ))}
+                    </Card>
+                  )}
                   <Form.Item name="ai_session_mode" hidden initialValue="isolated_attempt_sessions">
                     <Input />
                   </Form.Item>

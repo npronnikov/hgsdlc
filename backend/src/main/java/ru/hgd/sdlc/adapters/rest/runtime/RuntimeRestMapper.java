@@ -27,6 +27,7 @@ public class RuntimeRestMapper {
                 request.gateMode(),
                 request.workBranch(),
                 request.prCommitStrategy(),
+                request.env(),
                 request.debugMode()
         );
     }

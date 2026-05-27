@@ -18,11 +18,12 @@
 
 ## 3. Структура template model
 
-Template model содержит ровно два корневых объекта:
+Template model содержит три корневых объекта:
 
 ```
 step   — Map<String, Object>   — итоги завершённых нод текущего run-а
 run    — Map<String, Object>   — атрибуты текущего run-а
+env    — Map<String, Object>   — пользовательские переменные запуска run-а
 ```
 
 ### 3.1 Объект `run`
@@ -52,6 +53,15 @@ step["<nodeId>"].<field>
 2. Среди нескольких успешных попыток берётся последняя (сортировка по `attemptNo DESC`).
 3. Нода без `stepSummaryJson` или с невалидным JSON в `step` не появляется.
 4. Заполняются все ноды flow-графа — не только предшественники текущей ноды.
+
+### 3.3 Объект `env`
+
+`env` — это Map пользовательских переменных, переданных при запуске run-а (`/api/runs` или `/api/external/v1/runs/launch`) и сохранённых в `runs.environment_json`.
+
+Правила:
+1. Если `environment_json` пустой или отсутствует — `env` равен пустому объекту `{}`.
+2. Ключи доступны напрямую в шаблоне: `env.ticket`, `env["team"]`.
+3. Значения прокидываются как есть (JSON-объект без служебных полей).
 
 ## 4. Поля step summary по типу ноды
 
@@ -132,7 +142,7 @@ AiNodeExecutionService.renderAiNodeInstructionTemplate()
 ```
 
 1. `StepContextResolver` делает запрос к БД: для каждой ноды flow ищет последнюю успешную `NodeExecutionEntity` и парсит её `stepSummaryJson`.
-2. Собирает `{ "step": {...}, "run": {...} }` и отдаёт в renderer.
+2. Собирает `{ "step": {...}, "run": {...}, "env": {...} }` и отдаёт в renderer.
 3. `InstructionTemplateRenderer` проверяет наличие FreeMarker-синтаксиса (`${`, `<#`, `[#`, `<@`, `[@`). Если синтакс отсутствует — инструкция возвращается as-is без рендеринга.
 4. При ошибке рендеринга бросается `TemplateRenderException` с одним из двух кодов:
    - `TEMPLATE_SYNTAX_ERROR` — синтаксическая ошибка шаблона

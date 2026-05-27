@@ -64,6 +64,7 @@ public class RunLifecycleService {
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final GiveUpTransitionResolver giveUpTransitionResolver;
     private final ProjectRepository projectRepository;
+    private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -84,7 +85,8 @@ public class RunLifecycleService {
             CreateRunValidator createRunValidator,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             GiveUpTransitionResolver giveUpTransitionResolver,
-            ProjectRepository projectRepository
+            ProjectRepository projectRepository,
+            AiInstructionEnvVarScanner aiInstructionEnvVarScanner
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -105,6 +107,7 @@ public class RunLifecycleService {
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
         this.giveUpTransitionResolver = giveUpTransitionResolver;
         this.projectRepository = projectRepository;
+        this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -135,6 +138,13 @@ public class RunLifecycleService {
             throw new ValidationException("Flow start_node_id is required");
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
+        Set<String> requiredEnvVars = aiInstructionEnvVarScanner.collectRequiredEnvVars(flowModel);
+        Set<String> providedEnvVars = collectProvidedEnvVars(command.env());
+        Set<String> missingEnvVars = new TreeSet<>(requiredEnvVars);
+        missingEnvVars.removeAll(providedEnvVars);
+        if (!missingEnvVars.isEmpty()) {
+            throw new ValidationException("Missing env variables: " + String.join(", ", missingEnvVars));
+        }
 
         String normalizedBranch = createRunValidator.normalizeBranch(command.targetBranch());
         if (!debugMode && !settingsService.isAllowParallelRuns()) {
@@ -166,6 +176,7 @@ public class RunLifecycleService {
         var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
         workspaceFs.createDirectories(runWorkspaceRoot);
 
+        String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
         List<String> manifestEntries = List.of();
         return runStateTxService.createRun(
                 runId,
@@ -183,6 +194,7 @@ public class RunLifecycleService {
                 initialPrStatus,
                 flowModel.getStartNodeId(),
                 command.featureRequest().trim(),
+                environmentJson,
                 jsonPayloads.toJson(manifestEntries),
                 runWorkspaceRoot.toString(),
                 identityPort.resolveActorId(user),
@@ -288,6 +300,20 @@ public class RunLifecycleService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    private Set<String> collectProvidedEnvVars(Map<String, Object> env) {
+        if (env == null || env.isEmpty()) {
+            return Set.of();
+        }
+        TreeSet<String> provided = new TreeSet<>();
+        for (String key : env.keySet()) {
+            String normalized = TextUtil.trimToNull(key);
+            if (normalized != null) {
+                provided.add(normalized);
+            }
+        }
+        return provided;
     }
 
     private Optional<NodeExecutionEntity> findLatestFailedAiValidationExecution(UUID runId) {

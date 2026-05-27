@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -447,6 +448,45 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void createRunWithRequiredEnvSucceedsContract() throws Exception {
+        var flow = createPublishedFlow("env-contract-flow", aiEnvFlowYaml("env-contract-flow"), "ai-step");
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Env success contract",
+                "isolated_attempt_sessions",
+                null,
+                Map.of("ticket", "ABC-1", "team", "core")
+        );
+
+        assertTrue(runRepository.findById(runId).orElseThrow().getEnvironmentJson().contains("ticket"));
+    }
+
+    @Test
+    void createRunMissingRequiredEnvReturnsBadRequestContract() throws Exception {
+        var flow = createPublishedFlow("env-contract-missing-flow", aiEnvFlowYaml("env-contract-missing-flow"), "ai-step");
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Env missing contract",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "env", Map.of("ticket", "ABC-1")
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")));
+    }
+
+    @Test
     void createRunRequiresIdempotencyHeader() throws Exception {
         var flow = createPublishedFlow("idempotency-header-flow", terminalOnlyFlowYaml("idempotency-header-flow"), "complete");
         String body = objectMapper.writeValueAsString(Map.of(
@@ -532,6 +572,44 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 nodes:
                   - id: complete
                     title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String aiEnvFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Contract Env Flow
+                description: Runtime contract env validation flow
+                status: published
+                start_node_id: ai-step
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-step
+                    title: AI Step
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: |
+                      Use ${env.ticket} for ${env["team"]}.
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+
+                  - id: complete
+                    title: Complete
                     type: terminal
                     execution_context: []
                     produced_artifacts: []

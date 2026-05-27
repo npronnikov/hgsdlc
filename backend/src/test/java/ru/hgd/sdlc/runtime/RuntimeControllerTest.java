@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -93,6 +94,59 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.run_id").isString())
                 .andExpect(jsonPath("$.data.status").isString())
                 .andExpect(jsonPath("$.data.flow_canonical_name").value(flow.getCanonicalName()));
+    }
+
+    @Test
+    void createRunPersistsEnvPayload() throws Exception {
+        var flow = createPublishedFlow("ctrl-env-flow", terminalOnlyFlowYaml("ctrl-env-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Create run env test",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "env", Map.of("ticket", "ABC-1")
+        ));
+
+        var result = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertTrue(run.getEnvironmentJson() != null && run.getEnvironmentJson().contains("ticket"));
+    }
+
+    @Test
+    void createRunFailsWhenRequiredEnvMissing() throws Exception {
+        var flow = createPublishedFlow("ctrl-env-required-flow", aiEnvFlowYaml("ctrl-env-required-flow"), "ai-step");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Create run missing env test",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "env", Map.of("ticket", "ABC-1")
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")));
     }
 
     @Test
@@ -268,6 +322,42 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                       transition: implement-change
                     allowed_roles:
                       - FLOW_CONFIGURATOR
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String aiEnvFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Env Flow
+                description: Controller test AI env flow
+                status: published
+                start_node_id: ai-step
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-step
+                    title: AI Step
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: |
+                      Use ticket ${env.ticket} and team ${env["team"]}.
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
 
                   - id: complete
                     title: Terminal

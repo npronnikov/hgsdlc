@@ -88,6 +88,9 @@ public class RunEntity {
     @Column(name = "feature_request", nullable = false, columnDefinition = "TEXT")
     private String featureRequest;
 
+    @Column(name = "environment_json", columnDefinition = "TEXT")
+    private String environmentJson;
+
     @Column(name = "context_file_manifest_json", columnDefinition = "TEXT")
     private String contextFileManifestJson;
 

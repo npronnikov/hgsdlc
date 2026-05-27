@@ -127,7 +127,7 @@ public class GateDecisionService {
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        String approveCommitSha = gateApproveCommitService.commitApprove(ctx.run(), ctx.gate());
+        String approveCommitSha = gateApproveCommitService.commitApprove(ctx.run(), ctx.gate(), command.comment());
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),

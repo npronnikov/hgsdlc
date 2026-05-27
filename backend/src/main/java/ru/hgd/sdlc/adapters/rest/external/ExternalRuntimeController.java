@@ -19,6 +19,7 @@ import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -74,6 +75,7 @@ public class ExternalRuntimeController {
                 request.gateMode(),
                 request.workBranch(),
                 request.prCommitStrategy(),
+                request.env(),
                 request.debugMode()
         );
 
@@ -103,6 +105,7 @@ public class ExternalRuntimeController {
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("debug_mode") Boolean debugMode
     ) {}
 

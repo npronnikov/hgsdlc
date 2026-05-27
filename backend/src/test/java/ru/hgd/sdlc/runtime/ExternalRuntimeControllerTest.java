@@ -1,0 +1,159 @@
+package ru.hgd.sdlc.runtime;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import(RuntimeIntegrationTestConfig.class)
+class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
+    private String token;
+    private Project project;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        resetRuntimeData();
+        var remoteRepo = initGitRemoteRepo();
+        String repoUrl = remoteRepo.toUri().toString();
+        configureRuntime(tempDir.resolve("workspace"), repoUrl);
+        token = loginAsAdmin();
+        project = createProject(repoUrl);
+    }
+
+    @Test
+    void launchRunWithEnvCreatesRun() throws Exception {
+        var flow = createPublishedFlow("external-env-flow", aiEnvFlowYaml("external-env-flow"), "ai-step");
+        String apiKey = createApiKeyForProject(project.getId());
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "External env run",
+                "publish_mode", "local",
+                "env", Map.of("ticket", "ABC-1", "team", "core")
+        ));
+
+        MvcResult result = mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andReturn();
+
+        JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
+        UUID runId = UUID.fromString(json.path("data").path("run_id").asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        Assertions.assertTrue(run.getEnvironmentJson() != null && run.getEnvironmentJson().contains("ticket"));
+    }
+
+    @Test
+    void launchRunMissingRequiredEnvReturnsBadRequest() throws Exception {
+        var flow = createPublishedFlow("external-env-missing-flow", aiEnvFlowYaml("external-env-missing-flow"), "ai-step");
+        String apiKey = createApiKeyForProject(project.getId());
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "External env missing run",
+                "publish_mode", "local",
+                "env", Map.of("ticket", "ABC-1")
+        ));
+
+        mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")));
+    }
+
+    private String createApiKeyForProject(UUID projectId) throws Exception {
+        String body = objectMapper.writeValueAsString(Map.of(
+                "name", "runtime-external-test",
+                "expires_at", Instant.now().plus(Duration.ofDays(1)).toString(),
+                "allowed_project_ids", java.util.Set.of(projectId.toString())
+        ));
+
+        MvcResult result = mockMvc.perform(post("/api/settings/api-keys")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
+        String fromData = root.path("data").path("api_key").asText(null);
+        if (fromData == null || fromData.isBlank()) {
+            fromData = root.path("data").path("plaintext").asText(null);
+        }
+        String direct = root.path("plaintext").asText(null);
+        String plaintext = fromData != null && !fromData.isBlank() ? fromData : direct;
+        if (plaintext == null || plaintext.isBlank()) {
+            throw new IllegalStateException("API key plaintext is missing in response");
+        }
+        return plaintext;
+    }
+
+    private String aiEnvFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: External Env Flow
+                description: External API env validation flow
+                status: published
+                start_node_id: ai-step
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-step
+                    title: AI Step
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: |
+                      Handle ${env.ticket} for ${env["team"]}.
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+}

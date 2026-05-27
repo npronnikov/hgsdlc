@@ -45,6 +45,9 @@ public class CreateRunValidator {
         if (command.aiSessionMode() == null || command.aiSessionMode().isBlank()) {
             throw new ValidationException("ai_session_mode is required");
         }
+        if (command.env() != null && command.env().size() > 100) {
+            throw new ValidationException("env supports up to 100 keys");
+        }
     }
 
     public boolean resolveSkipGates(User user) {

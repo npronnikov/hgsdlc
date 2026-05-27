@@ -298,6 +298,96 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void approveGateWithoutWorkspaceChangesCreatesEmptyCommit() throws Exception {
+        var flow = createPublishedFlow(
+                "gate-approve-allow-empty",
+                humanApprovalNoChangesFlowYaml("gate-approve-allow-empty"),
+                "prepare-review"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve without file changes");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String headBefore = runGit(Path.of(run.getWorkspaceRoot()), "rev-parse", "--verify", "HEAD");
+
+        ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
+        gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
+
+        String headAfter = runGit(Path.of(run.getWorkspaceRoot()), "rev-parse", "--verify", "HEAD");
+        Assertions.assertNotEquals(headBefore, headAfter, "Approve should create a commit even with no staged changes");
+    }
+
+    @Test
+    void approveGateCommitBodyIncludesNormalizedGateComment() throws Exception {
+        String marker = "APPROVE_COMMENT_MARKER_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-approve-comment",
+                humanApprovalFlowYaml("gate-approve-comment", marker),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve with comment");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        ApproveGateCommand command = new ApproveGateCommand(
+                gate.getResourceVersion(),
+                "Line 1\r\nLine 2\rLine 3",
+                List.of()
+        );
+        gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
+
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        Assertions.assertTrue(headBody.contains("Gate-Comment:\nLine 1\nLine 2\nLine 3"));
+    }
+
+    @Test
+    void approveGateCommitBodySkipsGateCommentWhenCommentIsBlank() throws Exception {
+        String marker = "APPROVE_BLANK_COMMENT_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-approve-blank-comment",
+                humanApprovalFlowYaml("gate-approve-blank-comment", marker),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve blank comment");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "   ", List.of());
+        gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
+
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        Assertions.assertFalse(headBody.contains("Gate-Comment:"));
+    }
+
+    @Test
+    void approveGateCommitBodyTruncatesGateCommentToConfiguredLimit() throws Exception {
+        String marker = "APPROVE_LONG_COMMENT_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-approve-long-comment",
+                humanApprovalFlowYaml("gate-approve-long-comment", marker),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve long comment");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String longComment = "X".repeat(1200);
+        ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), longComment, List.of());
+        gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
+
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        int blockIndex = headBody.indexOf("Gate-Comment:\n");
+        Assertions.assertTrue(blockIndex >= 0, "Gate-Comment block should exist");
+        String commentValue = headBody.substring(blockIndex + "Gate-Comment:\n".length()).trim();
+        Assertions.assertEquals(400, commentValue.length());
+        Assertions.assertEquals("X".repeat(400), commentValue);
+    }
+
+    @Test
     void discardReworkInvalidatesDownstreamCheckpointAndRecreatesItOnNextPass() throws Exception {
         String markerOne = "CHAIN_ONE_" + UUID.randomUUID().toString().substring(0, 8);
         String markerTwo = "CHAIN_TWO_" + UUID.randomUUID().toString().substring(0, 8);
@@ -800,6 +890,58 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId, marker);
+    }
+
+    private String humanApprovalNoChangesFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Human Approval No Changes Flow
+                description: Runtime human approval flow without workspace changes
+                status: published
+                start_node_id: prepare-review
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: prepare-review
+                    title: Prepare Review
+                    type: command
+                    checkpoint_before_run: true
+                    execution_context: []
+                    instruction: |
+                      echo "ready for review"
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: review-change
+                    on_failure:
+                      transition: complete
+
+                  - id: review-change
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review the changes.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: prepare-review
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
     }
 
     private String humanInputFlowYamlWithoutAllowedRoles(String flowId) {

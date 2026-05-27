@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.GiveUpTransitionResolver;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -37,9 +38,11 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -93,7 +96,8 @@ class RunLifecycleServiceTest {
                 Mockito.mock(CreateRunValidator.class),
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 Mockito.mock(GiveUpTransitionResolver.class),
-                projectRepository
+                projectRepository,
+                new AiInstructionEnvVarScanner()
         );
     }
 
@@ -171,6 +175,71 @@ class RunLifecycleServiceTest {
         )).thenReturn(true);
 
         Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, user));
+    }
+
+    @Test
+    void createRunFailsWhenRequiredEnvMissing() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of("ticket", "ABC-1"),
+                false
+        );
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .repoUrl("https://git.example.com/repo.git")
+                .defaultBranch("main")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("claude")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(
+                        NodeModel.builder()
+                                .id("draft")
+                                .nodeKind("ai")
+                                .instruction("Work with ${env.ticket} and ${env[\"team\"]}")
+                                .build(),
+                        NodeModel.builder().id("done").nodeKind("terminal").build()
+                ))
+                .build();
+
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, user));
+        Assertions.assertTrue(ex.getMessage().contains("Missing env variables"));
+        Assertions.assertTrue(ex.getMessage().contains("team"));
     }
 
     @Test

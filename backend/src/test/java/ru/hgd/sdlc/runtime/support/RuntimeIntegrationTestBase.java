@@ -125,9 +125,17 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected String loginAsTestUser() throws Exception {
+        return login("test", "test");
+    }
+
+    protected String loginAsAdmin() throws Exception {
+        return login("admin", "admin");
+    }
+
+    private String login(String username, String password) throws Exception {
         String loginPayload = objectMapper.writeValueAsString(Map.of(
-                "username", "test",
-                "password", "test"
+                "username", username,
+                "password", password
         ));
         String response = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -334,6 +342,18 @@ public abstract class RuntimeIntegrationTestBase {
             String aiSessionMode,
             String gateMode
     ) throws Exception {
+        return createRunViaApi(token, projectId, flowCanonicalName, featureRequest, aiSessionMode, gateMode, null);
+    }
+
+    protected UUID createRunViaApi(
+            String token,
+            UUID projectId,
+            String flowCanonicalName,
+            String featureRequest,
+            String aiSessionMode,
+            String gateMode,
+            Map<String, Object> env
+    ) throws Exception {
         String idempotencyKey = UUID.randomUUID().toString();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("project_id", projectId);
@@ -344,6 +364,9 @@ public abstract class RuntimeIntegrationTestBase {
         payload.put("publish_mode", "local");
         if (gateMode != null && !gateMode.isBlank()) {
             payload.put("gate_mode", gateMode);
+        }
+        if (env != null) {
+            payload.put("env", env);
         }
         String body = objectMapper.writeValueAsString(payload);
         MvcResult result = mockMvc.perform(post("/api/runs")

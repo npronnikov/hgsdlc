@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -291,6 +292,7 @@ public class RuntimeController {
             @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("debug_mode") Boolean debugMode
     ) {}
 

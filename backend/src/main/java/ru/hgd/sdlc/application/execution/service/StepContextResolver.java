@@ -34,10 +34,12 @@ public class StepContextResolver {
     public Map<String, Object> resolve(RunEntity run, FlowModel flowModel) {
         UUID runId = run == null ? null : run.getId();
         Map<String, Object> step = new LinkedHashMap<>();
+        Map<String, Object> env = parseEnvironmentModel(run);
         if (runId == null || flowModel == null || flowModel.getNodes() == null) {
             return Map.of(
                     "step", step,
-                    "run", buildRunModel(run)
+                    "run", buildRunModel(run),
+                    "env", env
             );
         }
         for (NodeModel node : flowModel.getNodes()) {
@@ -59,7 +61,8 @@ public class StepContextResolver {
         }
         return Map.of(
                 "step", step,
-                "run", buildRunModel(run)
+                "run", buildRunModel(run),
+                "env", env
         );
     }
 
@@ -99,5 +102,40 @@ public class StepContextResolver {
             );
             return null;
         }
+    }
+
+    private Map<String, Object> parseEnvironmentModel(RunEntity run) {
+        if (run == null || run.getEnvironmentJson() == null || run.getEnvironmentJson().isBlank()) {
+            return Map.of();
+        }
+        try {
+            Object parsed = objectMapper.readValue(
+                    run.getEnvironmentJson(),
+                    new TypeReference<Object>() {
+                    }
+            );
+            if (parsed instanceof Map<?, ?> map) {
+                return castStringObjectMap(map);
+            }
+            return Map.of();
+        } catch (Exception ex) {
+            log.warn(
+                    "Failed to parse environment_json for run_id={}: {}",
+                    run.getId(),
+                    ex.getMessage()
+            );
+            return Map.of();
+        }
+    }
+
+    private Map<String, Object> castStringObjectMap(Map<?, ?> source) {
+        Map<String, Object> casted = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : source.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            casted.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        return casted;
     }
 }

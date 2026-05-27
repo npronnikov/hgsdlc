@@ -15,6 +15,7 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import { v4 as uuidv4 } from 'uuid';
+import { parse as parseYaml } from 'yaml';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import LiveGraph from '../components/run/LiveGraph.jsx';
@@ -32,6 +33,7 @@ import {
   getMaxPublishedMinorForMajor,
   getDraftForMajor,
 } from '../utils/flowVersionUtils.js';
+import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 
 const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
@@ -292,6 +294,7 @@ export default function FlowDebugger() {
   const [publishing, setPublishing] = useState(false);
   const [applyingVersion, setApplyingVersion] = useState(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
+  const [runDraftRequiredEnvVars, setRunDraftRequiredEnvVars] = useState([]);
   const [publishModeOptions, setPublishModeOptions] = useState([
     { value: 'local', label: 'Local (commit only)' },
     { value: 'branch', label: 'Branch (push branch)' },
@@ -442,7 +445,7 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async (featureRequest, targetBranch, publishMode, workBranch) => {
+  const runDraft = async (featureRequest, targetBranch, publishMode, workBranch, envValues) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return false;
@@ -480,6 +483,7 @@ export default function FlowDebugger() {
           work_branch: resolvedWorkBranch,
           gate_mode: 'require_all_gates',
           debug_mode: true,
+          env: buildEnvObject(envValues || {}),
         }),
       });
       const newRunId = created.run_id;
@@ -497,7 +501,7 @@ export default function FlowDebugger() {
     }
   };
 
-  const openRunDraftDialog = () => {
+  const openRunDraftDialog = async () => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return;
@@ -511,12 +515,26 @@ export default function FlowDebugger() {
       message.warning('Save draft before run');
       return;
     }
+    let envKeys = [];
+    if (baseFlowId && draftVersion?.version) {
+      try {
+        const draftFlow = await apiRequest(`/flows/${baseFlowId}/versions/${draftVersion.version}`);
+        const parsed = parseYaml(draftFlow?.flow_yaml || '');
+        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
+        envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
+      } catch (err) {
+        message.error(err.message || 'Failed to load draft flow details');
+        return;
+      }
+    }
+    setRunDraftRequiredEnvVars(envKeys);
     const selectedProject = projects.find((project) => project.id === selectedProjectId);
     runDraftForm.setFieldsValue({
       feature_request: '',
       target_branch: selectedProject?.default_branch || 'main',
       work_branch: '',
       publish_mode: publishModeOptions?.[0]?.value || 'local',
+      env: {},
     });
     setRunDraftModalOpen(true);
   };
@@ -529,10 +547,12 @@ export default function FlowDebugger() {
         values.target_branch,
         values.publish_mode,
         values.work_branch,
+        values.env,
       );
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
+        setRunDraftRequiredEnvVars([]);
       }
     } catch (err) {
       if (!err?.errorFields) {
@@ -1427,7 +1447,10 @@ export default function FlowDebugger() {
         cancelText="Cancel"
         confirmLoading={starting}
         onOk={confirmRunDraft}
-        onCancel={() => setRunDraftModalOpen(false)}
+        onCancel={() => {
+          setRunDraftModalOpen(false);
+          setRunDraftRequiredEnvVars([]);
+        }}
         destroyOnClose
       >
         <Form form={runDraftForm} layout="vertical">
@@ -1483,6 +1506,24 @@ export default function FlowDebugger() {
               placeholder="Describe the requested change"
             />
           </Form.Item>
+          {runDraftRequiredEnvVars.length > 0 && (
+            <Card
+              size="small"
+              title="Environment variables"
+              style={{ marginBottom: 8 }}
+            >
+              {runDraftRequiredEnvVars.map((key) => (
+                <Form.Item
+                  key={key}
+                  label={`env.${key}`}
+                  name={['env', key]}
+                  rules={[{ required: true, whitespace: true, message: `Enter value for env.${key}` }]}
+                >
+                  <Input />
+                </Form.Item>
+              ))}
+            </Card>
+          )}
         </Form>
       </Modal>
     </div>

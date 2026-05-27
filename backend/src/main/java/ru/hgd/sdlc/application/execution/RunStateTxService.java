@@ -91,6 +91,7 @@ public class RunStateTxService {
             RunPublishStatus prStatus,
             String currentNodeId,
             String featureRequest,
+            String environmentJson,
             String contextFileManifestJson,
             String workspaceRoot,
             String createdBy,
@@ -116,6 +117,7 @@ public class RunStateTxService {
                 .status(RunStatus.CREATED)
                 .currentNodeId(currentNodeId)
                 .featureRequest(featureRequest)
+                .environmentJson(environmentJson)
                 .contextFileManifestJson(contextFileManifestJson)
                 .workspaceRoot(workspaceRoot)
                 .createdBy(createdBy)
@@ -168,6 +170,7 @@ public class RunStateTxService {
             String workspaceRoot,
             String createdBy,
             Instant createdAt,
+            RunGateMode gateMode,
             boolean skipGates,
             boolean debugMode
     ) {
@@ -187,6 +190,58 @@ public class RunStateTxService {
                 prStatus,
                 currentNodeId,
                 featureRequest,
+                null,
+                contextFileManifestJson,
+                workspaceRoot,
+                createdBy,
+                createdAt,
+                gateMode,
+                skipGates,
+                debugMode
+        );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity createRun(
+            UUID runId,
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String flowSnapshotJson,
+            AiSessionMode aiSessionMode,
+            String runSessionId,
+            RunPublishMode publishMode,
+            String workBranch,
+            PrCommitStrategy prCommitStrategy,
+            RunPublishStatus publishStatus,
+            RunPublishStatus pushStatus,
+            RunPublishStatus prStatus,
+            String currentNodeId,
+            String featureRequest,
+            String contextFileManifestJson,
+            String workspaceRoot,
+            String createdBy,
+            Instant createdAt,
+            boolean skipGates,
+            boolean debugMode
+    ) {
+        return createRun(
+                runId,
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                flowSnapshotJson,
+                aiSessionMode,
+                runSessionId,
+                publishMode,
+                workBranch,
+                prCommitStrategy,
+                publishStatus,
+                pushStatus,
+                prStatus,
+                currentNodeId,
+                featureRequest,
+                null,
                 contextFileManifestJson,
                 workspaceRoot,
                 createdBy,
