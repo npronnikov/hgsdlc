@@ -49,6 +49,42 @@ function shortSha(value) {
   return String(value).slice(0, 10);
 }
 
+function formatDateTime(value) {
+  if (!value) {
+    return '—';
+  }
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) {
+    return '—';
+  }
+  return new Date(timestamp).toLocaleString();
+}
+
+function formatElapsedDuration(totalSeconds) {
+  const safeSeconds = Math.max(0, Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0);
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const seconds = safeSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function formatRunElapsed(startedAt, finishedAt, nowTimestamp) {
+  if (!startedAt) {
+    return '—';
+  }
+  const startedTimestamp = new Date(startedAt).getTime();
+  if (!Number.isFinite(startedTimestamp)) {
+    return '—';
+  }
+  const finishedTimestamp = finishedAt ? new Date(finishedAt).getTime() : NaN;
+  const effectiveEnd = Number.isFinite(finishedTimestamp) ? finishedTimestamp : nowTimestamp;
+  const diffMs = Math.max(0, effectiveEnd - startedTimestamp);
+  return formatElapsedDuration(diffMs / 1000);
+}
+
 function isPublishPhaseVisible(run) {
   return ['waiting_publish', 'publish_failed', 'completed'].includes(run?.status);
 }
@@ -393,6 +429,7 @@ export default function NodeDetailPanel({
   const [selectedArtifactContent, setSelectedArtifactContent] = useState('');
   const [artifactContentLoading, setArtifactContentLoading] = useState(false);
   const [artifactContentError, setArtifactContentError] = useState('');
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
@@ -423,6 +460,18 @@ export default function NodeDetailPanel({
   const isHumanInputNode = normalizedNodeKind === 'human_input';
   const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
   const isArtifactsTabEligibleNode = isAiNode || isHumanInputNode;
+  const runStartedAtLabel = formatDateTime(run?.started_at);
+  const runElapsedLabel = formatRunElapsed(run?.started_at, run?.finished_at, nowTimestamp);
+
+  useEffect(() => {
+    if (!isRunActive || !run?.started_at || run?.finished_at) {
+      return undefined;
+    }
+    const timerId = window.setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [isRunActive, run?.finished_at, run?.started_at]);
 
   useEffect(() => {
     let cancelled = false;
@@ -706,6 +755,12 @@ export default function NodeDetailPanel({
             </Descriptions.Item>
             <Descriptions.Item label="Work Branch">
               <span className="mono">{run?.work_branch || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Started At">
+              <span className="mono">{runStartedAtLabel}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Elapsed">
+              <span className="mono">{runElapsedLabel}</span>
             </Descriptions.Item>
             <Descriptions.Item label="Publish Mode">
               {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}

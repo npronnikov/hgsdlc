@@ -917,6 +917,28 @@ function nodeTimelineIcon(status) {
   return <ClockCircleOutlined style={{ fontSize: 12 }} />;
 }
 
+function formatDuration(totalSeconds) {
+  const safeSeconds = Math.max(0, Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0);
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const seconds = safeSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function formatNodeExecutionDuration(exec, nowTimestamp) {
+  const startedAt = exec?.started_at ? new Date(exec.started_at).getTime() : NaN;
+  if (!Number.isFinite(startedAt)) {
+    return '—';
+  }
+  const finishedAt = exec?.finished_at ? new Date(exec.finished_at).getTime() : NaN;
+  const effectiveEnd = Number.isFinite(finishedAt) ? finishedAt : nowTimestamp;
+  const diffMs = Math.max(0, effectiveEnd - startedAt);
+  return formatDuration(diffMs / 1000);
+}
+
 function NodeLogTab({ runId, nodeExecutionId }) {
   const [logContent, setLogContent] = useState('');
   const [offset, setOffset] = useState(0);
@@ -999,6 +1021,7 @@ function RunDetailView({ runId }) {
   const [isTimelineFullscreen, setIsTimelineFullscreen] = useState(false);
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
   const notificationPermissionRequestedRef = useRef(false);
   const centerColumnRef = useRef(null);
   const graphPanelRef = useRef(null);
@@ -1157,6 +1180,17 @@ function RunDetailView({ runId }) {
     }, 2000);
     return () => window.clearInterval(timerId);
   }, [runId, run?.status]);
+
+  useEffect(() => {
+    const hasActiveExecution = nodes.some((exec) => ACTIVE_STATUSES.includes(exec.status));
+    if (!hasActiveExecution) {
+      return undefined;
+    }
+    const timerId = window.setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [nodes]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -1840,6 +1874,7 @@ function RunDetailView({ runId }) {
                             <Tag style={{ margin: 0, fontSize: 10 }}>{exec.node_kind}</Tag>
                             <span className="mono">#{exec.attempt_no}</span>
                             <span>{formatStatusLabel(exec.status)}</span>
+                            <span className="mono">{formatNodeExecutionDuration(exec, nowTimestamp)}</span>
                           </span>
                         </span>
                       </button>
