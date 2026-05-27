@@ -3799,6 +3799,7 @@ body {
 .run-console-debug-exec-main {
   display: grid;
   gap: 4px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -3818,6 +3819,18 @@ body {
   align-items: center;
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+.run-console-debug-exec-duration {
+  white-space: nowrap;
+}
+
+.run-console-debug-exec-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .run-console-header {

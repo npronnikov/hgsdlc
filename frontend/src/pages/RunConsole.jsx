@@ -1873,8 +1873,10 @@ function RunDetailView({ runId }) {
                           <span className="run-console-debug-exec-meta">
                             <Tag style={{ margin: 0, fontSize: 10 }}>{exec.node_kind}</Tag>
                             <span className="mono">#{exec.attempt_no}</span>
-                            <span>{formatStatusLabel(exec.status)}</span>
-                            <span className="mono">{formatNodeExecutionDuration(exec, nowTimestamp)}</span>
+                            <span className="run-console-debug-exec-right">
+                              <span>{formatStatusLabel(exec.status)}</span>
+                              <span className="mono run-console-debug-exec-duration">{formatNodeExecutionDuration(exec, nowTimestamp)}</span>
+                            </span>
                           </span>
                         </span>
                       </button>
