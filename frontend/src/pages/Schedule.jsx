@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
+  Card,
   Dropdown,
   Form,
   Input,
@@ -19,6 +20,7 @@ import {
   PlusOutlined,
   PauseCircleOutlined,
   ReloadOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
@@ -31,11 +33,21 @@ import {
   resumeSchedule,
   triggerSchedule,
 } from '../api/schedules.js';
-import { buildEnvObject } from '../utils/envVariables.js';
+import { parse as parseYaml } from 'yaml';
+import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 
 const { Text } = Typography;
 
 const DEFAULT_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const SCHEDULE_STATUS_OPTIONS = [
+  { value: 'active', label: 'Active' },
+  { value: 'paused', label: 'Paused' },
+];
+const OVERLAP_LABELS = {
+  skip: 'Skip if run is active',
+  queue_one: 'Queue one pending window',
+  start_anyway: 'Start anyway (parallel)',
+};
 
 function statusColor(status) {
   if (status === 'active') return 'processing';
@@ -53,6 +65,20 @@ function formatTimestamp(value) {
   return date.toLocaleString();
 }
 
+function normalizeSearch(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function toRequestRowStatus(scheduleStatus) {
+  if (scheduleStatus === 'active') {
+    return 'published';
+  }
+  if (scheduleStatus === 'paused') {
+    return 'pending_approval';
+  }
+  return 'failed';
+}
+
 export default function Schedule() {
   const navigate = useNavigate();
   const [form] = Form.useForm();
@@ -64,6 +90,12 @@ export default function Schedule() {
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState(null);
   const [selectedFlowId, setSelectedFlowId] = useState(null);
+  const [requiredEnvVars, setRequiredEnvVars] = useState([]);
+  const [flowDetailsLoading, setFlowDetailsLoading] = useState(false);
+  const [statusFilter, setStatusFilter] = useState(null);
+  const [projectFilter, setProjectFilter] = useState(null);
+  const [searchText, setSearchText] = useState('');
+  const publishModeValue = Form.useWatch('publish_mode', form);
 
   const flowById = useMemo(
     () => new Map((flows || []).map((flow) => [flow.flow_id, flow])),
@@ -71,6 +103,10 @@ export default function Schedule() {
   );
   const projectById = useMemo(
     () => new Map((projects || []).map((project) => [project.id, project])),
+    [projects]
+  );
+  const projectOptions = useMemo(
+    () => projects.map((project) => ({ value: project.id, label: project.name })),
     [projects]
   );
 
@@ -116,6 +152,44 @@ export default function Schedule() {
     }
   }, [selectedProjectId, projectById, form]);
 
+  useEffect(() => {
+    if (!selectedFlowId) {
+      setRequiredEnvVars([]);
+      form.setFieldValue('env', {});
+      return;
+    }
+    let active = true;
+    const loadFlowDetails = async () => {
+      setFlowDetailsLoading(true);
+      try {
+        const flowDetails = await apiRequest(`/flows/${selectedFlowId}`);
+        if (!active) {
+          return;
+        }
+        const parsed = parseYaml(flowDetails?.flow_yaml || '');
+        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
+        const keys = collectRequiredEnvVarsFromNodes(rawNodes);
+        setRequiredEnvVars(keys);
+        form.setFieldValue('env', {});
+      } catch (err) {
+        if (!active) {
+          return;
+        }
+        setRequiredEnvVars([]);
+        form.setFieldValue('env', {});
+        message.error(err.message || 'Failed to load flow details');
+      } finally {
+        if (active) {
+          setFlowDetailsLoading(false);
+        }
+      }
+    };
+    loadFlowDetails();
+    return () => {
+      active = false;
+    };
+  }, [selectedFlowId, form]);
+
   const onCreate = async () => {
     try {
       const values = await form.validateFields();
@@ -134,7 +208,7 @@ export default function Schedule() {
         target_branch: values.target_branch,
         flow_canonical_name: flow.canonical_name,
         feature_request: values.feature_request,
-        ai_session_mode: values.ai_session_mode,
+        ai_session_mode: 'isolated_attempt_sessions',
         publish_mode: values.publish_mode,
         gate_mode: values.gate_mode,
         work_branch: values.work_branch?.trim() || undefined,
@@ -213,7 +287,7 @@ export default function Schedule() {
     {
       title: 'Overlap',
       dataIndex: 'overlap_strategy',
-      render: (value) => String(value || '').toUpperCase(),
+      render: (value) => OVERLAP_LABELS[value] || value || '—',
     },
     {
       title: 'Status',
@@ -265,41 +339,137 @@ export default function Schedule() {
     },
   ];
 
+  const rows = useMemo(() => {
+    const query = normalizeSearch(searchText);
+    return (schedules || []).filter((row) => {
+      if (statusFilter && row.status !== statusFilter) {
+        return false;
+      }
+      if (projectFilter && row.project_id !== projectFilter) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      const haystack = [
+        projectById.get(row.project_id)?.name || '',
+        row.flow_canonical_name,
+        row.status,
+        row.overlap_strategy,
+        row.cron_expr,
+        row.last_run_status,
+      ].join(' ').toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [projectById, projectFilter, schedules, searchText, statusFilter]);
+
+  const stats = useMemo(() => {
+    const byStatus = rows.reduce((acc, row) => {
+      const key = row.status || 'unknown';
+      acc[key] = (acc[key] || 0) + 1;
+      return acc;
+    }, {});
+    return {
+      total: rows.length,
+      active: byStatus.active || 0,
+      paused: byStatus.paused || 0,
+      failedLastRun: rows.filter((row) => String(row.last_run_status || '').includes('fail')).length,
+      queuePending: rows.filter((row) => Boolean(row.queue_one_pending)).length,
+    };
+  }, [rows]);
+
   return (
-    <div className="schedule-page">
+    <div className="cards-page schedule-page requests-page">
       <HeaderActionsPortal>
-        <div className="page-header page-header-controls">
-          <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
-            Refresh
-          </Button>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => {
-              setCreateOpen(true);
-              form.setFieldsValue({
-                project_id: selectedProjectId || undefined,
-                ai_session_mode: 'isolated_attempt_sessions',
-                publish_mode: 'local',
-                gate_mode: 'require_all_gates',
-                overlap_strategy: 'skip',
-                timezone: DEFAULT_TIMEZONE,
-              });
-            }}
-          >
-            New schedule
-          </Button>
+        <div className="page-header page-header-controls requests-header">
+          <Space wrap>
+            <Input
+              allowClear
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder="Search project, flow, cron, status"
+              prefix={<SearchOutlined />}
+              style={{ width: 280 }}
+            />
+            <Select
+              allowClear
+              style={{ width: 220 }}
+              value={projectFilter}
+              onChange={(value) => setProjectFilter(value || null)}
+              options={projectOptions}
+              placeholder="Filter by project"
+              optionLabelProp="label"
+              optionFilterProp="label"
+              showSearch
+            />
+            <Select
+              allowClear
+              style={{ width: 180 }}
+              value={statusFilter}
+              onChange={(value) => setStatusFilter(value || null)}
+              options={SCHEDULE_STATUS_OPTIONS}
+              placeholder="Filter by status"
+              optionLabelProp="label"
+              optionFilterProp="label"
+            />
+            <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}>
+              Refresh
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                setCreateOpen(true);
+                form.setFieldsValue({
+                  project_id: selectedProjectId || undefined,
+                  ai_session_mode: 'isolated_attempt_sessions',
+                  publish_mode: 'branch',
+                  gate_mode: 'require_all_gates',
+                  overlap_strategy: 'skip',
+                  timezone: DEFAULT_TIMEZONE,
+                });
+              }}
+            >
+              New schedule
+            </Button>
+          </Space>
         </div>
       </HeaderActionsPortal>
 
-      <Table
-        rowKey="id"
-        loading={loading}
-        dataSource={schedules}
-        columns={columns}
-        className="schedule-table"
-        pagination={{ pageSize: 20, showSizeChanger: false }}
-      />
+      <div className="requests-summary-grid">
+        <Card className="requests-summary-card">
+          <div className="card-label">Total</div>
+          <div className="requests-summary-value">{stats.total}</div>
+        </Card>
+        <Card className="requests-summary-card requests-summary-card-success">
+          <div className="card-label">Active</div>
+          <div className="requests-summary-value">{stats.active}</div>
+        </Card>
+        <Card className="requests-summary-card requests-summary-card-pending">
+          <div className="card-label">Paused</div>
+          <div className="requests-summary-value">{stats.paused}</div>
+        </Card>
+        <Card className="requests-summary-card requests-summary-card-failed">
+          <div className="card-label">Failed Last Run</div>
+          <div className="requests-summary-value">{stats.failedLastRun}</div>
+        </Card>
+        <Card className="requests-summary-card requests-summary-card-progress">
+          <div className="card-label">Queue Pending</div>
+          <div className="requests-summary-value">{stats.queuePending}</div>
+        </Card>
+      </div>
+
+      <Card className="requests-table-card">
+        <Table
+          rowKey="id"
+          loading={loading}
+          dataSource={rows}
+          columns={columns}
+          className="schedule-table"
+          pagination={{ pageSize: 20, showSizeChanger: false }}
+          rowClassName={(row) => `requests-row requests-row-${toRequestRowStatus(row.status)}`}
+        />
+      </Card>
 
       <Modal
         title="Create schedule"
@@ -348,12 +518,11 @@ export default function Schedule() {
             <Form.Item
               name="publish_mode"
               label="Publish mode"
-              initialValue="local"
+              initialValue="branch"
               rules={[{ required: true, message: 'Select publish mode' }]}
             >
               <Select
                 options={[
-                  { value: 'local', label: 'Local' },
                   { value: 'branch', label: 'Branch' },
                   { value: 'direct_push', label: 'Direct push' },
                   { value: 'pr', label: 'PR' },
@@ -376,27 +545,19 @@ export default function Schedule() {
               />
             </Form.Item>
 
-            <Form.Item
-              name="ai_session_mode"
-              label="AI session mode"
-              initialValue="isolated_attempt_sessions"
-              rules={[{ required: true, message: 'Select AI mode' }]}
-            >
-              <Select
-                options={[
-                  { value: 'isolated_attempt_sessions', label: 'Isolated attempts' },
-                  { value: 'shared_run_session', label: 'Shared run session' },
-                ]}
-              />
+            <Form.Item name="ai_session_mode" hidden initialValue="isolated_attempt_sessions">
+              <Input />
             </Form.Item>
 
             <Form.Item name="work_branch" label="Work branch">
               <Input placeholder="run/<runId> default" />
             </Form.Item>
 
-            <Form.Item name="pr_commit_strategy" label="PR commit strategy" initialValue="squash">
-              <Select options={[{ value: 'squash', label: 'squash' }]} />
-            </Form.Item>
+            {publishModeValue === 'pr' && (
+              <Form.Item name="pr_commit_strategy" label="PR commit strategy" initialValue="squash">
+                <Select options={[{ value: 'squash', label: 'squash' }]} />
+              </Form.Item>
+            )}
 
             <Form.Item
               name="cron_expr"
@@ -423,9 +584,9 @@ export default function Schedule() {
             >
               <Select
                 options={[
-                  { value: 'skip', label: 'SKIP' },
-                  { value: 'queue_one', label: 'QUEUE_ONE' },
-                  { value: 'start_anyway', label: 'START_ANYWAY' },
+                  { value: 'skip', label: OVERLAP_LABELS.skip },
+                  { value: 'queue_one', label: OVERLAP_LABELS.queue_one },
+                  { value: 'start_anyway', label: OVERLAP_LABELS.start_anyway },
                 ]}
               />
             </Form.Item>
@@ -439,9 +600,25 @@ export default function Schedule() {
             <Input.TextArea rows={5} />
           </Form.Item>
 
-          <Form.Item name={['env', 'ticket']} label="env.ticket">
-            <Input placeholder="Optional env variable" />
-          </Form.Item>
+          {requiredEnvVars.length > 0 && (
+            <Card
+              size="small"
+              title="Environment"
+              loading={flowDetailsLoading}
+              style={{ marginTop: 8 }}
+            >
+              {requiredEnvVars.map((key) => (
+                <Form.Item
+                  key={key}
+                  label={`env.${key}`}
+                  name={['env', key]}
+                  rules={[{ required: true, whitespace: true, message: `Enter value for env.${key}` }]}
+                >
+                  <Input />
+                </Form.Item>
+              ))}
+            </Card>
+          )}
         </Form>
       </Modal>
     </div>
