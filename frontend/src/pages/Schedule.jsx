@@ -14,6 +14,7 @@ import {
   message,
 } from 'antd';
 import {
+  EditOutlined,
   DeleteOutlined,
   MoreOutlined,
   PlayCircleOutlined,
@@ -429,7 +430,7 @@ export default function Schedule() {
           menu={{
             onClick: ({ key }) => runAction(key, row),
             items: [
-              { key: 'edit', label: 'Edit' },
+              { key: 'edit', icon: <EditOutlined />, label: 'Edit' },
               { key: 'trigger', icon: <PlayCircleOutlined />, label: 'Trigger now' },
               { key: 'pause', icon: <PauseCircleOutlined />, label: 'Cancel (pause)' },
               { key: 'resume', icon: <ReloadOutlined />, label: 'Resume' },
