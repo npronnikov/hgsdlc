@@ -67,4 +67,9 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     public List<RunScheduleEntity> findByStatusAndQueueOnePendingTrue(RunScheduleStatus status, Pageable pageable) {
         return repository.findByStatusAndQueueOnePendingTrueOrderByUpdatedAtAsc(status, pageable);
     }
+
+    @Override
+    public int updateLastRunStatusIfLastRunMatches(UUID scheduleId, UUID runId, String lastRunStatus, Instant updatedAt) {
+        return repository.updateLastRunStatusIfLastRunMatches(scheduleId, runId, lastRunStatus, updatedAt);
+    }
 }

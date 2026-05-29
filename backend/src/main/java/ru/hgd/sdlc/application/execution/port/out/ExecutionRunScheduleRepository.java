@@ -27,4 +27,6 @@ public interface ExecutionRunScheduleRepository {
     boolean existsById(UUID id);
 
     List<RunScheduleEntity> findByStatusAndQueueOnePendingTrue(RunScheduleStatus status, Pageable pageable);
+
+    int updateLastRunStatusIfLastRunMatches(UUID scheduleId, UUID runId, String lastRunStatus, Instant updatedAt);
 }

@@ -14,9 +14,12 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 
@@ -117,6 +120,27 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.gate_mode").value("require_po_gates_only"))
                 .andExpect(jsonPath("$.data.cron_expr").value("0 10 22 * * *"))
                 .andExpect(jsonPath("$.data.overlap_strategy").value("queue_one"));
+    }
+
+    @Test
+    void triggerScheduleUpdatesLastRunStatusAfterRunCompletion() throws Exception {
+        UUID scheduleId = createSchedule();
+
+        var triggerResult = mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.last_run_id").isString())
+                .andReturn();
+
+        JsonNode payload = objectMapper.readTree(triggerResult.getResponse().getContentAsString()).path("data");
+        UUID runId = UUID.fromString(payload.path("last_run_id").asText());
+        RunEntity terminalRun = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED, RunStatus.FAILED);
+
+        var schedule = runScheduleRepository.findById(scheduleId).orElseThrow();
+        Assertions.assertEquals(
+                terminalRun.getStatus().name().toLowerCase(),
+                schedule.getLastRunStatus()
+        );
     }
 
     private UUID createSchedule() throws Exception {

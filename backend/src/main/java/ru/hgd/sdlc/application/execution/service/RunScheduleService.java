@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.scheduling.support.CronExpression;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
@@ -277,13 +279,26 @@ public class RunScheduleService {
     private void launchAndMark(RunScheduleEntity schedule, Instant now, Instant scheduledFor) {
         try {
             RunEntity run = executionStartUseCase.createRun(toCreateRunCommand(schedule, scheduledFor), null);
-            executionStartUseCase.dispatchStartRun(run.getId());
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
+            dispatchRunAfterCommit(run.getId());
         } catch (RuntimeException ex) {
             schedule.setLastRunStatus("failed_to_create");
         }
         schedule.setUpdatedAt(now);
+    }
+
+    private void dispatchRunAfterCommit(UUID runId) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            executionStartUseCase.dispatchStartRun(runId);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                executionStartUseCase.dispatchStartRun(runId);
+            }
+        });
     }
 
     private CreateRunCommand toCreateRunCommand(RunScheduleEntity schedule, Instant scheduledFor) {

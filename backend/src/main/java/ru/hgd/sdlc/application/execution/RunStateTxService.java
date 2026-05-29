@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -46,6 +47,7 @@ public class RunStateTxService {
     );
 
     private final ExecutionRunRepository runRepository;
+    private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
@@ -56,6 +58,7 @@ public class RunStateTxService {
 
     public RunStateTxService(
             ExecutionRunRepository runRepository,
+            ExecutionRunScheduleRepository runScheduleRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionAuditEventRepository auditEventRepository,
@@ -65,6 +68,7 @@ public class RunStateTxService {
             AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         this.runRepository = runRepository;
+        this.runScheduleRepository = runScheduleRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.auditEventRepository = auditEventRepository;
@@ -267,6 +271,7 @@ public class RunStateTxService {
             run.setStatus(RunStatus.RUNNING);
             run.setStartedAt(startedAt);
             runRepository.save(run);
+            syncScheduleLastRunStatus(run);
             appendAuditInternal(runId, null, null, AuditEvent.RUN_STARTED, ActorType.SYSTEM, "runtime", Map.of());
         }
         return run;
@@ -286,6 +291,7 @@ public class RunStateTxService {
         run.setPushStatus(RunPublishStatus.SKIPPED);
         run.setPrStatus(RunPublishStatus.SKIPPED);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         restoreQuarantineBestEffort(run);
 
         gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
@@ -343,6 +349,7 @@ public class RunStateTxService {
         run.setCurrentNodeId(targetNodeId);
         run.setStatus(RunStatus.RUNNING);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("transition", transitionLabel);
         payload.put("target_node_id", targetNodeId);
@@ -395,6 +402,7 @@ public class RunStateTxService {
             run.setPrStatus(RunPublishStatus.SKIPPED);
         }
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         String auditEventType = terminalStatus == RunStatus.FAILED ? AuditEvent.RUN_FAILED : AuditEvent.RUN_COMPLETED;
         appendAuditInternal(runId, executionId, null, auditEventType, ActorType.SYSTEM, "runtime",
                 Map.of("terminal_status", terminalStatus.name().toLowerCase()));
@@ -410,6 +418,7 @@ public class RunStateTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(
                 runId,
                 null,
@@ -435,6 +444,7 @@ public class RunStateTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(
                 runId,
                 null,
@@ -459,6 +469,7 @@ public class RunStateTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(
                 runId,
                 null,
@@ -498,6 +509,7 @@ public class RunStateTxService {
         run.setErrorMessage(message);
         run.setFinishedAt(clockPort.now());
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         restoreQuarantineBestEffort(run);
         appendAuditInternal(
                 runId,
@@ -554,6 +566,19 @@ public class RunStateTxService {
                 event.getNodeExecutionId(),
                 event.getGateId(),
                 event.getPayloadJson() == null ? "{}" : TextUtil.truncate(event.getPayloadJson(), 16000)
+        );
+    }
+
+    private void syncScheduleLastRunStatus(RunEntity run) {
+        UUID scheduleId = run.getScheduleId();
+        if (scheduleId == null || run.getId() == null || run.getStatus() == null) {
+            return;
+        }
+        runScheduleRepository.updateLastRunStatusIfLastRunMatches(
+                scheduleId,
+                run.getId(),
+                run.getStatus().name().toLowerCase(Locale.ROOT),
+                clockPort.now()
         );
     }
 

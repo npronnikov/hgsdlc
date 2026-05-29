@@ -2,6 +2,9 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 
@@ -23,5 +26,20 @@ public interface RunScheduleJpaRepository extends JpaRepository<RunScheduleEntit
     List<RunScheduleEntity> findByStatusAndQueueOnePendingTrueOrderByUpdatedAtAsc(
             RunScheduleStatus status,
             Pageable pageable
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update RunScheduleEntity s
+            set s.lastRunStatus = :lastRunStatus,
+                s.updatedAt = :updatedAt
+            where s.id = :scheduleId
+              and s.lastRunId = :runId
+            """)
+    int updateLastRunStatusIfLastRunMatches(
+            @Param("scheduleId") UUID scheduleId,
+            @Param("runId") UUID runId,
+            @Param("lastRunStatus") String lastRunStatus,
+            @Param("updatedAt") Instant updatedAt
     );
 }

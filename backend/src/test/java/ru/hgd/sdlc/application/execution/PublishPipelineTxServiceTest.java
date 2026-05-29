@@ -8,6 +8,7 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -60,6 +61,7 @@ class PublishPipelineTxServiceTest {
 
     private PublishPipelineTxService newService(RunEntity run, NodeExecutionEntity nodeExecution) {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionRunScheduleRepository runScheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
 
@@ -79,6 +81,7 @@ class PublishPipelineTxServiceTest {
 
         return new PublishPipelineTxService(
                 runRepository,
+                runScheduleRepository,
                 nodeExecutionRepository,
                 auditEventRepository,
                 new JsonPayloads(new ObjectMapper())
