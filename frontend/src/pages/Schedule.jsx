@@ -32,6 +32,7 @@ import {
   pauseSchedule,
   resumeSchedule,
   triggerSchedule,
+  updateSchedule,
 } from '../api/schedules.js';
 import { parse as parseYaml } from 'yaml';
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
@@ -43,10 +44,16 @@ const SCHEDULE_STATUS_OPTIONS = [
   { value: 'active', label: 'Active' },
   { value: 'paused', label: 'Paused' },
 ];
+const EDITING_FLOW_SENTINEL = '__current_schedule_flow__';
 const OVERLAP_LABELS = {
   skip: 'Skip if run is active',
   queue_one: 'Queue one pending window',
   start_anyway: 'Start anyway (parallel)',
+};
+const GATE_MODE_LABELS = {
+  skip_all_gates: 'Skip all gates',
+  require_all_gates: 'Require all gates',
+  require_po_gates_only: 'Require PO gates only',
 };
 
 function statusColor(status) {
@@ -88,6 +95,7 @@ export default function Schedule() {
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingSchedule, setEditingSchedule] = useState(null);
   const [selectedProjectId, setSelectedProjectId] = useState(null);
   const [selectedFlowId, setSelectedFlowId] = useState(null);
   const [requiredEnvVars, setRequiredEnvVars] = useState([]);
@@ -101,6 +109,10 @@ export default function Schedule() {
     () => new Map((flows || []).map((flow) => [flow.flow_id, flow])),
     [flows]
   );
+  const flowIdByCanonicalName = useMemo(
+    () => new Map((flows || []).map((flow) => [flow.canonical_name, flow.flow_id])),
+    [flows]
+  );
   const projectById = useMemo(
     () => new Map((projects || []).map((project) => [project.id, project])),
     [projects]
@@ -109,6 +121,19 @@ export default function Schedule() {
     () => projects.map((project) => ({ value: project.id, label: project.name })),
     [projects]
   );
+  const flowOptions = useMemo(() => {
+    const options = flows.map((flow) => ({
+      value: flow.flow_id,
+      label: flow.canonical_name || flow.flow_id,
+    }));
+    if (editingSchedule?.flow_canonical_name && !flowIdByCanonicalName.has(editingSchedule.flow_canonical_name)) {
+      options.unshift({
+        value: EDITING_FLOW_SENTINEL,
+        label: `${editingSchedule.flow_canonical_name} (current)`,
+      });
+    }
+    return options;
+  }, [editingSchedule, flowIdByCanonicalName, flows]);
 
   const loadData = async () => {
     setLoading(true);
@@ -158,6 +183,10 @@ export default function Schedule() {
       form.setFieldValue('env', {});
       return;
     }
+    if (selectedFlowId === EDITING_FLOW_SENTINEL) {
+      setRequiredEnvVars([]);
+      return;
+    }
     let active = true;
     const loadFlowDetails = async () => {
       setFlowDetailsLoading(true);
@@ -170,7 +199,14 @@ export default function Schedule() {
         const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
         const keys = collectRequiredEnvVarsFromNodes(rawNodes);
         setRequiredEnvVars(keys);
-        form.setFieldValue('env', {});
+        const currentEnv = form.getFieldValue('env') || {};
+        const nextEnv = {};
+        keys.forEach((key) => {
+          if (Object.prototype.hasOwnProperty.call(currentEnv, key)) {
+            nextEnv[key] = currentEnv[key];
+          }
+        });
+        form.setFieldValue('env', nextEnv);
       } catch (err) {
         if (!active) {
           return;
@@ -190,23 +226,23 @@ export default function Schedule() {
     };
   }, [selectedFlowId, form]);
 
-  const onCreate = async () => {
+  const submitSchedule = async () => {
     try {
       const values = await form.validateFields();
-      if (!selectedFlowId) {
-        message.error('Select flow');
-        return;
-      }
-      const flow = flowById.get(selectedFlowId);
-      if (!flow?.canonical_name) {
+      const flowCanonicalName = selectedFlowId === EDITING_FLOW_SENTINEL
+        ? editingSchedule?.flow_canonical_name
+        : selectedFlowId
+          ? flowById.get(selectedFlowId)?.canonical_name
+          : editingSchedule?.flow_canonical_name;
+      if (!flowCanonicalName) {
         message.error('Selected flow does not have canonical name');
         return;
       }
       setSubmitting(true);
-      await createSchedule({
+      const payload = {
         project_id: values.project_id,
         target_branch: values.target_branch,
-        flow_canonical_name: flow.canonical_name,
+        flow_canonical_name: flowCanonicalName,
         feature_request: values.feature_request,
         ai_session_mode: 'isolated_attempt_sessions',
         publish_mode: values.publish_mode,
@@ -218,9 +254,16 @@ export default function Schedule() {
         cron_expr: values.cron_expr,
         timezone: values.timezone,
         overlap_strategy: values.overlap_strategy,
-      });
-      message.success('Schedule created');
+      };
+      if (editingSchedule?.id) {
+        await updateSchedule(editingSchedule.id, payload);
+        message.success('Schedule updated');
+      } else {
+        await createSchedule(payload);
+        message.success('Schedule created');
+      }
       setCreateOpen(false);
+      setEditingSchedule(null);
       form.resetFields();
       setSelectedFlowId(null);
       await loadData();
@@ -232,8 +275,64 @@ export default function Schedule() {
     }
   };
 
+  const openCreateDialog = () => {
+    setEditingSchedule(null);
+    setSelectedFlowId(null);
+    setRequiredEnvVars([]);
+    setCreateOpen(true);
+    form.setFieldsValue({
+      project_id: selectedProjectId || undefined,
+      ai_session_mode: 'isolated_attempt_sessions',
+      publish_mode: 'branch',
+      gate_mode: 'require_all_gates',
+      overlap_strategy: 'skip',
+      timezone: DEFAULT_TIMEZONE,
+      env: {},
+    });
+  };
+
+  const parseEnvJson = (rawEnvJson) => {
+    if (!rawEnvJson) {
+      return {};
+    }
+    try {
+      const parsed = JSON.parse(rawEnvJson);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  };
+
+  const openEditDialog = (row) => {
+    const flowId = flowIdByCanonicalName.get(row.flow_canonical_name) || EDITING_FLOW_SENTINEL;
+    setEditingSchedule(row);
+    setSelectedProjectId(row.project_id || null);
+    setSelectedFlowId(flowId);
+    setCreateOpen(true);
+    form.setFieldsValue({
+      project_id: row.project_id,
+      target_branch: row.target_branch,
+      flow_id: flowId || undefined,
+      feature_request: row.feature_request,
+      ai_session_mode: 'isolated_attempt_sessions',
+      publish_mode: row.publish_mode || 'branch',
+      gate_mode: row.gate_mode || 'require_all_gates',
+      work_branch: row.work_branch || undefined,
+      pr_commit_strategy: row.pr_commit_strategy || 'squash',
+      env: parseEnvJson(row.env_json),
+      debug_mode: Boolean(row.debug_mode),
+      cron_expr: row.cron_expr,
+      timezone: row.timezone || DEFAULT_TIMEZONE,
+      overlap_strategy: row.overlap_strategy || 'skip',
+    });
+  };
+
   const runAction = async (action, row) => {
     try {
+      if (action === 'edit') {
+        openEditDialog(row);
+        return;
+      }
       if (action === 'pause') {
         await pauseSchedule(row.id);
         message.success('Schedule paused');
@@ -290,6 +389,11 @@ export default function Schedule() {
       render: (value) => OVERLAP_LABELS[value] || value || '—',
     },
     {
+      title: 'Gate mode',
+      dataIndex: 'gate_mode',
+      render: (value) => GATE_MODE_LABELS[value] || value || '—',
+    },
+    {
       title: 'Status',
       dataIndex: 'status',
       render: (value) => <Tag color={statusColor(value)}>{value || 'unknown'}</Tag>,
@@ -325,6 +429,7 @@ export default function Schedule() {
           menu={{
             onClick: ({ key }) => runAction(key, row),
             items: [
+              { key: 'edit', label: 'Edit' },
               { key: 'trigger', icon: <PlayCircleOutlined />, label: 'Trigger now' },
               { key: 'pause', icon: <PauseCircleOutlined />, label: 'Cancel (pause)' },
               { key: 'resume', icon: <ReloadOutlined />, label: 'Resume' },
@@ -356,6 +461,7 @@ export default function Schedule() {
         row.flow_canonical_name,
         row.status,
         row.overlap_strategy,
+        row.gate_mode,
         row.cron_expr,
         row.last_run_status,
       ].join(' ').toLowerCase();
@@ -418,17 +524,7 @@ export default function Schedule() {
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              onClick={() => {
-                setCreateOpen(true);
-                form.setFieldsValue({
-                  project_id: selectedProjectId || undefined,
-                  ai_session_mode: 'isolated_attempt_sessions',
-                  publish_mode: 'branch',
-                  gate_mode: 'require_all_gates',
-                  overlap_strategy: 'skip',
-                  timezone: DEFAULT_TIMEZONE,
-                });
-              }}
+              onClick={openCreateDialog}
             >
               New schedule
             </Button>
@@ -472,13 +568,19 @@ export default function Schedule() {
       </Card>
 
       <Modal
-        title="Create schedule"
+        title={editingSchedule ? 'Edit schedule' : 'Create schedule'}
         open={createOpen}
-        onCancel={() => setCreateOpen(false)}
-        onOk={onCreate}
+        onCancel={() => {
+          setCreateOpen(false);
+          setEditingSchedule(null);
+          setSelectedFlowId(null);
+          setRequiredEnvVars([]);
+          form.resetFields();
+        }}
+        onOk={submitSchedule}
         confirmLoading={submitting}
         width={760}
-        okText="Create"
+        okText={editingSchedule ? 'Save' : 'Create'}
       >
         <Form form={form} layout="vertical">
           <div className="schedule-form-grid">
@@ -507,10 +609,7 @@ export default function Schedule() {
               rules={[{ required: true, message: 'Select flow' }]}
             >
               <Select
-                options={flows.map((flow) => ({
-                  value: flow.flow_id,
-                  label: flow.canonical_name || flow.flow_id,
-                }))}
+                options={flowOptions}
                 onChange={(value) => setSelectedFlowId(value)}
               />
             </Form.Item>

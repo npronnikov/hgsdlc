@@ -136,6 +136,41 @@ public class RunScheduleService {
     }
 
     @Transactional
+    public RunScheduleEntity update(UUID scheduleId, CreateRunScheduleCommand command) {
+        validateCreateCommand(command);
+        RunScheduleEntity schedule = getSchedule(scheduleId);
+        String cronExpr = normalizeCron(command.cronExpr());
+        ZoneId zoneId = parseZone(command.timezone());
+        RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
+        createRunValidator.validatePublishModeAvailability(publishMode);
+        RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
+        PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(
+                publishMode,
+                command.prCommitStrategy()
+        );
+        Instant now = clockPort.now();
+
+        schedule.setProjectId(command.projectId());
+        schedule.setTargetBranch(createRunValidator.normalizeBranch(command.targetBranch()));
+        schedule.setFlowCanonicalName(command.flowCanonicalName().trim());
+        schedule.setFeatureRequest(command.featureRequest().trim());
+        schedule.setAiSessionMode(createRunValidator.resolveAiSessionMode(command.aiSessionMode()));
+        schedule.setPublishMode(publishMode);
+        schedule.setGateMode(gateMode);
+        schedule.setWorkBranch(normalizeWorkBranch(command.workBranch(), schedule.getTargetBranch()));
+        schedule.setPrCommitStrategy(prCommitStrategy);
+        schedule.setEnvJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()));
+        schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
+        schedule.setCronExpr(cronExpr);
+        schedule.setTimezone(zoneId.getId());
+        schedule.setOverlapStrategy(resolveOverlapStrategy(command.overlapStrategy()));
+        schedule.setQueueOnePending(false);
+        schedule.setNextFireAt(computeNextFire(cronExpr, zoneId.getId(), now));
+        schedule.setUpdatedAt(now);
+        return scheduleRepository.save(schedule);
+    }
+
+    @Transactional
     public RunScheduleEntity pause(UUID scheduleId) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
         if (schedule.getStatus() == RunScheduleStatus.PAUSED) {

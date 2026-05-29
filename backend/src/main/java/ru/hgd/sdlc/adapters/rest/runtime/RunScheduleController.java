@@ -42,6 +42,14 @@ public class RunScheduleController {
                 .toList();
     }
 
+    @PatchMapping("/run-schedules/{scheduleId}")
+    public RunScheduleResponse update(
+            @PathVariable UUID scheduleId,
+            @RequestBody RunScheduleCreateRequest request
+    ) {
+        return mapper.toResponse(runScheduleService.update(scheduleId, mapper.toCreateCommand(request)));
+    }
+
     @PostMapping("/run-schedules/{scheduleId}/pause")
     public RunScheduleResponse pause(@PathVariable UUID scheduleId) {
         return mapper.toResponse(runScheduleService.pause(scheduleId));

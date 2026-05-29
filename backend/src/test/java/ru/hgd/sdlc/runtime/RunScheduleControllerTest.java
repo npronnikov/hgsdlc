@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -87,6 +88,35 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isNoContent());
 
         Assertions.assertTrue(runScheduleRepository.findById(scheduleId).isEmpty());
+    }
+
+    @Test
+    void updateScheduleReturnsUpdatedEntity() throws Exception {
+        UUID scheduleId = createSchedule();
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "release/1.0",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Updated schedule launch",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "branch",
+                "gate_mode", "require_po_gates_only",
+                "cron_expr", "0 10 22 * * *",
+                "timezone", "Europe/Moscow",
+                "overlap_strategy", "queue_one"
+        ));
+
+        mockMvc.perform(patch("/api/run-schedules/{scheduleId}", scheduleId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(scheduleId.toString()))
+                .andExpect(jsonPath("$.data.target_branch").value("release/1.0"))
+                .andExpect(jsonPath("$.data.feature_request").value("Updated schedule launch"))
+                .andExpect(jsonPath("$.data.gate_mode").value("require_po_gates_only"))
+                .andExpect(jsonPath("$.data.cron_expr").value("0 10 22 * * *"))
+                .andExpect(jsonPath("$.data.overlap_strategy").value("queue_one"));
     }
 
     private UUID createSchedule() throws Exception {

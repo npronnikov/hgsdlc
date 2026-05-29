@@ -9,6 +9,12 @@ export const createSchedule = (payload) =>
     body: JSON.stringify(payload),
   });
 
+export const updateSchedule = (id, payload) =>
+  apiRequest(`/run-schedules/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+
 export const pauseSchedule = (id) =>
   apiRequest(`/run-schedules/${id}/pause`, {
     method: 'POST',
