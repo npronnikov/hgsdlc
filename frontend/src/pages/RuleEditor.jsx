@@ -40,6 +40,7 @@ const codingAgentOptions = [
   { value: 'qwen', label: 'qwen' },
   { value: 'gigacode', label: 'gigacode' },
   { value: 'claude', label: 'claude' },
+  { value: 'codex', label: 'codex' },
 ];
 const platformOptions = [
   { value: 'FRONT', label: 'Frontend' },

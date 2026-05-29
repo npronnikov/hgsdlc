@@ -14,6 +14,7 @@ const CODING_AGENT_OPTIONS = [
   { value: 'qwen', label: 'qwen' },
   { value: 'gigacode', label: 'gigacode' },
   { value: 'claude', label: 'claude' },
+  { value: 'codex', label: 'codex' },
 ];
 const RUNS_PREVIEW_LIMIT = 2;
 const SORT_OPTIONS = [

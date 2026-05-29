@@ -165,6 +165,22 @@ function resolveRunProjectName(run, projectName) {
   return projectName || run?.project_name || run?.project_id || '—';
 }
 
+function resolveWorkflowConfigAgent(run) {
+  const snapshot = run?.flow_snapshot;
+  if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
+    return snapshot.coding_agent || snapshot.codingAgent || '—';
+  }
+  if (typeof snapshot === 'string' && snapshot.trim()) {
+    try {
+      const parsed = JSON.parse(snapshot);
+      return parsed?.coding_agent || parsed?.codingAgent || '—';
+    } catch (_) {
+      return '—';
+    }
+  }
+  return run?.coding_agent || '—';
+}
+
 function normalizeSearch(value) {
   return String(value || '').trim().toLowerCase();
 }
@@ -1486,6 +1502,7 @@ function RunDetailView({ runId }) {
 
   const runType = resolveRunType(run);
   const workspaceRoot = run.workspace_root || runtimeSettings?.workspace_root || '—';
+  const workflowConfigAgent = resolveWorkflowConfigAgent(run);
 
   const runSummaryItems = [
     { key: 'section-live', section: 'Live' },
@@ -1512,7 +1529,7 @@ function RunDetailView({ runId }) {
     { key: 'workflow', label: 'Workflow', tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
     { key: 'target-branch', label: 'Target Branch', tone: 'neutral', value: <span className="mono">{run.target_branch || '—'}</span> },
     { key: 'workspace', label: 'Workspace', tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
-    { key: 'coding-agent', label: 'Coding Agent', tone: 'neutral', value: <span className="mono">{runtimeSettings?.coding_agent || '—'}</span> },
+    { key: 'workflow-config-agent', label: 'Workflow Config Agent', tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
     { key: 'audit-events', label: 'Audit Events', tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
   ];
 

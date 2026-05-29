@@ -120,13 +120,41 @@ class NodeLogEndpointTest {
                 .andExpect(jsonPath("$.data.running").value(false));
     }
 
+    @Test
+    void codexAiNodeLogRendersCompletedItemsByRawOffset() throws Exception {
+        RunEntity run = createRun("{\"coding_agent\":\"codex\"}");
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "codex-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("codex-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+
+        String logContent = """
+                {"type":"thread.started","thread_id":"019e75cd-25f5-7090-bae7-7896b190476b"}
+                {"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Что делает проект"}}
+                {"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"pwd","aggregated_output":"/tmp/workspace\\n","exit_code":0,"status":"completed"}}
+                {"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"rg missing","aggregated_output":"not found\\n","exit_code":1,"status":"failed"}}
+                """;
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), logContent, StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("offset", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("Что делает проект\n$ pwd\n$ rg missing\nnot found\n"))
+                .andExpect(jsonPath("$.data.offset").value(logContent.getBytes(StandardCharsets.UTF_8).length))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
     private RunEntity createRun() {
+        return createRun("{}");
+    }
+
+    private RunEntity createRun(String flowSnapshotJson) {
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(UUID.randomUUID())
                 .targetBranch("main")
                 .flowCanonicalName("test-flow")
-                .flowSnapshotJson("{}")
+                .flowSnapshotJson(flowSnapshotJson)
                 .status(RunStatus.RUNNING)
                 .currentNodeId("node-1")
                 .featureRequest("test feature request")

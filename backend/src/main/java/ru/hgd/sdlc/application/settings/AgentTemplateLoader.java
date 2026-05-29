@@ -37,6 +37,9 @@ public class AgentTemplateLoader {
         if ("gigacode".equals(codingAgent)) {
             return "runtime/agent-settings-json/gigacode.settings.json";
         }
+        if ("codex".equals(codingAgent)) {
+            return "runtime/agent-settings-json/codex.settings.json";
+        }
         return "runtime/agent-settings-json/qwen.settings.json";
     }
 
@@ -48,6 +51,9 @@ public class AgentTemplateLoader {
         if ("gigacode".equals(normalized)) {
             return "gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";
         }
+        if ("codex".equals(normalized)) {
+            return "codex exec --yolo --json {{PROMPT}}";
+        }
         return "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
     }
 
@@ -58,6 +64,9 @@ public class AgentTemplateLoader {
         }
         if ("gigacode".equals(normalized)) {
             return "gigacode -p \"/init\" --approval-mode auto-edit";
+        }
+        if ("codex".equals(normalized)) {
+            return "codex --yolo \"/init\"";
         }
         return "qwen -p \"/init\" --approval-mode yolo";
     }

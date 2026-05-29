@@ -10,6 +10,11 @@ import { parse as parseYaml } from 'yaml';
 import { v4 as uuidv4 } from 'uuid';
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 
+function normalizeAgent(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  return normalized || null;
+}
+
 function parseFlowSnapshot(flowYaml) {
   if (!flowYaml) {
     return { snapshot: null, rawNodes: [] };
@@ -54,10 +59,11 @@ export default function RunLaunch() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [projectData, flowData, publishModesData] = await Promise.all([
+        const [projectData, flowData, publishModesData, runtimeSettingsData] = await Promise.all([
           apiRequest('/projects'),
           apiRequest('/flows'),
           apiRequest('/settings/publish-modes?context=run_launch'),
+          apiRequest('/settings/runtime').catch(() => null),
         ]);
         const availableModes = Array.isArray(publishModesData?.options)
           ? publishModesData.options.filter((item) => item?.value && item?.label)
@@ -67,10 +73,14 @@ export default function RunLaunch() {
           (project) => (project?.status || '').toLowerCase() === 'active'
         );
         setProjects(activeProjects);
+        const runtimeCodingAgent = normalizeAgent(runtimeSettingsData?.coding_agent);
         const publishedFlows = (flowData || []).filter(
           (flow) => flow.status === 'published' && (!flow.lifecycle_status || flow.lifecycle_status === 'active')
         );
-        setFlows(publishedFlows);
+        const compatibleFlows = runtimeCodingAgent
+          ? publishedFlows.filter((flow) => normalizeAgent(flow?.coding_agent) === runtimeCodingAgent)
+          : publishedFlows;
+        setFlows(compatibleFlows);
 
         const paramProjectId = searchParams.get('projectId');
         const paramProjectIsActive = activeProjects.some((project) => project.id === paramProjectId);

@@ -29,8 +29,13 @@ public class CatalogGitService {
      */
     public Path syncAndGetMirrorPath(String repoUrl, String branch, String workspaceRoot)
             throws IOException, InterruptedException {
+        return syncAndGetMirrorPath(repoUrl, branch, workspaceRoot, false);
+    }
+
+    public Path syncAndGetMirrorPath(String repoUrl, String branch, String workspaceRoot, boolean forceReclone)
+            throws IOException, InterruptedException {
         Path mirrorPath = resolveCatalogMirrorPath(workspaceRoot, repoUrl);
-        syncMirror(repoUrl, branch, mirrorPath);
+        syncMirror(repoUrl, branch, mirrorPath, forceReclone);
         return mirrorPath;
     }
 
@@ -40,9 +45,10 @@ public class CatalogGitService {
         return root.resolve(".catalog-repo").resolve(suffix);
     }
 
-    private void syncMirror(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
+    private void syncMirror(String repoUrl, String branch, Path mirrorPath, boolean forceReclone)
+            throws IOException, InterruptedException {
         try {
-            syncMirrorInternal(repoUrl, branch, mirrorPath);
+            syncMirrorInternal(repoUrl, branch, mirrorPath, forceReclone);
             return;
         } catch (ValidationException ex) {
             if (!isGitAuthorizationError(ex.getMessage())) {
@@ -53,11 +59,15 @@ public class CatalogGitService {
         if (anonymousRepoUrl.equals(repoUrl)) {
             throw new ValidationException("Git authorization failed for repository: " + repoUrl);
         }
-        syncMirrorInternal(anonymousRepoUrl, branch, mirrorPath);
+        syncMirrorInternal(anonymousRepoUrl, branch, mirrorPath, forceReclone);
     }
 
-    private void syncMirrorInternal(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
+    private void syncMirrorInternal(String repoUrl, String branch, Path mirrorPath, boolean forceReclone)
+            throws IOException, InterruptedException {
         Files.createDirectories(mirrorPath.getParent());
+        if (forceReclone && Files.exists(mirrorPath)) {
+            deleteDirectory(mirrorPath);
+        }
         if (!Files.isDirectory(mirrorPath.resolve(".git"))) {
             cloneMirror(repoUrl, branch, mirrorPath);
         } else {

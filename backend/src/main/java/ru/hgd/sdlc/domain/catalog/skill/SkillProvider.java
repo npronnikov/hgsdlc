@@ -3,7 +3,8 @@ package ru.hgd.sdlc.domain.catalog.skill;
 public enum SkillProvider {
     QWEN,
     GIGACODE,
-    CLAUDE;
+    CLAUDE,
+    CODEX;
 
     public static SkillProvider from(String value) {
         if (value == null) {

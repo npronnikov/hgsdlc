@@ -43,6 +43,29 @@ class DefaultProcessExecutionAdapterTest {
     }
 
     @Test
+    void closesProcessStdinWhenNoInputIsProvided() throws Exception {
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        Path stdout = tempDir.resolve("stdin/stdout.log");
+        Path stderr = tempDir.resolve("stdin/stderr.log");
+
+        ProcessExecutionPort.ProcessExecutionResult result = adapter.execute(
+                new ProcessExecutionPort.ProcessExecutionRequest(
+                        null,
+                        List.of("bash", "-lc", "if read line; then printf 'unexpected'; exit 2; else printf 'eof'; fi"),
+                        tempDir,
+                        2,
+                        stdout,
+                        stderr,
+                        true
+                )
+        );
+
+        Assertions.assertEquals(0, result.exitCode());
+        Assertions.assertEquals("eof", result.stdout());
+    }
+
+    @Test
     void throwsOnTimeout() {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);

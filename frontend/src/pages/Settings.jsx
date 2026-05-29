@@ -31,6 +31,7 @@ function defaultAgentLaunchCommand(agent) {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return 'claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}';
   if (n === 'gigacode') return 'gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages';
+  if (n === 'codex') return 'codex exec --yolo --json {{PROMPT}}';
   return 'qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}';
 }
 
@@ -38,6 +39,7 @@ function defaultAgentInitCommand(agent) {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return 'claude -p "/init" --permission-mode acceptEdits';
   if (n === 'gigacode') return 'gigacode -p "/init" --approval-mode auto-edit';
+  if (n === 'codex') return 'codex --yolo "/init"';
   return 'qwen -p "/init" --approval-mode yolo';
 }
 
@@ -49,6 +51,7 @@ function defaultAgentSettingsJsonTemplate(agent) {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
   if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
+  if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
   return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 
@@ -632,9 +635,12 @@ export default function Settings() {
         `Scanned: rules=${result?.scanned_rules ?? 0}, skills=${result?.scanned_skills ?? 0}, flows=${result?.scanned_flows ?? 0}`,
         `Merge: inserted=${result?.inserted ?? 0}, updated=${result?.updated ?? 0}, skipped=${result?.skipped ?? 0}`,
       ];
+      const status = String(result?.status || '').toLowerCase();
       const errors = Array.isArray(result?.errors) ? result.errors : [];
       setRepairModalOpen(false);
-      if (errors.length > 0) {
+      if (status === 'failed') {
+        message.error(result?.message || 'Catalog repair failed');
+      } else if (errors.length > 0 || status === 'completed_with_errors') {
         const errorPreview = errors.slice(0, 20).map((e) => `- ${e.path}: ${e.message}`).join('\n');
         Modal.warning({
           title: 'Catalog repair completed with errors',
@@ -647,6 +653,8 @@ export default function Settings() {
             </div>
           ),
         });
+      } else if (status === 'running') {
+        message.warning(result?.message || 'Catalog repair is already running');
       } else {
         message.success(result?.message || 'Catalog repair completed');
       }
@@ -718,6 +726,7 @@ export default function Settings() {
                             { value: 'qwen', label: 'qwen' },
                             { value: 'gigacode', label: 'gigacode' },
                             { value: 'claude', label: 'claude' },
+                            { value: 'codex', label: 'codex' },
                           ]}
                         />
                       </Form.Item>
@@ -812,7 +821,7 @@ export default function Settings() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                           <div>
                             <div style={{ fontSize: 13, fontWeight: 600 }}>Agent Settings JSON</div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>Written to .qwen/settings.json or .claude/settings.json inside the run workspace</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>Written to .qwen/settings.json, .claude/settings.json, .gigacode/settings.json or .codex/settings.json inside the run workspace</div>
                           </div>
                           <Button
                             type="primary"
