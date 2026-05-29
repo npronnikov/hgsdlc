@@ -138,6 +138,13 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
+    public ExecutionRunScheduleRepository executionRunScheduleRepository(
+            RunScheduleJpaRepository runScheduleRepository
+    ) {
+        return new RunScheduleRepositoryImpl(runScheduleRepository);
+    }
+
+    @Bean
     public ExecutionGateInstanceRepository executionGateInstanceRepository(
             GateInstanceJpaRepository gateInstanceRepository
     ) {

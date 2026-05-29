@@ -7779,3 +7779,25 @@ body {
 :root[data-theme="dark"] .bench-lab-file--diff {
   color: var(--warning);
 }
+
+.schedule-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.schedule-table .ant-table-cell {
+  vertical-align: top;
+}
+
+.schedule-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+@media (max-width: 900px) {
+  .schedule-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

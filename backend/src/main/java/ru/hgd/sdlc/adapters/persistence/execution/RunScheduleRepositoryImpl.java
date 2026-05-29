@@ -1,0 +1,70 @@
+package ru.hgd.sdlc.adapters.persistence.execution;
+
+import org.springframework.data.domain.Pageable;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Transactional
+public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository {
+    private final RunScheduleJpaRepository repository;
+
+    public RunScheduleRepositoryImpl(RunScheduleJpaRepository repository) {
+        this.repository = repository;
+    }
+
+    @Override
+    public RunScheduleEntity save(RunScheduleEntity schedule) {
+        return repository.save(schedule);
+    }
+
+    @Override
+    public Optional<RunScheduleEntity> findById(UUID id) {
+        return repository.findById(id);
+    }
+
+    @Override
+    public List<RunScheduleEntity> findAllByOrderByCreatedAtDesc() {
+        return repository.findAllByOrderByCreatedAtDesc();
+    }
+
+    @Override
+    public List<RunScheduleEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId) {
+        return repository.findByProjectIdOrderByCreatedAtDesc(projectId);
+    }
+
+    @Override
+    public List<RunScheduleEntity> findDueActive(Instant now, Pageable pageable) {
+        return repository.findByStatusAndNextFireAtLessThanEqualOrderByNextFireAtAsc(
+                RunScheduleStatus.ACTIVE,
+                now,
+                pageable
+        );
+    }
+
+    @Override
+    public void delete(RunScheduleEntity schedule) {
+        repository.delete(schedule);
+    }
+
+    @Override
+    public void deleteById(UUID id) {
+        repository.deleteById(id);
+    }
+
+    @Override
+    public boolean existsById(UUID id) {
+        return repository.existsById(id);
+    }
+
+    @Override
+    public List<RunScheduleEntity> findByStatusAndQueueOnePendingTrue(RunScheduleStatus status, Pageable pageable) {
+        return repository.findByStatusAndQueueOnePendingTrueOrderByUpdatedAtAsc(status, pageable);
+    }
+}

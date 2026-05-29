@@ -28,6 +28,7 @@ import ProductPipelineMvp from './pages/ProductPipelineMvp.jsx';
 import Benchmark from './pages/Benchmark.jsx';
 import BenchmarkLab from './pages/BenchmarkLab.jsx';
 import FlowDebugger from './pages/FlowDebugger.jsx';
+import Schedule from './pages/Schedule.jsx';
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
 
 function RequireAuth({ children }) {
@@ -115,6 +116,7 @@ export default function App() {
             <Route path="requests" element={<Requests />} />
             <Route path="run-launch" element={<RunLaunch />} />
             <Route path="run-console" element={<RunConsole />} />
+            <Route path="schedule" element={<Schedule />} />
             <Route path="settings" element={<Settings />} />
             <Route path="gates-inbox" element={<GatesInbox />} />
             <Route path="gate-input" element={<HumanGate />} />

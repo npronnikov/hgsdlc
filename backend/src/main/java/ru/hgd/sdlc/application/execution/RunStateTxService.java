@@ -98,7 +98,9 @@ public class RunStateTxService {
             Instant createdAt,
             RunGateMode gateMode,
             boolean skipGates,
-            boolean debugMode
+            boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor
     ) {
         RunEntity entity = RunEntity.builder()
                 .id(runId)
@@ -120,6 +122,8 @@ public class RunStateTxService {
                 .environmentJson(environmentJson)
                 .contextFileManifestJson(contextFileManifestJson)
                 .workspaceRoot(workspaceRoot)
+                .scheduleId(scheduleId)
+                .scheduledFor(scheduledFor)
                 .createdBy(createdBy)
                 .createdAt(createdAt)
                 .gateMode(gateMode)
@@ -197,7 +201,9 @@ public class RunStateTxService {
                 createdAt,
                 gateMode,
                 skipGates,
-                debugMode
+                debugMode,
+                null,
+                null
         );
     }
 
@@ -248,7 +254,9 @@ public class RunStateTxService {
                 createdAt,
                 skipGates ? RunGateMode.SKIP_ALL_GATES : RunGateMode.REQUIRE_ALL_GATES,
                 skipGates,
-                debugMode
+                debugMode,
+                null,
+                null
         );
     }
 

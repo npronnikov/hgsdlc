@@ -89,6 +89,7 @@ public abstract class RuntimeIntegrationTestBase {
                 "DELETE FROM gate_instances",
                 "DELETE FROM node_executions",
                 "DELETE FROM runs",
+                "DELETE FROM run_schedules",
                 "DELETE FROM flows",
                 "DELETE FROM projects",
                 "DELETE FROM idempotency_keys",

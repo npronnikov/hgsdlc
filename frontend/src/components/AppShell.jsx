@@ -3,6 +3,7 @@ import { Layout, Menu, Space, Avatar, Typography, Dropdown } from 'antd';
 import {
   ApartmentOutlined,
   AuditOutlined,
+  CalendarOutlined,
   DeploymentUnitOutlined,
   ExperimentOutlined,
   GithubOutlined,
@@ -36,6 +37,7 @@ function buildNavItems(userRoles) {
     { key: '/benchmark', icon: <ExperimentOutlined />, label: 'Benchmark' },
     { key: '/requests', icon: <GithubOutlined />, label: 'Requests' },
     { key: isProductOwnerOnly ? '/product-pipeline' : '/run-launch', icon: <PlayCircleOutlined />, label: 'Run Launch' },
+    { key: '/schedule', icon: <CalendarOutlined />, label: 'Schedule' },
     { key: '/run-console', icon: <DeploymentUnitOutlined />, label: 'Runs' },
   ];
 }
@@ -60,6 +62,7 @@ const routeMeta = {
   '/requests': { title: 'Requests', menuKey: '/requests' },
   '/product-pipeline': { title: 'Idea to Dev', menuKey: '/product-pipeline' },
   '/run-launch': { title: 'Run Launch', menuKey: '/run-launch' },
+  '/schedule': { title: 'Schedule', menuKey: '/schedule' },
   '/run-console': { title: 'Run Console', menuKey: '/run-console' },
   '/settings': { title: 'Settings', menuKey: '/settings' },
   '/gates-inbox': { title: 'Gates Inbox', menuKey: '/run-console' },

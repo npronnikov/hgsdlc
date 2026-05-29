@@ -10,6 +10,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
@@ -51,4 +52,17 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             boolean debugMode,
             Pageable pageable
     );
+
+    @Query("""
+            select (count(r) > 0)
+            from RunEntity r
+            where r.scheduleId = :scheduleId
+              and r.status in :statuses
+            """)
+    boolean existsActiveByScheduleIdAndStatuses(
+            @Param("scheduleId") UUID scheduleId,
+            @Param("statuses") Collection<RunStatus> statuses
+    );
+
+    Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
 }

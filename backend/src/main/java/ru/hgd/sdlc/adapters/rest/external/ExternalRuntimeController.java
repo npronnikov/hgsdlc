@@ -76,7 +76,9 @@ public class ExternalRuntimeController {
                 request.workBranch(),
                 request.prCommitStrategy(),
                 request.env(),
-                request.debugMode()
+                request.debugMode(),
+                null,
+                null
         );
 
         RunEntity run = executionCommandUseCase.createRun(command, null);

@@ -73,4 +73,14 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     ) {
         return repository.findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(flowCanonicalName, debugMode, pageable);
     }
+
+    @Override
+    public boolean existsActiveByScheduleIdAndStatuses(UUID scheduleId, Collection<RunStatus> statuses) {
+        return repository.existsActiveByScheduleIdAndStatuses(scheduleId, statuses);
+    }
+
+    @Override
+    public Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId) {
+        return repository.findFirstByScheduleIdOrderByCreatedAtDesc(scheduleId);
+    }
 }

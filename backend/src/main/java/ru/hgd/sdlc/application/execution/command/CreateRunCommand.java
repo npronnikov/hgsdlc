@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.command;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -14,8 +15,40 @@ public record CreateRunCommand(
         String workBranch,
         String prCommitStrategy,
         Map<String, Object> env,
-        Boolean debugMode
+        Boolean debugMode,
+        UUID scheduleId,
+        Instant scheduledFor
 ) {
+    public CreateRunCommand(
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String featureRequest,
+            String aiSessionMode,
+            String publishMode,
+            String gateMode,
+            String workBranch,
+            String prCommitStrategy,
+            Map<String, Object> env,
+            Boolean debugMode
+    ) {
+        this(
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                featureRequest,
+                aiSessionMode,
+                publishMode,
+                gateMode,
+                workBranch,
+                prCommitStrategy,
+                env,
+                debugMode,
+                null,
+                null
+        );
+    }
+
     public CreateRunCommand(
             UUID projectId,
             String targetBranch,
@@ -39,7 +72,9 @@ public record CreateRunCommand(
                 workBranch,
                 prCommitStrategy,
                 null,
-                debugMode
+                debugMode,
+                null,
+                null
         );
     }
 
@@ -65,7 +100,9 @@ public record CreateRunCommand(
                 workBranch,
                 prCommitStrategy,
                 null,
-                debugMode
+                debugMode,
+                null,
+                null
         );
     }
 }

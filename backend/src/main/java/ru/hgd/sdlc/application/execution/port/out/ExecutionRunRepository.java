@@ -44,4 +44,8 @@ public interface ExecutionRunRepository {
             boolean debugMode,
             Pageable pageable
     );
+
+    boolean existsActiveByScheduleIdAndStatuses(UUID scheduleId, Collection<RunStatus> statuses);
+
+    Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
 }

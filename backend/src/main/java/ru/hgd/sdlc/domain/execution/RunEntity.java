@@ -97,6 +97,12 @@ public class RunEntity {
     @Column(name = "workspace_root", length = 2048)
     private String workspaceRoot;
 
+    @Column(name = "schedule_id")
+    private UUID scheduleId;
+
+    @Column(name = "scheduled_for")
+    private Instant scheduledFor;
+
     @Column(name = "error_code", length = 128)
     private String errorCode;
 

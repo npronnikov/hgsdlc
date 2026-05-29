@@ -201,7 +201,9 @@ public class RunLifecycleService {
                 clockPort.now(),
                 gateMode,
                 gateMode == RunGateMode.SKIP_ALL_GATES,
-                debugMode
+                debugMode,
+                command.scheduleId(),
+                command.scheduledFor()
         );
     }
 
