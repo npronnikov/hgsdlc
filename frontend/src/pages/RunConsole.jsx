@@ -65,6 +65,8 @@ const INFO_PANEL_DEFAULT_HEIGHT_RATIO = 0.34;
 const INFO_PANEL_MIN_HEIGHT_PX = 220;
 const GRAPH_PANEL_MIN_HEIGHT_PX = 260;
 const PANEL_RESIZER_HEIGHT_PX = 10;
+const RUN_LIST_PAGE_SIZE = 10;
+const RUN_LIST_SCROLL_Y_FULL_HEIGHT = 'calc(100dvh - 330px)';
 
 function readNotifiedGatesFromSession() {
   if (typeof window === 'undefined' || !window.sessionStorage) {
@@ -865,7 +867,7 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
         </Card>
       </div>
 
-      <Card className="run-console-list-table-card">
+      <Card className="run-console-list-table-card run-console-list-table-card--full-height">
         {rows.length === 0 ? (
           <Empty description="No runs match current filters" />
         ) : (
@@ -876,8 +878,8 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
             dataSource={rows}
             tableLayout="fixed"
             sticky
-            scroll={{ x: 1100, y: 'calc(100vh - 420px)' }}
-            pagination={{ pageSize: 20, showSizeChanger: false }}
+            scroll={{ x: 1100, y: RUN_LIST_SCROLL_Y_FULL_HEIGHT }}
+            pagination={{ pageSize: RUN_LIST_PAGE_SIZE, showSizeChanger: false, hideOnSinglePage: true }}
             rowClassName={(record) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record) => ({
               onClick: () => {

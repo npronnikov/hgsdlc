@@ -3912,6 +3912,33 @@ body {
   overflow: auto;
 }
 
+.run-console-list-table-card--full-height .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.run-console-list-table-card--full-height .ant-table-wrapper {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.run-console-list-table-card--full-height .ant-spin-nested-loading,
+.run-console-list-table-card--full-height .ant-spin-container,
+.run-console-list-table-card--full-height .ant-table {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.run-console-list-table-card--full-height .ant-pagination {
+  margin-top: auto;
+}
+
 .run-console-list-table-card .ant-table-container,
 .run-console-list-table-card .ant-table-content {
   max-width: 100%;
