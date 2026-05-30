@@ -1,0 +1,158 @@
+---
+version: "1.0"
+last_updated: 2026-05-31
+---
+
+# Дизайн: Gate Decision (Решение гейта)
+
+## Обзор
+
+Логика принятия решений по гейту разделена между `GateDecisionService` (точка входа), `GateDecisionPolicyService` (планирование доработки), `RevisitOrchestrationService` (откат рабочего пространства + повторный вход в ноду) и `GateTxService` (атомарные мутации состояния гейта). `RunStateTxService.applyTransition()` обрабатывает изменение состояния на уровне запуска.
+
+---
+
+## Ключевые классы
+
+| Класс | Ответственность |
+|-------|----------------|
+| `GateDecisionService` | Точка входа: `approveGate()`, `requestRework()`, `submitInput()` |
+| `GateDecisionPolicyService` | `resolveReworkPlan()` — определяет целевую ноду, keepChanges, sessionPolicy |
+| `RevisitOrchestrationService` | Откат рабочего пространства + аннулирование downstream checkpoint'ов + `applyTransition()` |
+| `GateTxService` | Атомарные мутации гейта (`openGate`, `approveGate`, `requestRework`, `submitGateInput`, `markGateValidationFailed`) |
+| `GateApproveCommitService` | `git add -A` + `git commit` при одобрении |
+| `GateSubmissionValidator` | Валидирует и применяет версии артефактов human_input к рабочему пространству |
+| `GateStepSummaryBuilder` | Формирует step summary JSON для выполнений нод гейта |
+| `GateTransitionService` | Вызывает `RunStateTxService.applyTransition()` для возобновления запуска |
+| `HumanApprovalNodeExecutor` | Вызывает `RunStepService.skipOrOpenGate(HUMAN_APPROVAL)` |
+| `HumanInputNodeExecutor` | Вызывает `RunStepService.skipOrOpenGate(HUMAN_INPUT)` |
+
+---
+
+## Схема БД — `gate_instances`
+
+| Поле | Тип | Описание |
+|------|-----|---------|
+| `id` | UUID | PK |
+| `run_id` | UUID | FK → runs |
+| `node_execution_id` | UUID | FK → node_executions |
+| `node_id` | VARCHAR | ID ноды в flow |
+| `gate_kind` | ENUM | `HUMAN_INPUT` / `HUMAN_APPROVAL` |
+| `status` | ENUM | GateStatus |
+| `assignee_role` | VARCHAR | Роль, требуемая для принятия решения по гейту |
+| `payload_json` | JSONB | Результат решения, комментарий, инструкция доработки |
+| `opened_at` | TIMESTAMP | Когда гейт был открыт |
+| `closed_at` | TIMESTAMP | Когда гейт был разрешён |
+| `resource_version` | BIGINT | Оптимистическая блокировка |
+
+---
+
+## Поток одобрения
+
+```
+GateDecisionService.approveGate(gateId, ApproveGateCommand, user)
+  1. Проверить: статус гейта = AWAITING_DECISION
+  2. Проверить: пользователь имеет assigneeRole
+  3. GateApproveCommitService.commitApprove():
+       git add -A
+       git commit -m "hgdlc(approve): gate=<gateId> run=<runId>"
+       → возвращает commitSha
+  4. Аудит: gate_approve_commit_created
+  5. GateTxService.approveGate():
+       status = APPROVED, closedAt = now
+       payload = { comment, reviewed_artifact_version_ids }
+       аудит: gate_approved
+  6. finalizeGateDecision():
+       node_execution.status = SUCCEEDED
+       GateTransitionService.applyTransition(обработчик ON_APPROVE)
+       run.status = RUNNING
+```
+
+---
+
+## Поток доработки
+
+```
+GateDecisionService.requestRework(gateId, ReworkGateCommand, user)
+  1. Проверить: статус гейта = AWAITING_DECISION
+  2. Проверить: переход on_rework существует в flow
+  3. GateDecisionPolicyService.resolveReworkPlan():
+       targetNodeId  из обработчика on_rework
+       keepChanges   из команды (по умолчанию false)
+       sessionPolicy RESUME_PREVIOUS_SESSION / START_NEW_SESSION
+  4. GateTxService.requestRework():
+       status = REWORK_REQUESTED, closedAt = now
+       payload = { mode, comment, instruction, session_policy_requested,
+                   session_policy_effective, reviewed_artifact_version_ids }
+       аудит: gate_rework_requested
+  5. node_execution.status = SUCCEEDED
+  6. RevisitOrchestrationService.revisit(...):
+       если keepChanges=false → git reset --hard <pre_attempt_sha> + git clean -fd
+       аннулировать downstream checkpoint'ы (удалить refs + очистить поля БД)
+       сохранить reworkInstruction в run.pendingReworkInstruction (или добавить к featureRequest)
+       applyTransition(targetNodeId) → run.status = RUNNING
+```
+
+---
+
+## Поток отправки ввода
+
+```
+GateDecisionService.submitInput(gateId, SubmitInputCommand, user)
+  1. Проверить: статус гейта = AWAITING_INPUT
+  2. GateSubmissionValidator.applyAndValidateHumanInputSubmission():
+       применить версии артефактов из формы к рабочему пространству
+       если невалидно → GateTxService.markGateValidationFailed()
+                        status = FAILED_VALIDATION → возврат (гейт остаётся открытым)
+  3. Аудит: gate_input_submitted
+  4. GateTxService.submitGateInput(): status = SUBMITTED, closedAt = now
+  5. finalizeGateDecision():
+       node_execution.status = SUCCEEDED
+       GateTransitionService.applyTransition(обработчик ON_SUBMIT)
+       run.status = RUNNING
+```
+
+---
+
+## Аннулирование downstream checkpoint'ов (keep_changes = false)
+
+Ссылка: [node_checkpoint/spec.md §4.4](../node_checkpoint/spec.md).
+
+1. Разрешить `pre_attempt_sha` для целевой ноды доработки из `refs/hgdlc/checkpoints/<runId>/<nodeId>/base`.
+2. `git reset --hard <pre_attempt_sha>` + `git clean -fd`.
+3. Для каждой ноды, выполнившейся после целевой ноды в фактическом пути этого запуска:
+   - Удалить `refs/hgdlc/checkpoints/<runId>/<downstreamNodeId>/base`
+   - Очистить `pre_attempt_sha` и `checkpoint_ref` в соответствующих записях `node_execution`.
+
+---
+
+## Маршрутизация инструкции доработки
+
+```
+POST /gates/{gateId}/rework  тело: { instruction, keepChanges }
+
+если targetNodeId == flow.start_node_id:
+    run.featureRequest += "\n---\n" + instruction   → появляется в разделе Task
+иначе:
+    run.pendingReworkInstruction = instruction       → появляется в разделе Clarification
+```
+
+Это разделение позволяет агенту отличить исходную задачу от последующей корректировки.
+
+---
+
+## Проектные решения
+
+### Решение: Одобрение создаёт обычный git-коммит
+**Выбор:** `git add -A` + `git commit` при каждом одобрении.  
+**Обоснование:** Создаёт проверяемую, именованную точку в истории git на границе решения человека. SHA хранится в payload гейта для отслеживаемости. Без этого коммита одобренное состояние существует только в рабочем дереве и было бы неотличимо от незакоммиченной работы.  
+**Альтернативы:** Без коммита при одобрении (коммит только на терминале) — отклонено, так как diff на следующем гейте включал бы изменения всех предыдущих нод, делая ревью неуправляемым.
+
+### Решение: Маршрутизация инструкции доработки по целевой ноде
+**Выбор:** Если цель — start_node → добавить к `featureRequest`; иначе хранить как `pendingReworkInstruction`.  
+**Обоснование:** Добавление к `featureRequest` сохраняет исходную задачу с корректировками прямо в ней (естественно для полного перезапуска). Отдельное хранение в `pendingReworkInstruction` позволяет нодам частичной доработки различать «исходную задачу» и «корректировку» в структуре промпта.  
+**Альтернативы:** Всегда добавлять к featureRequest — отклонено, так как downstream-корректировки теряют семантику «корректировки» и агент не может отличить первый проход от доработки в промптах.
+
+### Решение: `FAILED_VALIDATION` не закрывает гейт
+**Выбор:** Некорректные отправки устанавливают статус `FAILED_VALIDATION`, но запись гейта остаётся открытой.  
+**Обоснование:** Оператор должен иметь возможность исправить и повторно отправить без новой записи гейта или повторного выполнения ноды. Закрытие и повторное открытие создало бы запутанную историю.  
+**Альтернативы:** Закрыть гейт и открыть с новой записью — отклонено из-за ненужного роста истории.

@@ -1,0 +1,192 @@
+---
+version: "1.0"
+last_updated: 2026-05-31
+---
+
+# Дизайн: Run Schedule (Расписание запусков)
+
+## Обзор
+
+Выполнение расписания управляется методом `@Scheduled`-диспетчера, опрашивающим таблицу `run_schedules`. Стратегии перекрытия вычисляются inline внутри `dispatchDueSchedule()`. Создание запуска делегируется `ExecutionStartUseCase.createRun()` — той же точке входа, что и для ручных запусков. Асинхронный старт после коммита координируется через `TransactionSynchronizationManager.afterCommit`.
+
+---
+
+## Ключевые классы
+
+| Класс | Ответственность |
+|-------|----------------|
+| `RunScheduleDispatcher` | `@Scheduled` опрос: находит расписания с наступившим сроком, вызывает `dispatchDueSchedule()` |
+| `RunScheduleService` | CRUD: create, pause, resume, triggerNow, delete |
+| `ExecutionStartUseCase` | Создаёт запуски (тот же путь, что и для ручного создания) |
+| `RunStateTxService` | `syncScheduleLastRunStatus()` — обновляет `last_run_status` при каждом изменении состояния запуска |
+| `CronExpression` | Парсит и вычисляет 5-польные cron-выражения с поддержкой часовых поясов |
+
+---
+
+## Схема БД — `run_schedules`
+
+### Конфигурация (зеркало `CreateRunCommand`)
+
+| Поле | Описание |
+|------|---------|
+| `project_id` | Проект для запуска |
+| `flow_canonical_name` | Версия flow для выполнения |
+| `target_branch` | Целевая ветка для запуска |
+| `feature_request` | Задача агента (обязательна) |
+| `env_json` | Переменные окружения для AI-нод |
+| `ai_session_mode` | Режим сессии AI |
+| `publish_mode` | Режим публикации |
+| `gate_mode` | Политика гейтов |
+| `work_branch` | Шаблон рабочей ветки |
+| `pr_commit_strategy` | Стратегия коммитов PR |
+| `debug_mode` | Флаг отладки |
+| `outbound_hooks_json` | JSON-массив `[{"hookId":"<uuid>"}]` — регистрируется при каждом плановом запуске |
+
+### Конфигурация расписания
+
+| Поле | Описание |
+|------|---------|
+| `cron_expr` | 5-польный cron (минута час dom месяц dow), например `0 9 * * 1` |
+| `timezone` | IANA timezone ID, например `Europe/Moscow` |
+| `overlap_strategy` | `SKIP` / `QUEUE_ONE` / `START_ANYWAY` |
+
+### Состояние
+
+| Поле | Описание |
+|------|---------|
+| `status` | `ACTIVE` / `PAUSED` |
+| `queue_one_pending` | `true` когда QUEUE_ONE имеет ожидающее срабатывание |
+| `next_fire_at` | Следующий запланированный момент |
+| `last_fire_at` | Последнее обработанное cron-окно |
+| `last_run_id` | UUID последнего созданного запуска |
+| `last_run_status` | Денормализованный статус `last_run_id` |
+| `resource_version` | Оптимистическая блокировка |
+
+### Поля, добавленные в `runs`
+
+| Поле | Описание |
+|------|---------|
+| `schedule_id` | UUID расписания, создавшего этот запуск (NULL для ручных запусков) |
+| `scheduled_for` | Cron-окно, которое представляет запуск (может отличаться от `started_at` в QUEUE_ONE) |
+
+---
+
+## Диспетчер
+
+```sql
+-- Индекс: idx_run_schedules_due
+SELECT * FROM run_schedules WHERE status = 'ACTIVE' AND next_fire_at <= :now
+```
+
+Для каждого найденного расписания: `dispatchDueSchedule(scheduleId, now)`.
+
+---
+
+## Алгоритмы стратегий перекрытия
+
+### SKIP
+```
+если есть активный запуск:
+  lastFireAt = window
+  nextFireAt = computeNext(window, cron, timezone)
+  возврат  // запуск не создаётся
+```
+
+### QUEUE_ONE
+```
+если есть активный запуск:
+  если не queueOnePending:
+    queueOnePending = true
+  lastFireAt = window
+  // nextFireAt НЕ обновляется — ждём завершения активного запуска
+
+если нет активного запуска:
+  scheduledFor = queueOnePending ? now : window
+  launchAndMark(scheduledFor)
+  queueOnePending = false
+  nextFireAt = computeNext(now, cron, timezone)
+```
+
+### START_ANYWAY
+```
+launchAndMark(window)
+lastFireAt = window
+nextFireAt = computeNext(window, cron, timezone)
+```
+
+---
+
+## launchAndMark
+
+```java
+launchAndMark(RunScheduleEntity schedule, Instant now, Instant scheduledFor):
+  1. command = CreateRunCommand {
+       scheduleId = schedule.id,
+       scheduledFor = scheduledFor,
+       outboundHooks = deserialize(schedule.outboundHooksJson),
+       // ... все остальные поля из расписания
+     }
+  2. run = ExecutionStartUseCase.createRun(command)
+  3. schedule.lastRunId = run.id
+  4. schedule.lastRunStatus = run.status.name()
+  5. HookDispatchService.registerRunHooks(runId, hooks)
+  6. TransactionSynchronizationManager.afterCommit(() -> startRun(runId))
+     // Старт асинхронен — запись запуска коммитится до выдачи старта
+```
+
+---
+
+## Денормализованный last_run_status
+
+`RunStateTxService.syncScheduleLastRunStatus()` вызывается в конце каждого метода, изменяющего состояние, когда `run.scheduleId != null`:
+
+```java
+schedule.lastRunStatus = run.status.name()
+schedule.lastRunId = run.id
+```
+
+Вызывается из: `createRun()`, `markRunStarted()`, `applyTransition()`, `completeRun()`, `failRun()`, `cancelRun()`.
+
+Избегает JOIN к `runs` при рендеринге списка расписаний в UI.
+
+---
+
+## Операции жизненного цикла расписания
+
+### create
+1. Валидировать `cron_expr` через `CronExpression.parse()`.
+2. Валидировать `timezone` через `ZoneId.of()`.
+3. Запустить `CreateRunValidator` (те же проверки, что и при ручном создании запуска).
+4. `nextFireAt = cron.next(now, timezone)` — строго в будущем.
+5. `status = ACTIVE`, `queueOnePending = false`.
+
+### pause
+`status = PAUSED`. Диспетчер пропускает это расписание до возобновления.
+
+### resume
+`status = ACTIVE`, `nextFireAt = cron.next(now, timezone)`. Часы перезапускаются от текущего момента — без ретроспективного заполнения.
+
+### triggerNow
+`launchAndMark(schedule, now, scheduledFor=now)`.
+
+### delete
+Жёсткое удаление из `run_schedules`. Связанные запуски сохраняют FK `schedule_id` (допускается висячая ссылка для исторической справки).
+
+---
+
+## Проектные решения
+
+### Решение: Денормализованный last_run_status в строке расписания
+**Выбор:** Копировать статус запуска в `run_schedules.last_run_status` при каждом изменении состояния.  
+**Обоснование:** Представление списка расписаний должно отображать статус последнего запуска. JOIN к `runs` при каждой загрузке страницы добавляет задержку и сложность. Поскольку `syncScheduleLastRunStatus()` выполняется в той же транзакции `REQUIRES_NEW`, что и изменение состояния, значение всегда согласовано.  
+**Альтернативы:** JOIN-запрос при чтении — отклонено из-за производительности и сложности кода в endpoint'е списка.
+
+### Решение: Асинхронный старт после коммита транзакции
+**Выбор:** `TransactionSynchronizationManager.afterCommit(() -> startRun(runId))`.  
+**Обоснование:** Если запуск стартует синхронно внутри транзакции создания, запись запуска может быть ещё не видна другим сессиям БД (например, tick-цикл читает её). `afterCommit` гарантирует, что строка зафиксирована перед началом выполнения.  
+**Альтернативы:** Синхронный старт внутри транзакции — отклонено, так как создаёт гонку, при которой агент мог бы запросить запуск до завершения коммита.
+
+### Решение: QUEUE_ONE использует `now` как `scheduled_for` для отложенных срабатываний
+**Выбор:** Когда QUEUE_ONE срабатывает с задержкой, `scheduled_for = now`, а не исходное cron-окно.  
+**Обоснование:** Исходное cron-окно может быть в минутах или часах назад. Использование его сделало бы запуск выглядящим созданным в прошлом, что запутало бы операторов. Использование `now` точно отражает, когда запуск был фактически создан.  
+**Альтернативы:** Использовать исходное cron-окно — отклонено из соображений ясности.
