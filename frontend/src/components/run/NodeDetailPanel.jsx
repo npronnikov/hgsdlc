@@ -361,8 +361,8 @@ function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
       const data = await apiRequest(`/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offsetRef.current}`);
       if (data.content) {
         setContent((prev) => prev + data.content);
-        offsetRef.current = data.offset;
       }
+      offsetRef.current = data.offset;
       setRunning(data.running);
       if (data.running) {
         timerRef.current = setTimeout(poll, 2000);

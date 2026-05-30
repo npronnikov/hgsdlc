@@ -8,8 +8,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.log.AgentLogParser;
-import ru.hgd.sdlc.application.execution.log.CodexJsonAgentLogParser;
-import ru.hgd.sdlc.application.execution.log.GenericStreamJsonAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.CodexAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.QwenAgentLogParser;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -38,7 +39,7 @@ public class NodeLogService {
     private final ObjectMapper objectMapper;
     private final WorkspacePort workspacePort;
     private final List<AgentLogParser> agentLogParsers;
-    private final AgentLogParser genericAgentLogParser;
+    private final AgentLogParser qwenAgentLogParser;
 
     public NodeLogService(
             ExecutionRunRepository runRepository,
@@ -52,10 +53,11 @@ public class NodeLogService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.objectMapper = objectMapper;
         this.workspacePort = workspacePort;
-        this.genericAgentLogParser = new GenericStreamJsonAgentLogParser(objectMapper);
+        this.qwenAgentLogParser = new QwenAgentLogParser(objectMapper);
         this.agentLogParsers = List.of(
-                new CodexJsonAgentLogParser(objectMapper),
-                genericAgentLogParser
+                new ClaudeAgentLogParser(objectMapper),
+                new CodexAgentLogParser(objectMapper),
+                qwenAgentLogParser
         );
     }
 
@@ -150,7 +152,7 @@ public class NodeLogService {
         return agentLogParsers.stream()
                 .filter(parser -> parser.supports(codingAgent))
                 .findFirst()
-                .orElse(genericAgentLogParser);
+                .orElse(qwenAgentLogParser);
     }
 
     private RunEntity getRunEntity(UUID runId) {

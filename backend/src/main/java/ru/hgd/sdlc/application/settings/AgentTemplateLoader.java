@@ -46,7 +46,7 @@ public class AgentTemplateLoader {
     public String defaultAgentLaunchCommand(String codingAgent) {
         String normalized = normalizeCodingAgent(codingAgent);
         if ("claude".equals(normalized)) {
-            return "claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}";
+            return "claude --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}";
         }
         if ("gigacode".equals(normalized)) {
             return "gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";

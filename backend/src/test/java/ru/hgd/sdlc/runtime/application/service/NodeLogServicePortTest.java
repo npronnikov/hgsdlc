@@ -121,7 +121,7 @@ class NodeLogServicePortTest {
     }
 
     @Test
-    void parsesCodexAiChunkViaWorkspacePort() throws Exception {
+    void parsesCodexAiChunkWithoutToolUseViaWorkspacePort() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID nodeExecutionId = UUID.randomUUID();
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
@@ -160,9 +160,11 @@ class NodeLogServicePortTest {
 
         String jsonLines = """
                 {"type":"thread.started","thread_id":"019e75cd-25f5-7090-bae7-7896b190476b"}
+                {"type":"item.completed","item":{"id":"item_reasoning","type":"reasoning","text":"Изучаю проект"}}
                 {"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Что делает проект"}}
                 {"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"pwd","aggregated_output":"/tmp/workspace\\n","exit_code":0,"status":"completed"}}
                 {"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"rg missing","aggregated_output":"not found\\n","exit_code":1,"status":"failed"}}
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Готово"}]}
                 """;
         byte[] bytes = jsonLines.getBytes(StandardCharsets.UTF_8);
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -173,7 +175,133 @@ class NodeLogServicePortTest {
 
         NodeLogResult result = service.readNodeLog(runId, nodeExecutionId, 0L);
 
-        Assertions.assertEquals("Что делает проект\n$ pwd\n$ rg missing\nnot found\n", result.content());
+        Assertions.assertEquals("Изучаю проект\nЧто делает проект\nГотово\n", result.content());
+        Assertions.assertEquals(bytes.length, result.offset());
+        Assertions.assertTrue(result.running());
+    }
+
+    @Test
+    void parsesClaudeAiChunkWithoutToolUseViaWorkspacePort() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID nodeExecutionId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        NodeLogService service = new NodeLogService(
+                runRepository,
+                nodeExecutionRepository,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                new ObjectMapper(),
+                workspacePort
+        );
+
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-" + runId)
+                .flowSnapshotJson("{\"coding_agent\":\"claude\"}")
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(nodeExecutionId)
+                .runId(runId)
+                .nodeId("claude-node")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path logPath = Path.of(run.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve("claude-node")
+                .resolve("attempt-1")
+                .resolve("agent.stdout.log");
+
+        String jsonLines = """
+                {"type":"system","subtype":"init","session_id":"d3bf891f-f922-49c0-80bd-35f83735b750"}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Изучаю структуру проекта.","signature":"hidden"}]}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls /tmp/workspace","description":"List project root"}}]}}
+                {"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"CLAUDE.md\\nREADME.md","is_error":false}]},"tool_use_result":{"stdout":"CLAUDE.md\\nREADME.md","stderr":"","interrupted":false}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/tmp/workspace/backend/app/main.py"}}]}}
+                {"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_2","type":"tool_result","content":"1\\tfrom fastapi import FastAPI\\n2\\tapp = FastAPI()","is_error":false}]}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готовлю архитектурную документацию."}]}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готово. Создал docs/architecture.md."}]}}
+                {"type":"result","subtype":"success","is_error":false,"result":"Готово. Создал docs/architecture.md."}
+                """;
+        byte[] bytes = jsonLines.getBytes(StandardCharsets.UTF_8);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(execution));
+        Mockito.when(workspacePort.exists(logPath)).thenReturn(true);
+        Mockito.when(workspacePort.readChunk(logPath, 0L, 256 * 1024))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0L, bytes.length, bytes, bytes.length));
+
+        NodeLogResult result = service.readNodeLog(runId, nodeExecutionId, 0L);
+
+        Assertions.assertEquals("""
+                Thinking: Изучаю структуру проекта.
+                Bash: List project root
+                $ ls /tmp/workspace
+                Read: /tmp/workspace/backend/app/main.py
+                Assistant: Готовлю архитектурную документацию.
+                Assistant: Готово. Создал docs/architecture.md.
+                """, result.content());
+        Assertions.assertEquals(bytes.length, result.offset());
+        Assertions.assertTrue(result.running());
+    }
+
+    @Test
+    void parsesQwenAssistantMessageChunkViaWorkspacePort() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID nodeExecutionId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        NodeLogService service = new NodeLogService(
+                runRepository,
+                nodeExecutionRepository,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                new ObjectMapper(),
+                workspacePort
+        );
+
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-" + runId)
+                .flowSnapshotJson("{\"coding_agent\":\"qwen\"}")
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(nodeExecutionId)
+                .runId(runId)
+                .nodeId("qwen-node")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path logPath = Path.of(run.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve("qwen-node")
+                .resolve("attempt-1")
+                .resolve("agent.stdout.log");
+
+        String jsonLines = """
+                {"type":"message","role":"assistant","content":[{"type":"thinking","thinking":"Думаю."},{"type":"text","text":"Пишу."}]}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готово."}]}}
+                """;
+        byte[] bytes = jsonLines.getBytes(StandardCharsets.UTF_8);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(execution));
+        Mockito.when(workspacePort.exists(logPath)).thenReturn(true);
+        Mockito.when(workspacePort.readChunk(logPath, 0L, 256 * 1024))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0L, bytes.length, bytes, bytes.length));
+
+        NodeLogResult result = service.readNodeLog(runId, nodeExecutionId, 0L);
+
+        Assertions.assertEquals("Думаю.\nПишу.\nГотово.\n", result.content());
         Assertions.assertEquals(bytes.length, result.offset());
         Assertions.assertTrue(result.running());
     }

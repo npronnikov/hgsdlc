@@ -5,10 +5,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
-public final class CodexJsonAgentLogParser implements AgentLogParser {
+public final class CodexAgentLogParser implements AgentLogParser {
     private final ObjectMapper objectMapper;
 
-    public CodexJsonAgentLogParser(ObjectMapper objectMapper) {
+    public CodexAgentLogParser(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
@@ -58,6 +58,9 @@ public final class CodexJsonAgentLogParser implements AgentLogParser {
         if ("item.completed".equals(type)) {
             return extractCompletedItemText(root.path("item"));
         }
+        if ("message".equals(type) || "assistant".equals(type)) {
+            return extractMessageText(root);
+        }
         if ("error".equals(type)) {
             return extractFirstText(root.path("message"), root.path("error"));
         }
@@ -69,34 +72,41 @@ public final class CodexJsonAgentLogParser implements AgentLogParser {
             return "";
         }
         String itemType = item.path("type").asText("");
-        if ("agent_message".equals(itemType)) {
-            String text = extractFirstText(item.path("text"), item.path("content"), item.path("message"));
+        if ("reasoning".equals(itemType) || "agent_message".equals(itemType)) {
+            String text = extractFirstText(item.path("text"), item.path("content"), item.path("message"), item.path("summary"));
             return text.isEmpty() ? "" : text + '\n';
-        }
-        if ("command_execution".equals(itemType)) {
-            String command = extractFirstText(item.path("command"));
-            String aggregatedOutput = extractFirstText(item.path("aggregated_output"), item.path("output"));
-            StringBuilder sb = new StringBuilder();
-            if (!command.isEmpty()) {
-                sb.append("$ ").append(command).append('\n');
-            }
-            if (isFailedCommand(item) && !aggregatedOutput.isEmpty()) {
-                sb.append(aggregatedOutput);
-                if (aggregatedOutput.charAt(aggregatedOutput.length() - 1) != '\n') {
-                    sb.append('\n');
-                }
-            }
-            return sb.toString();
         }
         return "";
     }
 
-    private boolean isFailedCommand(JsonNode item) {
-        JsonNode exitCode = item.path("exit_code");
-        if (exitCode.isNumber()) {
-            return exitCode.asInt() != 0;
+    private String extractMessageText(JsonNode root) {
+        JsonNode message = root.has("message") ? root.path("message") : root;
+        JsonNode content = message.path("content");
+        if (content.isArray()) {
+            StringBuilder output = new StringBuilder();
+            for (JsonNode block : content) {
+                String blockType = block.path("type").asText("");
+                if ("tool_use".equals(blockType) || "tool_result".equals(blockType)) {
+                    continue;
+                }
+                String text = extractFirstText(
+                        block.path("text"),
+                        block.path("thinking"),
+                        block.path("content"),
+                        block.path("output_text"),
+                        block.path("summary")
+                );
+                if (!text.isEmpty()) {
+                    output.append(text);
+                    if (text.charAt(text.length() - 1) != '\n') {
+                        output.append('\n');
+                    }
+                }
+            }
+            return output.toString();
         }
-        return "failed".equals(item.path("status").asText(""));
+        String text = extractFirstText(root.path("text"), root.path("content"), root.path("output_text"), root.path("message"));
+        return text.isEmpty() ? "" : text + '\n';
     }
 
     private String extractFirstText(JsonNode... nodes) {

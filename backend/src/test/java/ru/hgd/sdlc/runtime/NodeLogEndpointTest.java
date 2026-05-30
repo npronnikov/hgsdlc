@@ -121,7 +121,7 @@ class NodeLogEndpointTest {
     }
 
     @Test
-    void codexAiNodeLogRendersCompletedItemsByRawOffset() throws Exception {
+    void codexAiNodeLogRendersReasoningAndMessagesByRawOffset() throws Exception {
         RunEntity run = createRun("{\"coding_agent\":\"codex\"}");
         NodeExecutionEntity execution = createNodeExecution(run.getId(), "codex-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
         Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("codex-writer").resolve("attempt-1");
@@ -129,9 +129,11 @@ class NodeLogEndpointTest {
 
         String logContent = """
                 {"type":"thread.started","thread_id":"019e75cd-25f5-7090-bae7-7896b190476b"}
+                {"type":"item.completed","item":{"id":"item_reasoning","type":"reasoning","text":"Изучаю проект"}}
                 {"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Что делает проект"}}
                 {"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"pwd","aggregated_output":"/tmp/workspace\\n","exit_code":0,"status":"completed"}}
                 {"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"rg missing","aggregated_output":"not found\\n","exit_code":1,"status":"failed"}}
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Готово"}]}
                 """;
         Files.writeString(nodeDir.resolve("agent.stdout.log"), logContent, StandardCharsets.UTF_8);
 
@@ -139,7 +141,37 @@ class NodeLogEndpointTest {
                         .header("Authorization", "Bearer " + authToken)
                         .param("offset", "0"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content").value("Что делает проект\n$ pwd\n$ rg missing\nnot found\n"))
+                .andExpect(jsonPath("$.data.content").value("Изучаю проект\nЧто делает проект\nГотово\n"))
+                .andExpect(jsonPath("$.data.offset").value(logContent.getBytes(StandardCharsets.UTF_8).length))
+                .andExpect(jsonPath("$.data.running").value(false));
+    }
+
+    @Test
+    void claudeAiNodeLogHidesToolUseAndRendersAgentText() throws Exception {
+        RunEntity run = createRun("{\"coding_agent\":\"claude\"}");
+        NodeExecutionEntity execution = createNodeExecution(run.getId(), "claude-writer", "ai", 1, NodeExecutionStatus.SUCCEEDED);
+        Path nodeDir = tempDir.resolve(".hgsdlc").resolve("nodes").resolve("claude-writer").resolve("attempt-1");
+        Files.createDirectories(nodeDir);
+
+        String logContent = """
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls /tmp/workspace","description":"List project root"}}]}}
+                {"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"README.md","is_error":false}]}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готовлю архитектурную документацию."}]}}
+                {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Готово. Создал docs/architecture.md."}]}}
+                {"type":"result","subtype":"success","is_error":false,"result":"Готово. Создал docs/architecture.md."}
+                """;
+        Files.writeString(nodeDir.resolve("agent.stdout.log"), logContent, StandardCharsets.UTF_8);
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes/{nodeExecutionId}/log", run.getId(), execution.getId())
+                        .header("Authorization", "Bearer " + authToken)
+                        .param("offset", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("""
+                        Bash: List project root
+                        $ ls /tmp/workspace
+                        Assistant: Готовлю архитектурную документацию.
+                        Assistant: Готово. Создал docs/architecture.md.
+                        """))
                 .andExpect(jsonPath("$.data.offset").value(logContent.getBytes(StandardCharsets.UTF_8).length))
                 .andExpect(jsonPath("$.data.running").value(false));
     }

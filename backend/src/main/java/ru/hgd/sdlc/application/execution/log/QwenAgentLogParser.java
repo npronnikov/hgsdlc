@@ -4,10 +4,10 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-public final class GenericStreamJsonAgentLogParser implements AgentLogParser {
+public final class QwenAgentLogParser implements AgentLogParser {
     private final ObjectMapper objectMapper;
 
-    public GenericStreamJsonAgentLogParser(ObjectMapper objectMapper) {
+    public QwenAgentLogParser(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
@@ -57,6 +57,9 @@ public final class GenericStreamJsonAgentLogParser implements AgentLogParser {
         if ("stream_event".equals(type)) {
             return extractStreamEventText(root.path("event"));
         }
+        if ("message".equals(type) || "assistant".equals(type)) {
+            return extractMessageText(root);
+        }
         if ("result".equals(type)) {
             return extractFirstText(root.path("result"), root.path("output_text"), root.path("text"));
         }
@@ -64,6 +67,36 @@ public final class GenericStreamJsonAgentLogParser implements AgentLogParser {
             return extractFirstText(root.path("message"), root.path("error"));
         }
         return "";
+    }
+
+    private String extractMessageText(JsonNode root) {
+        JsonNode message = root.has("message") ? root.path("message") : root;
+        JsonNode content = message.path("content");
+        if (content.isArray()) {
+            StringBuilder output = new StringBuilder();
+            for (JsonNode block : content) {
+                String blockType = block.path("type").asText("");
+                if ("tool_use".equals(blockType) || "tool_result".equals(blockType)) {
+                    continue;
+                }
+                String text = extractFirstText(
+                        block.path("thinking"),
+                        block.path("text"),
+                        block.path("content"),
+                        block.path("output_text"),
+                        block.path("result")
+                );
+                if (!text.isEmpty()) {
+                    output.append(text);
+                    if (text.charAt(text.length() - 1) != '\n') {
+                        output.append('\n');
+                    }
+                }
+            }
+            return output.toString();
+        }
+        String text = extractFirstText(root.path("text"), root.path("content"), root.path("output_text"), root.path("message"));
+        return text.isEmpty() ? "" : text + '\n';
     }
 
     private String extractStreamEventText(JsonNode event) {
