@@ -11,9 +11,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
@@ -65,6 +67,7 @@ public class RunLifecycleService {
     private final GiveUpTransitionResolver giveUpTransitionResolver;
     private final ProjectRepository projectRepository;
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
+    private final HookDispatchService hookDispatchService;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -86,7 +89,8 @@ public class RunLifecycleService {
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             GiveUpTransitionResolver giveUpTransitionResolver,
             ProjectRepository projectRepository,
-            AiInstructionEnvVarScanner aiInstructionEnvVarScanner
+            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
+            HookDispatchService hookDispatchService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -108,6 +112,7 @@ public class RunLifecycleService {
         this.giveUpTransitionResolver = giveUpTransitionResolver;
         this.projectRepository = projectRepository;
         this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
+        this.hookDispatchService = hookDispatchService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -178,7 +183,7 @@ public class RunLifecycleService {
 
         String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
         List<String> manifestEntries = List.of();
-        return runStateTxService.createRun(
+        RunEntity run = runStateTxService.createRun(
                 runId,
                 project.getId(),
                 normalizedBranch,
@@ -205,6 +210,11 @@ public class RunLifecycleService {
                 command.scheduleId(),
                 command.scheduledFor()
         );
+        hookDispatchService.registerRunHooks(
+                run.getId(),
+                command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
+        );
+        return run;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

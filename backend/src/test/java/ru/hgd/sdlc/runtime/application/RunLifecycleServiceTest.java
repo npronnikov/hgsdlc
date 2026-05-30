@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -97,7 +98,8 @@ class RunLifecycleServiceTest {
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 Mockito.mock(GiveUpTransitionResolver.class),
                 projectRepository,
-                new AiInstructionEnvVarScanner()
+                new AiInstructionEnvVarScanner(),
+                Mockito.mock(HookDispatchService.class)
         );
     }
 

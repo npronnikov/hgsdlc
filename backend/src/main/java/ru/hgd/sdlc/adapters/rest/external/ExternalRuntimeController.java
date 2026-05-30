@@ -76,6 +76,9 @@ public class ExternalRuntimeController {
                 request.workBranch(),
                 request.prCommitStrategy(),
                 request.env(),
+                request.outboundHooks() == null ? java.util.List.of() : request.outboundHooks().stream()
+                        .map(hook -> new ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry(hook.hookId()))
+                        .toList(),
                 request.debugMode(),
                 null,
                 null
@@ -108,8 +111,11 @@ public class ExternalRuntimeController {
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
+            @JsonProperty("outbound_hooks") java.util.List<ExternalRunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode
     ) {}
+
+    record ExternalRunOutboundHookRequest(@JsonProperty("hook_id") UUID hookId) {}
 
     @ExceptionHandler(ForbiddenException.class)
     @ResponseStatus(HttpStatus.FORBIDDEN)

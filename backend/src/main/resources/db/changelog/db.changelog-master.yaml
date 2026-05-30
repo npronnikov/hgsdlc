@@ -109,3 +109,9 @@ databaseChangeLog:
       file: db/changelog/059-runtime-run-environment.sql
   - include:
       file: db/changelog/060-run-schedules.sql
+  - include:
+      file: db/changelog/061-webhook-hooks.sql
+  - include:
+      file: db/changelog/062-run-hooks.sql
+  - include:
+      file: db/changelog/063-outbound-hook-header-name.sql

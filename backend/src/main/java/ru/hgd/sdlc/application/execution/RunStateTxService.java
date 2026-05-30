@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -30,6 +31,7 @@ import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.time.Instant;
 import java.util.List;
@@ -55,6 +57,7 @@ public class RunStateTxService {
     private final ClockPort clockPort;
     private final RunWorkspacePaths runWorkspacePaths;
     private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
+    private final HookDispatchService hookDispatchService;
 
     public RunStateTxService(
             ExecutionRunRepository runRepository,
@@ -65,7 +68,8 @@ public class RunStateTxService {
             JsonPayloads jsonPayloads,
             ClockPort clockPort,
             RunWorkspacePaths runWorkspacePaths,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
+            HookDispatchService hookDispatchService
     ) {
         this.runRepository = runRepository;
         this.runScheduleRepository = runScheduleRepository;
@@ -76,6 +80,7 @@ public class RunStateTxService {
         this.clockPort = clockPort;
         this.runWorkspacePaths = runWorkspacePaths;
         this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
+        this.hookDispatchService = hookDispatchService;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -552,6 +557,8 @@ public class RunStateTxService {
                 .build();
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
+        WebhookEvent.fromAuditEvent(eventType)
+                .ifPresent(webhookEvent -> hookDispatchService.dispatch(runId, webhookEvent));
         return saved;
     }
 

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.command;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -15,10 +16,44 @@ public record CreateRunCommand(
         String workBranch,
         String prCommitStrategy,
         Map<String, Object> env,
+        List<RunOutboundHookEntry> outboundHooks,
         Boolean debugMode,
         UUID scheduleId,
         Instant scheduledFor
 ) {
+    public CreateRunCommand(
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String featureRequest,
+            String aiSessionMode,
+            String publishMode,
+            String gateMode,
+            String workBranch,
+            String prCommitStrategy,
+            Map<String, Object> env,
+            Boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor
+    ) {
+        this(
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                featureRequest,
+                aiSessionMode,
+                publishMode,
+                gateMode,
+                workBranch,
+                prCommitStrategy,
+                env,
+                List.of(),
+                debugMode,
+                scheduleId,
+                scheduledFor
+        );
+    }
+
     public CreateRunCommand(
             UUID projectId,
             String targetBranch,
@@ -43,6 +78,7 @@ public record CreateRunCommand(
                 workBranch,
                 prCommitStrategy,
                 env,
+                List.of(),
                 debugMode,
                 null,
                 null
@@ -72,6 +108,7 @@ public record CreateRunCommand(
                 workBranch,
                 prCommitStrategy,
                 null,
+                List.of(),
                 debugMode,
                 null,
                 null
@@ -100,9 +137,14 @@ public record CreateRunCommand(
                 workBranch,
                 prCommitStrategy,
                 null,
+                List.of(),
                 debugMode,
                 null,
                 null
         );
+    }
+
+    public CreateRunCommand {
+        outboundHooks = outboundHooks == null ? List.of() : List.copyOf(outboundHooks);
     }
 }

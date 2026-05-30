@@ -28,6 +28,9 @@ public class RuntimeRestMapper {
                 request.workBranch(),
                 request.prCommitStrategy(),
                 request.env(),
+                request.outboundHooks() == null ? List.of() : request.outboundHooks().stream()
+                        .map(hook -> new RunOutboundHookEntry(hook.hookId()))
+                        .toList(),
                 request.debugMode(),
                 null,
                 null

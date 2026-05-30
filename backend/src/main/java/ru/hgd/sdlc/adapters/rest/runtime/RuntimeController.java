@@ -293,7 +293,12 @@ public class RuntimeController {
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
+            @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode
+    ) {}
+
+    public record RunOutboundHookRequest(
+            @JsonProperty("hook_id") UUID hookId
     ) {}
 
     public record RunCreateResponse(

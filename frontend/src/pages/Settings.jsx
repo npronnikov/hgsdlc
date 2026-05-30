@@ -27,6 +27,14 @@ const SETTINGS_SECTIONS = [
   { key: 'Webhooks', desc: 'Outbound event notifications to external services.' },
 ];
 
+const HOOK_NAME_RULES = [
+  { required: true, message: 'Enter hook name' },
+  {
+    pattern: /^[a-z][a-z_-]*[a-z]$/,
+    message: 'Use lowercase letters with "-" or "_" only; start and end with a letter',
+  },
+];
+
 function defaultAgentLaunchCommand(agent) {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return 'claude --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}';
@@ -457,6 +465,251 @@ function ApiKeysSection({ createOpen, onCloseCreate }) {
         onClose={() => { setRevealOpen(false); setNewPlaintext(''); }}
       />
     </div>
+  );
+}
+
+function WebhooksSection() {
+  const [settings, setSettings] = useState({ inbound_enabled: false, outbound_enabled: false });
+  const [outboundHooks, setOutboundHooks] = useState([]);
+  const [inboundHooks, setInboundHooks] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [outboundForm] = Form.useForm();
+  const [inboundForm] = Form.useForm();
+  const [outboundModalOpen, setOutboundModalOpen] = useState(false);
+  const [inboundModalOpen, setInboundModalOpen] = useState(false);
+  const [editingOutbound, setEditingOutbound] = useState(null);
+  const [editingInbound, setEditingInbound] = useState(null);
+
+  const normalizeSettings = (data) => ({
+    inbound_enabled: Boolean(data?.inbound_enabled),
+    outbound_enabled: Boolean(data?.outbound_enabled),
+  });
+
+  const loadHooks = async () => {
+    const [outboundData, inboundData] = await Promise.all([
+      apiRequest('/webhooks/outbound'),
+      apiRequest('/webhooks/inbound'),
+    ]);
+    setOutboundHooks(Array.isArray(outboundData) ? outboundData : []);
+    setInboundHooks(Array.isArray(inboundData) ? inboundData : []);
+  };
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const settingsData = await apiRequest('/webhooks/settings');
+      const nextSettings = normalizeSettings(settingsData);
+      setSettings(nextSettings);
+      await loadHooks();
+    } catch (err) {
+      message.error(err.message || 'Failed to load webhooks');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const saveSettings = async () => {
+    setSettingsSaving(true);
+    try {
+      const saved = await apiRequest('/webhooks/settings', { method: 'PUT', body: JSON.stringify(settings) });
+      const nextSettings = normalizeSettings(saved || settings);
+      setSettings(nextSettings);
+      message.success('Webhook settings saved');
+    } catch (err) {
+      message.error(err.message || 'Failed to save webhook settings');
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
+  const openOutboundModal = (record = null) => {
+    setEditingOutbound(record);
+    outboundForm.setFieldsValue(record ? {
+      name: record.name,
+      display_name: record.display_name,
+      event: record.event,
+      method: record.method || 'POST',
+      url: record.url,
+      header_name: record.header_name || 'Authorization',
+      token: '',
+    } : { method: 'POST', header_name: 'Authorization' });
+    setOutboundModalOpen(true);
+  };
+
+  const openInboundModal = (record = null) => {
+    setEditingInbound(record);
+    inboundForm.setFieldsValue(record ? {
+      name: record.name,
+      display_name: record.display_name,
+      require_api_key: Boolean(record.require_api_key),
+    } : { require_api_key: false });
+    setInboundModalOpen(true);
+  };
+
+  const submitOutbound = async () => {
+    const values = await outboundForm.validateFields();
+    const url = editingOutbound ? `/webhooks/outbound/${editingOutbound.id}` : '/webhooks/outbound';
+    await apiRequest(url, { method: editingOutbound ? 'PUT' : 'POST', body: JSON.stringify(values) });
+    outboundForm.resetFields();
+    setOutboundModalOpen(false);
+    setEditingOutbound(null);
+    await loadHooks();
+  };
+
+  const submitInbound = async () => {
+    const values = await inboundForm.validateFields();
+    const url = editingInbound ? `/webhooks/inbound/${editingInbound.id}` : '/webhooks/inbound';
+    await apiRequest(url, { method: editingInbound ? 'PUT' : 'POST', body: JSON.stringify(values) });
+    inboundForm.resetFields();
+    setInboundModalOpen(false);
+    setEditingInbound(null);
+    await loadHooks();
+  };
+
+  const deleteOutbound = (record) => {
+    Modal.confirm({
+      title: 'Delete outgoing hook?',
+      content: `Hook "${record.name}" will be removed from the catalog.`,
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        await apiRequest(`/webhooks/outbound/${record.id}`, { method: 'DELETE' });
+        await loadHooks();
+      },
+    });
+  };
+
+  const deleteInbound = (record) => {
+    Modal.confirm({
+      title: 'Delete incoming hook?',
+      content: `Hook "${record.name}" will stop accepting receiver calls.`,
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        await apiRequest(`/webhooks/inbound/${record.id}`, { method: 'DELETE' });
+        await loadHooks();
+      },
+    });
+  };
+
+  return (
+    <>
+      <HeaderActionsPortal>
+        <div className="page-header page-header-controls">
+          <Button type="primary" loading={settingsSaving} onClick={saveSettings}>
+            Save
+          </Button>
+        </div>
+      </HeaderActionsPortal>
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        <SettingSection title="Settings" desc="Global webhook switches.">
+          <SettingRow label="Inbound hook" hint="If off, incoming webhook calls are rejected.">
+            <Switch
+              checked={settings.inbound_enabled}
+              onChange={(checked) => setSettings((current) => ({ ...current, inbound_enabled: checked }))}
+            />
+          </SettingRow>
+          <SettingRow label="Outbound hook" hint="If off, run events are not sent to configured outbound hooks.">
+            <Switch
+              checked={settings.outbound_enabled}
+              onChange={(checked) => setSettings((current) => ({ ...current, outbound_enabled: checked }))}
+            />
+          </SettingRow>
+        </SettingSection>
+
+        <SettingSection title="Outgoing hooks" desc="Run events sent to external URLs.">
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+            <Button onClick={() => openOutboundModal()}>Add outgoing hook</Button>
+          </div>
+          <Table
+            rowKey="id"
+            size="small"
+            loading={loading}
+            pagination={false}
+            dataSource={outboundHooks}
+            columns={[
+              { title: 'Name', dataIndex: 'name' },
+              { title: 'Event', dataIndex: 'event' },
+              { title: 'Method', dataIndex: 'method' },
+              { title: 'URL', dataIndex: 'url', ellipsis: true },
+              { title: 'Header', dataIndex: 'header_name' },
+              { title: 'Header value', render: (_, row) => row.token_masked ? <Tag>masked</Tag> : '—' },
+              {
+                title: '',
+                width: 140,
+                render: (_, row) => (
+                  <Space size={6}>
+                    <Button size="small" onClick={() => openOutboundModal(row)}>Edit</Button>
+                    <Button size="small" danger onClick={() => deleteOutbound(row)}>Delete</Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </SettingSection>
+
+        <SettingSection title="Incoming hooks" desc="Receiver URLs for CI systems.">
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+            <Button onClick={() => openInboundModal()}>Add incoming hook</Button>
+          </div>
+          <Table
+            rowKey="id"
+            size="small"
+            loading={loading}
+            pagination={false}
+            dataSource={inboundHooks}
+            columns={[
+              { title: 'Name', dataIndex: 'name' },
+              { title: 'URL', dataIndex: 'inbound_url' },
+              { title: 'Auth', render: (_, row) => row.require_api_key ? <Tag color="blue">API key</Tag> : <Tag>Public</Tag> },
+              {
+                title: '',
+                width: 140,
+                render: (_, row) => (
+                  <Space size={6}>
+                    <Button size="small" onClick={() => openInboundModal(row)}>Edit</Button>
+                    <Button size="small" danger onClick={() => deleteInbound(row)}>Delete</Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </SettingSection>
+        <Modal
+          title={editingOutbound ? 'Edit outgoing hook' : 'Add outgoing hook'}
+          open={outboundModalOpen}
+          onCancel={() => { setOutboundModalOpen(false); setEditingOutbound(null); outboundForm.resetFields(); }}
+          onOk={submitOutbound}
+          okText={editingOutbound ? 'Save' : 'Add'}
+        >
+          <Form form={outboundForm} layout="vertical">
+            <Form.Item label="Name" name="name" rules={HOOK_NAME_RULES}><Input placeholder="hook-name" /></Form.Item>
+            <Form.Item label="Display name" name="display_name" rules={[{ required: true }]}><Input /></Form.Item>
+            <Form.Item label="Event" name="event" rules={[{ required: true }]}><Select options={['RUN_STARTED', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED', 'GATE_WAITING', 'GATE_DECIDED', 'PUBLISH_COMPLETED', 'PUBLISH_FAILED'].map((value) => ({ value, label: value }))} /></Form.Item>
+            <Form.Item label="Method" name="method" rules={[{ required: true }]}><Select options={['POST', 'GET', 'PUT'].map((value) => ({ value, label: value }))} /></Form.Item>
+            <Form.Item label="URL" name="url" rules={[{ required: true }]}><Input /></Form.Item>
+            <Form.Item label="Header name" name="header_name" rules={[{ required: true }]}><Input placeholder="Authorization" /></Form.Item>
+            <Form.Item label="Header value" name="token"><Input.Password placeholder={editingOutbound?.token_masked ? 'Leave empty to clear header value' : ''} /></Form.Item>
+          </Form>
+        </Modal>
+        <Modal
+          title={editingInbound ? 'Edit incoming hook' : 'Add incoming hook'}
+          open={inboundModalOpen}
+          onCancel={() => { setInboundModalOpen(false); setEditingInbound(null); inboundForm.resetFields(); }}
+          onOk={submitInbound}
+          okText={editingInbound ? 'Save' : 'Add'}
+        >
+          <Form form={inboundForm} layout="vertical">
+            <Form.Item label="Name" name="name" rules={HOOK_NAME_RULES}><Input placeholder="hook-name" /></Form.Item>
+            <Form.Item label="Display name" name="display_name" rules={[{ required: true }]}><Input /></Form.Item>
+            <Form.Item label="Require API key" name="require_api_key" valuePropName="checked"><Switch /></Form.Item>
+          </Form>
+        </Modal>
+      </Space>
+    </>
   );
 }
 
@@ -932,7 +1185,11 @@ export default function Settings() {
             />
           )}
 
-          {!isFormSection && !loading && activeSection !== 'API Keys' && (
+          {!isFormSection && !loading && activeSection === 'Webhooks' && (
+            <WebhooksSection />
+          )}
+
+          {!isFormSection && !loading && activeSection !== 'API Keys' && activeSection !== 'Webhooks' && (
             <div className="settings-stub">{activeSection} · coming soon</div>
           )}
         </div>

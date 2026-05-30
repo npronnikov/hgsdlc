@@ -52,6 +52,9 @@ public class RunScheduleEntity {
     @Column(name = "env_json", columnDefinition = "TEXT")
     private String envJson;
 
+    @Column(name = "outbound_hooks_json", columnDefinition = "TEXT")
+    private String outboundHooksJson;
+
     @Column(name = "debug_mode", nullable = false)
     private boolean debugMode;
 

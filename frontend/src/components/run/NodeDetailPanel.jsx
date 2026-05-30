@@ -429,6 +429,9 @@ export default function NodeDetailPanel({
   const [selectedArtifactContent, setSelectedArtifactContent] = useState('');
   const [artifactContentLoading, setArtifactContentLoading] = useState(false);
   const [artifactContentError, setArtifactContentError] = useState('');
+  const [inboundHooks, setInboundHooks] = useState([]);
+  const [outboundRecords, setOutboundRecords] = useState([]);
+  const [hooksLoading, setHooksLoading] = useState(false);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
@@ -436,6 +439,35 @@ export default function NodeDetailPanel({
   const producedArtifacts = nodeModel?.data?.producedArtifacts || nodeModel?.producedArtifacts || [];
   const configuredSkillRefs = nodeModel?.data?.skillRefs || nodeModel?.skillRefs || [];
   const selectedNodeId = String(nodeModel?.id || '').trim();
+
+  useEffect(() => {
+    if (!runId) {
+      setInboundHooks([]);
+      setOutboundRecords([]);
+      return;
+    }
+    let active = true;
+    const loadHooks = async () => {
+      setHooksLoading(true);
+      try {
+        const [inboundData, outboundData] = await Promise.all([
+          apiRequest(`/runs/${runId}/inbound-hooks`).catch(() => []),
+          apiRequest(`/runs/${runId}/outbound-records`).catch(() => []),
+        ]);
+        if (!active) return;
+        setInboundHooks(Array.isArray(inboundData) ? inboundData : []);
+        setOutboundRecords(Array.isArray(outboundData) ? outboundData : []);
+      } finally {
+        if (active) setHooksLoading(false);
+      }
+    };
+    loadHooks();
+    const timer = setInterval(loadHooks, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [runId]);
   const executionContextRows = Array.isArray(executionContext)
     ? executionContext.map((entry, index) => {
       const normalized = (entry && typeof entry === 'object' && !Array.isArray(entry)) ? entry : { value: entry };
@@ -901,6 +933,44 @@ export default function NodeDetailPanel({
             autoRefresh={isRunActive}
             refreshIntervalMs={2000}
           />
+        ),
+      },
+      {
+        key: 'hooks',
+        label: 'Hooks',
+        children: (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Table
+              title={() => 'Incoming'}
+              rowKey="id"
+              size="small"
+              loading={hooksLoading}
+              pagination={false}
+              dataSource={inboundHooks}
+              columns={[
+                { title: 'Hook', dataIndex: 'hook_name' },
+                { title: 'Value', dataIndex: 'value', ellipsis: true },
+                { title: 'Updated', dataIndex: 'updated_at', render: (value) => value ? new Date(value).toLocaleString() : '—' },
+              ]}
+              locale={{ emptyText: 'No incoming hook values' }}
+            />
+            <Table
+              title={() => 'Outgoing'}
+              rowKey="id"
+              size="small"
+              loading={hooksLoading}
+              pagination={false}
+              dataSource={outboundRecords}
+              columns={[
+                { title: 'Hook', dataIndex: 'hook_name' },
+                { title: 'Event', dataIndex: 'event' },
+                { title: 'HTTP', dataIndex: 'http_status', render: (value) => value ?? '—' },
+                { title: 'Error', dataIndex: 'error', ellipsis: true, render: (value) => value || '—' },
+                { title: 'Fired', dataIndex: 'fired_at', render: (value) => value ? new Date(value).toLocaleString() : '—' },
+              ]}
+              locale={{ emptyText: 'No outgoing hook records' }}
+            />
+          </Space>
         ),
       },
     ];

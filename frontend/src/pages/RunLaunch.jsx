@@ -49,6 +49,7 @@ export default function RunLaunch() {
   const [launchConfig, setLaunchConfig] = useState(null);
   const [requiredEnvVars, setRequiredEnvVars] = useState([]);
   const [publishModeOptions, setPublishModeOptions] = useState([{ value: 'branch', label: 'Branch' }]);
+  const [outboundHooks, setOutboundHooks] = useState([]);
   const [launching, setLaunching] = useState(false);
   const projectIdValue = Form.useWatch('project_id', form);
   const targetBranchValue = Form.useWatch('target_branch', form);
@@ -59,12 +60,14 @@ export default function RunLaunch() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [projectData, flowData, publishModesData, runtimeSettingsData] = await Promise.all([
+        const [projectData, flowData, publishModesData, runtimeSettingsData, outboundHooksData] = await Promise.all([
           apiRequest('/projects'),
           apiRequest('/flows'),
           apiRequest('/settings/publish-modes?context=run_launch'),
           apiRequest('/settings/runtime').catch(() => null),
+          apiRequest('/webhooks/outbound').catch(() => []),
         ]);
+        setOutboundHooks(Array.isArray(outboundHooksData) ? outboundHooksData : []);
         const availableModes = Array.isArray(publishModesData?.options)
           ? publishModesData.options.filter((item) => item?.value && item?.label)
           : [];
@@ -200,6 +203,7 @@ export default function RunLaunch() {
           work_branch: values.work_branch?.trim() || undefined,
           pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
           env: buildEnvObject(values.env || {}),
+          outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
         }),
       });
       localStorage.setItem('lastRunId', response.run_id);
@@ -393,6 +397,20 @@ export default function RunLaunch() {
                       />
                     </Form.Item>
                   )}
+                  <Form.Item
+                    label="Outbound hooks"
+                    name="outbound_hooks"
+                  >
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      placeholder="Select hooks for this run"
+                      options={outboundHooks.map((hook) => ({
+                        value: hook.id,
+                        label: `${hook.name} · ${hook.event}`,
+                      }))}
+                    />
+                  </Form.Item>
                 </div>
 
                 <div className="run-launch-section run-launch-section-params">

@@ -62,6 +62,7 @@ class RunScheduleServiceTest {
                 null,
                 null,
                 Map.of("ticket", "ABC-1"),
+                java.util.List.of(),
                 false,
                 "bad cron",
                 "Europe/Moscow",

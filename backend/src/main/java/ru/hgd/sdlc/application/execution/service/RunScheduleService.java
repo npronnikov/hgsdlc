@@ -9,6 +9,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.scheduling.support.CronExpression;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
+import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
@@ -41,6 +42,8 @@ import java.util.UUID;
 @Service
 public class RunScheduleService {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
+    };
+    private static final TypeReference<List<Map<String, String>>> OUTBOUND_HOOKS_TYPE = new TypeReference<>() {
     };
     private static final List<RunStatus> ACTIVE_RUN_STATUSES = List.of(
             RunStatus.CREATED,
@@ -112,6 +115,7 @@ public class RunScheduleService {
                 .workBranch(workBranch)
                 .prCommitStrategy(prCommitStrategy)
                 .envJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()))
+                .outboundHooksJson(toOutboundHooksJson(command.outboundHooks()))
                 .debugMode(Boolean.TRUE.equals(command.debugMode()))
                 .cronExpr(cronExpr)
                 .timezone(zoneId.getId())
@@ -162,6 +166,7 @@ public class RunScheduleService {
         schedule.setWorkBranch(normalizeWorkBranch(command.workBranch(), schedule.getTargetBranch()));
         schedule.setPrCommitStrategy(prCommitStrategy);
         schedule.setEnvJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()));
+        schedule.setOutboundHooksJson(toOutboundHooksJson(command.outboundHooks()));
         schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
         schedule.setCronExpr(cronExpr);
         schedule.setTimezone(zoneId.getId());
@@ -313,6 +318,7 @@ public class RunScheduleService {
                 schedule.getWorkBranch(),
                 schedule.getPrCommitStrategy() == null ? null : schedule.getPrCommitStrategy().name().toLowerCase(Locale.ROOT),
                 parseEnvJson(schedule.getEnvJson()),
+                parseOutboundHooksJson(schedule.getOutboundHooksJson()),
                 schedule.isDebugMode(),
                 schedule.getId(),
                 scheduledFor
@@ -347,6 +353,7 @@ public class RunScheduleService {
                 command.workBranch(),
                 command.prCommitStrategy(),
                 command.env(),
+                command.outboundHooks(),
                 command.debugMode(),
                 null,
                 null
@@ -361,6 +368,31 @@ public class RunScheduleService {
             return RunScheduleOverlapStrategy.fromApiValue(TextUtil.normalize(rawOverlapStrategy));
         } catch (IllegalArgumentException ex) {
             throw new ValidationException(ex.getMessage());
+        }
+    }
+
+    private String toOutboundHooksJson(List<RunOutboundHookEntry> hooks) {
+        if (hooks == null || hooks.isEmpty()) {
+            return "[]";
+        }
+        return jsonPayloads.toJson(hooks.stream()
+                .filter(hook -> hook.hookId() != null)
+                .map(hook -> Map.of("hook_id", hook.hookId().toString()))
+                .toList());
+    }
+
+    private List<RunOutboundHookEntry> parseOutboundHooksJson(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(rawJson, OUTBOUND_HOOKS_TYPE).stream()
+                    .map(item -> item.get("hook_id"))
+                    .filter(value -> value != null && !value.isBlank())
+                    .map(value -> new RunOutboundHookEntry(UUID.fromString(value)))
+                    .toList();
+        } catch (Exception ex) {
+            throw new ValidationException("Failed to parse schedule outbound_hooks_json");
         }
     }
 
