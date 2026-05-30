@@ -23,6 +23,10 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { apiRequest } from '../api/request.js';
 import { consumeJustLoggedIn } from '../loginTransition.js';
+import {
+  buildBenchmarkLabBreadcrumbLabels,
+  parseBenchmarkLabLocation,
+} from '../utils/benchmarkRoutes.js';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
@@ -58,7 +62,6 @@ const routeMeta = {
   '/skills': { title: 'Skills', menuKey: '/skills' },
   '/skill-editor': { title: 'Skill Editor', menuKey: '/skills' },
   '/benchmark': { title: 'Benchmark', menuKey: '/benchmark' },
-  '/benchmark/lab': { title: 'Benchmark', menuKey: '/benchmark' },
   '/requests': { title: 'Requests', menuKey: '/requests' },
   '/product-pipeline': { title: 'Idea to Dev', menuKey: '/product-pipeline' },
   '/run-launch': { title: 'Run Launch', menuKey: '/run-launch' },
@@ -78,16 +81,6 @@ const routeMeta = {
   '/users': { title: 'Users', menuKey: '/users' },
   '/flow-debug': { title: 'Debug', menuKey: '/flows' },
 };
-
-function resolveBenchmarkCaseLabel(benchmarkCase) {
-  const name = String(benchmarkCase?.name || '').trim();
-  if (name) {
-    return name;
-  }
-  const artifactA = String(benchmarkCase?.artifact_id || '').trim();
-  const artifactB = String(benchmarkCase?.artifact_id_b || '').trim();
-  return `${artifactA || 'Artifact A'} vs ${artifactB || 'Control'}`;
-}
 
 function shortRunId(runId) {
   const value = String(runId || '').trim();
@@ -109,7 +102,7 @@ export default function AppShell() {
   const { user, logout } = useAuth();
   const { isDark, toggleMode } = useThemeMode();
   const [collapsed, setCollapsed] = useState(true);
-  const [benchmarkLabCaseName, setBenchmarkLabCaseName] = useState(null);
+  const [benchmarkLabProjectLabel, setBenchmarkLabProjectLabel] = useState(null);
   const [logoAnimation, setLogoAnimation] = useState(null);
   const [entering, setEntering] = useState(() => consumeJustLoggedIn());
   const userRoles = user?.roles || [];
@@ -121,9 +114,12 @@ export default function AppShell() {
   const ruleIdFromPath = location.pathname.startsWith('/rules/') ? location.pathname.split('/')[2] : null;
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
-  const benchmarkPathParts = location.pathname.startsWith('/benchmark/') ? location.pathname.split('/') : [];
-  const isBenchmarkLabRoute = benchmarkPathParts[2] === 'lab';
-  const benchmarkCaseIdFromPath = isBenchmarkLabRoute ? benchmarkPathParts[3] : null;
+  const {
+    isBenchmarkLabRoute,
+    benchmarkCaseId: benchmarkCaseIdFromPath,
+    isLegacyBenchmarkLabRoute,
+    canonicalPath: benchmarkLabCanonicalPath,
+  } = parseBenchmarkLabLocation(location.pathname);
   const isRuleEditorRoute = location.pathname.startsWith('/rules/');
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
@@ -147,6 +143,7 @@ export default function AppShell() {
     || (isRuleEditorRoute ? { title: 'Rules', menuKey: '/rules' } : null)
     || (isSkillEditorRoute ? { title: 'Skills', menuKey: '/skills' } : null)
     || (isFlowEditorRoute ? { title: 'Flows', menuKey: '/flows' } : null)
+    || (isBenchmarkLabRoute ? { title: 'Benchmark Lab', menuKey: '/benchmark' } : null)
     || { title: 'Overview', menuKey: '/overview' };
   const selectedKey = meta.menuKey;
   const title = meta.title;
@@ -176,32 +173,45 @@ export default function AppShell() {
 
   useEffect(() => {
     if (!isBenchmarkLabRoute || !benchmarkCaseIdFromPath) {
-      setBenchmarkLabCaseName(null);
+      setBenchmarkLabProjectLabel(null);
       return;
     }
     let active = true;
-    const loadBenchmarkCaseName = async () => {
+    const loadBenchmarkCaseProject = async () => {
       try {
-        const cases = await apiRequest('/benchmark/cases');
+        const [cases, projects] = await Promise.all([
+          apiRequest('/benchmark/cases'),
+          apiRequest('/projects').catch(() => []),
+        ]);
         if (!active) {
           return;
         }
         const benchmarkCase = Array.isArray(cases)
           ? cases.find((item) => item?.id === benchmarkCaseIdFromPath)
           : null;
-        setBenchmarkLabCaseName(benchmarkCase ? resolveBenchmarkCaseLabel(benchmarkCase) : null);
+        const labels = buildBenchmarkLabBreadcrumbLabels(
+          benchmarkCase,
+          Array.isArray(projects) ? projects : [],
+        );
+        setBenchmarkLabProjectLabel(labels[1] || null);
       } catch (_) {
         if (!active) {
           return;
         }
-        setBenchmarkLabCaseName(null);
+        setBenchmarkLabProjectLabel(null);
       }
     };
-    loadBenchmarkCaseName();
+    loadBenchmarkCaseProject();
     return () => {
       active = false;
     };
   }, [isBenchmarkLabRoute, benchmarkCaseIdFromPath]);
+
+  useEffect(() => {
+    if (isLegacyBenchmarkLabRoute && benchmarkLabCanonicalPath) {
+      navigate(`${benchmarkLabCanonicalPath}${location.search || ''}`, { replace: true });
+    }
+  }, [isLegacyBenchmarkLabRoute, benchmarkLabCanonicalPath, location.search, navigate]);
 
   useEffect(() => {
     if (!user || typeof window === 'undefined') {
@@ -347,14 +357,12 @@ export default function AppShell() {
               <span>/</span>
                 {isBenchmarkLabRoute ? (
                   <>
-                    <button type="button" onClick={() => navigate('/benchmark')}>Benchmark</button>
-                    <span>/</span>
-                    <button type="button" onClick={() => navigate(location.pathname)}>Lab</button>
-                    {benchmarkLabCaseName ? (
+                    <button type="button" onClick={() => navigate('/benchmark')}>Benchmark Lab</button>
+                    {benchmarkLabProjectLabel ? (
                       <>
                         <span>/</span>
                         <button type="button" onClick={() => navigate(location.pathname)}>
-                          {benchmarkLabCaseName}
+                          {benchmarkLabProjectLabel}
                         </button>
                       </>
                     ) : null}

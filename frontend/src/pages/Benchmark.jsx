@@ -8,6 +8,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
+import { benchmarkLabPath } from '../utils/benchmarkRoutes.js';
 
 const { Text, Paragraph } = Typography;
 const CODING_AGENT_OPTIONS = [
@@ -260,7 +261,7 @@ export default function Benchmark() {
       }
       message.success('Benchmark run started');
       setRunModalOpen(false);
-      navigate(`/benchmark/lab/${runModalCase.id}`);
+      navigate(benchmarkLabPath(runModalCase.id));
     } catch (err) {
       message.error(err.message || 'Failed to start run');
     } finally {
@@ -351,7 +352,7 @@ export default function Benchmark() {
       key={run.id}
       type="button"
       className="benchmark-table-run-chip"
-      onClick={(e) => { e.stopPropagation(); navigate(`/benchmark/lab/${run.case_id || bc.id}`); }}
+      onClick={(e) => { e.stopPropagation(); navigate(benchmarkLabPath(run.case_id || bc.id)); }}
     >
       <div className="benchmark-table-run-title">
         {run.artifact_id || run.artifact_type || formatStatus(run.status)}
@@ -567,7 +568,7 @@ export default function Benchmark() {
               ),
             }}
             rowClassName={rowClassName}
-            onRow={(bc) => ({ onClick: () => navigate(`/benchmark/lab/${bc.id}`) })}
+            onRow={(bc) => ({ onClick: () => navigate(benchmarkLabPath(bc.id)) })}
           />
         ) : (
           <div className="benchmark-mobile-list">
@@ -586,7 +587,7 @@ export default function Benchmark() {
                     key={bc.id}
                     size="small"
                     className={`benchmark-mobile-card ${rowClassName(bc)}`}
-                    onClick={() => navigate(`/benchmark/lab/${bc.id}`)}
+                    onClick={() => navigate(benchmarkLabPath(bc.id))}
                   >
                     <div className="benchmark-mobile-head">
                       <div className="benchmark-table-case-main">{caseDisplayName(bc)}</div>

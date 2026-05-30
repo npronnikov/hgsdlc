@@ -1,5 +1,7 @@
 import React from 'react';
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import {
+  HashRouter, Navigate, Route, Routes, useLocation, useParams,
+} from 'react-router-dom';
 import { Spin } from 'antd';
 import AppShell from './components/AppShell.jsx';
 import Login from './pages/Login.jsx';
@@ -61,6 +63,12 @@ function RequireAnyRole({ roles, children }) {
     return <Navigate to="/overview" replace />;
   }
   return children;
+}
+
+function LegacyBenchmarkLabRedirect() {
+  const { caseId } = useParams();
+  const location = useLocation();
+  return <Navigate to={`/benchmark/${caseId}${location.search || ''}`} replace />;
 }
 
 export default function App() {
@@ -130,7 +138,8 @@ export default function App() {
             <Route path="delta-summary" element={<DeltaSummary />} />
             <Route path="product-pipeline" element={<ProductPipelineMvp />} />
             <Route path="benchmark" element={<Benchmark />} />
-            <Route path="benchmark/lab/:caseId" element={<BenchmarkLab />} />
+            <Route path="benchmark/:caseId" element={<BenchmarkLab />} />
+            <Route path="benchmark/lab/:caseId" element={<LegacyBenchmarkLabRedirect />} />
             <Route path="flow-debug" element={<FlowDebugger />} />
             <Route
               path="users"
