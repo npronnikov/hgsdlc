@@ -18,6 +18,7 @@
 7. [Runtime — движок исполнения](#7-runtime--движок-исполнения)
 8. [Каталог — техническая реализация](#8-каталог--техническая-реализация)
 9. [Ключевые классы](#9-ключевые-классы)
+10. [Дополнительные модули](#10-дополнительные-модули)
 
 ---
 
@@ -509,14 +510,14 @@ C4Context
 
     System(hgsdlc, "Human Guided SDLC", "Управляемый рантайм для AI coding-агентов.\nВерсионирует flow/skill/rule, исполняет сценарии,\nобеспечивает человеческий контроль и аудит.")
 
-    System_Ext(qwen, "Qwen Code", "AI coding agent — запускается как subprocess")
+    System_Ext(agent, "Coding Agent", "AI coding agent — запускается как subprocess\n(Claude Code / Qwen / Gigacode / Codex)")
     System_Ext(gitWorkspace, "Git Workspace", "Проектный git-репозиторий.\nРабочая директория агента.")
     System_Ext(catalogRepo, "catalog-repo", "Git-каталог с опубликованными\nYAML-артефактами (flow/skill/rule)")
     System_Ext(github, "GitHub / GitLab", "Хостинг PR для публикаций\nи финальных merge")
 
     Rel(operator, hgsdlc, "Web UI: runs, gates, артефакты")
     Rel(admin, hgsdlc, "Web UI: публикации, настройки")
-    Rel(hgsdlc, qwen, "Запускает subprocess с промптом и workspace")
+    Rel(hgsdlc, agent, "Запускает subprocess с промптом и workspace")
     Rel(hgsdlc, gitWorkspace, "checkout, checkpoint commits, push")
     Rel(hgsdlc, catalogRepo, "clone, write YAML, commit, push")
     Rel(hgsdlc, github, "Создаёт Pull Requests")
@@ -535,13 +536,13 @@ C4Container
     ContainerDb(db, "PostgreSQL 16", "База данных", "Runs, артефакты, gate instances, audit events, publication jobs, catalog versions")
     Container(workspace, "Git Workspace", "Файловая система", "Проектный git-репозиторий.\nАгент пишет сюда код.")
     Container(catalogGit, "catalog-repo", "Git + YAML", "Иммутабельный каталог flow/skill/rule")
-    Container(qwen, "Qwen Code", "CLI subprocess", "AI coding agent.\nЧитает .qwen/QWEN.md и skills/")
+    Container(agent, "Coding Agent", "CLI subprocess", "AI coding agent (Claude Code / Qwen / Gigacode / Codex).\nЧитает .qwen/QWEN.md и skills/")
 
     Rel(user, frontend, "HTTPS, браузер")
     Rel(frontend, backend, "REST /api/*, Bearer token")
     Rel(backend, db, "JPA / JDBC (Hibernate + Liquibase)")
     Rel(backend, workspace, "WorkspacePort → DefaultWorkspaceAdapter (NIO)")
-    Rel(backend, qwen, "ProcessExecutionPort → subprocess (stdin/stdout)")
+    Rel(backend, agent, "ProcessExecutionPort → subprocess (stdin/stdout)")
     Rel(backend, catalogGit, "git clone / commit / push")
 ```
 
@@ -573,7 +574,7 @@ graph TB
 
     subgraph agent["Agent Strategy"]
         CAS["CodingAgentStrategy\ninterface — точка расширения"]
-        QAS["QwenCodingAgentStrategy\nmaterializeWorkspace()"]
+        QAS["ClaudeCodingAgentStrategy\nQwenCodingAgentStrategy\nGigacodeCodingAgentStrategy\nCodexCodingAgentStrategy"]
         APB["AgentPromptBuilder\nbuild prompt from template"]
     end
 
@@ -601,32 +602,37 @@ graph TB
     AIN & HAN & HIN --> RTS
 ```
 
-**Модульная DDD-структура backend:**
+**Гексагональная архитектура backend:**
 
 ```
 ru.hgd.sdlc/
-├── auth/          # Аутентификация, сессионные Bearer-токены, роли
-├── flow/          # CRUD и версионирование flows, FlowYamlParser
-├── rule/          # CRUD и версионирование rules
-├── skill/         # CRUD и версионирование skills
-├── runtime/       # Движок исполнения (основной модуль)
-├── publication/   # Pipeline публикации в catalog-repo
-├── project/       # Проекты — контейнеры для runs
-├── settings/      # Системные настройки (git, workspace, catalog)
-├── idempotency/   # Идемпотентность мутирующих API-вызовов
-├── dashboard/     # Агрегированные метрики
-├── common/        # Исключения, конвертеры, утилиты
-└── platform/      # Spring Security, TaskExecutor, бины
+├── domain/        # JPA-сущности, value objects (без Spring/Jackson)
+│   ├── catalog/   # rule/, skill/, workflow/ (FlowVersion и др.)
+│   ├── execution/ # Run, Gate, Artifact, AuditLog, NodeExecution
+│   ├── auth/  benchmark/  project/  publication/  settings/  webhook/  ...
+│
+├── application/   # Use cases, порты (port/in, port/out), команды, результаты
+│   ├── execution/
+│   │   ├── service/   # RunStepService, RunLifecycleService, GateDecisionService, ...
+│   │   └── ...        # AgentPromptBuilder, AuditTxService, NodeExecutionTxService, ...
+│   ├── catalog/  auth/  benchmark/  publication/  settings/  webhook/  ...
+│
+├── adapters/
+│   ├── rest/          # REST-контроллеры (по доменам)
+│   ├── persistence/   # JPA-репозитории и persistence-адаптеры
+│   └── plugin/
+│       ├── executor/  # AiNodeExecutor, CommandNodeExecutor, HumanApprovalNodeExecutor, ...
+│       ├── agent/     # ClaudeCodingAgentStrategy, QwenCodingAgentStrategy,
+│       │              # GigacodeCodingAgentStrategy, CodexCodingAgentStrategy
+│       └── shared/    # DefaultWorkspaceAdapter, DefaultProcessExecutionAdapter
+│
+└── bootstrap/     # Инициализация приложения, seed-данные
 ```
 
-Каждый модуль изолирован по слоям:
-```
-<module>/
-├── api/            # REST-контроллеры, DTO (request/response records)
-├── application/    # Бизнес-логика (сервисы, стратегии)
-├── domain/         # JPA-сущности, enum-ы
-└── infrastructure/ # Spring Data репозитории, внешние адаптеры
-```
+Слоёвые правила принудительно проверяются тестом `ArchitectureTest` (ArchUnit):
+- `domain` не зависит от Spring / Jackson / application / adapters
+- `application` не зависит от adapters / jakarta.persistence / spring.web
+- `adapters.rest` не зависит от `adapters.persistence`
 
 ---
 
@@ -747,12 +753,14 @@ AiNodeExecutor.execute()
   │       transfer_mode=by_ref   → путь в промпт
   │       transfer_mode=by_value → inline content в промпт (лимит 64KB)
   │
-  ├─ 2. QwenCodingAgentStrategy.materializeWorkspace()
+  ├─ 2. CodingAgentStrategy.materializeWorkspace()
   │       a. rule_refs flow → читает RuleVersion.content → пишет .qwen/QWEN.md
   │          audit: rules_materialized
   │       b. skill_refs ноды → читает SkillVersion.content → пишет .qwen/skills/<id>.md
   │          audit: skills_materialized
   │       c. AgentPromptBuilder.build(AgentInput) → итоговый промпт
+  │       Реализации: ClaudeCodingAgentStrategy / QwenCodingAgentStrategy /
+  │                   GigacodeCodingAgentStrategy / CodexCodingAgentStrategy
   │
   ├─ 3. DefaultProcessExecutionAdapter.execute(["qwen", ...], workDir)
   │       stdout/stderr → .hgsdlc/nodes/<nodeId>/attempt-<n>/agent.*.log
@@ -981,10 +989,17 @@ classDiagram
         +materializeWorkspace(MaterializationRequest) AgentInvocationContext
     }
 
+    class ClaudeCodingAgentStrategy {
+        +materializeWorkspace(MaterializationRequest) AgentInvocationContext
+    }
     class QwenCodingAgentStrategy {
         +materializeWorkspace(MaterializationRequest) AgentInvocationContext
-        -writeRules(Path agentDir, FlowModel flow)
-        -writeSkills(Path skillsDir, NodeModel node)
+    }
+    class GigacodeCodingAgentStrategy {
+        +materializeWorkspace(MaterializationRequest) AgentInvocationContext
+    }
+    class CodexCodingAgentStrategy {
+        +materializeWorkspace(MaterializationRequest) AgentInvocationContext
     }
 
     RunEntity "1" --> "*" NodeExecutionEntity : runId
@@ -994,7 +1009,10 @@ classDiagram
     NodeExecutionRouter --> NodeExecutor
     AiNodeExecutor ..|> NodeExecutor
     AiNodeExecutor --> CodingAgentStrategy
+    ClaudeCodingAgentStrategy ..|> CodingAgentStrategy
     QwenCodingAgentStrategy ..|> CodingAgentStrategy
+    GigacodeCodingAgentStrategy ..|> CodingAgentStrategy
+    CodexCodingAgentStrategy ..|> CodingAgentStrategy
     RunLifecycleService --> RunEntity
 ```
 
@@ -1056,18 +1074,75 @@ classDiagram
         -String createPullRequest(RunEntity run, String commitSha)
     }
 
-    class QwenCodingAgentStrategy {
+    class CodingAgentStrategyImpl {
         +AgentInvocationContext materializeWorkspace(MaterializationRequest)
-        -void writeRules(Path agentDir, FlowModel flow)
-        -void writeSkills(Path skillsDir, NodeModel node)
+        note: Claude / Qwen / Gigacode / Codex реализации
     }
 
-    QwenCodingAgentStrategy --> WorkspacePort : пишет .qwen/QWEN.md и skills/
-    QwenCodingAgentStrategy --> ProcessExecutionPort : запускает qwen subprocess
+    CodingAgentStrategyImpl --> WorkspacePort : пишет .qwen/QWEN.md и skills/
+    CodingAgentStrategyImpl --> ProcessExecutionPort : запускает agent subprocess
     GitReviewService --> ProcessExecutionPort : git diff, git status
     RunPublishService --> ProcessExecutionPort : git add, commit, push
     RunPublishService --> WorkspacePort : resolve paths
 ```
+
+---
+
+## 10. Дополнительные модули
+
+### Webhooks
+
+Двунаправленная HTTP-интеграция платформы с внешними системами.
+
+**OutboundHook** — платформа отправляет HTTP-запрос на внешний URL при событиях run: `RUN_STARTED`, `RUN_COMPLETED`, `RUN_FAILED`, `GATE_WAITING`, `GATE_DECIDED`, `WAITING_PUBLISH` и др. Оператор выбирает хуки при запуске run; каждый вызов пишется в `OutboundHookRecord` (аудит).
+
+**InboundHook** — платформа открывает именованный HTTP-endpoint, который внешняя система вызывает для разблокировки ожидающей ноды или передачи результата.
+
+Конфигурируется в Settings (роль Admin). Домен: `domain/webhook/`, сервис: `application/webhook/`.
+
+### API Keys
+
+Долгоживущие machine-токены для доступа внешних систем (CI-пайплайны, скрипты).
+
+- Токен показывается один раз при создании, хранится только bcrypt-хэш
+- `key_prefix` (первые 16 hex-символов) — в открытом виде для быстрого lookup
+- Опциональная привязка к списку проектов (`allowed_project_ids`)
+- Ежедневный cleanup job удаляет истёкшие ключи
+
+Управление: роль Admin. Домен: `domain/settings/` (или отдельный пакет), REST: `adapters/rest/`.
+
+### Runtime Variables в инструкциях нод
+
+Шаблонизация поля `instruction` у AI-нод через FreeMarker.
+
+Доступны три пространства имён:
+- `run.*` — данные run (featureRequest и др.)
+- `step[nodeId].*` — поля из `step-summary.json` завершённых нод
+- `env.*` — runtime-переменные окружения
+
+Рендеринг выполняет `InstructionTemplateRenderer` перед каждым запуском AI-ноды.
+
+### Run Schedule
+
+Автоматический запуск runs по cron-расписанию.
+
+- Расписание задаётся cron-выражением с timezone
+- Стратегии при пересечении (overlap): `SKIP` / `QUEUE_ONE` / `START_ANYWAY`
+- Dispatcher (`RunScheduleDispatchJob`) периодически опрашивает расписания и создаёт runs
+- Ручной запуск вне расписания доступен через UI
+
+### Benchmark
+
+Инструмент A/B-сравнения запусков агентов для оценки качества flow/skill/агента.
+
+**BenchmarkCase** — задача: инструкция + проект + два артефакта для сравнения (A и B).
+
+**BenchmarkRun** — запускает flow два раза с разными конфигурациями. После завершения:
+- вычисляет `diff_of_diffs` — разницу между git-diff A и git-diff B
+- AI-судья выставляет автоматическую оценку (`judgeResult`)
+- Оператор выставляет `humanVerdict`: `A_BETTER` / `B_BETTER` / `TIE` с комментарием
+
+UI: страницы `Benchmark.jsx` и `BenchmarkLab.jsx`.
 
 ---
 
@@ -1086,11 +1161,11 @@ cd frontend && npm install && npm run dev
 
 | Что изучить | Файл |
 |-------------|------|
-| Lifecycle Run | [RunLifecycleService.java](../backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunLifecycleService.java) |
-| Tick-loop | [RunStepService.java](../backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunStepService.java) |
-| Сборка промпта | [AgentPromptBuilder.java](../backend/src/main/java/ru/hgd/sdlc/runtime/application/AgentPromptBuilder.java) |
-| Материализация workspace | [QwenCodingAgentStrategy.java](../backend/src/main/java/ru/hgd/sdlc/runtime/application/QwenCodingAgentStrategy.java) |
-| Gate decisions | [GateDecisionService.java](../backend/src/main/java/ru/hgd/sdlc/runtime/application/service/GateDecisionService.java) |
-| Publish pipeline | [RunPublishService.java](../backend/src/main/java/ru/hgd/sdlc/runtime/application/service/RunPublishService.java) |
-| Механика переходов (детально) | [docs/refactoring-run-step-service.md](refactoring/refactoring-run-step-service.md) |
+| Lifecycle Run | [RunLifecycleService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java) |
+| Tick-loop | [RunStepService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
+| Сборка промпта | [AgentPromptBuilder.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/AgentPromptBuilder.java) |
+| Стратегия агента (пример) | [ClaudeCodingAgentStrategy.java](../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/ClaudeCodingAgentStrategy.java) |
+| Исполнители нод | [adapters/plugin/executor/](../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
+| Gate decisions | [GateDecisionService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) |
+| Publish pipeline | [RunPublishService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
 | Реальный flow | [catalog-repo/.../FLOW.yaml](../catalog-repo/flows/restore-architecture-flow/1.0/FLOW.yaml) |
