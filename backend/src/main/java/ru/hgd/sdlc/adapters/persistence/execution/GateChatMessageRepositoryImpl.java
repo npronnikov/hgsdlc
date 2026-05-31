@@ -4,6 +4,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
 import ru.hgd.sdlc.domain.execution.GateChatMessageEntity;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 @Transactional
@@ -19,5 +20,10 @@ public class GateChatMessageRepositoryImpl implements ExecutionGateChatMessageRe
     @Override
     public List<GateChatMessageEntity> findByGateIdOrderByCreatedAtAsc(UUID gateId) {
         return repository.findByGateIdOrderByCreatedAtAsc(gateId);
+    }
+
+    @Override
+    public void deleteByGateIdIn(Collection<UUID> gateIds) {
+        repository.deleteByGateIdIn(gateIds);
     }
 }

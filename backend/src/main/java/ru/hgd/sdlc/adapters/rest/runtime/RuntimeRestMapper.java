@@ -37,6 +37,14 @@ public class RuntimeRestMapper {
         );
     }
 
+    public PurgeRunsBeforeCommand toPurgeRunsBeforeCommand(RuntimeController.RunPurgeRequest request, String requestedBy) {
+        return new PurgeRunsBeforeCommand(
+                request == null ? null : request.deleteBefore(),
+                request != null && Boolean.TRUE.equals(request.dryRun()),
+                requestedBy
+        );
+    }
+
     public RuntimeController.RunCreateResponse toRunCreateResponse(RunEntity run) {
         return new RuntimeController.RunCreateResponse(
                 run.getId(),
@@ -196,6 +204,14 @@ public class RuntimeRestMapper {
                 result.events().stream().map(this::toAuditEventResponse).toList(),
                 result.nextCursor(),
                 result.hasMore()
+        );
+    }
+
+    public RuntimeController.RunPurgeResponse toRunPurgeResponse(PurgeRunsBeforeResult result) {
+        return new RuntimeController.RunPurgeResponse(
+                result.candidateRunCount(),
+                result.benchmarkReferenceCount(),
+                result.workspaceDirectoryCount()
         );
     }
 

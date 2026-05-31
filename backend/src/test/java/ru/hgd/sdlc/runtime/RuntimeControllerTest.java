@@ -6,22 +6,37 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.benchmark.ArtifactType;
+import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
-import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
+import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -31,6 +46,11 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
 class RuntimeControllerTest extends RuntimeIntegrationTestBase {
+    @Autowired
+    private RunScheduleJpaRepository runScheduleJpaRepository;
+
+    @Autowired
+    private BenchmarkRunJpaRepository benchmarkRunJpaRepository;
 
     private String token;
     private Project project;
@@ -252,6 +272,127 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isArray())
                 .andExpect(jsonPath("$.data[0].gate_id").value(gate.getId().toString()));
+    }
+
+    @Test
+    void purgeRunsPreviewAndDeleteRemovesOlderRunReferences() throws Exception {
+        Instant cutoff = Instant.parse("2026-05-15T00:00:00Z");
+        RunScheduleEntity schedule = RunScheduleEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(project.getId())
+                .flowCanonicalName("flow@test")
+                .targetBranch("main")
+                .featureRequest("Schedule cleanup")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL)
+                .gateMode(RunGateMode.REQUIRE_ALL_GATES)
+                .cronExpr("0 0 * * * *")
+                .timezone("UTC")
+                .overlapStrategy(RunScheduleOverlapStrategy.SKIP)
+                .status(RunScheduleStatus.ACTIVE)
+                .queueOnePending(false)
+                .createdBy("tester")
+                .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .updatedAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .build();
+        runScheduleJpaRepository.save(schedule);
+
+        RunEntity oldRun = persistRun("ctrl-purge-old", Instant.parse("2026-04-10T00:00:00Z"));
+        RunEntity freshRun = persistRun("ctrl-purge-fresh", Instant.parse("2026-05-20T00:00:00Z"));
+        Path oldWorkspace = Path.of(oldRun.getWorkspaceRoot());
+        Files.createDirectories(oldWorkspace);
+        Files.writeString(oldWorkspace.resolve("note.txt"), "old");
+
+        project.setLastRunId(oldRun.getId());
+        projectRepository.save(project);
+
+        schedule.setLastRunId(oldRun.getId());
+        schedule.setLastRunStatus("completed");
+        runScheduleJpaRepository.save(schedule);
+
+        UUID benchmarkCaseId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "insert into benchmark_cases (id, name, instruction, project_id, created_by, created_at) values (?, ?, ?, ?, ?, ?)",
+                benchmarkCaseId,
+                "Bulk delete benchmark case",
+                "compare",
+                project.getId(),
+                "tester",
+                Instant.parse("2026-04-11T00:00:00Z")
+        );
+
+        benchmarkRunJpaRepository.save(BenchmarkRunEntity.builder()
+                .id(UUID.randomUUID())
+                .caseId(benchmarkCaseId)
+                .artifactType(ArtifactType.SKILL)
+                .artifactId("artifact-a")
+                .codingAgent("stub")
+                .runAId(oldRun.getId())
+                .createdBy("tester")
+                .createdAt(Instant.parse("2026-04-11T00:00:00Z"))
+                .build());
+
+        String previewBody = objectMapper.writeValueAsString(Map.of(
+                "delete_before", cutoff.toString(),
+                "dry_run", true
+        ));
+
+        mockMvc.perform(post("/api/runs/purge")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(previewBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.candidate_run_count").value(1))
+                .andExpect(jsonPath("$.data.benchmark_reference_count").value(1))
+                .andExpect(jsonPath("$.data.workspace_directory_count").value(1));
+
+        String deleteBody = objectMapper.writeValueAsString(Map.of(
+                "delete_before", cutoff.toString(),
+                "dry_run", false
+        ));
+
+        mockMvc.perform(post("/api/runs/purge")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(deleteBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.candidate_run_count").value(1));
+
+        Assertions.assertTrue(runRepository.findById(oldRun.getId()).isEmpty());
+        Assertions.assertTrue(runRepository.findById(freshRun.getId()).isPresent());
+        Assertions.assertEquals(0, benchmarkRunJpaRepository.findReferencedByRunIds(List.of(oldRun.getId())).size());
+        Assertions.assertNull(projectRepository.findById(project.getId()).orElseThrow().getLastRunId());
+        RunScheduleEntity persistedSchedule = runScheduleJpaRepository.findById(schedule.getId()).orElseThrow();
+        Assertions.assertNull(persistedSchedule.getLastRunId());
+        Assertions.assertNull(persistedSchedule.getLastRunStatus());
+        Assertions.assertFalse(Files.exists(oldWorkspace));
+
+        mockMvc.perform(get("/api/runs/{runId}", oldRun.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    private RunEntity persistRun(String flowName, Instant createdAt) {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(project.getId())
+                .targetBranch("main")
+                .flowCanonicalName(flowName + "@1.0")
+                .flowSnapshotJson("{\"nodes\":[]}")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL)
+                .workBranch("main")
+                .status(RunStatus.COMPLETED)
+                .currentNodeId("done")
+                .featureRequest("Bulk delete test")
+                .workspaceRoot(tempDir.resolve("workspace").resolve(runId.toString()).toString())
+                .createdBy("tester")
+                .createdAt(createdAt)
+                .startedAt(createdAt)
+                .finishedAt(createdAt.plusSeconds(60))
+                .build();
+        return runRepository.save(run);
     }
 
     private String terminalOnlyFlowYaml(String flowId) {

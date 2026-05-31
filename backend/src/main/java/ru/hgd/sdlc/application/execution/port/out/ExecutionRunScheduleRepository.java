@@ -5,6 +5,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,11 +13,15 @@ import java.util.UUID;
 public interface ExecutionRunScheduleRepository {
     RunScheduleEntity save(RunScheduleEntity schedule);
 
+    List<RunScheduleEntity> saveAll(List<RunScheduleEntity> schedules);
+
     Optional<RunScheduleEntity> findById(UUID id);
 
     List<RunScheduleEntity> findAllByOrderByCreatedAtDesc();
 
     List<RunScheduleEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
+
+    List<RunScheduleEntity> findByLastRunIdIn(Collection<UUID> runIds);
 
     List<RunScheduleEntity> findDueActive(Instant now, Pageable pageable);
 

@@ -7,6 +7,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +26,11 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     }
 
     @Override
+    public List<RunScheduleEntity> saveAll(List<RunScheduleEntity> schedules) {
+        return repository.saveAll(schedules);
+    }
+
+    @Override
     public Optional<RunScheduleEntity> findById(UUID id) {
         return repository.findById(id);
     }
@@ -37,6 +43,11 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     @Override
     public List<RunScheduleEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId) {
         return repository.findByProjectIdOrderByCreatedAtDesc(projectId);
+    }
+
+    @Override
+    public List<RunScheduleEntity> findByLastRunIdIn(Collection<UUID> runIds) {
+        return repository.findByLastRunIdIn(runIds);
     }
 
     @Override

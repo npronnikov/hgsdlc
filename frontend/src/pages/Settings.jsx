@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, DatePicker, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
+import { Button, DatePicker, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
@@ -23,8 +23,9 @@ const SETTINGS_SECTIONS = [
   { key: 'Runtime Settings', desc: 'Coding agent, workspace, timeouts and run-level policies.' },
   { key: 'Catalog Settings', desc: 'Remote repository, branch and checksum settings.' },
   { key: 'Git Settings', desc: 'SCM provider credentials and local git identity.' },
-  { key: 'API Keys', desc: 'Keys that allow external systems and CI pipelines to launch flows via the API.' },
-  { key: 'Webhooks', desc: 'Outbound event notifications to external services.' },
+  { key: 'API Keys Settings', desc: 'Keys that allow external systems and CI pipelines to launch flows via the API.' },
+  { key: 'Webhooks Settings', desc: 'Outbound event notifications to external services.' },
+  { key: 'System Cleanup', desc: 'Destructive maintenance actions for runtime data and old workspaces.' },
 ];
 
 const HOOK_NAME_RULES = [
@@ -465,6 +466,103 @@ function ApiKeysSection({ createOpen, onCloseCreate }) {
         onClose={() => { setRevealOpen(false); setNewPlaintext(''); }}
       />
     </div>
+  );
+}
+
+function CleanupSection() {
+  const [purgeCutoff, setPurgeCutoff] = useState(() => dayjs().startOf('day'));
+  const [purgePreview, setPurgePreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [purgeLoading, setPurgeLoading] = useState(false);
+
+  const previewPurge = async () => {
+    if (!purgeCutoff) {
+      message.error('Select a cutoff date first');
+      return;
+    }
+    setPreviewLoading(true);
+    try {
+      const result = await apiRequest('/runs/purge', {
+        method: 'POST',
+        body: JSON.stringify({
+          delete_before: purgeCutoff.toISOString(),
+          dry_run: true,
+        }),
+      });
+      setPurgePreview(result);
+    } catch (err) {
+      message.error(err.message || 'Failed to preview cleanup');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const applyPurge = async () => {
+    if (!purgeCutoff) {
+      message.error('Select a cutoff date first');
+      return;
+    }
+    setPurgeLoading(true);
+    try {
+      const result = await apiRequest('/runs/purge', {
+        method: 'POST',
+        body: JSON.stringify({
+          delete_before: purgeCutoff.toISOString(),
+          dry_run: false,
+        }),
+      });
+      message.success(`Deleted ${result?.candidate_run_count || 0} runs`);
+      setPurgePreview(result);
+    } catch (err) {
+      message.error(err.message || 'Failed to delete old runs');
+    } finally {
+      setPurgeLoading(false);
+    }
+  };
+
+  return (
+    <SettingSection
+      title="Cleanup"
+      desc="Preview and permanently delete old runs with their dependent benchmark references and any existing workspace directories."
+      last
+    >
+      <SettingRowExpanded
+        label="Delete old runs"
+        hint="This operation is destructive. Preview first, then confirm deletion."
+        action={(
+          <Space>
+            <Button onClick={previewPurge} loading={previewLoading} disabled={!purgeCutoff || purgeLoading}>
+              Preview
+            </Button>
+            <Button
+              danger
+              type="primary"
+              onClick={applyPurge}
+              loading={purgeLoading}
+              disabled={!purgePreview || purgePreview.candidate_run_count === 0 || previewLoading}
+            >
+              Delete
+            </Button>
+          </Space>
+        )}
+      >
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <DatePicker
+            showTime
+            value={purgeCutoff}
+            onChange={setPurgeCutoff}
+            style={{ width: '100%' }}
+          />
+          {purgePreview && (
+            <Descriptions column={1} bordered size="small">
+              <Descriptions.Item label="Runs to delete">{purgePreview.candidate_run_count}</Descriptions.Item>
+              <Descriptions.Item label="Benchmark refs to delete">{purgePreview.benchmark_reference_count}</Descriptions.Item>
+              <Descriptions.Item label="Workspace directories">{purgePreview.workspace_directory_count}</Descriptions.Item>
+            </Descriptions>
+          )}
+        </Space>
+      </SettingRowExpanded>
+    </SettingSection>
   );
 }
 
@@ -934,7 +1032,7 @@ export default function Settings() {
             </Space>
           </div>
         )}
-        {activeSection === 'API Keys' && (
+        {activeSection === 'API Keys Settings' && (
           <div className="page-header page-header-controls">
             <Button type="primary" onClick={() => setApiKeyCreateOpen(true)}>Generate API Key</Button>
           </div>
@@ -1178,18 +1276,22 @@ export default function Settings() {
             </div>
           )}
 
-          {!isFormSection && !loading && activeSection === 'API Keys' && (
+          {!isFormSection && !loading && activeSection === 'API Keys Settings' && (
             <ApiKeysSection
               createOpen={apiKeyCreateOpen}
               onCloseCreate={() => setApiKeyCreateOpen(false)}
             />
           )}
 
-          {!isFormSection && !loading && activeSection === 'Webhooks' && (
+          {!isFormSection && !loading && activeSection === 'System Cleanup' && (
+            <CleanupSection />
+          )}
+
+          {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (
             <WebhooksSection />
           )}
 
-          {!isFormSection && !loading && activeSection !== 'API Keys' && activeSection !== 'Webhooks' && (
+          {!isFormSection && !loading && activeSection !== 'API Keys Settings' && activeSection !== 'System Cleanup' && activeSection !== 'Webhooks Settings' && (
             <div className="settings-stub">{activeSection} · coming soon</div>
           )}
         </div>

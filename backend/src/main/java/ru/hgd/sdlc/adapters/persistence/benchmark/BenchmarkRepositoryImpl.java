@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkCaseEntity;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -55,5 +56,15 @@ public class BenchmarkRepositoryImpl implements BenchmarkRepository {
     @Override
     public void deleteRunsByCaseId(UUID caseId) {
         runRepository.deleteByCaseId(caseId);
+    }
+
+    @Override
+    public List<BenchmarkRunEntity> findReferencedByRunIds(Collection<UUID> runIds) {
+        return runIds == null || runIds.isEmpty() ? List.of() : runRepository.findReferencedByRunIds(runIds);
+    }
+
+    @Override
+    public void deleteRuns(List<BenchmarkRunEntity> benchmarkRuns) {
+        runRepository.deleteAll(benchmarkRuns);
     }
 }

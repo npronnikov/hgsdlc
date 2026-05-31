@@ -26,6 +26,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.save(run);
     }
     @Override
+    public List<RunEntity> saveAll(List<RunEntity> runs) {
+        return repository.saveAll(runs);
+    }
+    @Override
     public List<RunEntity> findAllByOrderByCreatedAtDesc() {
         return repository.findAllByOrderByCreatedAtDesc();
     }
@@ -62,6 +66,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.findByStatusInOrderByCreatedAtAsc(statuses);
     }
     @Override
+    public List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt) {
+        return repository.findByCreatedAtBeforeOrderByCreatedAtAsc(createdAt);
+    }
+    @Override
     public List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId) {
         return repository.findByProjectIdOrderByCreatedAtDesc(projectId);
     }
@@ -82,5 +90,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     @Override
     public Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId) {
         return repository.findFirstByScheduleIdOrderByCreatedAtDesc(scheduleId);
+    }
+
+    @Override
+    public void deleteByIdIn(Collection<UUID> runIds) {
+        repository.deleteByIdIn(runIds);
     }
 }

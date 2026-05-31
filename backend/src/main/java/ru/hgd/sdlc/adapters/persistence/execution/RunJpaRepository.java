@@ -45,6 +45,8 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 
+    List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
+
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
     List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
@@ -65,4 +67,6 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     );
 
     Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
+
+    void deleteByIdIn(Collection<UUID> runIds);
 }

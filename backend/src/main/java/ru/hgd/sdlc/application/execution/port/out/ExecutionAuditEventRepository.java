@@ -5,6 +5,7 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +26,8 @@ public interface ExecutionAuditEventRepository {
     Optional<AuditEventEntity> findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(UUID runId, String eventType);
 
     boolean existsByRunIdAndEventType(UUID runId, String eventType);
+
+    void deleteByRunIdIn(Collection<UUID> runIds);
 
     List<AuditEventEntity> queryFiltered(
             UUID runId,

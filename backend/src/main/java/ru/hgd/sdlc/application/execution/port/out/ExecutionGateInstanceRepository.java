@@ -23,4 +23,8 @@ public interface ExecutionGateInstanceRepository {
     List<GateInstanceEntity> findByStatusInOrderByOpenedAtAsc(Collection<GateStatus> statuses);
 
     List<GateInstanceEntity> findByRunIdOrderByOpenedAtDesc(UUID runId);
+
+    List<GateInstanceEntity> findByRunIdInOrderByOpenedAtDesc(Collection<UUID> runIds);
+
+    void deleteByRunIdIn(Collection<UUID> runIds);
 }

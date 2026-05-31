@@ -81,6 +81,18 @@ public class RuntimeController {
                 .toList();
     }
 
+    @PostMapping("/runs/purge")
+    public RunPurgeResponse purgeRuns(
+            @RequestBody RunPurgeRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        return mapper.toRunPurgeResponse(
+                executionCommandUseCase.purgeRunsBefore(
+                        mapper.toPurgeRunsBeforeCommand(request, user == null ? "system" : user.getUsername())
+                )
+        );
+    }
+
     @GetMapping("/runs/debug")
     public List<RunResponse> listDebugRuns(
             @RequestParam String canonicalName,
@@ -301,6 +313,11 @@ public class RuntimeController {
             @JsonProperty("hook_id") UUID hookId
     ) {}
 
+    public record RunPurgeRequest(
+            @JsonProperty("delete_before") Instant deleteBefore,
+            @JsonProperty("dry_run") Boolean dryRun
+    ) {}
+
     public record RunCreateResponse(
             @JsonProperty("run_id") UUID runId,
             @JsonProperty("status") String status,
@@ -308,6 +325,12 @@ public class RuntimeController {
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("run_session_id") String runSessionId,
             @JsonProperty("resource_version") long resourceVersion
+    ) {}
+
+    public record RunPurgeResponse(
+            @JsonProperty("candidate_run_count") int candidateRunCount,
+            @JsonProperty("benchmark_reference_count") int benchmarkReferenceCount,
+            @JsonProperty("workspace_directory_count") int workspaceDirectoryCount
     ) {}
 
     public record RunResponse(

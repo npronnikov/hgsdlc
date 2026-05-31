@@ -9,6 +9,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -16,6 +17,8 @@ public interface RunScheduleJpaRepository extends JpaRepository<RunScheduleEntit
     List<RunScheduleEntity> findAllByOrderByCreatedAtDesc();
 
     List<RunScheduleEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
+
+    List<RunScheduleEntity> findByLastRunIdIn(Collection<UUID> runIds);
 
     List<RunScheduleEntity> findByStatusAndNextFireAtLessThanEqualOrderByNextFireAtAsc(
             RunScheduleStatus status,

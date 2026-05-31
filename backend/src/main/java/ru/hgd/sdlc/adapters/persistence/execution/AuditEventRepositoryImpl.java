@@ -7,6 +7,7 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,6 +48,10 @@ public class AuditEventRepositoryImpl implements ExecutionAuditEventRepository {
     @Override
     public boolean existsByRunIdAndEventType(UUID runId, String eventType) {
         return repository.existsByRunIdAndEventType(runId, eventType);
+    }
+    @Override
+    public void deleteByRunIdIn(Collection<UUID> runIds) {
+        repository.deleteByRunIdIn(runIds);
     }
     @Override
     public List<AuditEventEntity> queryFiltered(

@@ -7,6 +7,7 @@ import ru.hgd.sdlc.domain.webhook.RunInboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.RunOutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,4 +35,6 @@ public interface WebhookRepository {
 
     OutboundHookRecordEntity saveOutboundHookRecord(OutboundHookRecordEntity entity);
     List<OutboundHookRecordEntity> findOutboundHookRecords(UUID runId);
+
+    void deleteRunDataByRunIds(Collection<UUID> runIds);
 }
