@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Handle, Position } from 'reactflow';
 
 export const NODE_KIND_META = {
@@ -30,7 +31,7 @@ const RUN_STATUS_CLASS = {
   failed: 'is-failed',
 };
 
-export function FlowNode({ data, selected }) {
+function FlowNodeComponent({ data, selected }) {
   const visuals = NODE_KIND_META[data.nodeKind] || {};
   const statusClass = RUN_STATUS_CLASS[data.runStatus] || '';
   return (
@@ -58,5 +59,7 @@ export function FlowNode({ data, selected }) {
     </div>
   );
 }
+
+export const FlowNode = memo(FlowNodeComponent);
 
 export const nodeTypes = { flowNode: FlowNode };

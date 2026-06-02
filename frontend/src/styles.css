@@ -520,7 +520,6 @@ body {
 .ant-modal-mask,
 .ant-drawer-mask {
   background: var(--overlay-mask) !important;
-  backdrop-filter: blur(2px);
 }
 
 .ant-modal-content,
@@ -895,6 +894,11 @@ body {
   }
 
   .login-card .brand-mark::after {
+    animation: none !important;
+  }
+
+  .flow-node.is-running::after,
+  .flow-node.is-waiting-gate::after {
     animation: none !important;
   }
 }
@@ -3315,20 +3319,34 @@ body {
   box-shadow: 0 0 0 2px var(--primary-focus);
 }
 
-@keyframes node-pulse-blue {
-  0%   { box-shadow: 0 0 0 0 rgba(var(--status-running-rgb), 0.45); }
-  70%  { box-shadow: 0 0 0 8px rgba(var(--status-running-rgb), 0); }
-  100% { box-shadow: 0 0 0 0 rgba(var(--status-running-rgb), 0); }
+/* Composited pulse: only opacity/transform animate (GPU), the ring shadow is static.
+   Avoids per-frame repaint that box-shadow keyframes caused (mouse/UI jank on weak GPUs). */
+@keyframes node-pulse-ring {
+  0%   { opacity: 0.55; transform: scale(1); }
+  70%  { opacity: 0; transform: scale(1.08); }
+  100% { opacity: 0; transform: scale(1.08); }
 }
 
-@keyframes node-pulse-amber {
-  0%   { box-shadow: 0 0 0 0 rgba(var(--status-waiting-rgb), 0.5); }
-  70%  { box-shadow: 0 0 0 8px rgba(var(--status-waiting-rgb), 0); }
-  100% { box-shadow: 0 0 0 0 rgba(var(--status-waiting-rgb), 0); }
+.flow-node.is-running::after,
+.flow-node.is-waiting-gate::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  will-change: opacity, transform;
 }
 
-.flow-node.is-running      { border-color: var(--status-running); animation: node-pulse-blue 1.6s infinite; }
-.flow-node.is-waiting-gate { border-color: var(--status-waiting); animation: node-pulse-amber 2s infinite; }
+.flow-node.is-running      { border-color: var(--status-running); }
+.flow-node.is-running::after      {
+  box-shadow: 0 0 0 4px rgba(var(--status-running-rgb), 0.5);
+  animation: node-pulse-ring 1.6s infinite;
+}
+.flow-node.is-waiting-gate { border-color: var(--status-waiting); }
+.flow-node.is-waiting-gate::after {
+  box-shadow: 0 0 0 4px rgba(var(--status-waiting-rgb), 0.5);
+  animation: node-pulse-ring 2s infinite;
+}
 .flow-node.is-succeeded    { border-color: var(--status-success); }
 .flow-node.is-failed       { border-color: var(--status-failed); }
 
@@ -5141,8 +5159,7 @@ body {
 
 .human-gate-diff-mode-floating .ant-segmented {
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  backdrop-filter: blur(2px);
+  background: var(--surface);
 }
 
 .human-gate-fill-pane {

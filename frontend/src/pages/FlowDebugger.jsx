@@ -116,6 +116,21 @@ function isDraftVersion(version) {
   return version?.status === 'DRAFT' || version?.status === 'draft';
 }
 
+// Isolated 1s ticker for a single run-list row. Keeps the per-second re-render
+// scoped to the tiny label instead of re-rendering the whole FlowDebugger
+// (which drags in LiveGraph/ReactFlow and the Monaco-heavy info panel).
+function RunListElapsed({ createdAt, active }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) {
+      return undefined;
+    }
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  return <>{active ? `running ${timeElapsed(createdAt, now)}` : timeAgo(createdAt)}</>;
+}
+
 function DraftYamlEditor({
   baseFlowId,
   draftVersion,
@@ -305,7 +320,6 @@ export default function FlowDebugger() {
   const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
-  const [now, setNow] = useState(() => Date.now());
   const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
   const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
@@ -408,13 +422,6 @@ export default function FlowDebugger() {
   useEffect(() => {
     loadFlow();
   }, [loadFlow]);
-
-  useEffect(() => {
-    const hasActive = debugRunsWithLiveStatus.some((r) => ACTIVE_RUN_STATUSES.includes(r.status));
-    if (!hasActive) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [debugRunsWithLiveStatus]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -1242,7 +1249,7 @@ export default function FlowDebugger() {
                               </Text>
                             </Space>
                             <Text type="secondary" style={{ fontSize: 11 }}>
-                              {isRunActive ? `running ${timeElapsed(r.created_at, now)}` : timeAgo(r.created_at)}
+                              <RunListElapsed createdAt={r.created_at} active={isRunActive} />
                             </Text>
                           </Space>
                         </List.Item>

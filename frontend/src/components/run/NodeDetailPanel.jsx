@@ -402,6 +402,20 @@ function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   );
 }
 
+// Isolated ticker: re-renders only this tiny label once per second while the run
+// is active, instead of re-rendering the whole (Monaco-heavy) NodeDetailPanel.
+function RunElapsed({ startedAt, finishedAt, active }) {
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active || !startedAt || finishedAt) {
+      return undefined;
+    }
+    const timerId = window.setInterval(() => setNowTimestamp(Date.now()), 1000);
+    return () => window.clearInterval(timerId);
+  }, [active, startedAt, finishedAt]);
+  return <span className="mono">{formatRunElapsed(startedAt, finishedAt, nowTimestamp)}</span>;
+}
+
 export default function NodeDetailPanel({
   nodeModel,
   nodeExecution,
@@ -432,7 +446,6 @@ export default function NodeDetailPanel({
   const [inboundHooks, setInboundHooks] = useState([]);
   const [outboundRecords, setOutboundRecords] = useState([]);
   const [hooksLoading, setHooksLoading] = useState(false);
-  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
@@ -493,17 +506,6 @@ export default function NodeDetailPanel({
   const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
   const isArtifactsTabEligibleNode = isAiNode || isHumanInputNode;
   const runStartedAtLabel = formatDateTime(run?.started_at);
-  const runElapsedLabel = formatRunElapsed(run?.started_at, run?.finished_at, nowTimestamp);
-
-  useEffect(() => {
-    if (!isRunActive || !run?.started_at || run?.finished_at) {
-      return undefined;
-    }
-    const timerId = window.setInterval(() => {
-      setNowTimestamp(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timerId);
-  }, [isRunActive, run?.finished_at, run?.started_at]);
 
   useEffect(() => {
     let cancelled = false;
@@ -792,7 +794,11 @@ export default function NodeDetailPanel({
               <span className="mono">{runStartedAtLabel}</span>
             </Descriptions.Item>
             <Descriptions.Item label="Elapsed">
-              <span className="mono">{runElapsedLabel}</span>
+              <RunElapsed
+                startedAt={run?.started_at}
+                finishedAt={run?.finished_at}
+                active={isRunActive}
+              />
             </Descriptions.Item>
             <Descriptions.Item label="Publish Mode">
               {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
@@ -984,6 +990,7 @@ export default function NodeDetailPanel({
         <Tabs
           activeKey={runActiveTab}
           onChange={onTabChange || undefined}
+          destroyOnHidden
           style={{ flex: 1, overflow: 'auto', padding: '0 8px' }}
           items={runTabItems}
         />
@@ -1375,6 +1382,7 @@ export default function NodeDetailPanel({
       <Tabs
         activeKey={detailActiveTab}
         onChange={onTabChange || undefined}
+        destroyOnHidden
         className="node-detail-tabs"
         style={{ flex: 1, minHeight: 0 }}
         items={detailTabItems}
