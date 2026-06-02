@@ -18,6 +18,7 @@ import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 import { toRussianError } from '../utils/errorMessages.js';
+import { resolveBenchmarkRunInstruction } from '../utils/benchmarkRunInfo.js';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
 
@@ -884,6 +885,11 @@ export default function BenchmarkLab() {
   const projectName = (id) => projects.find((p) => p.id === id)?.name || id;
   const headerProjectId = graphRuntimeRun?.project_id || benchCase?.project_id || projectId;
   const headerProjectName = headerProjectId ? projectName(headerProjectId) : null;
+  const runInfoInstruction = resolveBenchmarkRunInstruction({
+    graphRuntimeRun,
+    benchCase,
+    instruction,
+  });
   const hasAnyPanelVisible = visiblePanels.length > 0;
   const showLeftColumn = visiblePanels.includes('versions') || visiblePanels.includes('runs');
   const showCenterColumn = visiblePanels.includes('workbench');
@@ -1296,11 +1302,6 @@ export default function BenchmarkLab() {
                     <Text type="secondary" style={{ fontSize: 12 }}>#{shortId(selectedRuntimeRunId)}</Text>
                   )}
                 </Space>
-                {graphRuntimeRun?.status && (
-                  <Tag color={benchmarkRunStatusColor(graphRuntimeRun.status)} style={{ margin: 0 }}>
-                    {String(graphRuntimeRun.status || '').toLowerCase()}
-                  </Tag>
-                )}
               </div>
               <div style={{ flex: 1, minHeight: 0 }}>
                 {graphRuntimeRun?.flow_snapshot ? (
@@ -1309,6 +1310,8 @@ export default function BenchmarkLab() {
                     nodeExecutions={graphNodeExecutions}
                     activeNodeId={graphRuntimeRun.current_node_id}
                     isActive={graphRunIsActive}
+                    initialDirection="TB"
+                    allowDirectionToggle={false}
                   />
                 ) : (
                   <Empty
@@ -1414,7 +1417,7 @@ export default function BenchmarkLab() {
     }] : []),
     {
       key: 'edit-a',
-      label: `Edit A${benchCase?.artifact_id ? ` (${benchCase.artifact_id})` : ''}`,
+      label: 'Edit Run A skill',
       children: (
         <div className="bench-lab-tab-content">
           {skillContentA !== null ? (
@@ -1472,7 +1475,7 @@ export default function BenchmarkLab() {
     },
     {
       key: 'edit-b',
-      label: `Edit B${benchCase?.artifact_id_b ? ` (${benchCase.artifact_id_b})` : ''}`,
+      label: 'Edit Run B skill',
       children: (
         <div className="bench-lab-tab-content">
           {skillContentB !== null ? (
@@ -1847,7 +1850,7 @@ export default function BenchmarkLab() {
                         </div>
                         <div className="bench-lab-info-row">
                           <Text type="secondary">Instruction</Text>
-                          <Text ellipsis style={{ maxWidth: 180 }}>{benchCase?.instruction || instruction || '—'}</Text>
+                          <Text ellipsis style={{ maxWidth: 180 }}>{runInfoInstruction}</Text>
                         </div>
                       </div>
                       <div className="bench-lab-info-divider" />

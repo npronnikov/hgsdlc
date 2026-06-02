@@ -1,14 +1,18 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkCaseEntity;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkStatus;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
@@ -32,6 +36,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 
 class BenchmarkServiceTest {
@@ -110,6 +115,114 @@ class BenchmarkServiceTest {
         BenchmarkRunEntity run = service.startRun(caseId, null, null, null, null, null, "tester");
 
         Assertions.assertEquals("gigacode", run.getCodingAgent());
+    }
+
+    @Test
+    void startRunBuildsBenchmarkSnapshotValidAgainstFlowValidatorAndAiSchema() throws Exception {
+        BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
+        ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
+        RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
+        GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
+        ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
+        BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        TaskExecutor taskExecutor = Runnable::run;
+        ObjectMapper objectMapper = new ObjectMapper();
+        BenchmarkService service = new BenchmarkService(
+                benchmarkRepository,
+                projectRepository,
+                skillRepository,
+                ruleRepository,
+                runtimeRunRepository,
+                gateInstanceRepository,
+                runStateTxService,
+                runLifecycleService,
+                gateDecisionService,
+                runtimeCommandService,
+                diffService,
+                settingsService,
+                objectMapper,
+                taskExecutor,
+                fixedClock()
+        );
+
+        UUID caseId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        BenchmarkCaseEntity benchCase = BenchmarkCaseEntity.builder()
+                .id(caseId)
+                .name("rule benchmark")
+                .instruction("Add guard clause")
+                .projectId(projectId)
+                .artifactType("RULE")
+                .artifactId("rule-a")
+                .createdBy("tester")
+                .createdAt(Instant.now())
+                .build();
+        Project project = Project.builder()
+                .id(projectId)
+                .name("demo")
+                .repoUrl("https://example.com/repo.git")
+                .defaultBranch("main")
+                .build();
+        RuleVersion ruleA = RuleVersion.builder()
+                .id(UUID.randomUUID())
+                .ruleId("rule-a")
+                .canonicalName("rule-a@1.0")
+                .codingAgent(RuleProvider.GIGACODE)
+                .status(RuleStatus.PUBLISHED)
+                .build();
+
+        Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
+        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
+                Mockito.eq("rule-a"),
+                Mockito.any(RuleStatus.class)
+        )).thenReturn(Optional.of(ruleA));
+        Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
+                .thenAnswer((inv) -> inv.getArgument(0));
+
+        service.startRun(caseId, null, null, null, null, null, "tester");
+
+        ArgumentCaptor<String> flowSnapshotCaptor = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(runStateTxService, Mockito.atLeastOnce()).createRun(
+                Mockito.any(UUID.class),
+                Mockito.eq(projectId),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                flowSnapshotCaptor.capture(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.anyString(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.anyString(),
+                Mockito.eq("tester"),
+                Mockito.any(Instant.class),
+                Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
+                Mockito.eq(false),
+                Mockito.eq(false)
+        );
+
+        String flowSnapshotJson = flowSnapshotCaptor.getValue();
+        FlowModel flowModel = objectMapper.readValue(flowSnapshotJson, FlowModel.class);
+        List<String> validationErrors = new FlowValidator().validate(flowModel);
+        Assertions.assertTrue(validationErrors.isEmpty(), "Expected benchmark flow to be valid but got: " + validationErrors);
+
+        JsonNode root = objectMapper.readTree(flowSnapshotJson);
+        JsonNode aiNode = root.get("nodes").get(0);
+        new JsonSchemaValidator(objectMapper).validate(aiNode, "schemas/node-ai.schema.json");
     }
 
     @Test

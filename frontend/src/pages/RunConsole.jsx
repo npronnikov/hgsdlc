@@ -48,6 +48,7 @@ import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import { apiRequest } from '../api/request.js';
+import { shouldShowRunConsoleGate } from '../utils/runConsoleGatePolicy.js';
 
 const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
@@ -1224,7 +1225,7 @@ function RunDetailView({ runId }) {
 
   const prevGateIdRef = useRef(null);
   useEffect(() => {
-    const gateId = run?.current_gate?.gate_id;
+    const gateId = shouldShowRunConsoleGate(run) ? run?.current_gate?.gate_id : null;
     if (gateId && gateId !== prevGateIdRef.current) {
       setCenterTab('gate');
       setVisiblePanels((prev) => (prev.includes('graph') ? prev : [...prev, 'graph']));
@@ -1547,7 +1548,7 @@ function RunDetailView({ runId }) {
     </Space>
   ) : 'Information (Flow)';
 
-  const gateTab = run?.current_gate ? {
+  const gateTab = shouldShowRunConsoleGate(run) ? {
     key: 'gate',
     label: (
       <Space size={4}>
@@ -1743,7 +1744,7 @@ function RunDetailView({ runId }) {
                         </div>
                       )
                     )}
-                    {centerTab === 'gate' && run.current_gate && (
+                    {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && (
                       <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                         <HumanGatePanel
                           runId={runId}

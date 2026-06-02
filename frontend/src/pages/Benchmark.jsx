@@ -730,13 +730,24 @@ export default function Benchmark() {
         destroyOnClose
       >
         <Form form={runForm} layout="vertical" onFinish={handleStartRun} style={{ marginTop: 16 }}>
-          <Form.Item
-            label="Coding agent"
-            name="coding_agent"
-            rules={[{ required: true, message: 'Coding agent is required' }]}
-          >
-            <Select options={CODING_AGENT_OPTIONS} />
-          </Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Coding agent"
+                name="coding_agent"
+                rules={[{ required: true, message: 'Coding agent is required' }]}
+              >
+                <Select options={CODING_AGENT_OPTIONS} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item label="Project" name="project_id">
+                <Select
+                  options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
           {normalizeCodingAgent(runFormCodingAgent)
             && runtimeCodingAgent
             && normalizeCodingAgent(runFormCodingAgent) !== runtimeCodingAgent && (
@@ -747,11 +758,6 @@ export default function Benchmark() {
                 message={`Runtime coding_agent is "${runtimeCodingAgent}". Run with "${normalizeCodingAgent(runFormCodingAgent)}" will fail (CODING_AGENT_MISMATCH).`}
               />
           )}
-          <Form.Item label="Project" name="project_id">
-            <Select
-              options={projects.map((p) => ({ value: p.id, label: p.name }))}
-            />
-          </Form.Item>
           <Form.Item label="Instruction" name="instruction">
             <Input.TextArea rows={4} />
           </Form.Item>

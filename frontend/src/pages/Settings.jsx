@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, DatePicker, Descriptions, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
+import { Button, Col, DatePicker, Descriptions, Form, Input, InputNumber, Modal, Row, Select, Space, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
@@ -631,9 +631,9 @@ function WebhooksSection() {
       event: record.event,
       method: record.method || 'POST',
       url: record.url,
-      header_name: record.header_name || 'Authorization',
+      header_name: record.header_name || '',
       token: '',
-    } : { method: 'POST', header_name: 'Authorization' });
+    } : { method: 'POST', header_name: '' });
     setOutboundModalOpen(true);
   };
 
@@ -649,8 +649,12 @@ function WebhooksSection() {
 
   const submitOutbound = async () => {
     const values = await outboundForm.validateFields();
+    const payload = {
+      ...values,
+      header_name: values.header_name?.trim() || undefined,
+    };
     const url = editingOutbound ? `/webhooks/outbound/${editingOutbound.id}` : '/webhooks/outbound';
-    await apiRequest(url, { method: editingOutbound ? 'PUT' : 'POST', body: JSON.stringify(values) });
+    await apiRequest(url, { method: editingOutbound ? 'PUT' : 'POST', body: JSON.stringify(payload) });
     outboundForm.resetFields();
     setOutboundModalOpen(false);
     setEditingOutbound(null);
@@ -786,11 +790,43 @@ function WebhooksSection() {
           <Form form={outboundForm} layout="vertical">
             <Form.Item label="Name" name="name" rules={HOOK_NAME_RULES}><Input placeholder="hook-name" /></Form.Item>
             <Form.Item label="Display name" name="display_name" rules={[{ required: true }]}><Input /></Form.Item>
-            <Form.Item label="Event" name="event" rules={[{ required: true }]}><Select options={['RUN_STARTED', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED', 'GATE_WAITING', 'GATE_DECIDED', 'PUBLISH_COMPLETED', 'PUBLISH_FAILED'].map((value) => ({ value, label: value }))} /></Form.Item>
-            <Form.Item label="Method" name="method" rules={[{ required: true }]}><Select options={['POST', 'GET', 'PUT'].map((value) => ({ value, label: value }))} /></Form.Item>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item label="Event" name="event" rules={[{ required: true }]}><Select options={['RUN_STARTED', 'RUN_COMPLETED', 'RUN_FAILED', 'RUN_CANCELLED', 'GATE_WAITING', 'GATE_DECIDED', 'PUBLISH_COMPLETED', 'PUBLISH_FAILED'].map((value) => ({ value, label: value }))} /></Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item label="Method" name="method" rules={[{ required: true }]}><Select options={['POST', 'GET', 'PUT'].map((value) => ({ value, label: value }))} /></Form.Item>
+              </Col>
+            </Row>
             <Form.Item label="URL" name="url" rules={[{ required: true }]}><Input /></Form.Item>
-            <Form.Item label="Header name" name="header_name" rules={[{ required: true }]}><Input placeholder="Authorization" /></Form.Item>
-            <Form.Item label="Header value" name="token"><Input.Password placeholder={editingOutbound?.token_masked ? 'Leave empty to clear header value' : ''} /></Form.Item>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item label="Header name" name="header_name">
+                  <Input placeholder="Authorization" />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  label="Header value"
+                  name="token"
+                  dependencies={['header_name']}
+                  rules={[
+                    ({ getFieldValue }) => ({
+                      validator(_, value) {
+                        const headerName = String(getFieldValue('header_name') || '').trim();
+                        const token = String(value || '').trim();
+                        if (!headerName || token) {
+                          return Promise.resolve();
+                        }
+                        return Promise.reject(new Error('Enter header value when header name is set'));
+                      },
+                    }),
+                  ]}
+                >
+                  <Input.Password placeholder={editingOutbound?.token_masked ? 'Leave empty to clear header value' : ''} />
+                </Form.Item>
+              </Col>
+            </Row>
           </Form>
         </Modal>
         <Modal

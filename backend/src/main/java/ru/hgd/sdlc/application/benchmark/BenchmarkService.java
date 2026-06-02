@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.benchmark;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -660,11 +661,13 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
 
         Map<String, HandlerConfig> aiNodeHandlers = new LinkedHashMap<>();
         aiNodeHandlers.put("on_success", HandlerConfig.builder().transition("approval_node").build());
-        aiNodeHandlers.put("on_failure", HandlerConfig.builder().transition("end_node").build());
         NodeModel aiNode = NodeModel.builder()
                 .id("ai_node")
+                .title("Benchmark Apply")
                 .type("ai")
+                .executionContext(List.of())
                 .instruction(instruction)
+                .routingType("static")
                 .skillRefs(skillRefs.isEmpty() ? null : skillRefs)
                 .handlers(aiNodeHandlers)
                 .build();
@@ -674,7 +677,9 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         approvalNodeHandlers.put("on_rework", HandlerConfig.builder().transition("ai_node").build());
         NodeModel approvalNode = NodeModel.builder()
                 .id("approval_node")
+                .title("Benchmark Review")
                 .type("human_approval")
+                .executionContext(List.of())
                 .allowedRoles(List.of("TECH_APPROVER", "ADMIN"))
                 .userInstructions("Benchmark comparison: review changes")
                 .handlers(approvalNodeHandlers)
@@ -682,7 +687,9 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
 
         NodeModel terminalNode = NodeModel.builder()
                 .id("end_node")
+                .title("Benchmark Complete")
                 .type("terminal")
+                .executionContext(List.of())
                 .build();
 
         return FlowModel.builder()
@@ -690,6 +697,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 .version("1.0")
                 .title("Benchmark Flow " + arm.toUpperCase())
                 .startNodeId("ai_node")
+                .failureNodeId("end_node")
                 .codingAgent(codingAgent)
                 .ruleRefs(ruleRefs.isEmpty() ? List.of() : ruleRefs)
                 .nodes(List.of(aiNode, approvalNode, terminalNode))
@@ -830,7 +838,9 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
 
     private String toJson(Object obj) {
         try {
-            return objectMapper.writeValueAsString(obj);
+            return objectMapper.copy()
+                    .setSerializationInclusion(JsonInclude.Include.NON_NULL)
+                    .writeValueAsString(obj);
         } catch (JsonProcessingException ex) {
             throw new RuntimeException("Failed to serialize to JSON", ex);
         }

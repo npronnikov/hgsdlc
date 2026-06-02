@@ -86,29 +86,43 @@ function LiveGraphCanvas({ flowSnapshot, nodeExecutions, activeNodeId, isActive,
   );
 }
 
-export default function LiveGraph({ flowSnapshot, nodeExecutions, activeNodeId, isActive, onNodeClick }) {
-  const [direction, setDirection] = useState('LR');
+export default function LiveGraph({
+  flowSnapshot,
+  nodeExecutions,
+  activeNodeId,
+  isActive,
+  onNodeClick,
+  initialDirection = 'LR',
+  allowDirectionToggle = true,
+}) {
+  const [direction, setDirection] = useState(initialDirection);
+
+  useEffect(() => {
+    setDirection(initialDirection);
+  }, [initialDirection]);
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-      <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
-        <Space>
-          <Button
-            size="small"
-            type={direction === 'LR' ? 'primary' : 'default'}
-            onClick={() => setDirection('LR')}
-          >
-            LR
-          </Button>
-          <Button
-            size="small"
-            type={direction === 'TB' ? 'primary' : 'default'}
-            onClick={() => setDirection('TB')}
-          >
-            TB
-          </Button>
-        </Space>
-      </div>
+      {allowDirectionToggle && (
+        <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
+          <Space>
+            <Button
+              size="small"
+              type={direction === 'LR' ? 'primary' : 'default'}
+              onClick={() => setDirection('LR')}
+            >
+              LR
+            </Button>
+            <Button
+              size="small"
+              type={direction === 'TB' ? 'primary' : 'default'}
+              onClick={() => setDirection('TB')}
+            >
+              TB
+            </Button>
+          </Space>
+        </div>
+      )}
       <ReactFlowProvider>
         <LiveGraphCanvas
           flowSnapshot={flowSnapshot}
