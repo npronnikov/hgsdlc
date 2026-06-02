@@ -5,16 +5,19 @@ import { Button, Space } from 'antd';
 import { nodeTypes } from '../flow/FlowNode.jsx';
 import { buildFlowLayout } from '../../utils/flowLayout.js';
 
-function enrichNodesWithStatus(rfNodes, nodeExecutions) {
-  if (!nodeExecutions || nodeExecutions.length === 0) return rfNodes;
-
+function buildLatestStatusByNodeId(nodeExecutions) {
   const latestByNodeId = {};
-  for (const exec of nodeExecutions) {
+  for (const exec of nodeExecutions || []) {
     const prev = latestByNodeId[exec.node_id];
     if (!prev || new Date(exec.started_at) > new Date(prev.started_at)) {
       latestByNodeId[exec.node_id] = exec;
     }
   }
+  return latestByNodeId;
+}
+
+function enrichNodesWithStatus(rfNodes, latestByNodeId) {
+  if (!latestByNodeId || Object.keys(latestByNodeId).length === 0) return rfNodes;
 
   return rfNodes.map((node) => {
     const exec = latestByNodeId[node.id];
@@ -38,9 +41,25 @@ function LiveGraphCanvas({ flowSnapshot, nodeExecutions, activeNodeId, isActive,
     [flowSnapshot, direction]
   );
 
+  const latestStatusByNodeId = useMemo(
+    () => buildLatestStatusByNodeId(nodeExecutions),
+    [nodeExecutions]
+  );
+
+  // Stable signature so `nodes` keeps the same identity across polls when no
+  // node status/error actually changed -> ReactFlow skips a full re-render.
+  const statusSignature = useMemo(
+    () => Object.entries(latestStatusByNodeId)
+      .map(([id, exec]) => `${id}:${exec?.status ?? ''}:${exec?.error_code ?? ''}`)
+      .sort()
+      .join('|'),
+    [latestStatusByNodeId]
+  );
+
   const nodes = useMemo(
-    () => enrichNodesWithStatus(baseNodes, nodeExecutions),
-    [baseNodes, nodeExecutions]
+    () => enrichNodesWithStatus(baseNodes, latestStatusByNodeId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [baseNodes, statusSignature]
   );
 
   useEffect(() => {
