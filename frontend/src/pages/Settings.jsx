@@ -1134,7 +1134,7 @@ export default function Settings() {
                   <SettingSection title="Execution" desc="Timeout and parallelism controls.">
                     <SettingRow label="AI timeout" hint="Maximum wait time for AI node and command execution (seconds)">
                       <Form.Item name="ai_timeout_seconds" noStyle>
-                        <InputNumber min={10} max={7200} style={{ width: 120 }} placeholder="900" />
+                        <InputNumber min={10} max={14400} style={{ width: 120 }} placeholder="900" />
                       </Form.Item>
                     </SettingRow>
                     <SettingRow label="Allow parallel runs" hint="If enabled, multiple runs can execute simultaneously (may cause merge conflicts)">

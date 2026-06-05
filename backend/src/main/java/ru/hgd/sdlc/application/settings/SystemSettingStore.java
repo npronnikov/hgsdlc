@@ -383,8 +383,8 @@ public class SystemSettingStore {
         if (aiTimeoutSeconds < 10) {
             throw new ValidationException("ai_timeout_seconds must be at least 10");
         }
-        if (aiTimeoutSeconds > 7200) {
-            throw new ValidationException("ai_timeout_seconds must not exceed 7200");
+        if (aiTimeoutSeconds > 14400) {
+            throw new ValidationException("ai_timeout_seconds must not exceed 14400");
         }
     }
 }

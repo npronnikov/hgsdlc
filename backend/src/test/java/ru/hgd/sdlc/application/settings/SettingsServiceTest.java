@@ -148,6 +148,60 @@ class SettingsServiceTest {
     }
 
     @Test
+    void aiTimeoutAllowsFourHoursButRejectsAnythingHigher() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+
+        service.updateRuntimeSettings(
+                "/tmp/workspace",
+                "qwen",
+                14400,
+                false,
+                "en",
+                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen init",
+                "smart",
+                "",
+                false,
+                true,
+                "tester"
+        );
+
+        Assertions.assertEquals(14400, service.getAiTimeoutSeconds());
+        Assertions.assertEquals("14400", storage.get(SettingsService.AI_TIMEOUT_SECONDS_KEY).getSettingValue());
+
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(
+                        "/tmp/workspace",
+                        "qwen",
+                        14401,
+                        false,
+                        "en",
+                        "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                        "qwen init",
+                        "smart",
+                        "",
+                        false,
+                        true,
+                        "tester"
+                )
+        );
+    }
+
+    @Test
     void agentLoginShellFlagDefaultsToTrueAndCanBeDisabled() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);

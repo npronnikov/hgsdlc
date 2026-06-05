@@ -37,6 +37,7 @@ import {
 } from '../api/schedules.js';
 import { parse as parseYaml } from 'yaml';
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
+import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
 
 const { Text } = Typography;
 
@@ -104,6 +105,7 @@ export default function Schedule() {
   const [statusFilter, setStatusFilter] = useState(null);
   const [projectFilter, setProjectFilter] = useState(null);
   const [searchText, setSearchText] = useState('');
+  const [runtimeCodingAgent, setRuntimeCodingAgent] = useState(null);
   const publishModeValue = Form.useWatch('publish_mode', form);
 
   const flowById = useMemo(
@@ -139,18 +141,19 @@ export default function Schedule() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [projectData, flowData, scheduleData] = await Promise.all([
+      const [projectData, flowData, scheduleData, settingsData] = await Promise.all([
         apiRequest('/projects'),
         apiRequest('/flows'),
         listSchedules(),
+        apiRequest('/settings/runtime'),
       ]);
       const activeProjects = (projectData || []).filter(
         (project) => (project?.status || '').toLowerCase() === 'active'
       );
-      const publishedFlows = (flowData || []).filter(
-        (flow) => flow.status === 'published' && (!flow.lifecycle_status || flow.lifecycle_status === 'active')
-      );
+      const normalizedRuntimeAgent = normalizeCodingAgent(settingsData?.coding_agent);
+      const publishedFlows = filterScheduleFlowsByRuntimeAgent(flowData, normalizedRuntimeAgent);
       setProjects(activeProjects);
+      setRuntimeCodingAgent(normalizedRuntimeAgent);
       setFlows(publishedFlows);
       setSchedules(scheduleData || []);
       if (!selectedProjectId && activeProjects.length > 0) {

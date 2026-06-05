@@ -4154,6 +4154,9 @@ components:
           description: Идентификатор агента (claude-code, cursor, ...)
         ai_timeout_seconds:
           type: integer
+          minimum: 10
+          maximum: 14400
+          description: Maximum wait time for AI node and command execution in seconds (10..14400)
         prompt_language:
           type: string
           description: Язык промптов (ru, en)
@@ -4184,6 +4187,9 @@ components:
           type: string
         ai_timeout_seconds:
           type: integer
+          minimum: 10
+          maximum: 14400
+          description: Maximum wait time for AI node and command execution in seconds (10..14400)
         prompt_language:
           type: string
         agent_launch_command:
