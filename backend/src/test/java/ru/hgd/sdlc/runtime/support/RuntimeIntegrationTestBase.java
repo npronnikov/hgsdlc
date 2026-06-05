@@ -107,7 +107,7 @@ public abstract class RuntimeIntegrationTestBase {
 
     protected void configureRuntime(Path workspaceRoot, String catalogRepoUrl) {
         settingsService.updateWorkspaceRoot(workspaceRoot.toAbsolutePath().toString(), "test");
-        settingsService.updateRuntimeCodingAgent("stub", "test");
+        settingsService.updateRuntimeCodingAgent("codex", "test");
         settingsService.updateAiTimeoutSeconds(60, "test");
         settingsService.updateCatalogSettings(
                 catalogRepoUrl == null ? "" : catalogRepoUrl,
@@ -183,7 +183,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .description("runtime test flow")
                 .startNodeId(startNodeId)
                 .ruleRefs(List.of())
-                .codingAgent("stub")
+                .codingAgent("codex")
                 .flowYaml(normalizedFlowYaml)
                 .checksum(null)
                 .teamCode("qa")

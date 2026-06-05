@@ -109,6 +109,9 @@ public class RunEntity {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    @Column(name = "token_usage_json", columnDefinition = "TEXT")
+    private String tokenUsageJson;
+
     @Column(name = "debug_mode", nullable = false)
     @Builder.Default
     private boolean debugMode = false;

@@ -363,13 +363,18 @@ public class RuntimeController {
             @JsonProperty("resource_version") long resourceVersion,
             @JsonProperty("current_gate") GateSummaryResponse currentGate,
             @JsonProperty("debug_mode") boolean debugMode,
-            @JsonProperty("flow_snapshot") Object flowSnapshot
+            @JsonProperty("flow_snapshot") Object flowSnapshot,
+            @JsonProperty("token_usage") Object tokenUsage
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null);
+            return from(run, currentGate, null, null);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
+            return from(run, currentGate, flowSnapshot, null);
+        }
+
+        static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot, Object tokenUsage) {
             return new RunResponse(
                     run.getId(),
                     run.getProjectId(),
@@ -400,7 +405,8 @@ public class RuntimeController {
                     run.getResourceVersion(),
                     currentGate,
                     run.isDebugMode(),
-                    flowSnapshot
+                    flowSnapshot,
+                    tokenUsage
             );
         }
     }
@@ -421,9 +427,10 @@ public class RuntimeController {
             @JsonProperty("pre_attempt_created_at") Instant preAttemptCreatedAt,
             @JsonProperty("agent_session_id") String agentSessionId,
             @JsonProperty("step_summary_json") String stepSummaryJson,
+            @JsonProperty("token_usage") Object tokenUsage,
             @JsonProperty("resource_version") long resourceVersion
     ) {
-        static NodeExecutionResponse from(ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution) {
+        static NodeExecutionResponse from(ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution, Object tokenUsage) {
             return new NodeExecutionResponse(
                     execution.getId(),
                     execution.getRunId(),
@@ -440,6 +447,7 @@ public class RuntimeController {
                     execution.getPreAttemptCreatedAt(),
                     execution.getAgentSessionId(),
                     execution.getStepSummaryJson(),
+                    tokenUsage,
                     execution.getResourceVersion()
             );
         }

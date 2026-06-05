@@ -97,6 +97,42 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void aiFailureStillCapturesTokenUsageBeforeRunFails() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-failure-token-usage-flow",
+                aiFlowYaml("ai-failure-token-usage-flow", "[[FAIL]] [[TOKEN_USAGE_CODEX]] trigger", true),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Failed AI with usage");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+        Assertions.assertTrue(failed.getTokenUsageJson() != null && failed.getTokenUsageJson().contains("\"total_tokens\":165"));
+
+        ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)
+                .stream()
+                .filter((item) -> "ai-start".equals(item.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertTrue(execution.getTokenUsageJson() != null && execution.getTokenUsageJson().contains("\"total_tokens\":165"));
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
+        boolean hasTokenUsageCaptured = false;
+        for (JsonNode event : events) {
+            if ("token_usage_captured".equals(event.path("event_type").asText())) {
+                hasTokenUsageCaptured = true;
+                break;
+            }
+        }
+        Assertions.assertTrue(hasTokenUsageCaptured, "Expected token_usage_captured event before failure handling");
+    }
+
+    @Test
     void aiAutoRetryOnConfiguredErrorsUsesAdditionalAttemptsThenOnFailure() throws Exception {
         var flow = createPublishedFlow(
                 "ai-auto-retry-flow",

@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -60,6 +61,7 @@ public class AiNodeExecutionService {
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
     private final RevisitOrchestrationService revisitOrchestrationService;
+    private final TokenUsageCaptureService tokenUsageCaptureService;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
 
     public AiNodeExecutionService(
@@ -77,6 +79,7 @@ public class AiNodeExecutionService {
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
             RevisitOrchestrationService revisitOrchestrationService,
+            TokenUsageCaptureService tokenUsageCaptureService,
             List<CodingAgentPort> codingAgentStrategies
     ) {
         this.instructionTemplateRenderer = instructionTemplateRenderer;
@@ -93,6 +96,7 @@ public class AiNodeExecutionService {
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
         this.revisitOrchestrationService = revisitOrchestrationService;
+        this.tokenUsageCaptureService = tokenUsageCaptureService;
         this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
                 : codingAgentStrategies)
                 .stream()
@@ -179,9 +183,25 @@ public class AiNodeExecutionService {
                     agentInvocationContext.stdoutPath(),
                     agentInvocationContext.stderrPath());
         } catch (ProcessExecutionPort.ProcessCancelledException ex) {
+            tokenUsageCaptureService.captureAfterAiInvocation(
+                    run,
+                    execution,
+                    strategy.codingAgent(),
+                    agentInvocationContext.stdoutPath(),
+                    agentInvocationContext.stderrPath(),
+                    null
+            );
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
             return false;
         } catch (IOException ex) {
+            tokenUsageCaptureService.captureAfterAiInvocation(
+                    run,
+                    execution,
+                    strategy.codingAgent(),
+                    agentInvocationContext.stdoutPath(),
+                    agentInvocationContext.stderrPath(),
+                    null
+            );
             if (agentSessionSelection.commandMode() == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
                 auditTxService.appendAudit(
                         run.getId(),
@@ -200,6 +220,14 @@ public class AiNodeExecutionService {
             }
             throw new RunStepService.NodeFailureException("AGENT_EXECUTION_FAILED", ex.getMessage(), false);
         }
+        tokenUsageCaptureService.captureAfterAiInvocation(
+                run,
+                execution,
+                strategy.codingAgent(),
+                agentInvocationContext.stdoutPath(),
+                agentInvocationContext.stderrPath(),
+                agentResult.exitCode()
+        );
         if (isRunCancelled(run.getId())) {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
             return false;

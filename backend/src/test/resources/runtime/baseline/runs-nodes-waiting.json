@@ -15,7 +15,8 @@
     "run_id" : "<uuid>",
     "started_at" : "<instant>",
     "status" : "succeeded",
-    "step_summary_json" : null
+    "step_summary_json" : null,
+    "token_usage" : null
   }, {
     "agent_session_id" : null,
     "attempt_no" : 1,
@@ -32,7 +33,8 @@
     "run_id" : "<uuid>",
     "started_at" : "<instant>",
     "status" : "waiting_gate",
-    "step_summary_json" : null
+    "step_summary_json" : null,
+    "token_usage" : null
   } ],
   "meta" : {
     "timestamp" : "<instant>"

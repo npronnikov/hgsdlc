@@ -211,6 +211,32 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void runAndNodeResponsesExposeTokenUsage() throws Exception {
+        var flow = createPublishedFlow(
+                "token-usage-contract-flow",
+                aiTokenUsageFlowYaml("token-usage-contract-flow", "[[TOKEN_USAGE_CODEX]] produce usage"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Token usage contract");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.token_usage.known").value(true))
+                .andExpect(jsonPath("$.data.token_usage.input_tokens").value(120))
+                .andExpect(jsonPath("$.data.token_usage.output_tokens").value(45))
+                .andExpect(jsonPath("$.data.token_usage.total_tokens").value(165));
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].token_usage.known").value(true))
+                .andExpect(jsonPath("$.data[0].token_usage.total_tokens").value(165));
+    }
+
+    @Test
     void reworkDiscardAvailabilityReflectsCheckpointPresence() throws Exception {
         var flow = createPublishedFlow(
                 "discard-unavailable-flow",
@@ -675,6 +701,46 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private String aiTokenUsageFlowYaml(String flowId, String instruction) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Token Usage Contract Flow
+                description: Runtime token usage response contract flow
+                status: published
+                start_node_id: implement-change
+                failure_node_id: complete
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: implement-change
+                    title: Implement Change
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      %s
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, instruction);
     }
 
     private String discardUnavailableFlowYaml(String flowId) {

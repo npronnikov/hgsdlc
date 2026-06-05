@@ -57,11 +57,16 @@ public class RuntimeRestMapper {
     }
 
     public RuntimeController.RunResponse toRunResponse(RunEntity run, GateInstanceEntity currentGate) {
-        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate));
+        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate), null, parseJson(run.getTokenUsageJson()));
     }
 
     public RuntimeController.RunResponse toRunResponseWithFlowSnapshot(RunEntity run, GateInstanceEntity currentGate) {
-        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate), parseJson(run.getFlowSnapshotJson()));
+        return RuntimeController.RunResponse.from(
+                run,
+                toGateSummaryResponse(currentGate),
+                parseJson(run.getFlowSnapshotJson()),
+                parseJson(run.getTokenUsageJson())
+        );
     }
 
     public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateInstanceEntity gate) {
@@ -84,7 +89,7 @@ public class RuntimeRestMapper {
     }
 
     public RuntimeController.NodeExecutionResponse toNodeExecutionResponse(NodeExecutionEntity execution) {
-        return RuntimeController.NodeExecutionResponse.from(execution);
+        return RuntimeController.NodeExecutionResponse.from(execution, parseJson(execution.getTokenUsageJson()));
     }
 
     public RuntimeController.ArtifactResponse toArtifactResponse(ru.hgd.sdlc.domain.execution.ArtifactVersionEntity artifact) {

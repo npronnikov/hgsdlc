@@ -147,6 +147,28 @@ function formatDate(value) {
   }).format(new Date(value));
 }
 
+function formatTokenCount(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return '—';
+  }
+  return new Intl.NumberFormat('en-US').format(numeric);
+}
+
+function renderTokenUsageSummary(tokenUsage) {
+  if (!tokenUsage) {
+    return <Text type="secondary">—</Text>;
+  }
+  return (
+    <Space size={6} wrap>
+      <span className="mono">in {formatTokenCount(tokenUsage.input_tokens)}</span>
+      <span className="mono">out {formatTokenCount(tokenUsage.output_tokens)}</span>
+      <span className="mono">total {formatTokenCount(tokenUsage.total_tokens)}</span>
+      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">partial</Tag> : null}
+    </Space>
+  );
+}
+
 function resolveRunType(run) {
   if (String(run?.flow_canonical_name || '').startsWith('benchmark:')) {
     return 'benchmark';
@@ -1531,6 +1553,7 @@ function RunDetailView({ runId }) {
     { key: 'target-branch', label: 'Target Branch', tone: 'neutral', value: <span className="mono">{run.target_branch || '—'}</span> },
     { key: 'workspace', label: 'Workspace', tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
     { key: 'workflow-config-agent', label: 'Workflow Config Agent', tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
+    { key: 'token-usage', label: 'Token Usage', tone: 'metric', value: renderTokenUsageSummary(run.token_usage) },
     { key: 'audit-events', label: 'Audit Events', tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
   ];
 
