@@ -30,6 +30,7 @@ import StatusTag from '../StatusTag.jsx';
 import { apiRequest } from '../../api/request.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
+import { formatRunConsoleUserRequest } from '../../utils/runConsoleUserRequest.js';
 
 const { Text, Title } = Typography;
 
@@ -775,6 +776,9 @@ export default function NodeDetailPanel({
         label: 'Run Info',
         children: (
           <Descriptions size="small" column={1} bordered>
+            <Descriptions.Item label="User Request">
+              {formatRunConsoleUserRequest(run?.feature_request)}
+            </Descriptions.Item>
             <Descriptions.Item label="Run Status">
               {run?.status ? <StatusTag value={run.status} /> : '—'}
             </Descriptions.Item>
