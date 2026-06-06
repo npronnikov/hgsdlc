@@ -520,25 +520,25 @@ export default function Benchmark() {
 
       <Row gutter={[10, 10]} className="gates-inbox-summary-grid">
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card">
+          <Card className="gates-inbox-summary-card" hoverable size="small">
             <div className="card-label">Cases</div>
             <div className="gates-inbox-summary-value">{stats.cases}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting" hoverable size="small">
             <div className="card-label">Running</div>
             <div className="gates-inbox-summary-value">{stats.running}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval" hoverable size="small">
             <div className="card-label">Waiting Comparison</div>
             <div className="gates-inbox-summary-value">{stats.waiting}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-input">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-input" hoverable size="small">
             <div className="card-label">Completed</div>
             <div className="gates-inbox-summary-value">{stats.completed}</div>
           </Card>

@@ -537,23 +537,23 @@ export default function Schedule() {
       </HeaderActionsPortal>
 
       <div className="requests-summary-grid">
-        <Card className="requests-summary-card">
+        <Card className="requests-summary-card" hoverable size="small">
           <div className="card-label">Total</div>
           <div className="requests-summary-value">{stats.total}</div>
         </Card>
-        <Card className="requests-summary-card requests-summary-card-success">
+        <Card className="requests-summary-card requests-summary-card-success" hoverable size="small">
           <div className="card-label">Active</div>
           <div className="requests-summary-value">{stats.active}</div>
         </Card>
-        <Card className="requests-summary-card requests-summary-card-pending">
+        <Card className="requests-summary-card requests-summary-card-pending" hoverable size="small">
           <div className="card-label">Paused</div>
           <div className="requests-summary-value">{stats.paused}</div>
         </Card>
-        <Card className="requests-summary-card requests-summary-card-failed">
+        <Card className="requests-summary-card requests-summary-card-failed" hoverable size="small">
           <div className="card-label">Failed Last Run</div>
           <div className="requests-summary-value">{stats.failedLastRun}</div>
         </Card>
-        <Card className="requests-summary-card requests-summary-card-progress">
+        <Card className="requests-summary-card requests-summary-card-progress" hoverable size="small">
           <div className="card-label">Queue Pending</div>
           <div className="requests-summary-value">{stats.queuePending}</div>
         </Card>

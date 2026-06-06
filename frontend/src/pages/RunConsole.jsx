@@ -884,23 +884,23 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
       </HeaderActionsPortal>
 
       <div className="run-console-summary-grid">
-        <Card className="run-console-summary-card">
+        <Card className="run-console-summary-card" hoverable size="small">
           <div className="card-label">Total Runs</div>
           <div className="run-console-summary-value">{stats.total}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-active">
+        <Card className="run-console-summary-card run-console-summary-card-active" hoverable size="small">
           <div className="card-label">Active</div>
           <div className="run-console-summary-value">{stats.active}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-waiting">
+        <Card className="run-console-summary-card run-console-summary-card-waiting" hoverable size="small">
           <div className="card-label">Waiting Gate</div>
           <div className="run-console-summary-value">{stats.waitingGate}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-failed">
+        <Card className="run-console-summary-card run-console-summary-card-failed" hoverable size="small">
           <div className="card-label">Publish Failed</div>
           <div className="run-console-summary-value">{stats.publishFailed}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-success">
+        <Card className="run-console-summary-card run-console-summary-card-success" hoverable size="small">
           <div className="card-label">Completed</div>
           <div className="run-console-summary-value">{stats.completed}</div>
         </Card>
