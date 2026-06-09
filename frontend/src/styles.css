@@ -7834,6 +7834,343 @@ body {
   vertical-align: top;
 }
 
+.autonomy-page {
+  display: grid;
+  gap: 12px;
+}
+
+.autonomy-page-focused {
+  gap: 14px;
+}
+
+.autonomy-header-actions .ant-segmented {
+  background: var(--surface-inset);
+}
+
+.autonomy-delta {
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.autonomy-delta-positive {
+  color: color-mix(in oklab, var(--success) 92%, black);
+}
+
+.autonomy-delta-negative {
+  color: color-mix(in oklab, var(--danger) 92%, black);
+}
+
+.autonomy-delta-neutral {
+  color: var(--text-secondary);
+}
+
+.autonomy-summary-mini-card .ant-card-body {
+  display: grid;
+  gap: 8px;
+}
+
+.autonomy-top-card .ant-card-body {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.autonomy-top-card {
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.autonomy-top-card:hover {
+  border-color: var(--primary) !important;
+}
+
+.autonomy-card-context {
+  margin-top: 6px;
+}
+
+.autonomy-summary-mini-value {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.autonomy-table-card .ant-card-body,
+.autonomy-human-load-card .ant-card-body,
+.autonomy-changes-card .ant-card-body {
+  padding-top: 12px;
+}
+
+.autonomy-rank-index {
+  min-width: 16px;
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  font-family: var(--font-mono);
+  text-align: right;
+}
+
+.autonomy-rank-cell {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.autonomy-rank-main {
+  display: grid;
+  gap: 8px;
+}
+
+.autonomy-rank-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+}
+
+.autonomy-project-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.autonomy-score-stack {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+
+.autonomy-score-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.autonomy-score-value {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.autonomy-score-caption {
+  font-size: var(--fs-12);
+  color: var(--text-secondary);
+}
+
+.autonomy-flow-share {
+  display: grid;
+  gap: 4px;
+}
+
+.autonomy-trend-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.autonomy-change-cell {
+  display: grid;
+  gap: 8px;
+}
+
+.autonomy-change-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+
+.autonomy-change-axis {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.autonomy-change-bar {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 999px;
+}
+
+.autonomy-change-bar-positive {
+  background: linear-gradient(90deg, color-mix(in oklab, var(--success) 58%, white), var(--success));
+}
+
+.autonomy-change-bar-negative {
+  background: linear-gradient(90deg, color-mix(in oklab, var(--danger) 58%, white), var(--danger));
+}
+
+.autonomy-change-bar-neutral {
+  background: var(--text-secondary);
+}
+
+.autonomy-change-meta {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.autonomy-human-load-cell,
+.autonomy-risk-cell {
+  display: grid;
+  gap: 4px;
+}
+
+.autonomy-human-load-main {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.autonomy-risk-cell {
+  color: var(--text-secondary);
+}
+
+.autonomy-risk-text {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.autonomy-risk-text-err {
+  color: var(--status-err);
+}
+
+.autonomy-risk-text-warn {
+  color: var(--status-warn);
+}
+
+.autonomy-table-card .ant-table-tbody > tr.autonomy-table-row-top > td {
+  background: color-mix(in oklab, var(--status-ok) 5%, var(--surface));
+}
+
+.autonomy-table-card .ant-table-tbody > tr.autonomy-table-row-bottom > td {
+  background: color-mix(in oklab, var(--status-warn) 6%, var(--surface));
+}
+
+.autonomy-table-card .ant-table-tbody > tr.autonomy-table-row:hover > td {
+  background: var(--surface-hover-strong);
+}
+
+.autonomy-trend-chip-list .status-chip.status-chip-ok {
+  background: color-mix(in oklab, var(--status-ok) 16%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--status-ok) 36%, transparent) !important;
+}
+
+.autonomy-trend-chip-list .status-chip.status-chip-err {
+  background: color-mix(in oklab, var(--status-err) 16%, var(--surface)) !important;
+  border-color: color-mix(in oklab, var(--status-err) 36%, transparent) !important;
+}
+
+.autonomy-changes-list {
+  display: grid;
+  gap: 10px;
+}
+
+.autonomy-change-item {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.autonomy-change-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.autonomy-change-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.autonomy-human-load-list {
+  display: grid;
+  gap: 10px;
+}
+
+.autonomy-human-load-list-simple {
+  gap: 8px;
+}
+
+.autonomy-load-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) 1fr 96px;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.autonomy-load-row:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.autonomy-load-row-simple {
+  align-items: center;
+}
+
+.autonomy-load-meta {
+  display: grid;
+  gap: 4px;
+}
+
+.autonomy-load-bars {
+  display: grid;
+  align-content: center;
+}
+
+.autonomy-load-scale {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-inset);
+}
+
+.autonomy-load-scale-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary), color-mix(in oklab, var(--info) 55%, var(--primary)));
+}
+
+.autonomy-load-scale-tall {
+  height: 10px;
+}
+
+.autonomy-load-total {
+  text-align: right;
+}
+
+:root {
+  --autonomy-review: #1d4ed8;
+  --autonomy-clarification: #0f766e;
+  --autonomy-approval: #b45309;
+  --autonomy-rework: #b91c1c;
+}
+
+:root[data-theme="dark"] {
+  --autonomy-review: #60a5fa;
+  --autonomy-clarification: #2dd4bf;
+  --autonomy-approval: #fbbf24;
+  --autonomy-rework: #f87171;
+}
+
+@media (max-width: 1100px) {
+  .autonomy-load-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .autonomy-header-actions .page-header {
+    width: 100%;
+  }
+}
+
 .schedule-form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

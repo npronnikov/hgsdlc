@@ -274,6 +274,54 @@ retry_policy:
 Для AI:
 - `transfer_mode: by_value` допустим только на AI-нодах.
 
+### Важное ограничение: `artifact_ref` скалярный
+
+`artifact_ref` должен разрешаться в **ровно один файл**. Если `path` с glob-паттерном и `node_id`
+совпадёт с несколькими `produced_artifacts` одной ноды, runtime завершит шаг ошибкой
+`MISSING_EXECUTION_CONTEXT`.
+
+Практическое правило:
+- если downstream-нода должна работать с **набором файлов**, не передавай этот набор одним
+  `artifact_ref` на glob вроде `specs/*/spec.md`;
+- вместо этого создай **агрегирующий артефакт-индекс** (`specs-index.md`, `files-index.md`,
+  `manifest.md`), перечисли в нём нужные файлы и передавай уже его как единый scalar input;
+- сами файлы при этом всё равно объявляй в `produced_artifacts`, если они должны быть
+  зааудированы и доступны по отдельности.
+
+Хорошо:
+
+```yaml
+produced_artifacts:
+  - scope: project
+    path: "openspec/changes/*/specs-index.md"
+    required: true
+  - scope: project
+    path: "openspec/changes/*/specs/*/spec.md"
+    required: true
+
+execution_context:
+  - type: artifact_ref
+    node_id: ai-propose
+    path: "openspec/changes/*/specs-index.md"
+    scope: project
+    required: true
+    modifiable: false
+    transfer_mode: by_ref
+```
+
+Плохо:
+
+```yaml
+execution_context:
+  - type: artifact_ref
+    node_id: ai-propose
+    path: "openspec/changes/*/specs/*/spec.md"
+    scope: project
+    required: true
+    modifiable: false
+    transfer_mode: by_ref
+```
+
 ## Шаг 5. Объяви артефакты
 
 - `produced_artifacts` — что нода должна создать.

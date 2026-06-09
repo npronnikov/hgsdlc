@@ -27,29 +27,80 @@ public class GigacodeTokenUsageParser implements AgentTokenUsageParser {
 
     @Override
     public AgentTokenUsageParseResult parse(AgentTokenUsageParseRequest request) {
-        if (request.stdout() == null || request.stdout().isBlank()) {
-            return new AgentTokenUsageParseResult(TokenUsage.unknown(), "unavailable", List.of("Gigacode token usage stats.models not found"));
+        AgentTokenUsageParseResult stdoutResult = parseStream(request.stdout(), "stdout");
+        if (stdoutResult.usage().known()) {
+            return stdoutResult;
         }
-        for (String line : request.stdout().split("\\R")) {
+        AgentTokenUsageParseResult stderrResult = parseStream(request.stderr(), "stderr");
+        if (stderrResult.usage().known()) {
+            return stderrResult;
+        }
+        return new AgentTokenUsageParseResult(TokenUsage.unknown(), "unavailable", List.of("Gigacode token usage not found"));
+    }
+
+    private AgentTokenUsageParseResult parseStream(String raw, String sourceName) {
+        if (raw == null || raw.isBlank()) {
+            return new AgentTokenUsageParseResult(TokenUsage.unknown(), sourceName, List.of());
+        }
+        AgentTokenUsageParseResult lastKnownOpenAiUsage = null;
+        AgentTokenUsageParseResult lastKnownStatsUsage = null;
+        for (String line : raw.split("\\R")) {
             String trimmed = line == null ? "" : line.trim();
             if (trimmed.isEmpty()) {
                 continue;
             }
             try {
                 JsonNode root = objectMapper.readTree(trimmed);
-                JsonNode models = root.path("stats").path("models");
-                if ((!models.isArray() || models.isEmpty()) && root.path("result").has("stats")) {
-                    models = root.path("result").path("stats").path("models");
+                AgentTokenUsageParseResult openAiUsage = resolveOpenAiUsage(root, sourceName);
+                if (openAiUsage != null && openAiUsage.usage().known()) {
+                    lastKnownOpenAiUsage = openAiUsage;
                 }
-                if (models.isArray() && !models.isEmpty()) {
-                    TokenUsage parsed = TokenUsageParserSupport.parseStatsModelsUsage(models.get(0).path("tokens"));
-                    if (parsed.known()) {
-                        return new AgentTokenUsageParseResult(parsed, "stdout:stats.models.tokens", List.of());
-                    }
+                AgentTokenUsageParseResult statsUsage = resolveStatsUsage(root, sourceName);
+                if (statsUsage != null && statsUsage.usage().known()) {
+                    lastKnownStatsUsage = statsUsage;
                 }
             } catch (Exception ignored) {
             }
         }
-        return new AgentTokenUsageParseResult(TokenUsage.unknown(), "unavailable", List.of("Gigacode token usage stats.models not found"));
+        if (lastKnownOpenAiUsage != null) {
+            return lastKnownOpenAiUsage;
+        }
+        if (lastKnownStatsUsage != null) {
+            return lastKnownStatsUsage;
+        }
+        return new AgentTokenUsageParseResult(TokenUsage.unknown(), sourceName, List.of());
+    }
+
+    private AgentTokenUsageParseResult resolveOpenAiUsage(JsonNode root, String sourceName) {
+        TokenUsage parsed = TokenUsageParserSupport.parseOpenAiUsage(root.path("usage"));
+        if (parsed.known()) {
+            return new AgentTokenUsageParseResult(parsed, sourceName + ":" + root.path("type").asText("usage") + ".usage", List.of());
+        }
+
+        parsed = TokenUsageParserSupport.parseOpenAiUsage(root.path("message").path("usage"));
+        if (parsed.known()) {
+            return new AgentTokenUsageParseResult(parsed, sourceName + ":message.usage", List.of());
+        }
+
+        parsed = TokenUsageParserSupport.parseOpenAiUsage(root.path("result").path("usage"));
+        if (parsed.known()) {
+            return new AgentTokenUsageParseResult(parsed, sourceName + ":result.usage", List.of());
+        }
+
+        return null;
+    }
+
+    private AgentTokenUsageParseResult resolveStatsUsage(JsonNode root, String sourceName) {
+        JsonNode models = root.path("stats").path("models");
+        if ((!models.isArray() || models.isEmpty()) && root.path("result").has("stats")) {
+            models = root.path("result").path("stats").path("models");
+        }
+        if (models.isArray() && !models.isEmpty()) {
+            TokenUsage parsed = TokenUsageParserSupport.parseStatsModelsUsage(models.get(0).path("tokens"));
+            if (parsed.known()) {
+                return new AgentTokenUsageParseResult(parsed, sourceName + ":stats.models.tokens", List.of());
+            }
+        }
+        return null;
     }
 }

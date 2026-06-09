@@ -305,4 +305,62 @@ class NodeLogServicePortTest {
         Assertions.assertEquals(bytes.length, result.offset());
         Assertions.assertTrue(result.running());
     }
+
+    @Test
+    void deduplicatesGigacodeFinalResultWhenAssistantAlreadyContainsSameText() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID nodeExecutionId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        NodeLogService service = new NodeLogService(
+                runRepository,
+                nodeExecutionRepository,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                new ObjectMapper(),
+                workspacePort
+        );
+
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-" + runId)
+                .flowSnapshotJson("{\"coding_agent\":\"gigacode\"}")
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(nodeExecutionId)
+                .runId(runId)
+                .nodeId("gigacode-node")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path logPath = Path.of(run.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve("gigacode-node")
+                .resolve("attempt-1")
+                .resolve("agent.stdout.log");
+
+        String jsonLines = """
+                {"type":"stream_event","event":{"type":"content_block_stop","index":0}}
+                {"type":"assistant","message":{"id":"6959a21f-481b-4e97-8853-46d0cf8b928b","type":"message","role":"assistant","model":"vllm/DeepSeek-V4-Flash","content":[{"type":"text","text":"Ревью завершено. Итог:\\n\\nОсновная проблема: отсутствует тест."}],"usage":{"input_tokens":48004,"output_tokens":150,"cache_read_input_tokens":0,"total_tokens":48154}}}
+                {"type":"stream_event","event":{"type":"message_stop"}}
+                {"type":"result","subtype":"success","result":"Ревью завершено. Итог:\\n\\nОсновная проблема: отсутствует тест.","usage":{"input_tokens":660582,"output_tokens":5300,"cache_read_input_tokens":0,"total_tokens":665882}}
+                """;
+        byte[] bytes = jsonLines.getBytes(StandardCharsets.UTF_8);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(execution));
+        Mockito.when(workspacePort.exists(logPath)).thenReturn(true);
+        Mockito.when(workspacePort.readChunk(logPath, 0L, 256 * 1024))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0L, bytes.length, bytes, bytes.length));
+
+        NodeLogResult result = service.readNodeLog(runId, nodeExecutionId, 0L);
+
+        Assertions.assertEquals("Ревью завершено. Итог:\n\nОсновная проблема: отсутствует тест.\n", result.content());
+        Assertions.assertEquals(bytes.length, result.offset());
+        Assertions.assertTrue(result.running());
+    }
 }

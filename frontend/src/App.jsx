@@ -22,6 +22,7 @@ import Settings from './pages/Settings.jsx';
 import AuditRuntime from './pages/AuditRuntime.jsx';
 import AuditAgent from './pages/AuditAgent.jsx';
 import AuditReview from './pages/AuditReview.jsx';
+import Autonomy from './pages/Autonomy.jsx';
 import PromptPackage from './pages/PromptPackage.jsx';
 import Artifacts from './pages/Artifacts.jsx';
 import DeltaSummary from './pages/DeltaSummary.jsx';
@@ -135,6 +136,7 @@ export default function App() {
             <Route path="audit-review" element={<AuditReview />} />
             <Route path="prompt-package" element={<PromptPackage />} />
             <Route path="artifacts" element={<Artifacts />} />
+            <Route path="autonomy" element={<Autonomy />} />
             <Route path="delta-summary" element={<DeltaSummary />} />
             <Route path="product-pipeline" element={<ProductPipelineMvp />} />
             <Route path="benchmark" element={<Benchmark />} />

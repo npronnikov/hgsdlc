@@ -143,6 +143,28 @@ class AgentTokenUsageParsersTest {
     }
 
     @Test
+    void gigacodeParserPrefersFinalResultUsageOverAssistantUsage() {
+        GigacodeTokenUsageParser parser = new GigacodeTokenUsageParser(objectMapper);
+
+        AgentTokenUsageParseResult result = parser.parse(new AgentTokenUsageParseRequest(
+                "gigacode",
+                """
+                {"type":"assistant","message":{"usage":{"input_tokens":48004,"output_tokens":150,"cache_read_input_tokens":0,"total_tokens":48154}}}
+                {"type":"result","usage":{"input_tokens":660582,"output_tokens":5300,"cache_read_input_tokens":0,"total_tokens":665882}}
+                """,
+                "",
+                0,
+                "session-1"
+        ));
+
+        Assertions.assertTrue(result.usage().known());
+        Assertions.assertEquals(660582, result.usage().inputTokens());
+        Assertions.assertEquals(5300, result.usage().outputTokens());
+        Assertions.assertEquals(665882, result.usage().totalTokens());
+        Assertions.assertEquals("stdout:result.usage", result.source());
+    }
+
+    @Test
     void fallbackParserAlwaysReturnsUnknown() {
         FallbackTokenUsageParser parser = new FallbackTokenUsageParser();
 

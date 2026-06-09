@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.log.AgentLogParser;
 import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.CodexAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.GigacodeAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.QwenAgentLogParser;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -57,6 +58,7 @@ public class NodeLogService {
         this.agentLogParsers = List.of(
                 new ClaudeAgentLogParser(objectMapper),
                 new CodexAgentLogParser(objectMapper),
+                new GigacodeAgentLogParser(objectMapper),
                 qwenAgentLogParser
         );
     }

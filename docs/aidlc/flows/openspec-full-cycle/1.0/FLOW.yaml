@@ -176,6 +176,7 @@ nodes:
       Создай в openspec/changes/<name>/:
       - proposal.md — что делаем и зачем
       - specs/<capability>/spec.md — delta-спецификации для каждой capability
+      - specs-index.md — список активных delta-specs этого change
       - design.md — технические решения
       - tasks.md — чеклист реализации
 
@@ -202,6 +203,10 @@ nodes:
         modifiable: false
       - scope: project
         path: "openspec/changes/*/tasks.md"
+        required: true
+        modifiable: false
+      - scope: project
+        path: "openspec/changes/*/specs-index.md"
         required: true
         modifiable: false
       - scope: project
@@ -269,6 +274,13 @@ nodes:
         transfer_mode: by_ref
       - type: artifact_ref
         node_id: ai-propose
+        path: "openspec/changes/*/proposal.md"
+        scope: project
+        required: true
+        modifiable: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-propose
         path: "openspec/changes/*/tasks.md"
         scope: project
         required: true
@@ -283,9 +295,9 @@ nodes:
         transfer_mode: by_ref
       - type: artifact_ref
         node_id: ai-propose
-        path: "openspec/changes/*/specs/*/spec.md"
+        path: "openspec/changes/*/specs-index.md"
         scope: project
-        required: false
+        required: true
         modifiable: false
         transfer_mode: by_ref
     instruction: |
@@ -296,9 +308,14 @@ nodes:
       Прочитай proposal-summary.md чтобы найти название изменения и путь.
       Следуй приложенному скилу.
 
-      Загрузи контекст из openspec/changes/<name>/:
-      - proposal.md, specs/, design.md — для понимания требований и решений
+      Используй уже переданные входные артефакты этого шага:
+      - proposal.md — что именно меняем и зачем
+      - specs-index.md — manifest активных delta-specs текущего change
+      - design.md — технические решения и ограничения
       - tasks.md — чеклист реализации
+
+      Используй specs-index.md как единственный список активных delta-specs этого change.
+      Читай только те spec-файлы, которые перечислены в specs-index.md.
 
       Реализуй все задачи из tasks.md последовательно.
       Помечай каждую задачу выполненной (- [ ] → - [x]) сразу после завершения.
@@ -330,6 +347,34 @@ nodes:
         node_id: ai-propose
         path: proposal-summary.md
         scope: run
+        required: true
+        modifiable: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-propose
+        path: "openspec/changes/*/proposal.md"
+        scope: project
+        required: true
+        modifiable: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-propose
+        path: "openspec/changes/*/specs-index.md"
+        scope: project
+        required: true
+        modifiable: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-propose
+        path: "openspec/changes/*/design.md"
+        scope: project
+        required: false
+        modifiable: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-propose
+        path: "openspec/changes/*/tasks.md"
+        scope: project
         required: true
         modifiable: false
         transfer_mode: by_ref
@@ -409,7 +454,14 @@ nodes:
         transfer_mode: by_ref
       - type: artifact_ref
         node_id: ai-propose
-        path: "openspec/changes/*/specs/*/spec.md"
+        path: "openspec/changes/*/tasks.md"
+        scope: project
+        required: true
+        modifiable: false
+        transfer_mode: by_ref
+      - type: artifact_ref
+        node_id: ai-propose
+        path: "openspec/changes/*/specs-index.md"
         scope: project
         required: true
         modifiable: false
@@ -421,7 +473,8 @@ nodes:
       Выполни два действия:
 
       1. Синхронизировать delta-specs в основную документацию:
-         Для каждого openspec/changes/<name>/specs/<capability>/spec.md
+         Используй specs-index.md как источник списка delta-specs текущего change.
+         Для каждого spec-файла из specs-index.md
          примени изменения к openspec/specs/<capability>/spec.md
          (добавить/изменить/удалить требования согласно маркерам ADDED/MODIFIED/REMOVED).
 
