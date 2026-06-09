@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
@@ -65,6 +66,8 @@ public class CommandNodeExecutionService {
     }
 
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
+        nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
         Path nodeExecutionDir = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
         Path stdoutPath = nodeExecutionDir.resolve("command.stdout.log");
@@ -83,6 +86,10 @@ public class CommandNodeExecutionService {
                 run,
                 execution,
                 node.getProducedArtifacts());
+        Map<String, String> beforeExplicitProduced = nodeExecutionSupportService.snapshotExplicitProducedArtifacts(
+                run,
+                execution,
+                node.getProducedArtifacts());
         CommandResult commandResult;
         try {
             commandResult = executeCommand(run, node, stdoutPath, stderrPath);
@@ -95,7 +102,15 @@ public class CommandNodeExecutionService {
             return false;
         }
         nodeExecutionSupportService.materializeDeclaredArtifacts(run, node, execution, NodeKind.COMMAND, commandResult);
-        nodeExecutionSupportService.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
+        nodeExecutionSupportService.validateNodeOutputs(
+                run,
+                node,
+                execution,
+                beforeMutations,
+                beforeGlobProduced,
+                beforeExplicitProduced,
+                attemptArtifactPolicy
+        );
 
         auditTxService.appendAudit(
                 run.getId(),

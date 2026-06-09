@@ -10,8 +10,10 @@ import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -35,6 +37,7 @@ public class ArtifactMaterializer {
     private final WorkspacePort workspacePort;
     private final AuditTxService auditTxService;
     private final ClockPort clockPort;
+    private final ProducedArtifactValidationStrategySelector validationStrategySelector;
 
     public ArtifactMaterializer(
             ArtifactPathResolver artifactPathResolver,
@@ -42,7 +45,8 @@ public class ArtifactMaterializer {
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
             AuditTxService auditTxService,
-            ClockPort clockPort
+            ClockPort clockPort,
+            ProducedArtifactValidationStrategySelector validationStrategySelector
     ) {
         this.artifactPathResolver = artifactPathResolver;
         this.workspaceFs = workspaceFs;
@@ -50,6 +54,7 @@ public class ArtifactMaterializer {
         this.workspacePort = workspacePort;
         this.auditTxService = auditTxService;
         this.clockPort = clockPort;
+        this.validationStrategySelector = validationStrategySelector;
     }
 
     public void materializeDeclaredArtifacts(
@@ -78,6 +83,8 @@ public class ArtifactMaterializer {
             NodeExecutionEntity execution,
             Map<String, String> beforeMutations,
             Map<String, Map<String, String>> beforeGlobProduced,
+            Map<String, String> beforeExplicitProduced,
+            AttemptArtifactPolicy attemptArtifactPolicy,
             boolean failOnMissingDeclaredOutput,
             boolean failOnMissingExpectedMutation) {
         List<PathRequirement> produced = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
@@ -85,33 +92,44 @@ public class ArtifactMaterializer {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
                 continue;
             }
-            if (runWorkspacePaths.isGlobPattern(requirement.getPath())) {
-                validateGlobArtifact(
-                        run,
-                        execution,
-                        requirement,
-                        beforeGlobProduced.get(requirement.getPath()),
-                        failOnMissingDeclaredOutput);
-            } else {
-                Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
-                boolean exists = workspacePort.exists(path);
-                if (failOnMissingDeclaredOutput && Boolean.TRUE.equals(requirement.getRequired()) && !exists) {
-                    throw new RunStepService.NodeFailureException(
-                            "NODE_VALIDATION_FAILED",
-                            "Required produced artifact missing: " + requirement.getPath(),
-                            true);
-                }
-                if (exists) {
-                    recordArtifactVersion(
-                            run,
-                            execution.getNodeId(),
-                            artifactPathResolver.artifactKeyForPath(requirement.getPath()),
+            boolean glob = runWorkspacePaths.isGlobPattern(requirement.getPath());
+            Path explicitPath = glob ? null
+                    : artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
+            Path globBase = glob ? runWorkspacePaths.resolveGlobBase(run, execution, requirement.getScope()) : null;
+            ProducedArtifactValidationContext context = new ProducedArtifactValidationContext(
+                    run,
+                    execution,
+                    requirement,
+                    explicitPath,
+                    globBase,
+                    beforeGlobProduced.get(requirement.getPath()),
+                    explicitPath == null ? null : beforeExplicitProduced.get(explicitPath.toString()),
+                    failOnMissingDeclaredOutput,
+                    MAX_GLOB_MATCHES_PER_PATTERN,
+                    artifactPathResolver,
+                    workspaceFs,
+                    workspacePort,
+                    (artifactRun, nodeId, artifactKey, path, scope, kind) -> recordArtifactVersion(
+                            artifactRun,
+                            nodeId,
+                            artifactKey,
                             path,
-                            artifactPathResolver.toArtifactScope(requirement.getScope()),
-                            ArtifactKind.PRODUCED,
-                            null);
-                }
-            }
+                            scope,
+                            kind,
+                            null),
+                    (auditRun, auditExecution, auditRequirement, validationType, message) -> appendValidationIgnoredAudit(
+                            auditRun,
+                            auditExecution,
+                            auditRequirement,
+                            validationType,
+                            message)
+            );
+            ProducedArtifactValidationStrategy strategy = validationStrategySelector.select(
+                    attemptArtifactPolicy,
+                    requirement,
+                    glob
+            );
+            strategy.validate(context);
         }
 
         List<PathRequirement> mutations = node.getExpectedMutations() == null ? List.of() : node.getExpectedMutations();
@@ -128,6 +146,14 @@ public class ArtifactMaterializer {
                         "NODE_VALIDATION_FAILED",
                         "Required expected_mutation not detected: " + mutation.getPath(),
                         true);
+            }
+            if (!failOnMissingExpectedMutation && Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
+                appendValidationIgnoredAudit(
+                        run,
+                        execution,
+                        mutation,
+                        "expected_mutation",
+                        "Required expected_mutation not detected: " + mutation.getPath());
             }
             if (changed && workspacePort.exists(path)) {
                 recordArtifactVersion(
@@ -152,6 +178,27 @@ public class ArtifactMaterializer {
                 continue;
             }
             Path path = runWorkspacePaths.resolvePath(run, mutation.getScope(), mutation.getPath());
+            snapshot.put(path.toString(), workspaceFs.fileChecksumOrNull(path));
+        }
+        return snapshot;
+    }
+
+    public Map<String, String> snapshotExplicitProducedArtifacts(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            List<PathRequirement> produced) {
+        Map<String, String> snapshot = new HashMap<>();
+        if (produced == null) {
+            return snapshot;
+        }
+        for (PathRequirement requirement : produced) {
+            if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
+                continue;
+            }
+            if (runWorkspacePaths.isGlobPattern(requirement.getPath())) {
+                continue;
+            }
+            Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
             snapshot.put(path.toString(), workspaceFs.fileChecksumOrNull(path));
         }
         return snapshot;
@@ -220,51 +267,6 @@ public class ArtifactMaterializer {
         return sb.toString();
     }
 
-    private void validateGlobArtifact(
-            RunEntity run,
-            NodeExecutionEntity execution,
-            PathRequirement requirement,
-            Map<String, String> snapshot,
-            boolean failOnMissingDeclaredOutput) {
-        Path base = runWorkspacePaths.resolveGlobBase(run, execution, requirement.getScope());
-        List<Path> matches;
-        try {
-            matches = workspacePort.glob(base, requirement.getPath());
-        } catch (IOException e) {
-            throw new RunStepService.NodeFailureException("NODE_VALIDATION_FAILED",
-                    "Glob evaluation failed for: " + requirement.getPath(), true);
-        }
-        if (matches.size() > MAX_GLOB_MATCHES_PER_PATTERN) {
-            throw new RunStepService.NodeFailureException("GLOB_RESULT_TOO_LARGE",
-                    "Glob pattern matched more than " + MAX_GLOB_MATCHES_PER_PATTERN
-                            + " files: " + requirement.getPath(), true);
-        }
-        List<GlobMatch> newOrChanged = new ArrayList<>();
-        for (Path match : matches) {
-            String rel = base.relativize(match).toString().replace('\\', '/');
-            String afterChecksum = workspaceFs.fileChecksumOrNull(match);
-            String beforeChecksum = snapshot == null ? null : snapshot.get(rel);
-            boolean isNew = beforeChecksum == null && afterChecksum != null;
-            boolean isChanged = beforeChecksum != null && afterChecksum != null
-                    && !beforeChecksum.equals(afterChecksum);
-            if (isNew || isChanged) {
-                newOrChanged.add(new GlobMatch(match, rel));
-            }
-        }
-        if (failOnMissingDeclaredOutput && Boolean.TRUE.equals(requirement.getRequired()) && newOrChanged.isEmpty()) {
-            throw new RunStepService.NodeFailureException("NODE_VALIDATION_FAILED",
-                    "Required produced artifact has no new or changed matches (glob): "
-                            + requirement.getPath(), true);
-        }
-        for (GlobMatch m : newOrChanged) {
-            recordArtifactVersion(
-                    run, execution.getNodeId(),
-                    artifactPathResolver.artifactKeyForGlobMatch(m.relPath()), m.path(),
-                    artifactPathResolver.toArtifactScope(requirement.getScope()),
-                    ArtifactKind.PRODUCED, null);
-        }
-    }
-
     private void recordArtifactVersion(
             RunEntity run,
             String nodeId,
@@ -279,5 +281,26 @@ public class ArtifactMaterializer {
                 workspaceFs.fileChecksumOrNull(path), size);
     }
 
-    private record GlobMatch(Path path, String relPath) {}
+    private void appendValidationIgnoredAudit(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            PathRequirement requirement,
+            String validationType,
+            String message) {
+        auditTxService.appendAudit(
+                run.getId(),
+                execution.getId(),
+                null,
+                AuditEvent.NODE_VALIDATION_IGNORED,
+                ActorType.SYSTEM,
+                "runtime",
+                Map.of(
+                        "validation_type", validationType,
+                        "path", requirement.getPath(),
+                        "scope", requirement.getScope(),
+                        "required", Boolean.TRUE.equals(requirement.getRequired()),
+                        "message", message
+                )
+        );
+    }
 }

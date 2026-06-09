@@ -16,7 +16,10 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.execution.support.ArtifactMaterializer;
 import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
+import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicyResolver;
 import ru.hgd.sdlc.application.execution.support.HumanInputArtifactResolver;
+import ru.hgd.sdlc.application.execution.support.RunArtifactCarryForwardService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.StepSummaryService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
@@ -45,6 +48,8 @@ public class NodeExecutionSupportService {
     private final ArtifactPathResolver artifactPathResolver;
     private final WorkspaceFs workspaceFs;
     private final StepSummaryService stepSummaryService;
+    private final AttemptArtifactPolicyResolver attemptArtifactPolicyResolver;
+    private final RunArtifactCarryForwardService runArtifactCarryForwardService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final long maxInlineArtifactBytes;
     private final ObjectMapper objectMapper;
@@ -55,6 +60,8 @@ public class NodeExecutionSupportService {
             ArtifactPathResolver artifactPathResolver,
             WorkspaceFs workspaceFs,
             StepSummaryService stepSummaryService,
+            AttemptArtifactPolicyResolver attemptArtifactPolicyResolver,
+            RunArtifactCarryForwardService runArtifactCarryForwardService,
             RunWorkspacePaths runWorkspacePaths,
             ObjectMapper objectMapper,
             @Value("${runtime.max-inline-artifact-tokens:16384}") Integer maxInlineArtifactTokens
@@ -64,6 +71,8 @@ public class NodeExecutionSupportService {
         this.artifactPathResolver = artifactPathResolver;
         this.workspaceFs = workspaceFs;
         this.stepSummaryService = stepSummaryService;
+        this.attemptArtifactPolicyResolver = attemptArtifactPolicyResolver;
+        this.runArtifactCarryForwardService = runArtifactCarryForwardService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.objectMapper = objectMapper;
         int inlineTokens = normalizeMaxInlineArtifactTokens(maxInlineArtifactTokens);
@@ -85,7 +94,9 @@ public class NodeExecutionSupportService {
             NodeModel node,
             NodeExecutionEntity execution,
             Map<String, String> beforeMutations,
-            Map<String, Map<String, String>> beforeGlobProduced
+            Map<String, Map<String, String>> beforeGlobProduced,
+            Map<String, String> beforeExplicitProduced,
+            AttemptArtifactPolicy attemptArtifactPolicy
     ) {
         FlowModel flowModel = parseFlowSnapshot(run);
         artifactMaterializer.validateNodeOutputs(
@@ -94,6 +105,8 @@ public class NodeExecutionSupportService {
                 execution,
                 beforeMutations,
                 beforeGlobProduced,
+                beforeExplicitProduced,
+                attemptArtifactPolicy,
                 shouldFailOnMissingDeclaredOutput(flowModel),
                 shouldFailOnMissingExpectedMutation(flowModel));
     }
@@ -108,6 +121,27 @@ public class NodeExecutionSupportService {
             List<PathRequirement> produced
     ) {
         return artifactMaterializer.snapshotGlobProducedArtifacts(run, execution, produced);
+    }
+
+    public Map<String, String> snapshotExplicitProducedArtifacts(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            List<PathRequirement> produced
+    ) {
+        return artifactMaterializer.snapshotExplicitProducedArtifacts(run, execution, produced);
+    }
+
+    public AttemptArtifactPolicy resolveAttemptArtifactPolicy(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return attemptArtifactPolicyResolver.resolve(run, node, execution);
+    }
+
+    public void carryForwardRunScopedProducedArtifacts(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            AttemptArtifactPolicy attemptArtifactPolicy
+    ) {
+        runArtifactCarryForwardService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
     }
 
     public List<Map<String, Object>> resolveExecutionContext(RunEntity run, NodeModel node) {

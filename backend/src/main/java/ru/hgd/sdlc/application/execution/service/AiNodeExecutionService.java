@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
+import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
@@ -110,6 +111,8 @@ public class AiNodeExecutionService {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
         ReworkContext reworkContext = resolveReworkContext(run, node, flowModel);
+        AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
+        nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run.getId());
         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
@@ -170,6 +173,10 @@ public class AiNodeExecutionService {
 
         Map<String, String> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
         Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
+                run,
+                execution,
+                node.getProducedArtifacts());
+        Map<String, String> beforeExplicitProduced = nodeExecutionSupportService.snapshotExplicitProducedArtifacts(
                 run,
                 execution,
                 node.getProducedArtifacts());
@@ -269,7 +276,15 @@ public class AiNodeExecutionService {
                             "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
                             "stderr", TextUtil.truncate(agentResult.stderr(), 4000)));
         }
-        nodeExecutionSupportService.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
+        nodeExecutionSupportService.validateNodeOutputs(
+                run,
+                node,
+                execution,
+                beforeMutations,
+                beforeGlobProduced,
+                beforeExplicitProduced,
+                attemptArtifactPolicy
+        );
 
         auditTxService.appendAudit(
                 run.getId(),

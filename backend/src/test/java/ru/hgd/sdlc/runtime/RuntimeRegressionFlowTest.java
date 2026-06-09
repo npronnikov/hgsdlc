@@ -695,6 +695,25 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 .orElseThrow();
         Assertions.assertEquals("succeeded", aiExecution.getStatus().name().toLowerCase());
         Assertions.assertNull(aiExecution.getErrorCode());
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode auditEvents = parseJson(readBody(auditResult)).path("data");
+        boolean hasIgnoredValidation = false;
+        boolean hasFailedValidation = false;
+        for (JsonNode event : auditEvents) {
+            String eventType = event.path("event_type").asText();
+            if ("node_validation_ignored".equals(eventType)) {
+                hasIgnoredValidation = true;
+            }
+            if ("node_validation_failed".equals(eventType)) {
+                hasFailedValidation = true;
+            }
+        }
+        Assertions.assertTrue(hasIgnoredValidation, "Expected node_validation_ignored audit event");
+        Assertions.assertFalse(hasFailedValidation, "Did not expect node_validation_failed audit event");
     }
 
     @Test
@@ -719,6 +738,25 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 .orElseThrow();
         Assertions.assertEquals("succeeded", commandExecution.getStatus().name().toLowerCase());
         Assertions.assertNull(commandExecution.getErrorCode());
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode auditEvents = parseJson(readBody(auditResult)).path("data");
+        boolean hasIgnoredValidation = false;
+        boolean hasFailedValidation = false;
+        for (JsonNode event : auditEvents) {
+            String eventType = event.path("event_type").asText();
+            if ("node_validation_ignored".equals(eventType)) {
+                hasIgnoredValidation = true;
+            }
+            if ("node_validation_failed".equals(eventType)) {
+                hasFailedValidation = true;
+            }
+        }
+        Assertions.assertTrue(hasIgnoredValidation, "Expected node_validation_ignored audit event");
+        Assertions.assertFalse(hasFailedValidation, "Did not expect node_validation_failed audit event");
     }
 
     @Test

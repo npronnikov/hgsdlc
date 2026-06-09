@@ -119,6 +119,19 @@ public class StepSummaryService {
         }
     }
 
+    public Boolean extractBooleanFromJson(String json, String field) {
+        if (json == null || field == null) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(json);
+            JsonNode valueNode = root.path(field);
+            return valueNode.isBoolean() ? valueNode.booleanValue() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private String extractStepSummaryFromFile(RunEntity run, NodeExecutionEntity execution) {
         Path summaryPath = resolveStepSummaryPath(run, execution);
         if (!workspacePort.exists(summaryPath) || workspacePort.isDirectory(summaryPath)) {
