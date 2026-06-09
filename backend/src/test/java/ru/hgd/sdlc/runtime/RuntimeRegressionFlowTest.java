@@ -673,6 +673,70 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(hasGiveUpAudit, "Expected run_give_up_requested audit event");
     }
 
+    @Test
+    void aiMissingExpectedMutationDoesNotFailWhenFlowPolicyDisabled() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-missing-mutation-policy-disabled-flow",
+                aiMissingMutationPolicyDisabledFlowYaml("ai-missing-mutation-policy-disabled-flow"),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Missing mutation should not fail");
+        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
+        Assertions.assertEquals("terminal", completed.getCurrentNodeId());
+
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        ru.hgd.sdlc.domain.execution.NodeExecutionEntity aiExecution = executions.stream()
+                .filter((exec) -> "ai-start".equals(exec.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("succeeded", aiExecution.getStatus().name().toLowerCase());
+        Assertions.assertNull(aiExecution.getErrorCode());
+    }
+
+    @Test
+    void commandMissingProducedArtifactGlobDoesNotFailWhenFlowPolicyDisabled() throws Exception {
+        var flow = createPublishedFlow(
+                "command-missing-produced-artifact-glob-policy-disabled-flow",
+                commandMissingProducedArtifactGlobPolicyDisabledFlowYaml("command-missing-produced-artifact-glob-policy-disabled-flow"),
+                "command-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Missing produced artifact should not fail");
+        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
+        Assertions.assertEquals("terminal", completed.getCurrentNodeId());
+
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        ru.hgd.sdlc.domain.execution.NodeExecutionEntity commandExecution = executions.stream()
+                .filter((exec) -> "command-start".equals(exec.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("succeeded", commandExecution.getStatus().name().toLowerCase());
+        Assertions.assertNull(commandExecution.getErrorCode());
+    }
+
+    @Test
+    void commandMissingProducedArtifactGlobFailsWhenFlowPolicyEnabled() throws Exception {
+        var flow = createPublishedFlow(
+                "command-missing-produced-artifact-glob-policy-enabled-flow",
+                commandMissingProducedArtifactGlobPolicyEnabledFlowYaml("command-missing-produced-artifact-glob-policy-enabled-flow"),
+                "command-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Missing produced artifact glob should fail");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+        Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
+        Assertions.assertEquals("terminal-fail", failed.getCurrentNodeId());
+    }
+
     private GateInstanceEntity waitForDifferentGate(UUID runId, UUID previousGateId, Duration timeout) {
         long deadline = System.currentTimeMillis() + timeout.toMillis();
         while (System.currentTimeMillis() < deadline) {
@@ -1189,6 +1253,112 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId, attempts);
+    }
+
+    private String aiMissingMutationPolicyDisabledFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Missing Mutation Policy Disabled Flow
+                description: Missing required expected_mutation does not fail when flow policy disables it
+                status: published
+                start_node_id: ai-start
+                failure_node_id: terminal-fail
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: false
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      Produce no mutation
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal
+                    title: Terminal Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String commandMissingProducedArtifactGlobPolicyDisabledFlowYaml(String flowId) {
+        return commandMissingProducedArtifactGlobFlowYaml(flowId, false);
+    }
+
+    private String commandMissingProducedArtifactGlobPolicyEnabledFlowYaml(String flowId) {
+        return commandMissingProducedArtifactGlobFlowYaml(flowId, true);
+    }
+
+    private String commandMissingProducedArtifactGlobFlowYaml(String flowId, boolean failOnMissingDeclaredOutput) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Command Missing Produced Artifact Glob Policy Disabled Flow
+                description: Missing required produced_artifact glob does not fail when flow policy disables it
+                status: published
+                start_node_id: command-start
+                failure_node_id: terminal-fail
+                rule_refs: []
+                fail_on_missing_declared_output: %s
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: command-start
+                    title: Command Start
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      true
+                    produced_artifacts:
+                      - scope: project
+                        path: reports/*.md
+                        required: true
+                    expected_mutations: []
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal
+                    title: Terminal Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, failOnMissingDeclaredOutput);
     }
 
     private String aiAutoRetryFlowYaml(String flowId, int attempts) {

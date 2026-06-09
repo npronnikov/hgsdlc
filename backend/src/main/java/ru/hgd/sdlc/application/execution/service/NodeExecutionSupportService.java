@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -46,6 +47,7 @@ public class NodeExecutionSupportService {
     private final StepSummaryService stepSummaryService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final long maxInlineArtifactBytes;
+    private final ObjectMapper objectMapper;
 
     public NodeExecutionSupportService(
             ArtifactMaterializer artifactMaterializer,
@@ -54,6 +56,7 @@ public class NodeExecutionSupportService {
             WorkspaceFs workspaceFs,
             StepSummaryService stepSummaryService,
             RunWorkspacePaths runWorkspacePaths,
+            ObjectMapper objectMapper,
             @Value("${runtime.max-inline-artifact-tokens:16384}") Integer maxInlineArtifactTokens
     ) {
         this.artifactMaterializer = artifactMaterializer;
@@ -62,6 +65,7 @@ public class NodeExecutionSupportService {
         this.workspaceFs = workspaceFs;
         this.stepSummaryService = stepSummaryService;
         this.runWorkspacePaths = runWorkspacePaths;
+        this.objectMapper = objectMapper;
         int inlineTokens = normalizeMaxInlineArtifactTokens(maxInlineArtifactTokens);
         this.maxInlineArtifactBytes = (long) inlineTokens * APPROX_BYTES_PER_TOKEN;
     }
@@ -83,7 +87,15 @@ public class NodeExecutionSupportService {
             Map<String, String> beforeMutations,
             Map<String, Map<String, String>> beforeGlobProduced
     ) {
-        artifactMaterializer.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
+        FlowModel flowModel = parseFlowSnapshot(run);
+        artifactMaterializer.validateNodeOutputs(
+                run,
+                node,
+                execution,
+                beforeMutations,
+                beforeGlobProduced,
+                shouldFailOnMissingDeclaredOutput(flowModel),
+                shouldFailOnMissingExpectedMutation(flowModel));
     }
 
     public Map<String, String> snapshotMutations(RunEntity run, List<PathRequirement> mutations) {
@@ -215,6 +227,22 @@ public class NodeExecutionSupportService {
 
     public Path resolveNodeExecutionRoot(RunEntity run, NodeExecutionEntity execution) {
         return runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
+    }
+
+    private boolean shouldFailOnMissingDeclaredOutput(FlowModel flowModel) {
+        return !Boolean.FALSE.equals(flowModel.getFailOnMissingDeclaredOutput());
+    }
+
+    private boolean shouldFailOnMissingExpectedMutation(FlowModel flowModel) {
+        return !Boolean.FALSE.equals(flowModel.getFailOnMissingExpectedMutation());
+    }
+
+    private FlowModel parseFlowSnapshot(RunEntity run) {
+        try {
+            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Invalid run flow_snapshot_json");
+        }
     }
 
     public List<HumanInputEditableArtifact> resolveHumanInputEditableArtifacts(

@@ -77,18 +77,25 @@ public class ArtifactMaterializer {
             NodeModel node,
             NodeExecutionEntity execution,
             Map<String, String> beforeMutations,
-            Map<String, Map<String, String>> beforeGlobProduced) {
+            Map<String, Map<String, String>> beforeGlobProduced,
+            boolean failOnMissingDeclaredOutput,
+            boolean failOnMissingExpectedMutation) {
         List<PathRequirement> produced = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
         for (PathRequirement requirement : produced) {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
                 continue;
             }
             if (runWorkspacePaths.isGlobPattern(requirement.getPath())) {
-                validateGlobArtifact(run, execution, requirement, beforeGlobProduced.get(requirement.getPath()));
+                validateGlobArtifact(
+                        run,
+                        execution,
+                        requirement,
+                        beforeGlobProduced.get(requirement.getPath()),
+                        failOnMissingDeclaredOutput);
             } else {
                 Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
                 boolean exists = workspacePort.exists(path);
-                if (Boolean.TRUE.equals(requirement.getRequired()) && !exists) {
+                if (failOnMissingDeclaredOutput && Boolean.TRUE.equals(requirement.getRequired()) && !exists) {
                     throw new RunStepService.NodeFailureException(
                             "NODE_VALIDATION_FAILED",
                             "Required produced artifact missing: " + requirement.getPath(),
@@ -116,7 +123,7 @@ public class ArtifactMaterializer {
             String beforeChecksum = beforeMutations.get(path.toString());
             String afterChecksum = workspaceFs.fileChecksumOrNull(path);
             boolean changed = beforeChecksum == null ? afterChecksum != null : !beforeChecksum.equals(afterChecksum);
-            if (Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
+            if (failOnMissingExpectedMutation && Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
                 throw new RunStepService.NodeFailureException(
                         "NODE_VALIDATION_FAILED",
                         "Required expected_mutation not detected: " + mutation.getPath(),
@@ -217,7 +224,8 @@ public class ArtifactMaterializer {
             RunEntity run,
             NodeExecutionEntity execution,
             PathRequirement requirement,
-            Map<String, String> snapshot) {
+            Map<String, String> snapshot,
+            boolean failOnMissingDeclaredOutput) {
         Path base = runWorkspacePaths.resolveGlobBase(run, execution, requirement.getScope());
         List<Path> matches;
         try {
@@ -243,7 +251,7 @@ public class ArtifactMaterializer {
                 newOrChanged.add(new GlobMatch(match, rel));
             }
         }
-        if (Boolean.TRUE.equals(requirement.getRequired()) && newOrChanged.isEmpty()) {
+        if (failOnMissingDeclaredOutput && Boolean.TRUE.equals(requirement.getRequired()) && newOrChanged.isEmpty()) {
             throw new RunStepService.NodeFailureException("NODE_VALIDATION_FAILED",
                     "Required produced artifact has no new or changed matches (glob): "
                             + requirement.getPath(), true);
