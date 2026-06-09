@@ -38,6 +38,7 @@ last_updated: YYYY-MM-DD
 | [Run Lifecycle](execution/run_lifecycle/spec.md) | [spec](execution/run_lifecycle/spec.md) | [design](execution/run_lifecycle/design.md) | Машина состояний: CREATED → RUNNING → WAITING_GATE → COMPLETED / FAILED. Восстановление после перезапуска. |
 | [Gate Decision](execution/gate_decision/spec.md) | [spec](execution/gate_decision/spec.md) | [design](execution/gate_decision/design.md) | Гейты согласования и ввода данных: открытие, одобрение, доработка, отправка. Откат рабочего пространства при отклонении. |
 | [Artifacts](execution/artifacts/spec.md) | [spec](execution/artifacts/spec.md) | [design](execution/artifacts/design.md) | Запись артефактов, их область видимости (project/run) и разрешение artifact_ref, включая glob-паттерны. |
+| [Node Validation](execution/node_validation/spec.md) | [spec](execution/node_validation/spec.md) | [design](execution/node_validation/design.md) | Валидация `produced_artifacts` и `expected_mutations`, включая различие normal / rework keep / rework discard / retry. |
 | [Node Checkpoint](execution/node_checkpoint/spec.md) | [spec](execution/node_checkpoint/spec.md) | [design](execution/node_checkpoint/design.md) | Скрытые git-коммиты перед каждой AI-нодой; diff для гейта; откат при отклонении доработки. |
 | [Run Schedule](execution/run_schedule/spec.md) | [spec](execution/run_schedule/spec.md) | [design](execution/run_schedule/design.md) | Автоматический запуск по cron-расписанию со стратегиями перекрытия (SKIP / QUEUE_ONE / START_ANYWAY). |
 | [Runtime Variables](execution/runtime_variables/spec.md) | [spec](execution/runtime_variables/spec.md) | [design](execution/runtime_variables/design.md) | Шаблонные переменные в инструкциях AI-ноды: `run.*`, `step[nodeId].*`, `env.*`. |
@@ -59,6 +60,7 @@ Run Lifecycle
   ├── Gate Decision       ← запуск приостанавливается/возобновляется на гейтах
   │     └── Node Checkpoint  ← отклонение доработки запускает откат
   ├── Artifacts           ← выходные данные нод записываются и разрешаются
+  ├── Node Validation     ← контракты нод проверяются после каждой попытки
   ├── Runtime Variables   ← инструкции шаблонизируются с резюме шагов
   ├── Workspace Init      ← рабочее пространство подготавливается перед первой нодой
   └── Run Schedule        ← автоматически создаёт запуски по cron
