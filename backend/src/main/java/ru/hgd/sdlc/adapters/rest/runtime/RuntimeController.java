@@ -128,14 +128,6 @@ public class RuntimeController {
         return mapper.toRunResponse(run, currentGate);
     }
 
-    @PostMapping("/runs/{runId}/give-up")
-    public RunResponse giveUpRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        RunEntity run = executionCommandUseCase.giveUpRun(runId, user);
-        executionCommandUseCase.dispatchProcessRunStep(runId);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponse(run, currentGate);
-    }
-
     @PostMapping("/runs/{runId}/publish/retry")
     public RunResponse retryPublish(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);

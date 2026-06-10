@@ -18,8 +18,6 @@ public interface ExecutionStartUseCase {
 
     RunEntity retryRun(UUID runId, User user);
 
-    RunEntity giveUpRun(UUID runId, User user);
-
     RunEntity retryPublish(UUID runId, User user);
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff);

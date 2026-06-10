@@ -1341,19 +1341,27 @@ function RunDetailView({ runId }) {
     }
   };
 
-  const latestFailedAiNode = nodes
-    .filter((n) => n.status === 'failed' && n.node_kind === 'ai' && n.error_code === 'NODE_VALIDATION_FAILED')
+  const RETRYABLE_AI_ERROR_CODES = [
+    'NODE_VALIDATION_FAILED',
+    'AGENT_EXECUTION_FAILED',
+    'AGENT_SESSION_RESUME_FAILED',
+  ];
+
+  const latestRetryableFailedAiNode = nodes
+    .filter((n) => n.status === 'failed'
+      && n.node_kind === 'ai'
+      && RETRYABLE_AI_ERROR_CODES.includes(n.error_code))
     .sort((a, b) => b.attempt_no - a.attempt_no)[0] || null;
 
-  const canRetryAiValidation = run != null
+  const canRetryAiNode = run != null
     && run.status === 'failed'
-    && run.error_code === 'NODE_VALIDATION_FAILED'
-    && latestFailedAiNode !== null;
+    && RETRYABLE_AI_ERROR_CODES.includes(run.error_code)
+    && latestRetryableFailedAiNode !== null;
 
-  const retryAiValidation = () => {
+  const retryAiNode = () => {
     Modal.confirm({
-      title: 'Retry AI node attempt?',
-      content: 'Runtime will start a new attempt on the same AI node with the same instruction and inputs.',
+      title: 'Retry AI node from checkpoint?',
+      content: 'Runtime will reset workspace to the node pre-attempt checkpoint and start a new attempt on the same AI node.',
       okText: 'Retry',
       cancelText: 'Cancel',
       onOk: async () => {
@@ -1363,25 +1371,6 @@ function RunDetailView({ runId }) {
           await load();
         } catch (err) {
           message.error(err.message || 'Failed to retry');
-        }
-      },
-    });
-  };
-
-  const giveUpAiValidation = () => {
-    Modal.confirm({
-      title: 'Give up and continue via failure path?',
-      content: 'Runtime will skip the AI node and continue the flow through failure path transition.',
-      okText: 'Give up',
-      okType: 'danger',
-      cancelText: 'Cancel',
-      onOk: async () => {
-        try {
-          await apiRequest(`/runs/${runId}/give-up`, { method: 'POST' });
-          message.success('Continuing via failure path');
-          await load();
-        } catch (err) {
-          message.error(err.message || 'Failed to give up');
         }
       },
     });
@@ -1633,14 +1622,9 @@ function RunDetailView({ runId }) {
                 Retry publish
               </Button>
             )}
-            {canRetryAiValidation && (
-              <Button type="primary" onClick={retryAiValidation} icon={<ReloadOutlined />}>
+            {canRetryAiNode && (
+              <Button type="primary" onClick={retryAiNode} icon={<ReloadOutlined />}>
                 Retry AI node
-              </Button>
-            )}
-            {canRetryAiValidation && (
-              <Button danger onClick={giveUpAiValidation}>
-                Give up
               </Button>
             )}
             <Button

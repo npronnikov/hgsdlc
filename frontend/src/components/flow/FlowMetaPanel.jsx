@@ -212,7 +212,7 @@ export function FlowMetaPanel({ editor }) {
               options={nodes
                 .filter((node) => (node.data?.nodeKind || node.data?.type) === 'terminal')
                 .map((node) => ({ value: node.id, label: node.id }))}
-              title="Terminal node used for implicit failure and give-up path."
+              title="Terminal node used for implicit failure transitions after unrecoverable run errors."
             />
           </div>
         </div>

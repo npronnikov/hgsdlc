@@ -335,10 +335,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void retryAiValidationReturnsRunningOnValidState() throws Exception {
+    void retryRunEndpointReturns200ForFailedAiAgentExecution() throws Exception {
         var flow = createPublishedFlow(
                 "retry-contract-flow",
-                aiValidationFailureFlowYaml("retry-contract-flow"),
+                aiAgentFailureFlowYaml("retry-contract-flow"),
                 "ai-start"
         );
 
@@ -354,38 +354,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void giveUpAiValidationReturnsRunningOnValidState() throws Exception {
-        var flow = createPublishedFlow(
-                "give-up-contract-flow",
-                aiValidationFailureFlowYaml("give-up-contract-flow"),
-                "ai-start"
-        );
-
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Give up contract");
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
-
-        mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
+    void giveUpEndpointIsNotExposed() throws Exception {
+        mockMvc.perform(post("/api/runs/{runId}/give-up", UUID.randomUUID())
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.run_id").isString())
-                .andExpect(jsonPath("$.data.status").value("running"))
-                .andExpect(jsonPath("$.data.resource_version").isNumber());
-    }
-
-    @Test
-    void giveUpAiValidationReturns409WhenRunNotFailed() throws Exception {
-        var flow = createPublishedFlow(
-                "give-up-reject-flow",
-                terminalOnlyFlowYaml("give-up-reject-flow"),
-                "complete"
-        );
-
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Give up reject contract");
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
-
-        mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isConflict());
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -560,6 +532,53 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                       - scope: project
                         path: README.md
                         required: true
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String aiAgentFailureFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Agent Failure Flow
+                description: AI node fails with agent execution error
+                status: published
+                start_node_id: ai-start
+                failure_node_id: terminal-fail
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      [[FAIL]] force agent failure
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
                     on_success:
                       transition: terminal
                     on_failure:

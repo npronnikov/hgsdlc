@@ -247,6 +247,30 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void retryRunEndpointReturns200ForFailedAiAgentExecution() throws Exception {
+        var flow = createPublishedFlow(
+                "ctrl-retry-agent-failure-flow",
+                aiAgentFailureFlowYaml("ctrl-retry-agent-failure-flow"),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Retry agent failure");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+
+        mockMvc.perform(post("/api/runs/{runId}/retry", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.run_id").value(runId.toString()));
+    }
+
+    @Test
+    void giveUpEndpointIsNotExposed() throws Exception {
+        mockMvc.perform(post("/api/runs/{runId}/give-up", UUID.randomUUID())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void getRunListReturnsPaginatedRuns() throws Exception {
         var flow = createPublishedFlow("ctrl-list-flow", terminalOnlyFlowYaml("ctrl-list-flow"), "complete");
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "List test");
@@ -502,6 +526,53 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
                   - id: complete
                     title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String aiAgentFailureFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Agent Failure Flow
+                description: AI node fails with agent execution error
+                status: published
+                start_node_id: ai-start
+                failure_node_id: terminal-fail
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      [[FAIL]] force agent failure
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
                     type: terminal
                     execution_context: []
                     produced_artifacts: []

@@ -139,7 +139,7 @@ Backend построен по **многоуровневой (layered) архи�
 | `HumanInputNodeExecutor` | Открытие гейта human_input |
 | `TerminalNodeExecutor` | Завершение run через `RunStepService.completeTerminalNode` |
 | `RunStepService` | Главный оркестратор тика: цикл нод, управление агентом, артефакты, git-checkpoint, переходы |
-| `RunLifecycleService` | Создание, старт, resume, отмена, retry, give-up run; git checkout; подготовка workspace |
+| `RunLifecycleService` | Создание, старт, resume, отмена, retry run; git checkout; подготовка workspace |
 | `RuntimeCommandService` | Фасад команд: createRun, startRun, approveGate, submitInput, recoverActiveRuns |
 | `RuntimeQueryService` | Фасад запросов: findRun, findNodeExecutions, findArtifacts, findGateInbox |
 | `GateDecisionService` | Approve/rework гейта: запись решения, переход, resume run |
@@ -442,4 +442,3 @@ graph TD
 - **Record-типы для DTO** — запросы и ответы контроллеров объявлены как `record` внутри класса контроллера, а не в отдельных файлах (например, `AuthController.LoginRequest`, `AuthController.AuthResponse`).
 
 - **Транзакционное разделение** — `RuntimeStepTxService` содержит отдельно транзакционные атомарные операции (создание execution, применение перехода, запись audit). `RunStepService` вызывает их из цикла с `Propagation.NOT_SUPPORTED`, чтобы каждый шаг фиксировался независимо.
-

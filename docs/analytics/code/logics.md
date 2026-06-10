@@ -47,9 +47,8 @@
 
 **Восстановление после перезапуска:** при старте Spring Boot срабатывает `RuntimeRecoveryInitializer.run()` → `recoverActiveRuns()` — находит все runs в статусах `RUNNING/WAITING_GATE/WAITING_PUBLISH` и возобновляет их.
 
-**Retry и Give Up при ошибке AI:**
-- `retryRun()` — для `NODE_VALIDATION_FAILED`, `AGENT_EXECUTION_FAILED`, `AGENT_SESSION_RESUME_FAILED` переводит run обратно в `RUNNING` на той же ноде.
-- `giveUpRun()` — для ошибок, где авто-повтор не применим или исчерпан; переводит в `on_failure` ноду.
+**Retry при ошибке AI:**
+- `retryRun()` — для `NODE_VALIDATION_FAILED`, `AGENT_EXECUTION_FAILED`, `AGENT_SESSION_RESUME_FAILED` сначала откатывает workspace к `pre_attempt` checkpoint последней failed AI-ноды, затем переводит run обратно в `RUNNING` на той же ноде.
 
 **Статусы RunEntity:**
 
@@ -367,7 +366,6 @@ sequenceDiagram
 **Шаги `RunStepService.completeTerminalNode()`:**
 
 1. Определяется финальный статус через `resolveTerminalStatus()`:
-   - Если в audit есть `run_give_up_requested` → `FAILED`.
    - Если последний `transition_applied` был `on_failure` → `FAILED`.
    - Иначе → `COMPLETED`.
 2. Если `FAILED`: `completeRun(FAILED)` → publish statuses = `SKIPPED`.
@@ -542,7 +540,6 @@ sequenceDiagram
 | `run_waiting_publish` | ожидание публикации |
 | `run_recovered` | восстановление при старте |
 | `run_retry_requested` | запрос повтора |
-| `run_give_up_requested` | give up AI node |
 | `checkout_started/finished/failed` | работа с git при старте |
 | `workspace_prepared` | workspace готов |
 | `work_branch_prepared/recreated` | подготовка рабочей ветки |
@@ -825,7 +822,7 @@ sequenceDiagram
 ```
 RuntimeController
 └── RuntimeCommandService (фасад)
-    ├── RunLifecycleService       createRun, startRun, cancelRun, retryRun, giveUpRun
+    ├── RunLifecycleService       createRun, startRun, cancelRun, retryRun
     ├── RunStepService            processRunStep, executeAiNode, executeCommandNode, openGate, completeTerminalNode
     │   └── NodeExecutionRouter  → AiNodeExecutor, CommandNodeExecutor, HumanApprovalNodeExecutor,
     │                               HumanInputNodeExecutor, TerminalNodeExecutor

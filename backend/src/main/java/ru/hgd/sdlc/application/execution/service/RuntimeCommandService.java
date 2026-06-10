@@ -113,10 +113,6 @@ public class RuntimeCommandService implements
         return runLifecycleService.retryRun(runId, user);
     }
 
-    public RunEntity giveUpRun(UUID runId, User user) {
-        return runLifecycleService.giveUpRun(runId, user);
-    }
-
     public RunEntity retryPublish(UUID runId, User user) {
         return runPublishService.retryPublish(runId, user == null ? "system" : user.getUsername());
     }

@@ -693,12 +693,12 @@ stateDiagram-v2
     WAITING_PUBLISH --> PUBLISH_FAILED : publish error
     PUBLISH_FAILED --> WAITING_PUBLISH : POST /api/runs/{runId}/publish/retry
     RUNNING --> FAILED : terminal (failure-ветка)\nили unrecoverable error
-    FAILED --> RUNNING : POST /api/runs/{runId}/retry\nnote: only when error_code == NODE_VALIDATION_FAILED\nand failed node is AI
+    FAILED --> RUNNING : POST /api/runs/{runId}/retry\nnote: only for retryable AI failures\nwith rollback to pre-attempt checkpoint
     RUNNING --> CANCELLED : user cancel
     WAITING_GATE --> CANCELLED : user cancel
 ```
 
-> **Retry AI node validation** (`POST /api/runs/{runId}/retry`): доступен только когда `run.status=FAILED` и `run.error_code=NODE_VALIDATION_FAILED` и последняя failed нода имеет `node_kind=ai`. Создаёт новый `node_execution` с `attempt_no = previous + 1`. `run_id` не меняется.
+> **Retry AI node** (`POST /api/runs/{runId}/retry`): доступен только когда `run.status=FAILED`, `run.error_code` равен `NODE_VALIDATION_FAILED`, `AGENT_EXECUTION_FAILED` или `AGENT_SESSION_RESUME_FAILED`, и последняя failed нода имеет `node_kind=ai`. Перед новой попыткой runtime делает rollback workspace к `pre_attempt_sha` этой ноды, затем создаёт новый `node_execution` с `attempt_no = previous + 1`. `run_id` не меняется.
 
 **Ключевые поля RunEntity:**
 

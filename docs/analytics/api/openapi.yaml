@@ -1289,30 +1289,16 @@ paths:
   /api/runs/{runId}/retry:
     post:
       tags: [runtime]
-      summary: Повторить запуск после ошибки
+      summary: Повторить AI-ноду после ошибки
+      description: >
+        Доступно только для failed run, где последняя failed AI-нода завершилась
+        с NODE_VALIDATION_FAILED, AGENT_EXECUTION_FAILED или AGENT_SESSION_RESUME_FAILED.
+        Перед новой попыткой runtime откатывает workspace к pre-attempt checkpoint этой AI-ноды.
       parameters:
         - $ref: '#/components/parameters/RunId'
       responses:
         '200':
           description: Запуск после повтора
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RunResponse'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-  /api/runs/{runId}/give-up:
-    post:
-      tags: [runtime]
-      summary: Сдаться — завершить запуск без повтора
-      parameters:
-        - $ref: '#/components/parameters/RunId'
-      responses:
-        '200':
-          description: Запуск после give-up
           content:
             application/json:
               schema:

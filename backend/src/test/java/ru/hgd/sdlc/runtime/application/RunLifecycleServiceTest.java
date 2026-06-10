@@ -15,8 +15,8 @@ import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
-import ru.hgd.sdlc.application.execution.support.GiveUpTransitionResolver;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
@@ -35,6 +35,8 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -63,6 +65,7 @@ class RunLifecycleServiceTest {
     private IdentityPort identityPort;
     private RunPublishService runPublishService;
     private CreateRunValidator createRunValidator;
+    private RevisitWorkspaceService revisitWorkspaceService;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -80,6 +83,7 @@ class RunLifecycleServiceTest {
         identityPort = Mockito.mock(IdentityPort.class);
         runPublishService = Mockito.mock(RunPublishService.class);
         createRunValidator = Mockito.mock(CreateRunValidator.class);
+        revisitWorkspaceService = Mockito.mock(RevisitWorkspaceService.class);
 
         service = new RunLifecycleService(
                 runRepository,
@@ -99,7 +103,7 @@ class RunLifecycleServiceTest {
                 Mockito.mock(WorkspaceFs.class),
                 createRunValidator,
                 Mockito.mock(RunWorkspaceBootstrap.class),
-                Mockito.mock(GiveUpTransitionResolver.class),
+                revisitWorkspaceService,
                 projectRepository,
                 new AiInstructionEnvVarScanner(),
                 Mockito.mock(HookDispatchService.class)
@@ -336,6 +340,64 @@ class RunLifecycleServiceTest {
                 .build();
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRun));
+
+        Assertions.assertThrows(ConflictException.class, () -> service.retryRun(runId, user));
+    }
+
+    @Test
+    void retryRunForAgentExecutionFailureRollsBackWorkspaceAndResetsSameAiNode() {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.FAILED)
+                .currentNodeId("draft")
+                .errorCode("AGENT_EXECUTION_FAILED")
+                .flowSnapshotJson("{\"id\":\"flow\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .build();
+        NodeExecutionEntity failedExecution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(3)
+                .status(NodeExecutionStatus.FAILED)
+                .errorCode("AGENT_EXECUTION_FAILED")
+                .preAttemptSha("abc123")
+                .checkpointRef("refs/hgdlc/checkpoints/" + runId + "/draft/base")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failedExecution));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("user-1");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, executionId))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "abc123",
+                        "refs/hgdlc/checkpoints/" + runId + "/draft/base",
+                        List.of(),
+                        List.of()
+                ));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, failedExecution.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(
+                runId, "draft", "user-1", 3, "AGENT_EXECUTION_FAILED"
+        );
+    }
+
+    @Test
+    void retryRunRejectsNonRetryableFailedRuns() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.FAILED)
+                .errorCode("COMMAND_EXECUTION_FAILED")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
 
         Assertions.assertThrows(ConflictException.class, () -> service.retryRun(runId, user));
     }

@@ -64,7 +64,7 @@ public class RunLifecycleService {
     private final WorkspaceFs workspaceFs;
     private final CreateRunValidator createRunValidator;
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
-    private final GiveUpTransitionResolver giveUpTransitionResolver;
+    private final RevisitWorkspaceService revisitWorkspaceService;
     private final ProjectRepository projectRepository;
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
     private final HookDispatchService hookDispatchService;
@@ -87,7 +87,7 @@ public class RunLifecycleService {
             WorkspaceFs workspaceFs,
             CreateRunValidator createRunValidator,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
-            GiveUpTransitionResolver giveUpTransitionResolver,
+            RevisitWorkspaceService revisitWorkspaceService,
             ProjectRepository projectRepository,
             AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
             HookDispatchService hookDispatchService
@@ -109,7 +109,7 @@ public class RunLifecycleService {
         this.workspaceFs = workspaceFs;
         this.createRunValidator = createRunValidator;
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
-        this.giveUpTransitionResolver = giveUpTransitionResolver;
+        this.revisitWorkspaceService = revisitWorkspaceService;
         this.projectRepository = projectRepository;
         this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
         this.hookDispatchService = hookDispatchService;
@@ -249,8 +249,8 @@ public class RunLifecycleService {
         return runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
     }
 
-    private static final Set<String> RETRYABLE_AGENT_ERROR_CODES = Set.of(
-            "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED"
+    private static final Set<String> RETRYABLE_AI_ERROR_CODES = Set.of(
+            "NODE_VALIDATION_FAILED", "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED"
     );
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -259,33 +259,41 @@ public class RunLifecycleService {
         if (run.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
-        String actorId = identityPort.resolveActorId(user);
-        if ("NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
-            NodeExecutionEntity failedAi = findLatestFailedAiValidationExecution(run.getId())
-                    .orElseThrow(() -> new ConflictException("No failed AI validation execution found for retry"));
-            runStateTxService.resetRunForValidationRetry(run.getId(), failedAi.getNodeId(), actorId, failedAi.getAttemptNo());
-        } else if (RETRYABLE_AGENT_ERROR_CODES.contains(run.getErrorCode())) {
-            NodeExecutionEntity failedExecution = findLatestFailedExecution(run.getId(), run.getErrorCode())
-                    .orElseThrow(() -> new ConflictException("No failed execution found for retry"));
-            runStateTxService.resetRunForAgentRetry(run.getId(), failedExecution.getNodeId(), actorId,
-                    failedExecution.getAttemptNo(), run.getErrorCode());
-        } else {
+        if (!RETRYABLE_AI_ERROR_CODES.contains(run.getErrorCode())) {
             throw new ConflictException("Retry is not supported for error code: " + run.getErrorCode());
         }
-        return getRunEntity(runId);
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public RunEntity giveUpRun(UUID runId, User user) {
-        RunEntity run = getRunEntity(runId);
-        if (run.getStatus() != RunStatus.FAILED || !"NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
-            throw new ConflictException("Give up is allowed only for failed AI node validation");
-        }
-        String failureTarget = giveUpTransitionResolver.resolveFailureTarget(run);
-        NodeExecutionEntity failedAi = findLatestFailedAiValidationExecution(run.getId())
-                .orElseThrow(() -> new ConflictException("No failed AI validation execution found for give-up"));
         String actorId = identityPort.resolveActorId(user);
-        runStateTxService.giveUpRun(run.getId(), failureTarget, failedAi.getNodeId(), actorId);
+        NodeExecutionEntity failedExecution = findLatestRetryableFailedAiExecution(run.getId(), run.getErrorCode())
+                .orElseThrow(() -> new ConflictException("No failed AI execution found for retry"));
+        RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.rollbackFailedExecution(
+                run,
+                failedExecution.getId()
+        );
+        if (workspaceResult.preAttemptSha() != null) {
+            auditTxService.appendAudit(
+                    run.getId(),
+                    failedExecution.getId(),
+                    null,
+                    "workspace_rollback_applied",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    jsonPayloads.mapOf(
+                            "target_node_id", failedExecution.getNodeId(),
+                            "target_node_kind", NodeKind.AI,
+                            "pre_attempt_sha", workspaceResult.preAttemptSha(),
+                            "checkpoint_ref", workspaceResult.checkpointRef(),
+                            "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
+                            "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
+                    )
+            );
+        }
+        runStateTxService.resetRunForManualAiRetry(
+                run.getId(),
+                failedExecution.getNodeId(),
+                actorId,
+                failedExecution.getAttemptNo(),
+                failedExecution.getErrorCode()
+        );
         return getRunEntity(runId);
     }
 
@@ -332,7 +340,7 @@ public class RunLifecycleService {
         return provided;
     }
 
-    private Optional<NodeExecutionEntity> findLatestFailedAiValidationExecution(UUID runId) {
+    private Optional<NodeExecutionEntity> findLatestRetryableFailedAiExecution(UUID runId, String errorCode) {
         List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         for (int i = executions.size() - 1; i >= 0; i--) {
             NodeExecutionEntity execution = executions.get(i);
@@ -340,21 +348,6 @@ public class RunLifecycleService {
                 continue;
             }
             if (!NodeKind.AI.equals(execution.getNodeKind())) {
-                continue;
-            }
-            if (!"NODE_VALIDATION_FAILED".equals(execution.getErrorCode())) {
-                continue;
-            }
-            return Optional.of(execution);
-        }
-        return Optional.empty();
-    }
-
-    private Optional<NodeExecutionEntity> findLatestFailedExecution(UUID runId, String errorCode) {
-        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
-        for (int i = executions.size() - 1; i >= 0; i--) {
-            NodeExecutionEntity execution = executions.get(i);
-            if (execution.getStatus() != NodeExecutionStatus.FAILED) {
                 continue;
             }
             if (errorCode != null && !errorCode.equals(execution.getErrorCode())) {

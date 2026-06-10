@@ -635,42 +635,48 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void aiValidationFailureGiveUpCompletesViaOnFailurePath() throws Exception {
+    void manualRetryAfterAutoRetryExhaustionRestartsSameAiNodeFromCheckpoint() throws Exception {
         var flow = createPublishedFlow(
-                "ai-validation-give-up-flow",
-                aiValidationFailureFlowYaml("ai-validation-give-up-flow"),
+                "ai-manual-retry-after-auto-retry-flow",
+                aiAutoRetryFlowYaml("ai-manual-retry-after-auto-retry-flow", 2),
                 "ai-start"
         );
 
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Give up validation failure");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Manual retry after auto-retry exhaustion");
         RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
-
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
-        Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
+        Assertions.assertEquals("AGENT_EXECUTION_FAILED", failed.getErrorCode());
 
-        // Give up — flow should transition to terminal-fail and end as FAILED
-        mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
+        mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("running"));
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.status").value("running"));
 
-        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
-        Assertions.assertEquals(RunStatus.FAILED, completed.getStatus());
+        RunEntity failedAgain = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.FAILED, failedAgain.getStatus());
 
-        // Verify audit event run_give_up_requested present
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "ai-start");
+        Assertions.assertTrue(executions.getFirst().getAttemptNo() >= 4);
+
         MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode events = parseJson(readBody(auditResult)).path("data");
-        boolean hasGiveUpAudit = false;
+        boolean hasWorkspaceRollbackApplied = false;
+        boolean hasRollbackRetryAudit = false;
         for (JsonNode event : events) {
-            if ("run_give_up_requested".equals(event.path("event_type").asText())) {
-                hasGiveUpAudit = true;
-                break;
+            if ("workspace_rollback_applied".equals(event.path("event_type").asText())) {
+                hasWorkspaceRollbackApplied = true;
+            }
+            if ("run_retry_requested".equals(event.path("event_type").asText())
+                    && event.path("payload").path("rollback_to_pre_attempt").asBoolean()) {
+                hasRollbackRetryAudit = true;
             }
         }
-        Assertions.assertTrue(hasGiveUpAudit, "Expected run_give_up_requested audit event");
+        Assertions.assertTrue(hasWorkspaceRollbackApplied, "Expected workspace_rollback_applied event");
+        Assertions.assertTrue(hasRollbackRetryAudit, "Expected rollback_to_pre_attempt marker on run_retry_requested");
     }
 
     @Test

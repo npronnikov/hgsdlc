@@ -43,14 +43,33 @@ public class RevisitWorkspaceService {
             String targetNodeId,
             boolean keepChanges
     ) {
-        if (keepChanges) {
-            return new RevisitWorkspaceResult(null, null, List.of(), List.of());
-        }
         NodeExecutionEntity targetExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), targetNodeId)
                 .orElseThrow(() -> new ValidationException(
                         "PRE_ATTEMPT_SHA_NOT_FOUND: execution not found for node " + targetNodeId
                 ));
+        return rollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges);
+    }
+
+    public RevisitWorkspaceResult rollbackFailedExecution(RunEntity run, UUID failedExecutionId) {
+        NodeExecutionEntity failedExecution = nodeExecutionRepository.findById(failedExecutionId)
+                .orElseThrow(() -> new ValidationException("Failed execution not found: " + failedExecutionId));
+        if (!"ai".equals(TextUtil.normalize(failedExecution.getNodeKind()))) {
+            throw new ValidationException("Manual retry rollback requires AI execution");
+        }
+        return rollbackToExecution(run, failedExecution, failedExecutionId, failedExecution.getNodeId(), false);
+    }
+
+    private RevisitWorkspaceResult rollbackToExecution(
+            RunEntity run,
+            NodeExecutionEntity targetExecution,
+            UUID sourceNodeExecutionId,
+            String targetNodeId,
+            boolean keepChanges
+    ) {
+        if (keepChanges) {
+            return new RevisitWorkspaceResult(null, null, List.of(), List.of());
+        }
         String preAttemptSha = TextUtil.trimToNull(targetExecution.getPreAttemptSha());
         String checkpointRef = TextUtil.trimToNull(targetExecution.getCheckpointRef());
         if (preAttemptSha == null) {

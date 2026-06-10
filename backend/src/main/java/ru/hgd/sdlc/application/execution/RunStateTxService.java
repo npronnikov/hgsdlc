@@ -415,7 +415,13 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity resetRunForValidationRetry(UUID runId, String nodeId, String actorId, int previousAttemptNo) {
+    public RunEntity resetRunForManualAiRetry(
+            UUID runId,
+            String nodeId,
+            String actorId,
+            int previousAttemptNo,
+            String errorCode
+    ) {
         RunEntity run = getRun(runId);
         run.setStatus(RunStatus.RUNNING);
         run.setCurrentNodeId(nodeId);
@@ -432,69 +438,10 @@ public class RunStateTxService {
                 ActorType.HUMAN,
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
                 jsonPayloads.mapOf(
-                        "reason", AuditEvent.NODE_VALIDATION_FAILED,
+                        "reason", errorCode == null ? null : errorCode.toLowerCase(),
                         "node_id", nodeId,
-                        "previous_attempt_no", previousAttemptNo
-                )
-        );
-        return run;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void resetRunForAgentRetry(UUID runId, String nodeId, String actorId, int previousAttemptNo, String errorCode) {
-        RunEntity run = getRun(runId);
-        run.setStatus(RunStatus.RUNNING);
-        run.setCurrentNodeId(nodeId);
-        run.setErrorCode(null);
-        run.setErrorMessage(null);
-        run.setFinishedAt(null);
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "run_retry_requested",
-                ActorType.HUMAN,
-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf(
-                        "reason", errorCode.toLowerCase(),
-                        "node_id", nodeId,
-                        "previous_attempt_no", previousAttemptNo
-                )
-        );
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity giveUpRun(UUID runId, String failureNodeId, String failedNodeId, String actorId) {
-        RunEntity run = getRun(runId);
-        run.setStatus(RunStatus.RUNNING);
-        run.setCurrentNodeId(failureNodeId);
-        run.setErrorCode(null);
-        run.setErrorMessage(null);
-        run.setFinishedAt(null);
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "run_give_up_requested",
-                ActorType.HUMAN,
-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf("failed_node_id", failedNodeId, "failure_target_node_id", failureNodeId)
-        );
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "transition_applied",
-                ActorType.HUMAN,
-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf(
-                        "transition", TransitionName.IMPLICIT_FAILURE,
-                        "target_node_id", failureNodeId,
-                        "failed_node_id", failedNodeId
+                        "previous_attempt_no", previousAttemptNo,
+                        "rollback_to_pre_attempt", true
                 )
         );
         return run;
