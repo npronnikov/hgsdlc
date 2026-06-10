@@ -1992,6 +1992,22 @@ body {
   gap: 12px;
 }
 
+.flow-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.flow-section > .ant-typography.ant-typography {
+  margin: 0;
+}
+
+.flow-section > .ant-typography + .ant-typography {
+  margin-top: -2px;
+}
+
 .field-control {
   margin-top: 6px;
 }

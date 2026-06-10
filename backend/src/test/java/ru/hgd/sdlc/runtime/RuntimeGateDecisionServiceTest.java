@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -10,7 +12,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
@@ -568,29 +572,22 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "implement-change"
         );
 
-        UUID runId = createRunViaApi(
-                token,
-                project.getId(),
-                flow.getCanonicalName(),
-                "Shared mode should ignore policy",
-                "shared_run_session"
-        );
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("project_id", project.getId());
+        payload.put("target_branch", "main");
+        payload.put("flow_canonical_name", flow.getCanonicalName());
+        payload.put("feature_request", "Shared mode should ignore policy");
+        payload.put("ai_session_mode", "shared_run_session");
+        payload.put("publish_mode", "local");
 
-        ReworkGateCommand command = new ReworkGateCommand(
-                gate.getResourceVersion(),
-                "Keep changes",
-                "Rework required",
-                true,
-                "invalid_policy_value",
-                List.of()
-        );
-
-        Assertions.assertThrows(
-                ValidationException.class,
-                () -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator)
-        );
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value(
+                        containsString("shared_run_session is not supported for codex")));
     }
 
     @Test
@@ -601,26 +598,22 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "implement-change"
         );
 
-        UUID runId = createRunViaApi(
-                token,
-                project.getId(),
-                flow.getCanonicalName(),
-                "Shared mode allows missing policy",
-                "shared_run_session"
-        );
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("project_id", project.getId());
+        payload.put("target_branch", "main");
+        payload.put("flow_canonical_name", flow.getCanonicalName());
+        payload.put("feature_request", "Shared mode allows missing policy");
+        payload.put("ai_session_mode", "shared_run_session");
+        payload.put("publish_mode", "local");
 
-        ReworkGateCommand command = new ReworkGateCommand(
-                gate.getResourceVersion(),
-                "Keep changes",
-                "Rework required",
-                true,
-                null,
-                List.of()
-        );
-
-        Assertions.assertDoesNotThrow(() -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator));
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(payload)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value(
+                        containsString("shared_run_session is not supported for codex")));
     }
 
     @Test

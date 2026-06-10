@@ -165,6 +165,29 @@ class AgentTokenUsageParsersTest {
     }
 
     @Test
+    void gigacodeParserIgnoresZeroUsageMessagesAndUsesFinalResultUsageFromRealStdout() {
+        GigacodeTokenUsageParser parser = new GigacodeTokenUsageParser(objectMapper);
+
+        AgentTokenUsageParseResult result = parser.parse(new AgentTokenUsageParseRequest(
+                "gigacode",
+                """
+                {"type":"assistant","message":{"type":"message","role":"assistant","content":[{"type":"text","text":"\\n\\n"}],"usage":{"input_tokens":0,"output_tokens":0}}}
+                {"type":"assistant","message":{"type":"message","role":"assistant","content":[{"type":"text","text":"Now let me dig into key files — the AppShell (likely layout), the main config, and the build file for version info:\\n\\n"}],"usage":{"input_tokens":0,"output_tokens":0}}}
+                {"type":"result","subtype":"success","result":"I now have a complete picture.","usage":{"input_tokens":571450,"output_tokens":5079,"cache_read_input_tokens":0,"total_tokens":576529},"permission_denials":[]}
+                """,
+                "",
+                0,
+                "session-1"
+        ));
+
+        Assertions.assertTrue(result.usage().known());
+        Assertions.assertEquals(571450, result.usage().inputTokens());
+        Assertions.assertEquals(5079, result.usage().outputTokens());
+        Assertions.assertEquals(576529, result.usage().totalTokens());
+        Assertions.assertEquals("stdout:result.usage", result.source());
+    }
+
+    @Test
     void fallbackParserAlwaysReturnsUnknown() {
         FallbackTokenUsageParser parser = new FallbackTokenUsageParser();
 

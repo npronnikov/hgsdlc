@@ -38,15 +38,16 @@ public class CodexCodingAgentStrategy extends CodingAgentPort {
 
     @Override
     public String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId) {
-        if (mode == null || sessionId == null || sessionId.isBlank()) {
+        if (mode == null || mode == AgentSessionCommandMode.NEW_SESSION) {
             return baseCommand;
         }
         if (mode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
-            // Codex resume syntax: codex -a never exec resume <SESSION_ID> [flags] "<PROMPT>"
-            // Insert "resume <sessionId>" after "exec " in the base command
-            return baseCommand.replaceFirst(" exec ", " exec resume " + shellQuote(sessionId) + " ");
+            String resumeTarget = sessionId == null || sessionId.isBlank()
+                    // Temporary fallback until runtime persists the real Codex thread_id.
+                    ? "--last"
+                    : shellQuote(sessionId);
+            return baseCommand.replaceFirst(" exec ", " exec resume " + resumeTarget + " ");
         }
-        // NEW_SESSION: Codex assigns its own session ID, no flag needed
         return baseCommand;
     }
 }

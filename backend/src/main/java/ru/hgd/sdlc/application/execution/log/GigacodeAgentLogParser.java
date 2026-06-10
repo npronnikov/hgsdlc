@@ -20,7 +20,6 @@ public final class GigacodeAgentLogParser implements AgentLogParser {
     @Override
     public String parseChunk(String rawChunk) {
         StringBuilder output = new StringBuilder();
-        String lastOutput = "";
         int start = 0;
         while (start < rawChunk.length()) {
             int newline = rawChunk.indexOf('\n', start);
@@ -28,9 +27,8 @@ public final class GigacodeAgentLogParser implements AgentLogParser {
             String line = rawChunk.substring(start, end);
             ExtractedLine extracted = extractLine(line);
             if (!extracted.text().isEmpty()
-                    && (!extracted.result() || !extracted.body().equals(stripTrailingNewline(lastOutput)))) {
+                    && !alreadyPresent(output, extracted.body(), extracted.result())) {
                 output.append(extracted.text());
-                lastOutput = extracted.body();
             }
             if (newline < 0) {
                 break;
@@ -47,11 +45,11 @@ public final class GigacodeAgentLogParser implements AgentLogParser {
         }
         try {
             JsonNode root = objectMapper.readTree(trimmed);
-            String extracted = extractGigacodeText(root);
-            String body = extractGigacodeBody(root);
+            String extracted = sanitizeExtractedText(extractGigacodeText(root));
+            String body = sanitizeBody(extractGigacodeBody(root));
             return new ExtractedLine(
-                    extracted == null ? "" : extracted,
-                    body == null ? "" : body,
+                    extracted,
+                    body,
                     "result".equals(root.path("type").asText(""))
             );
         } catch (JsonProcessingException ex) {
@@ -120,13 +118,16 @@ public final class GigacodeAgentLogParser implements AgentLogParser {
                         block.path("output_text"),
                         block.path("result")
                 );
-                if (!text.isEmpty()) {
-                    output.append(appendNewline(text));
+                String normalizedText = normalizeMessageText(text);
+                if (!normalizedText.isEmpty()) {
+                    output.append(appendNewline(normalizedText));
                 }
             }
             return output.toString();
         }
-        return appendNewline(extractFirstText(root.path("text"), root.path("content"), root.path("output_text"), root.path("message")));
+        return appendNewline(normalizeMessageText(
+                extractFirstText(root.path("text"), root.path("content"), root.path("output_text"), root.path("message"))
+        ));
     }
 
     private String extractStreamEventText(JsonNode event) {
@@ -191,6 +192,52 @@ public final class GigacodeAgentLogParser implements AgentLogParser {
             return "";
         }
         return value.charAt(value.length() - 1) == '\n' ? value.substring(0, value.length() - 1) : value;
+    }
+
+    private boolean alreadyPresent(StringBuilder output, String body, boolean result) {
+        String normalizedBody = stripTrailingNewline(sanitizeBody(body));
+        if (normalizedBody.isEmpty()) {
+            return false;
+        }
+        String rendered = stripTrailingNewline(output.toString());
+        if (rendered.endsWith(normalizedBody)) {
+            return true;
+        }
+        return result && normalizedBody.equals(stripTrailingNewline(rendered));
+    }
+
+    private String sanitizeExtractedText(String value) {
+        String sanitized = removeThinkSuffix(value);
+        if (sanitized == null || sanitized.trim().isEmpty()) {
+            return "";
+        }
+        if (value != null && value.endsWith("\n") && !sanitized.endsWith("\n")) {
+            return sanitized + '\n';
+        }
+        return sanitized;
+    }
+
+    private String sanitizeBody(String value) {
+        String sanitized = removeThinkSuffix(value);
+        if (sanitized == null || sanitized.trim().isEmpty()) {
+            return "";
+        }
+        return sanitized.trim();
+    }
+
+    private String removeThinkSuffix(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        return value.replace("</think>", "");
+    }
+
+    private String normalizeMessageText(String value) {
+        String sanitized = removeThinkSuffix(value);
+        if (sanitized == null || sanitized.trim().isEmpty()) {
+            return "";
+        }
+        return sanitized.trim();
     }
 
     private String extractFirstText(JsonNode... nodes) {

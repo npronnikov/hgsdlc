@@ -660,6 +660,25 @@ ru.hgd.sdlc/
 
 ## 7. Runtime — движок исполнения
 
+### Ограничение Codex CLI для runtime
+
+Для `coding_agent=codex` нельзя использовать `codex --yolo "/init"` как неинтерактивный bootstrap шаг.
+
+Причина:
+
+- `codex [PROMPT]` без subcommand запускает interactive CLI.
+- В используемой версии Codex CLI нет отдельной команды `init` и нет documented non-interactive аналога для `"/init"`.
+- Runtime запускает агент через обычный `ProcessBuilder` без TTY и с закрытым `stdin`, поэтому интерактивный `"/init"` падает с `Error: stdin is not a terminal`.
+
+Следствие:
+
+- для Codex нужно использовать только неинтерактивный `codex exec ...`;
+- bootstrap правил нужно обеспечивать через `AGENTS.md` / `CODEX.md` или через materialized flow rules;
+- нельзя проектировать execution path, в котором Codex обязан сначала пройти через `"/init"` внутри headless process.
+- текущий runtime не сохраняет fake `agent_session_id` для первого запуска Codex;
+- rework с `session_policy=resume_previous_session` для Codex временно идёт через `codex exec resume --last`, пока runtime не начнёт сохранять реальный `thread_id`;
+- `ai_session_mode=shared_run_session` для Codex запрещён, использовать нужно только `isolated_attempt_sessions`.
+
 ### Жизненный цикл Run
 
 ```mermaid

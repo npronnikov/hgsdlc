@@ -374,10 +374,10 @@ public abstract class CodingAgentPort {
             String launchCommand
     ) {
         String initCommand = resolveInitCommand(prompt, promptPath, projectRoot);
-        String sharedRulesPath = shellQuote("AGENT.md");
+        String sharedRulesPath = shellQuote("AGENTS.md");
         String agentRulesPath = shellQuote(codingAgent().toUpperCase() + ".md");
         String guardScript = "if [ -f " + sharedRulesPath + " ] || [ -f " + agentRulesPath + " ]; then true; "
-                + "else echo 'RULES_NOT_FOUND_AFTER_INIT: agent rules are missing after init (checked AGENT.md and "
+                + "else echo 'RULES_NOT_FOUND_AFTER_INIT: agent rules are missing after init (checked AGENTS.md and "
                 + codingAgent().toUpperCase() + ".md)' >&2; exit 42; fi";
         return initCommand + " && " + guardScript + " && " + launchCommand;
     }

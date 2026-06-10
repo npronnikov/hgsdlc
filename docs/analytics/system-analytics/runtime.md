@@ -95,6 +95,12 @@ CREATED → RUNNING → (цикл по нодам) → WAITING_GATE → RUNNING 
 - **isolated_attempt_sessions** (по умолчанию): каждая попытка выполнения ai-ноды запускает агента с новой сессией
 - **shared_run_session**: все ai-ноды одного Run разделяют одну сессию агента — агент "помнит" предыдущий контекст
 
+Примечание для `coding_agent=codex`:
+
+- `shared_run_session` не поддерживается;
+- первый запуск ноды идёт без сохранённого `agent_session_id`;
+- `resume_previous_session` без сохранённого id использует временный fallback `codex exec resume --last`.
+
 ## Recovery
 
 При рестарте приложения `RuntimeRecoveryInitializer` находит все Run в активных статусах (RUNNING, WAITING_GATE) и вызывает `recoverActiveRuns()`, предотвращая "зависшие" задачи.

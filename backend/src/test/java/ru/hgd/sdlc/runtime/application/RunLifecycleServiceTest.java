@@ -34,6 +34,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -61,6 +62,7 @@ class RunLifecycleServiceTest {
     private CatalogContentResolver catalogContentResolver;
     private IdentityPort identityPort;
     private RunPublishService runPublishService;
+    private CreateRunValidator createRunValidator;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -77,6 +79,7 @@ class RunLifecycleServiceTest {
         catalogContentResolver = Mockito.mock(CatalogContentResolver.class);
         identityPort = Mockito.mock(IdentityPort.class);
         runPublishService = Mockito.mock(RunPublishService.class);
+        createRunValidator = Mockito.mock(CreateRunValidator.class);
 
         service = new RunLifecycleService(
                 runRepository,
@@ -94,7 +97,7 @@ class RunLifecycleServiceTest {
                 Mockito.mock(JsonPayloads.class),
                 Mockito.mock(RunWorkspacePaths.class),
                 Mockito.mock(WorkspaceFs.class),
-                Mockito.mock(CreateRunValidator.class),
+                createRunValidator,
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 Mockito.mock(GiveUpTransitionResolver.class),
                 projectRepository,
@@ -242,6 +245,67 @@ class RunLifecycleServiceTest {
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, user));
         Assertions.assertTrue(ex.getMessage().contains("Missing env variables"));
         Assertions.assertTrue(ex.getMessage().contains("team"));
+    }
+
+    @Test
+    void createRunRejectsSharedRunSessionForCodex() {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "codex-flow@1.0",
+                "Implement feature",
+                "shared_run_session",
+                "local",
+                null,
+                null,
+                false
+        );
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .repoUrl("https://git.example.com/repo.git")
+                .defaultBranch("main")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("codex-flow")
+                .version("1.0")
+                .canonicalName("codex-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("codex")
+                .title("Codex Flow")
+                .startNodeId("start")
+                .flowYaml("id: codex-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("codex-flow")
+                .startNodeId("start")
+                .nodes(List.of(NodeModel.builder().id("start").nodeKind("terminal").build()))
+                .build();
+
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("codex-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: codex-flow\n");
+        Mockito.when(flowYamlParser.parse("id: codex-flow\n")).thenReturn(flowModel);
+        Mockito.when(createRunValidator.resolveAiSessionMode("shared_run_session"))
+                .thenReturn(AiSessionMode.SHARED_RUN_SESSION);
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, user));
+
+        Assertions.assertEquals(
+                "shared_run_session is not supported for codex; use isolated_attempt_sessions",
+                ex.getMessage()
+        );
     }
 
     @Test

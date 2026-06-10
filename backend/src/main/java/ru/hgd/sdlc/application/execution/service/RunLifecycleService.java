@@ -163,6 +163,10 @@ public class RunLifecycleService {
 
         UUID runId = UUID.randomUUID();
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());
+        if (aiSessionMode == AiSessionMode.SHARED_RUN_SESSION
+                && "codex".equals(TextUtil.normalize(flowVersion.getCodingAgent()))) {
+            throw new ValidationException("shared_run_session is not supported for codex; use isolated_attempt_sessions");
+        }
         String runSessionId = aiSessionMode == AiSessionMode.SHARED_RUN_SESSION ? UUID.randomUUID().toString() : null;
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         createRunValidator.validatePublishModeAvailability(publishMode);
