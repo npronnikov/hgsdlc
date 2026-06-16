@@ -93,7 +93,7 @@ public class NodeExecutionSupportService {
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,
-            Map<String, String> beforeMutations,
+            Map<String, Map<String, String>> beforeMutations,
             Map<String, Map<String, String>> beforeGlobProduced,
             Map<String, String> beforeExplicitProduced,
             AttemptArtifactPolicy attemptArtifactPolicy
@@ -111,7 +111,7 @@ public class NodeExecutionSupportService {
                 shouldFailOnMissingExpectedMutation(flowModel));
     }
 
-    public Map<String, String> snapshotMutations(RunEntity run, List<PathRequirement> mutations) {
+    public Map<String, Map<String, String>> snapshotMutations(RunEntity run, List<PathRequirement> mutations) {
         return artifactMaterializer.snapshotMutations(run, mutations);
     }
 

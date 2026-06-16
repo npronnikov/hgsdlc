@@ -81,7 +81,7 @@ public class CommandNodeExecutionService {
                 "runtime",
                 jsonPayloads.mapOf("node_id", node.getId(), "execution_context", resolvedContext));
 
-        Map<String, String> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
+        Map<String, Map<String, String>> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
         Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
                 run,
                 execution,

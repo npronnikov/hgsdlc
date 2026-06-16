@@ -558,6 +558,13 @@ export function NodeEditPanel({ editor }) {
                           title="Path of the file that must be changed."
                           onChange={(event) => updateSelectedNodeList('expectedMutations', index, { path: event.target.value })}
                         />
+                        <Input
+                          value={entry.node_id || ''}
+                          placeholder="node_id (glob only)"
+                          disabled={isExpectedChangesReadOnly}
+                          title="Optional source node for DB-backed glob resolution."
+                          onChange={(event) => updateSelectedNodeList('expectedMutations', index, { node_id: event.target.value })}
+                        />
                         {SHOW_EXPECTED_CHANGES_EDITOR && (
                           <Button
                             size="small"
@@ -575,7 +582,7 @@ export function NodeEditPanel({ editor }) {
                         type="default"
                         icon={<PlusOutlined />}
                         disabled={isExpectedChangesReadOnly}
-                        onClick={() => addSelectedNodeListItem('expectedMutations', { path: '', required: true, scope: 'project' })}
+                        onClick={() => addSelectedNodeListItem('expectedMutations', { path: '', required: true, scope: 'project', node_id: '' })}
                       >
                         Add change
                       </Button>

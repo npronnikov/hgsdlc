@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-06-10
+last_updated: 2026-06-11
 ---
 
 # Спецификация: Node Validation (Валидация выходных артефактов ноды)
@@ -32,7 +32,7 @@ last_updated: 2026-06-10
 |--------|-----------|
 | **Node output validation** | Проверка после выполнения ноды, что обязательные выходы и мутации действительно появились или изменились согласно контракту |
 | **Produced artifact** | Файл, объявленный в `produced_artifacts` как результат работы ноды |
-| **Expected mutation** | Файл, объявленный в `expected_mutations`, который нода обязана изменить |
+| **Expected mutation** | Literal path или glob-паттерн в `expected_mutations`, который нода обязана реально изменить |
 | **Baseline** | Состояние файлов до старта текущей попытки; используется для проверки, что файл действительно изменился |
 | **Carry-forward baseline** | Копия `run`-scoped produced artifacts из последней успешной попытки той же ноды в новый `attempt-N` при `rework keep` |
 | **Literal path** | Явный путь без glob-символов, например `proposal-summary.md` |
@@ -62,7 +62,7 @@ last_updated: 2026-06-10
 | `run` | normal / rework discard / retry | Проверка существования | Проверка `new/changed` |
 | `run` | rework keep | Проверка `changed from carry-forward baseline` | Проверка `new/changed` относительно carry-forward baseline |
 
-Для `expected_mutations` во всех режимах действует checksum-based правило: обязательная мутация должна реально изменить файл относительно baseline.
+Для `expected_mutations` во всех режимах действует checksum-based правило: обязательная мутация должна реально изменить файл относительно baseline. Для этого контракта поддерживается только `scope=project`; `node_id` разрешён только для glob path и включает DB-backed candidate resolution.
 
 ---
 
@@ -87,7 +87,7 @@ last_updated: 2026-06-10
 
 ### REQ-002: Для expected_mutations обязательна реальная мутация файла
 
-`expected_mutations` ДОЛЖНЫ проверяться по checksum baseline: обязательный файл считается валидным только если его содержимое реально изменилось в текущей попытке.
+`expected_mutations` ДОЛЖНЫ проверяться по checksum baseline: обязательный literal path или glob candidate-set считается валидным только если в текущей попытке произошло хотя бы одно реальное изменение.
 
 #### Сценарий: Ожидаемая мутация произошла
 - **КОГДА** обязательный файл из `expected_mutations` имеет другую контрольную сумму после выполнения ноды
@@ -101,6 +101,36 @@ last_updated: 2026-06-10
 #### Сценарий: Файл появился впервые
 - **КОГДА** обязательный файл из `expected_mutations` отсутствовал до старта попытки и появился после выполнения
 - **ТОГДА** это считается валидной мутацией
+
+#### Сценарий: Glob candidate изменился
+- **КОГДА** `expected_mutations.path` является glob-паттерном
+- **И** хотя бы один match появился, исчез или получил другую checksum
+- **ТОГДА** применяется `changed_any` semantics, и правило считается выполненным
+
+#### Сценарий: Glob candidate-set не изменился
+- **КОГДА** glob-паттерн после выполнения даёт тот же candidate-set с теми же checksum
+- **И** `fail_on_missing_expected_mutation = true`
+- **ТОГДА** попытка завершается ошибкой валидации
+
+#### Сценарий: Glob с node_id использует produced artifacts указанной ноды
+- **КОГДА** glob-паттерн в `expected_mutations` содержит `node_id`
+- **ТОГДА** baseline и post-run candidate-set берутся только из `PRODUCED` artifact records этой ноды в текущем run
+
+### REQ-002a: expected_mutations ограничен project scope
+
+`expected_mutations` ДОЛЖЕН использовать только `scope=project`.
+
+#### Сценарий: run scope запрещён
+- **КОГДА** flow author указывает `expected_mutations.scope=run`
+- **ТОГДА** flow validation завершается ошибкой
+
+### REQ-002b: node_id разрешён только для glob expected_mutations
+
+`node_id` в `expected_mutations` ДОЛЖЕН использоваться только с glob path.
+
+#### Сценарий: node_id на literal path запрещён
+- **КОГДА** flow author указывает `node_id` для literal path в `expected_mutations`
+- **ТОГДА** flow validation завершается ошибкой
 
 ---
 

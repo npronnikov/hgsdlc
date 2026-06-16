@@ -175,7 +175,7 @@ public class AiNodeExecutionService {
                         agentSessionSelection.resumeStrategy(),
                         agentSessionSelection.sessionLookup()));
 
-        Map<String, String> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
+        Map<String, Map<String, String>> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
         Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
                 run,
                 execution,

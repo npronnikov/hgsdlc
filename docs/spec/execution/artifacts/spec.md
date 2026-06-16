@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-05-31
+last_updated: 2026-06-11
 ---
 
 # Спецификация: Артефакты
@@ -43,7 +43,7 @@ last_updated: 2026-05-31
 | Вид | Когда создаётся |
 |-----|----------------|
 | `PRODUCED` | Нода явно объявила выходной файл, который был создан |
-| `MUTATION` | Файл проекта был изменён в ходе выполнения ноды (на основе git-diff) |
+| `MUTATION` | Файл проекта был изменён в ходе выполнения ноды (по checksum/candidate-set validation) |
 | `HUMAN_INPUT` | Файл загружен оператором через гейт human_input |
 | `SYSTEM` | Создан системой выполнения (например, манифест контекста выполнения) |
 
@@ -81,6 +81,12 @@ last_updated: 2026-05-31
 - **И** обязательный файл (`required: true`) из `expected_mutations` имеет ту же контрольную сумму, что и до выполнения ноды
 - **И** `fail_on_missing_expected_mutation = true` в flow
 - **ТОГДА** нода завершается с ошибкой валидации
+
+#### Сценарий: Glob expected_mutation меняет хотя бы один candidate
+- **КОГДА** `expected_mutations.path` является glob-паттерном
+- **И** хотя бы один candidate появился, исчез или сменил checksum
+- **ТОГДА** нода проходит mutation validation
+- **И** для каждого changed existing file записывается `ArtifactKind.MUTATION` с concrete path и post-change checksum
 
 ---
 
@@ -178,3 +184,4 @@ artifact_ref:
 5. **Glob по ФС после доработки с `keep_changes=false`** — файлы после отката удаляются через `git clean`; glob по ФС не найдёт их после отката.
 6. **`scope=PROJECT` обеспечивает повторное использование между запусками** — запись метаданных позволяет другому запуску найти файл, если путь в рабочем пространстве проекта доступен.
 7. **Ограничение передачи `by_value`** — встраиваемое в промпт агента содержимое ограничено 64 КБ; большие файлы должны использовать `by_ref`.
+8. **`expected_mutations` не использует scalar glob semantics** — в отличие от `artifact_ref`, mutation glob работает по candidate-set и `changed_any`.

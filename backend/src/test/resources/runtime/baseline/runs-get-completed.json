@@ -29,6 +29,7 @@
         "execution_context" : [ ],
         "expected_mutations" : [ {
           "modifiable" : null,
+          "node_id" : null,
           "path" : "README.md",
           "required" : true,
           "scope" : "project"
@@ -49,6 +50,7 @@
         "output_artifact" : null,
         "produced_artifacts" : [ {
           "modifiable" : true,
+          "node_id" : null,
           "path" : "summary.md",
           "required" : true,
           "scope" : "run"

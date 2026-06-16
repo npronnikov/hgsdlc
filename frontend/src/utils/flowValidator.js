@@ -13,6 +13,10 @@ export const EXECUTION_CONTEXT_TYPES = [
 ];
 const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
 
+function hasGlobPattern(path) {
+  return typeof path === 'string' && path.includes('*');
+}
+
 function collectHandlerEntries(node) {
   const data = node.data || {};
   const entries = [];
@@ -212,6 +216,12 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
         }
         if (label === 'produced_artifacts' && (kind === 'ai' || kind === 'command') && item.modifiable === true) {
           errors.push(`produced_artifacts modifiable=true is not supported for ai/command nodes: ${node.id}`);
+        }
+        if (label === 'expected_mutations' && item.scope && item.scope !== 'project') {
+          errors.push(`expected_mutations only supports project scope: ${node.id}`);
+        }
+        if (label === 'expected_mutations' && item.node_id && !hasGlobPattern(item.path)) {
+          errors.push(`expected_mutations node_id is only allowed for glob paths: ${node.id}`);
         }
       });
     };

@@ -558,6 +558,12 @@ public class FlowValidator {
                     errors.add("expected_mutations scope is required: " + node.getId());
                 } else if (!Set.of("project", "run").contains(scope)) {
                     errors.add("Unsupported expected_mutations scope: " + node.getId());
+                } else if (!"project".equals(scope)) {
+                    errors.add("expected_mutations only supports project scope: " + node.getId());
+                }
+                boolean glob = isGlobPattern(entry.getPath());
+                if (!glob && entry.getNodeId() != null && !entry.getNodeId().isBlank()) {
+                    errors.add("expected_mutations node_id is only allowed for glob paths: " + node.getId());
                 }
             }
         }
@@ -799,6 +805,11 @@ public class FlowValidator {
             }
         }
         return false;
+    }
+
+    private boolean isGlobPattern(String path) {
+        String normalized = normalizePath(path);
+        return normalized != null && normalized.contains("*");
     }
 
     private record HumanInputArtifactExpectation(

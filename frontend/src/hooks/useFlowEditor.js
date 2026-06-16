@@ -822,6 +822,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
             lines.push(`        scope: ${mutation.scope}`);
           }
           lines.push(`        path: ${mutation.path}`);
+          if (mutation.node_id) {
+            lines.push(`        node_id: ${mutation.node_id}`);
+          }
           lines.push(`        required: ${!!mutation.required}`);
         });
       } else {

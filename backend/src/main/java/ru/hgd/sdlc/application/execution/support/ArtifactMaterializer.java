@@ -21,9 +21,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 public class ArtifactMaterializer {
@@ -81,7 +85,7 @@ public class ArtifactMaterializer {
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,
-            Map<String, String> beforeMutations,
+            Map<String, Map<String, String>> beforeMutations,
             Map<String, Map<String, String>> beforeGlobProduced,
             Map<String, String> beforeExplicitProduced,
             AttemptArtifactPolicy attemptArtifactPolicy,
@@ -137,10 +141,12 @@ public class ArtifactMaterializer {
             if (mutation == null || mutation.getPath() == null || mutation.getPath().isBlank()) {
                 continue;
             }
-            Path path = runWorkspacePaths.resolvePath(run, mutation.getScope(), mutation.getPath());
-            String beforeChecksum = beforeMutations.get(path.toString());
-            String afterChecksum = workspaceFs.fileChecksumOrNull(path);
-            boolean changed = beforeChecksum == null ? afterChecksum != null : !beforeChecksum.equals(afterChecksum);
+            boolean glob = runWorkspacePaths.isGlobPattern(mutation.getPath());
+            String mutationKey = mutationKey(mutation);
+            Map<String, String> beforeSnapshot = beforeMutations.getOrDefault(mutationKey, Map.of());
+            Map<String, String> afterSnapshot = snapshotMutationChecksums(run, mutation);
+            Set<String> changedPaths = changedPaths(beforeSnapshot, afterSnapshot);
+            boolean changed = !changedPaths.isEmpty();
             if (failOnMissingExpectedMutation && Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
                 throw new RunStepService.NodeFailureException(
                         "NODE_VALIDATION_FAILED",
@@ -155,11 +161,22 @@ public class ArtifactMaterializer {
                         "expected_mutation",
                         "Required expected_mutation not detected: " + mutation.getPath());
             }
-            if (changed && workspacePort.exists(path)) {
+            if (glob && (mutation.getNodeId() == null || mutation.getNodeId().isBlank())) {
+                appendExpectedMutationGlobAudit(run, execution, mutation, beforeSnapshot, afterSnapshot, changedPaths, "filesystem");
+            }
+            if (glob && mutation.getNodeId() != null && !mutation.getNodeId().isBlank()) {
+                appendExpectedMutationGlobAudit(run, execution, mutation, beforeSnapshot, afterSnapshot, changedPaths, "db");
+            }
+            for (String changedPath : changedPaths) {
+                String afterChecksum = afterSnapshot.get(changedPath);
+                if (afterChecksum == null) {
+                    continue;
+                }
+                Path path = Path.of(changedPath);
                 recordArtifactVersion(
                         run,
                         execution.getNodeId(),
-                        artifactPathResolver.artifactKeyForPath(mutation.getPath()),
+                        mutationArtifactKey(run, mutation, path, glob),
                         path,
                         artifactPathResolver.toArtifactScope(mutation.getScope()),
                         ArtifactKind.MUTATION,
@@ -168,8 +185,8 @@ public class ArtifactMaterializer {
         }
     }
 
-    public Map<String, String> snapshotMutations(RunEntity run, List<PathRequirement> mutations) {
-        Map<String, String> snapshot = new HashMap<>();
+    public Map<String, Map<String, String>> snapshotMutations(RunEntity run, List<PathRequirement> mutations) {
+        Map<String, Map<String, String>> snapshot = new HashMap<>();
         if (mutations == null) {
             return snapshot;
         }
@@ -177,8 +194,7 @@ public class ArtifactMaterializer {
             if (mutation == null || mutation.getPath() == null || mutation.getPath().isBlank()) {
                 continue;
             }
-            Path path = runWorkspacePaths.resolvePath(run, mutation.getScope(), mutation.getPath());
-            snapshot.put(path.toString(), workspaceFs.fileChecksumOrNull(path));
+            snapshot.put(mutationKey(mutation), snapshotMutationChecksums(run, mutation));
         }
         return snapshot;
     }
@@ -300,6 +316,70 @@ public class ArtifactMaterializer {
                         "scope", requirement.getScope(),
                         "required", Boolean.TRUE.equals(requirement.getRequired()),
                         "message", message
+                )
+        );
+    }
+
+    private Map<String, String> snapshotMutationChecksums(RunEntity run, PathRequirement mutation) {
+        Map<String, String> snapshot = new LinkedHashMap<>();
+        List<Path> candidates = artifactPathResolver.resolveExpectedMutationCandidatePaths(run, mutation);
+        for (Path candidate : candidates) {
+            snapshot.put(candidate.toString(), workspaceFs.fileChecksumOrNull(candidate));
+        }
+        return snapshot;
+    }
+
+    private Set<String> changedPaths(Map<String, String> beforeSnapshot, Map<String, String> afterSnapshot) {
+        Set<String> paths = new LinkedHashSet<>();
+        paths.addAll(beforeSnapshot.keySet());
+        paths.addAll(afterSnapshot.keySet());
+        return paths.stream()
+                .filter((path) -> {
+                    String beforeChecksum = beforeSnapshot.get(path);
+                    String afterChecksum = afterSnapshot.get(path);
+                    return beforeChecksum == null ? afterChecksum != null : !beforeChecksum.equals(afterChecksum);
+                })
+                .sorted(Comparator.naturalOrder())
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private String mutationKey(PathRequirement mutation) {
+        String nodeId = mutation.getNodeId() == null ? "" : mutation.getNodeId().trim();
+        return mutation.getScope() + "::" + mutation.getPath() + "::" + nodeId;
+    }
+
+    private String mutationArtifactKey(RunEntity run, PathRequirement mutation, Path path, boolean glob) {
+        if (!glob) {
+            return artifactPathResolver.artifactKeyForPath(mutation.getPath());
+        }
+        String relativePath = runWorkspacePaths.resolveProjectRoot(run).relativize(path).toString().replace('\\', '/');
+        return artifactPathResolver.artifactKeyForGlobMatch(relativePath);
+    }
+
+    private void appendExpectedMutationGlobAudit(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            PathRequirement requirement,
+            Map<String, String> beforeSnapshot,
+            Map<String, String> afterSnapshot,
+            Set<String> changedPaths,
+            String resolutionMode
+    ) {
+        auditTxService.appendAudit(
+                run.getId(),
+                execution.getId(),
+                null,
+                AuditEvent.NODE_VALIDATION_IGNORED,
+                ActorType.SYSTEM,
+                "runtime",
+                Map.of(
+                        "validation_type", "expected_mutation_glob_scan",
+                        "pattern", requirement.getPath(),
+                        "node_id", requirement.getNodeId() == null ? "" : requirement.getNodeId(),
+                        "resolution_mode", resolutionMode,
+                        "matched_count_before", beforeSnapshot.size(),
+                        "matched_count_after", afterSnapshot.size(),
+                        "changed_count", changedPaths.size()
                 )
         );
     }

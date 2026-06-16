@@ -338,6 +338,46 @@ class FlowYamlParserTest {
                 "ai-archive must not consume multiple spec.md files via scalar artifact_ref");
     }
 
+    @Test
+    void expectedMutationsNodeIdParsesFromYaml() {
+        String yaml = """
+                id: mutation-node-id
+                version: "1.0"
+                canonical_name: mutation-node-id@1.0
+                title: Mutation Node Id
+                start_node_id: mutate
+                failure_node_id: done
+                nodes:
+                  - id: mutate
+                    title: Mutate
+                    type: command
+                    instruction: echo ok
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: "openspec/changes/*/tasks.md"
+                        node_id: ai-propose
+                        required: true
+                    on_success:
+                      transition: done
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+
+        FlowModel model = parser.parse(yaml);
+        NodeModel mutate = model.getNodes().stream()
+                .filter(node -> "mutate".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+
+        Assertions.assertEquals(1, mutate.getExpectedMutations().size());
+        Assertions.assertEquals("ai-propose", mutate.getExpectedMutations().getFirst().getNodeId());
+    }
+
     private String terminalOnlyFlowYaml(String flowId) {
         return """
                 id: %s

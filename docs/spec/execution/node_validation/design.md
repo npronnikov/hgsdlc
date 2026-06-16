@@ -1,6 +1,6 @@
 ---
 version: "1.0"
-last_updated: 2026-06-10
+last_updated: 2026-06-11
 ---
 
 # Дизайн: Node Validation (Валидация выходных артефактов ноды)
@@ -153,7 +153,7 @@ public record AttemptArtifactPolicy(
 
 | Snapshot | Метод | Что хранится |
 |---------|-------|--------------|
-| expected mutations | `snapshotMutations()` | `Map<absPath, checksumOrNull>` |
+| expected mutations | `snapshotMutations()` | `Map<mutationLocator, Map<absPath, checksumOrNull>>` |
 | glob produced | `snapshotGlobProducedArtifacts()` | `Map<pattern, Map<relativePath, checksumOrNull>>` |
 | explicit produced | `snapshotExplicitProducedArtifacts()` | `Map<absPath, checksumOrNull>` |
 
@@ -235,13 +235,18 @@ Fallback для literal path вне special-case логики `run rework keep`.
 
 Логика expected mutations осталась в `ArtifactMaterializer.validateNodeOutputs()` и не вынесена в strategy, потому что её поведение не зависит от `scope`/`rework keep` матрицы:
 
-```text
-beforeChecksum = snapshot[path]
-afterChecksum  = fileChecksumOrNull(path)
-changed = (before == null && after != null) || (before != null && !before.equals(after))
-```
+Теперь `expected_mutations` работает через candidate-set snapshot:
+
+1. `ArtifactPathResolver.resolveExpectedMutationCandidatePaths(...)` возвращает список кандидатов.
+2. Literal path даёт singleton candidate.
+3. Glob + `node_id` резолвится через `ArtifactVersion(kind=PRODUCED)` указанной ноды.
+4. Glob без `node_id` резолвится через filesystem glob от project root.
+5. `snapshotMutations()` хранит checksum по каждому candidate path только на время текущей попытки.
+6. После выполнения runtime строит post-run candidate-set и сравнивает union before/after.
+7. Для glob применяется `changed_any` semantics: успех, если любой candidate changed / appeared / disappeared.
 
 Если `required=true`, `fail_on_missing_expected_mutation=true` и `changed=false`, выбрасывается `NODE_VALIDATION_FAILED`.
+Для glob runtime пишет audit payload с `pattern`, `node_id`, `resolution_mode`, `matched_count_before`, `matched_count_after`, `changed_count`.
 
 ---
 
@@ -254,6 +259,7 @@ changed = (before == null && after != null) || (before != null && !before.equals
 1. Для `run`-scoped `rework keep` версия должна ссылаться на файл в текущем `attempt-N`, а не на предыдущий attempt.
 2. Для `project`-scoped `rework keep` запись может быть обновлена даже без изменения checksum, потому что exists-based semantics считает этот artifact валидным результатом текущей попытки.
 3. Для glob strict записываются только `newOrChanged` matches.
+4. Для `expected_mutations` записывается `ArtifactKind.MUTATION` с post-change checksum; для glob используется concrete matched path как artifact key.
 
 ---
 

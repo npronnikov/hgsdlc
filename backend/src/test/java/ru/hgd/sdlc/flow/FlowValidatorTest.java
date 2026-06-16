@@ -47,6 +47,98 @@ class FlowValidatorTest {
         return m;
     }
 
+    private static FlowModel flowWithExpectedMutation(PathRequirement expectedMutation) {
+        NodeModel mutate = NodeModel.builder()
+                .id("mutate")
+                .type("command")
+                .instruction("echo ok")
+                .executionContext(List.of())
+                .expectedMutations(expectedMutation == null ? List.of() : List.of(expectedMutation))
+                .handlers(Map.of("on_success", hc("done")))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        return FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("mutate")
+                .failureNodeId("done")
+                .nodes(List.of(mutate, done))
+                .build();
+    }
+
+    @Test
+    void expectedMutationsRejectsRunScope() {
+        FlowModel flow = flowWithExpectedMutation(PathRequirement.builder()
+                .path("notes.md")
+                .scope("run")
+                .required(true)
+                .build());
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("expected_mutations only supports project scope")));
+    }
+
+    @Test
+    void expectedMutationsAllowsProjectLiteralWithoutNodeId() {
+        FlowModel flow = flowWithExpectedMutation(PathRequirement.builder()
+                .path("notes.md")
+                .scope("project")
+                .required(true)
+                .build());
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
+    @Test
+    void expectedMutationsRejectsNodeIdOnLiteralPath() {
+        FlowModel flow = flowWithExpectedMutation(PathRequirement.builder()
+                .path("notes.md")
+                .scope("project")
+                .nodeId("ai-propose")
+                .required(true)
+                .build());
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("expected_mutations node_id is only allowed for glob paths")));
+    }
+
+    @Test
+    void expectedMutationsAllowsProjectGlobWithNodeId() {
+        FlowModel flow = flowWithExpectedMutation(PathRequirement.builder()
+                .path("openspec/changes/*/tasks.md")
+                .scope("project")
+                .nodeId("ai-propose")
+                .required(true)
+                .build());
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
+    @Test
+    void expectedMutationsAllowsProjectGlobWithoutNodeId() {
+        FlowModel flow = flowWithExpectedMutation(PathRequirement.builder()
+                .path("openspec/changes/*/tasks.md")
+                .scope("project")
+                .required(true)
+                .build());
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
     @Test
     void humanInputRequiresAtLeastOneModifiablePredecessorArtifact() {
         NodeModel producer = NodeModel.builder()

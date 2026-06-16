@@ -27,7 +27,7 @@
     },
     "expected_mutations": {
       "type": "array",
-      "items": { "$ref": "#/$defs/path_requirement" }
+      "items": { "$ref": "#/$defs/expected_mutation_requirement" }
     },
     "review_artifacts": { "type": "array" },
     "allowed_actions": { "type": "array" },
@@ -64,6 +64,17 @@
         "scope": { "type": "string", "enum": ["project", "run"] },
         "required": { "type": "boolean" },
         "modifiable": { "type": "boolean" }
+      }
+    },
+    "expected_mutation_requirement": {
+      "type": "object",
+      "required": ["path", "required"],
+      "properties": {
+        "path": { "type": "string" },
+        "scope": { "type": "string", "enum": ["project", "run"] },
+        "required": { "type": "boolean" },
+        "modifiable": { "type": "boolean" },
+        "node_id": { "type": "string" }
       }
     }
   },
