@@ -73,6 +73,20 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     public List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId) {
         return repository.findByProjectIdOrderByCreatedAtDesc(projectId);
     }
+
+    @Override
+    public List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
+            UUID projectId,
+            Instant finishedFromInclusive,
+            Instant finishedToExclusive
+    ) {
+        return repository.findCompletedProductionByProjectIdAndFinishedAtBetween(
+                projectId,
+                finishedFromInclusive,
+                finishedToExclusive
+        );
+    }
+
     @Override
     public List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
             String flowCanonicalName,

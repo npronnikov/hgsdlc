@@ -104,6 +104,7 @@ export default function AppShell() {
   const { isDark, toggleMode } = useThemeMode();
   const [collapsed, setCollapsed] = useState(true);
   const [benchmarkLabProjectLabel, setBenchmarkLabProjectLabel] = useState(null);
+  const [autonomyProjectLabel, setAutonomyProjectLabel] = useState(null);
   const [logoAnimation, setLogoAnimation] = useState(null);
   const [entering, setEntering] = useState(() => consumeJustLoggedIn());
   const userRoles = user?.roles || [];
@@ -125,6 +126,8 @@ export default function AppShell() {
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
+  const isProjectAutonomyRoute = /^\/projects\/[^/]+\/autonomy$/.test(location.pathname);
+  const projectIdFromAutonomyPath = isProjectAutonomyRoute ? location.pathname.split('/')[2] : null;
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
@@ -141,6 +144,7 @@ export default function AppShell() {
           ? 'Human Input Gate'
           : 'Human Gate';
   const meta = routeMeta[location.pathname]
+    || (isProjectAutonomyRoute ? { title: 'Project Autonomy', menuKey: '/projects' } : null)
     || (isRuleEditorRoute ? { title: 'Rules', menuKey: '/rules' } : null)
     || (isSkillEditorRoute ? { title: 'Skills', menuKey: '/skills' } : null)
     || (isFlowEditorRoute ? { title: 'Flows', menuKey: '/flows' } : null)
@@ -207,6 +211,35 @@ export default function AppShell() {
       active = false;
     };
   }, [isBenchmarkLabRoute, benchmarkCaseIdFromPath]);
+
+  useEffect(() => {
+    if (!isProjectAutonomyRoute || !projectIdFromAutonomyPath) {
+      setAutonomyProjectLabel(null);
+      return;
+    }
+    let active = true;
+    const loadProjectLabel = async () => {
+      try {
+        const projects = await apiRequest('/projects');
+        if (!active) {
+          return;
+        }
+        const project = Array.isArray(projects)
+          ? projects.find((item) => item?.id === projectIdFromAutonomyPath)
+          : null;
+        setAutonomyProjectLabel(project?.name || projectIdFromAutonomyPath);
+      } catch (_) {
+        if (!active) {
+          return;
+        }
+        setAutonomyProjectLabel(projectIdFromAutonomyPath);
+      }
+    };
+    loadProjectLabel();
+    return () => {
+      active = false;
+    };
+  }, [isProjectAutonomyRoute, projectIdFromAutonomyPath]);
 
   useEffect(() => {
     if (isLegacyBenchmarkLabRoute && benchmarkLabCanonicalPath) {
@@ -382,7 +415,7 @@ export default function AppShell() {
                   ) : null}
                   <button type="button" onClick={() => navigate(location.pathname + location.search)}>debug</button>
                 </>
-              ) : isHumanGateRoute ? (
+                ) : isHumanGateRoute ? (
                 <>
                   <button
                     type="button"
@@ -393,6 +426,16 @@ export default function AppShell() {
                   <span>/</span>
                   <button type="button" onClick={() => navigate(location.pathname + location.search)}>
                     {humanGateTitle}
+                  </button>
+                </>
+              ) : isProjectAutonomyRoute ? (
+                <>
+                  <button type="button" onClick={() => navigate('/projects')}>
+                    {autonomyProjectLabel || projectIdFromAutonomyPath || 'Project'}
+                  </button>
+                  <span>/</span>
+                  <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+                    Autonomy Dashboard
                   </button>
                 </>
               ) : (

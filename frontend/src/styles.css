@@ -7914,6 +7914,24 @@ body {
   padding-top: 12px;
 }
 
+.autonomy-table-card-screen {
+  min-height: 420px;
+}
+
+.autonomy-table-card-screen .ant-card-body {
+  padding-bottom: 16px;
+}
+
+.autonomy-table-card-screen .ant-table-body {
+  padding-bottom: 8px;
+  scroll-padding-bottom: 8px;
+}
+
+.autonomy-table-card-screen .ant-pagination {
+  flex: 0 0 auto;
+  margin-top: 12px;
+}
+
 .autonomy-rank-index {
   min-width: 16px;
   color: var(--text-secondary);

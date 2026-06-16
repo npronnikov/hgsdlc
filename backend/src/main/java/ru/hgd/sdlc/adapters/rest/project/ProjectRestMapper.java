@@ -5,8 +5,10 @@ import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectCommand;
+import ru.hgd.sdlc.application.project.query.GetProjectAutonomyQuery;
 import ru.hgd.sdlc.application.project.query.GetProjectQuery;
 import ru.hgd.sdlc.application.project.query.ListProjectsQuery;
+import ru.hgd.sdlc.application.project.result.ProjectAutonomyResult;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
 
@@ -20,6 +22,10 @@ public class ProjectRestMapper {
 
     public GetProjectQuery toGetProjectQuery(UUID projectId) {
         return new GetProjectQuery(projectId);
+    }
+
+    public GetProjectAutonomyQuery toGetProjectAutonomyQuery(UUID projectId, String periodKey) {
+        return new GetProjectAutonomyQuery(projectId, periodKey);
     }
 
     public CreateProjectCommand toCreateProjectCommand(ProjectCreateRequest request) {
@@ -77,6 +83,78 @@ public class ProjectRestMapper {
                 result.lastRunId(),
                 result.updatedAt(),
                 result.resourceVersion()
+        );
+    }
+
+    public ProjectController.ProjectAutonomyResponse toProjectAutonomyResponse(ProjectAutonomyResult result) {
+        return new ProjectController.ProjectAutonomyResponse(
+                result.projectId(),
+                new ProjectController.AutonomyPeriodResponse(
+                        result.period().key(),
+                        result.period().label(),
+                        result.period().timezone(),
+                        result.period().bucketMode(),
+                        result.period().currentFrom(),
+                        result.period().currentTo(),
+                        result.period().previousFrom(),
+                        result.period().previousTo()
+                ),
+                new ProjectController.AutonomySummaryResponse(
+                        result.summary().successfulRunsCurrent(),
+                        result.summary().successfulRunsPrevious(),
+                        result.summary().deltaSuccessfulRuns(),
+                        result.summary().successfulRunsWithGatesBypassedCurrent(),
+                        result.summary().successfulRunsWithGatesBypassedPrevious(),
+                        result.summary().deltaSuccessfulRunsWithGatesBypassed(),
+                        result.summary().weightedStructuralAutonomyIndexPct(),
+                        result.summary().deltaWeightedStructuralAutonomyIndexPp(),
+                        result.summary().avgInputGateInstancesPerSuccessfulRun(),
+                        result.summary().deltaAvgInputGateInstancesPerSuccessfulRun(),
+                        result.summary().avgApprovalGateInstancesPerSuccessfulRun(),
+                        result.summary().deltaAvgApprovalGateInstancesPerSuccessfulRun(),
+                        result.summary().avgInputGateWaitMinutesPerSuccessfulRun(),
+                        result.summary().deltaAvgInputGateWaitMinutesPerSuccessfulRun(),
+                        result.summary().avgApprovalGateWaitMinutesPerSuccessfulRun(),
+                        result.summary().deltaAvgApprovalGateWaitMinutesPerSuccessfulRun(),
+                        result.summary().inputGateWaitMinutesTotal(),
+                        result.summary().approvalGateWaitMinutesTotal(),
+                        result.summary().reworkRequestedCount(),
+                        result.summary().deltaReworkRequestedCount()
+                ),
+                result.flows().stream()
+                        .map((flow) -> new ProjectController.AutonomyFlowRowResponse(
+                                flow.flowCanonicalName(),
+                                flow.rowStatus(),
+                                flow.successfulRunsCurrent(),
+                                flow.successfulRunsPrevious(),
+                                flow.deltaSuccessfulRuns(),
+                                new ProjectController.AutonomyStructuralResponse(
+                                        flow.structural().nodesAvg(),
+                                        flow.structural().inputGatesAvg(),
+                                        flow.structural().approvalGatesAvg(),
+                                        flow.structural().autonomyIndexPctAvg(),
+                                        flow.structural().deltaAutonomyIndexPp()
+                                ),
+                                new ProjectController.AutonomyActualResponse(
+                                        flow.actual().avgInputGateInstancesPerSuccessfulRun(),
+                                        flow.actual().deltaAvgInputGateInstancesPerSuccessfulRun(),
+                                        flow.actual().avgApprovalGateInstancesPerSuccessfulRun(),
+                                        flow.actual().deltaAvgApprovalGateInstancesPerSuccessfulRun()
+                                ),
+                                new ProjectController.AutonomyWaitTimeResponse(
+                                        flow.waitTime().inputGateWaitMinutesTotal(),
+                                        flow.waitTime().approvalGateWaitMinutesTotal(),
+                                        flow.waitTime().avgInputGateWaitMinutesPerSuccessfulRun(),
+                                        flow.waitTime().deltaAvgInputGateWaitMinutesPerSuccessfulRun(),
+                                        flow.waitTime().avgApprovalGateWaitMinutesPerSuccessfulRun(),
+                                        flow.waitTime().deltaAvgApprovalGateWaitMinutesPerSuccessfulRun()
+                                ),
+                                new ProjectController.AutonomyReworkResponse(
+                                        flow.rework().reworkRequestedCount(),
+                                        flow.rework().deltaReworkRequestedCount()
+                                )
+                        ))
+                        .toList()
         );
     }
 }

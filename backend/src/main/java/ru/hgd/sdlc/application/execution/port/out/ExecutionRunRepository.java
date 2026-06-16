@@ -43,6 +43,12 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
+    List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
+            UUID projectId,
+            Instant finishedFromInclusive,
+            Instant finishedToExclusive
+    );
+
     List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
             String flowCanonicalName,
             boolean debugMode,

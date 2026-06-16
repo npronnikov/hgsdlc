@@ -136,7 +136,8 @@ export default function App() {
             <Route path="audit-review" element={<AuditReview />} />
             <Route path="prompt-package" element={<PromptPackage />} />
             <Route path="artifacts" element={<Artifacts />} />
-            <Route path="autonomy" element={<Autonomy />} />
+            <Route path="autonomy" element={<Navigate to="/projects" replace />} />
+            <Route path="projects/:projectId/autonomy" element={<Autonomy />} />
             <Route path="delta-summary" element={<DeltaSummary />} />
             <Route path="product-pipeline" element={<ProductPipelineMvp />} />
             <Route path="benchmark" element={<Benchmark />} />
