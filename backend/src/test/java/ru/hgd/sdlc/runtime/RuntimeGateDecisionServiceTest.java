@@ -248,6 +248,46 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void requestReworkDiscardDoesNotMoveWorkBranchOntoHiddenCheckpoint() throws Exception {
+        String marker = "DISCARD_BRANCH_MARKER_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-rework-discard-branch-linearity",
+                humanApprovalFlowYaml("gate-rework-discard-branch-linearity", marker),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        NodeExecutionEntity targetExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-change")
+                .orElseThrow(() -> new IllegalStateException("Execution for implement-change not found"));
+        String checkpointSha = targetExecution.getPreAttemptSha();
+        Assertions.assertNotNull(checkpointSha, "Checkpoint SHA should be present before discard rework");
+
+        Path workspaceRoot = Path.of(run.getWorkspaceRoot());
+        requestReworkViaApi(
+                gate.getId(),
+                gate.getResourceVersion(),
+                "Discard changes",
+                "Rework required",
+                false
+        );
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        String currentBranch = runGit(workspaceRoot, "branch", "--show-current");
+        Assertions.assertEquals(run.getWorkBranch(), currentBranch);
+
+        GitCommandResult containsResult = runGitAllowingFailure(workspaceRoot, "branch", "--contains", checkpointSha);
+        Assertions.assertEquals(0, containsResult.exitCode(), "git branch --contains should succeed");
+        Assertions.assertFalse(
+                containsResult.output().contains(run.getWorkBranch()),
+                "Hidden checkpoint commit must not become part of work branch ancestry after discard rollback"
+        );
+    }
+
+    @Test
     void requestReworkKeepPreservesWorkspaceChanges() throws Exception {
         String marker = "KEEP_MARKER_" + UUID.randomUUID().toString().substring(0, 8);
         var flow = createPublishedFlow(
@@ -456,8 +496,21 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         );
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        RunEntity returnedRun = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity returnedFirstGate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
         Assertions.assertEquals("review-one", returnedFirstGate.getNodeId());
+
+        GitCommandResult ancestryOutput = runGitAllowingFailure(
+                Path.of(returnedRun.getWorkspaceRoot()),
+                "branch",
+                "--contains",
+                firstCheckpointSha
+        );
+        Assertions.assertEquals(0, ancestryOutput.exitCode(), "git branch --contains should succeed");
+        Assertions.assertFalse(
+                ancestryOutput.output().contains(returnedRun.getWorkBranch()),
+                "Invalidated downstream checkpoint must not become part of work branch ancestry"
+        );
 
         NodeExecutionEntity invalidatedExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-two")
@@ -1269,6 +1322,14 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     private String runGit(Path workDir, String... args) throws IOException, InterruptedException {
+        GitCommandResult result = runGitAllowingFailure(workDir, args);
+        if (result.exitCode() != 0) {
+            throw new IllegalStateException("Git command failed: git " + String.join(" ", args) + "\n" + result.output());
+        }
+        return result.output();
+    }
+
+    private GitCommandResult runGitAllowingFailure(Path workDir, String... args) throws IOException, InterruptedException {
         String[] command = new String[args.length + 1];
         command[0] = "git";
         System.arraycopy(args, 0, command, 1, args.length);
@@ -1278,9 +1339,9 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 .start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         int exitCode = process.waitFor();
-        if (exitCode != 0) {
-            throw new IllegalStateException("Git command failed: git " + String.join(" ", args) + "\n" + output);
-        }
-        return output.trim();
+        return new GitCommandResult(exitCode, output.trim());
+    }
+
+    private record GitCommandResult(int exitCode, String output) {
     }
 }

@@ -341,6 +341,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         boolean hasGateReworkRequested = false;
         boolean hasRevisitRequested = false;
         boolean hasWorkspaceRollbackApplied = false;
+        boolean rollbackPayloadHasCheckpointDetails = false;
         boolean hasGateSubmit = false;
         for (JsonNode event : events) {
             String eventType = event.path("event_type").asText();
@@ -352,6 +353,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
             }
             if ("workspace_rollback_applied".equals(eventType)) {
                 hasWorkspaceRollbackApplied = true;
+                JsonNode payload = event.path("payload");
+                rollbackPayloadHasCheckpointDetails =
+                        !payload.path("pre_attempt_sha").asText().isBlank()
+                                && !payload.path("checkpoint_ref").asText().isBlank();
             }
             if ("gate_input_submitted".equals(eventType)) {
                 hasGateSubmit = true;
@@ -360,6 +365,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(hasGateReworkRequested, "Expected gate_rework_requested event");
         Assertions.assertTrue(hasRevisitRequested, "Expected revisit_requested event");
         Assertions.assertTrue(hasWorkspaceRollbackApplied, "Expected workspace_rollback_applied event");
+        Assertions.assertTrue(rollbackPayloadHasCheckpointDetails, "Expected rollback audit payload to include checkpoint details");
         Assertions.assertTrue(hasGateSubmit, "Expected gate_input_submitted event");
     }
 
