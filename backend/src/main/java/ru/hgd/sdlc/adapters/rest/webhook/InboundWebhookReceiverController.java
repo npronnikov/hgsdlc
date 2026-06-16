@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.rest.webhook;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -25,6 +27,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/webhooks/in")
 public class InboundWebhookReceiverController {
+    private static final Logger log = LoggerFactory.getLogger(InboundWebhookReceiverController.class);
     private final HookReceiverService receiverService;
 
     public InboundWebhookReceiverController(HookReceiverService receiverService) {
@@ -66,6 +69,7 @@ public class InboundWebhookReceiverController {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<FlatInboundResponse> handleUnhandled(Exception ex) {
+        log.error("request_failed error_code=internal_error handler=inbound_webhook", ex);
         return flatError(HttpStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error");
     }
 

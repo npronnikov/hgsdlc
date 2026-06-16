@@ -122,7 +122,7 @@ public class RuntimeCommandService implements
             try {
                 startRun(runId);
             } catch (Exception ex) {
-                log.error("Failed to start run {}", runId, ex);
+                log.error("async_run_failed operation=start_run run_id={}", runId, ex);
             }
         });
     }
@@ -132,7 +132,7 @@ public class RuntimeCommandService implements
             try {
                 processRunStep(runId);
             } catch (Exception ex) {
-                log.error("Async tick failed for run {}", runId, ex);
+                log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
             }
         });
     }

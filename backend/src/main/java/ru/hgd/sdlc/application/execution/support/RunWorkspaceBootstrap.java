@@ -133,7 +133,7 @@ public class RunWorkspaceBootstrap {
 
         workspaceFs.createDirectories(runScopeRoot.resolve("context"));
         workspaceFs.createDirectories(runScopeRoot.resolve("nodes"));
-        workspaceFs.createDirectories(runScopeRoot.resolve("logs"));
+        workspaceFs.createDirectories(runWorkspacePaths.resolveRuntimeLogsRoot(run));
 
         writeContextManifest(runScopeRoot, run.getFeatureRequest(), parseContextManifestEntries(run.getContextFileManifestJson()));
         materializeAgentSettingsJson(run, projectRoot);

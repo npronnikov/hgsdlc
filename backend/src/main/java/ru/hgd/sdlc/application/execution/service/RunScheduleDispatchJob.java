@@ -47,9 +47,9 @@ public class RunScheduleDispatchJob {
         try {
             runScheduleService.dispatchDueSchedule(schedule.getId(), now);
         } catch (OptimisticLockingFailureException ex) {
-            log.debug("Schedule {} lock conflict during dispatch", schedule.getId());
+            log.warn("schedule_lock_conflict schedule_id={}", schedule.getId());
         } catch (RuntimeException ex) {
-            log.error("Failed to dispatch schedule {}", schedule.getId(), ex);
+            log.error("schedule_dispatch_failed schedule_id={}", schedule.getId(), ex);
         }
     }
 }
