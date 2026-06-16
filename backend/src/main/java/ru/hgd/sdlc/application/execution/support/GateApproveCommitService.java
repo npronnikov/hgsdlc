@@ -31,7 +31,7 @@ public class GateApproveCommitService {
         this.settingsService = settingsService;
     }
 
-    public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment) {
+    public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
         Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve(".runtime")
                 .resolve("gate-approve")
@@ -47,7 +47,7 @@ public class GateApproveCommitService {
                 "approve_add"
         ));
 
-        String message = buildApproveCommitMessage(run, gate, comment);
+        String message = buildApproveCommitMessage(run, gate, comment, approverUsername);
         CommandResult commitResult = runGit(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
@@ -125,12 +125,21 @@ public class GateApproveCommitService {
         );
     }
 
-    private String buildApproveCommitMessage(RunEntity run, GateInstanceEntity gate, String comment) {
+    private String buildApproveCommitMessage(
+            RunEntity run,
+            GateInstanceEntity gate,
+            String comment,
+            String approverUsername
+    ) {
         StringBuilder message = new StringBuilder();
         message.append("hgdlc(approve): gate=").append(gate.getId()).append(" run=").append(run.getId()).append("\n\n")
                 .append("Gate-Id: ").append(gate.getId()).append('\n')
                 .append("Run-Id: ").append(run.getId()).append('\n')
                 .append("Decision: approve");
+        String normalizedApproverUsername = TextUtil.trimToNull(approverUsername);
+        if (normalizedApproverUsername != null) {
+            message.append('\n').append("Approved-By: ").append(normalizedApproverUsername);
+        }
         String normalizedComment = normalizeGateComment(comment);
         if (normalizedComment != null) {
             message.append("\n\nGate-Comment:\n").append(normalizedComment);

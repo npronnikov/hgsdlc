@@ -347,6 +347,26 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void approveGateCommitBodyIncludesApproverUsername() throws Exception {
+        String marker = "APPROVE_USER_MARKER_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-approve-user",
+                humanApprovalFlowYaml("gate-approve-user", marker),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve with approver username");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
+        gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
+
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        Assertions.assertTrue(headBody.contains("Approved-By: flow-configurator"));
+    }
+
+    @Test
     void approveGateCommitBodySkipsGateCommentWhenCommentIsBlank() throws Exception {
         String marker = "APPROVE_BLANK_COMMENT_" + UUID.randomUUID().toString().substring(0, 8);
         var flow = createPublishedFlow(

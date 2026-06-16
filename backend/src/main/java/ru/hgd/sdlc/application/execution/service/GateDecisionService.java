@@ -130,7 +130,12 @@ public class GateDecisionService {
         enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        String approveCommitSha = gateApproveCommitService.commitApprove(ctx.run(), ctx.gate(), command.comment());
+        String approveCommitSha = gateApproveCommitService.commitApprove(
+                ctx.run(),
+                ctx.gate(),
+                command.comment(),
+                user == null ? null : user.getUsername()
+        );
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),
