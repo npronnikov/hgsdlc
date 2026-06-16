@@ -1158,7 +1158,7 @@ export default function NodeDetailPanel({
   );
 
   const infoTab = nodeExecution ? (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
+    <div className="node-detail-info-tab">
       <Descriptions size="small" column={1} bordered>
         <Descriptions.Item label="Status">
           <Tag color={STATUS_COLORS[status] || 'default'}>{status}</Tag>
@@ -1181,7 +1181,7 @@ export default function NodeDetailPanel({
       </Descriptions>
 
       {isAiNode && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="node-detail-skills-section">
           <Text strong>Skills used in this execution</Text>
           {skillsLoading && <Spin size="small" />}
           {!skillsLoading && skillsError && <Text type="danger">{skillsError}</Text>}
@@ -1190,6 +1190,7 @@ export default function NodeDetailPanel({
           )}
           {!skillsLoading && !skillsError && skillContents.length > 0 && (
             <Collapse
+              className="node-detail-skills-collapse"
               size="small"
               items={skillContents.map((skill, index) => ({
                 key: `${skill.ref}-${index}`,
@@ -1202,14 +1203,16 @@ export default function NodeDetailPanel({
                 children: skill.error ? (
                   <Text type="danger">{skill.error}</Text>
                 ) : (
-                  <Editor
-                    height="220px"
-                    language="markdown"
-                    value={skill.textContent || '(empty)'}
-                    beforeMount={configureMonacoThemes}
-                    theme={monacoTheme}
-                    options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
-                  />
+                  <div className="node-detail-skill-content">
+                    <Editor
+                      height="100%"
+                      language="markdown"
+                      value={skill.textContent || '(empty)'}
+                      beforeMount={configureMonacoThemes}
+                      theme={monacoTheme}
+                      options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+                    />
+                  </div>
                 ),
               }))}
             />
