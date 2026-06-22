@@ -96,6 +96,25 @@ class AgentWorkspaceQuarantineServiceTest {
     }
 
     @Test
+    void quarantineForCodexTouchesOnlyCodexPaths() throws Exception {
+        Path projectRoot = tempDir.resolve("project-codex");
+        Files.createDirectories(projectRoot);
+        createAgentFiles(projectRoot, "qwen", "QWEN.md");
+        createAgentFiles(projectRoot, "codex", "CODEX.md");
+        Files.writeString(projectRoot.resolve("AGENTS.md"), "codex shared", StandardCharsets.UTF_8);
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("codex");
+        service.quarantineCurrentAgentWorkspace(runForAgent("codex"), projectRoot);
+
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".codex")));
+        Assertions.assertFalse(Files.exists(projectRoot.resolve("CODEX.md")));
+        Assertions.assertFalse(Files.exists(projectRoot.resolve("AGENTS.md")));
+
+        Assertions.assertTrue(Files.exists(projectRoot.resolve(".qwen")));
+        Assertions.assertTrue(Files.exists(projectRoot.resolve("QWEN.md")));
+    }
+
+    @Test
     void restoreForPublishIsIdempotent() throws Exception {
         Path projectRoot = tempDir.resolve("project-restore");
         Files.createDirectories(projectRoot);

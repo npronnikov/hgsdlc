@@ -15,6 +15,7 @@ import java.util.UUID;
 
 @Service
 public class GateApproveCommitService {
+    private static final int MAX_GATE_COMMENT_LENGTH = 400;
 
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -30,7 +31,7 @@ public class GateApproveCommitService {
         this.settingsService = settingsService;
     }
 
-    public String commitApprove(RunEntity run, GateInstanceEntity gate) {
+    public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
         Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve(".runtime")
                 .resolve("gate-approve")
@@ -46,13 +47,10 @@ public class GateApproveCommitService {
                 "approve_add"
         ));
 
-        String message = "hgdlc(approve): gate=" + gate.getId() + " run=" + run.getId() + "\n\n"
-                + "Gate-Id: " + gate.getId() + "\n"
-                + "Run-Id: " + run.getId() + "\n"
-                + "Decision: approve";
+        String message = buildApproveCommitMessage(run, gate, comment, approverUsername);
         CommandResult commitResult = runGit(
                 run.getId(),
-                List.of("git", "commit", "-m", message),
+                List.of("git", "commit", "--allow-empty", "-m", message),
                 workingDirectory,
                 operationRoot,
                 "approve_commit"
@@ -117,9 +115,45 @@ public class GateApproveCommitService {
         if (result.exitCode() == 0) {
             return;
         }
+        String errorMessage = TextUtil.trimToNull(result.stderr());
+        if (errorMessage == null) {
+            errorMessage = TextUtil.trimToNull(result.stdout());
+        }
         throw new ValidationException(
                 operation + " failed: "
-                        + TextUtil.truncate(TextUtil.trimToNull(result.stderr()), 1000)
+                        + TextUtil.truncate(errorMessage, 1000)
         );
+    }
+
+    private String buildApproveCommitMessage(
+            RunEntity run,
+            GateInstanceEntity gate,
+            String comment,
+            String approverUsername
+    ) {
+        StringBuilder message = new StringBuilder();
+        message.append("hgdlc(approve): gate=").append(gate.getId()).append(" run=").append(run.getId()).append("\n\n")
+                .append("Gate-Id: ").append(gate.getId()).append('\n')
+                .append("Run-Id: ").append(run.getId()).append('\n')
+                .append("Decision: approve");
+        String normalizedApproverUsername = TextUtil.trimToNull(approverUsername);
+        if (normalizedApproverUsername != null) {
+            message.append('\n').append("Approved-By: ").append(normalizedApproverUsername);
+        }
+        String normalizedComment = normalizeGateComment(comment);
+        if (normalizedComment != null) {
+            message.append("\n\nGate-Comment:\n").append(normalizedComment);
+        }
+        return message.toString();
+    }
+
+    private String normalizeGateComment(String comment) {
+        String trimmed = TextUtil.trimToNull(comment);
+        if (trimmed == null) {
+            return null;
+        }
+        String normalized = trimmed.replace("\r\n", "\n").replace('\r', '\n');
+        normalized = TextUtil.truncate(normalized, MAX_GATE_COMMENT_LENGTH);
+        return TextUtil.trimToNull(normalized);
     }
 }

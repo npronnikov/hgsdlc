@@ -323,6 +323,12 @@ public class AgentWorkspaceQuarantineService {
                     new PathSpec(Path.of("GIGACODE.md"), includeMarkdownRules),
                     new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
             );
+            case "codex" -> List.of(
+                    new PathSpec(Path.of(".codex"), true),
+                    new PathSpec(Path.of("CODEX.md"), includeMarkdownRules),
+                    new PathSpec(Path.of("AGENTS.md"), includeMarkdownRules),
+                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
+            );
             default -> List.of();
         };
     }
@@ -403,7 +409,7 @@ public class AgentWorkspaceQuarantineService {
             return null;
         }
         return switch (normalized) {
-            case "qwen", "claude", "gigacode" -> normalized;
+            case "qwen", "claude", "gigacode", "codex" -> normalized;
             default -> null;
         };
     }

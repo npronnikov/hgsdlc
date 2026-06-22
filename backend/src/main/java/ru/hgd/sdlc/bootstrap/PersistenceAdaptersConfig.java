@@ -30,6 +30,7 @@ import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.webhook.*;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
@@ -43,6 +44,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
 @Configuration
 public class PersistenceAdaptersConfig {
@@ -138,6 +140,13 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
+    public ExecutionRunScheduleRepository executionRunScheduleRepository(
+            RunScheduleJpaRepository runScheduleRepository
+    ) {
+        return new RunScheduleRepositoryImpl(runScheduleRepository);
+    }
+
+    @Bean
     public ExecutionGateInstanceRepository executionGateInstanceRepository(
             GateInstanceJpaRepository gateInstanceRepository
     ) {
@@ -152,5 +161,16 @@ public class PersistenceAdaptersConfig {
     @Bean
     public ApiKeyRepository apiKeyRepository(ApiKeyJpaRepository apiKeyJpaRepository) {
         return new ApiKeyRepositoryImpl(apiKeyJpaRepository);
+    }
+
+    @Bean
+    public WebhookRepository webhookRepository(
+            OutboundHookJpaRepository outboundHooks,
+            InboundHookJpaRepository inboundHooks,
+            RunOutboundHookJpaRepository runOutboundHooks,
+            RunInboundHookJpaRepository runInboundHooks,
+            OutboundHookRecordJpaRepository outboundRecords
+    ) {
+        return new WebhookRepositoryImpl(outboundHooks, inboundHooks, runOutboundHooks, runInboundHooks, outboundRecords);
     }
 }

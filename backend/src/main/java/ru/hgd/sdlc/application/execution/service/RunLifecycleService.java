@@ -11,9 +11,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
@@ -62,8 +64,10 @@ public class RunLifecycleService {
     private final WorkspaceFs workspaceFs;
     private final CreateRunValidator createRunValidator;
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
-    private final GiveUpTransitionResolver giveUpTransitionResolver;
+    private final RevisitWorkspaceService revisitWorkspaceService;
     private final ProjectRepository projectRepository;
+    private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
+    private final HookDispatchService hookDispatchService;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -83,8 +87,10 @@ public class RunLifecycleService {
             WorkspaceFs workspaceFs,
             CreateRunValidator createRunValidator,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
-            GiveUpTransitionResolver giveUpTransitionResolver,
-            ProjectRepository projectRepository
+            RevisitWorkspaceService revisitWorkspaceService,
+            ProjectRepository projectRepository,
+            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
+            HookDispatchService hookDispatchService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -103,8 +109,10 @@ public class RunLifecycleService {
         this.workspaceFs = workspaceFs;
         this.createRunValidator = createRunValidator;
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
-        this.giveUpTransitionResolver = giveUpTransitionResolver;
+        this.revisitWorkspaceService = revisitWorkspaceService;
         this.projectRepository = projectRepository;
+        this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
+        this.hookDispatchService = hookDispatchService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -135,6 +143,13 @@ public class RunLifecycleService {
             throw new ValidationException("Flow start_node_id is required");
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
+        Set<String> requiredEnvVars = aiInstructionEnvVarScanner.collectRequiredEnvVars(flowModel);
+        Set<String> providedEnvVars = collectProvidedEnvVars(command.env());
+        Set<String> missingEnvVars = new TreeSet<>(requiredEnvVars);
+        missingEnvVars.removeAll(providedEnvVars);
+        if (!missingEnvVars.isEmpty()) {
+            throw new ValidationException("Missing env variables: " + String.join(", ", missingEnvVars));
+        }
 
         String normalizedBranch = createRunValidator.normalizeBranch(command.targetBranch());
         if (!debugMode && !settingsService.isAllowParallelRuns()) {
@@ -148,14 +163,19 @@ public class RunLifecycleService {
 
         UUID runId = UUID.randomUUID();
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());
+        if (aiSessionMode == AiSessionMode.SHARED_RUN_SESSION
+                && "codex".equals(TextUtil.normalize(flowVersion.getCodingAgent()))) {
+            throw new ValidationException("shared_run_session is not supported for codex; use isolated_attempt_sessions");
+        }
         String runSessionId = aiSessionMode == AiSessionMode.SHARED_RUN_SESSION ? UUID.randomUUID().toString() : null;
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         createRunValidator.validatePublishModeAvailability(publishMode);
+        RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
         String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), command.targetBranch());
         RunPublishStatus initialPublishStatus = RunPublishStatus.PENDING;
         RunPublishStatus initialPushStatus = switch (publishMode) {
-            case PR, BRANCH -> RunPublishStatus.PENDING;
+            case PR, BRANCH, DIRECT_PUSH -> RunPublishStatus.PENDING;
             case LOCAL -> RunPublishStatus.SKIPPED;
         };
         RunPublishStatus initialPrStatus = publishMode == RunPublishMode.PR
@@ -165,8 +185,9 @@ public class RunLifecycleService {
         var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
         workspaceFs.createDirectories(runWorkspaceRoot);
 
+        String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
         List<String> manifestEntries = List.of();
-        return runStateTxService.createRun(
+        RunEntity run = runStateTxService.createRun(
                 runId,
                 project.getId(),
                 normalizedBranch,
@@ -182,13 +203,22 @@ public class RunLifecycleService {
                 initialPrStatus,
                 flowModel.getStartNodeId(),
                 command.featureRequest().trim(),
+                environmentJson,
                 jsonPayloads.toJson(manifestEntries),
                 runWorkspaceRoot.toString(),
                 identityPort.resolveActorId(user),
                 clockPort.now(),
-                createRunValidator.resolveSkipGates(user),
-                debugMode
+                gateMode,
+                gateMode == RunGateMode.SKIP_ALL_GATES,
+                debugMode,
+                command.scheduleId(),
+                command.scheduledFor()
         );
+        hookDispatchService.registerRunHooks(
+                run.getId(),
+                command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
+        );
+        return run;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -219,8 +249,8 @@ public class RunLifecycleService {
         return runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
     }
 
-    private static final Set<String> RETRYABLE_AGENT_ERROR_CODES = Set.of(
-            "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED"
+    private static final Set<String> RETRYABLE_AI_ERROR_CODES = Set.of(
+            "NODE_VALIDATION_FAILED", "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED"
     );
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -229,33 +259,41 @@ public class RunLifecycleService {
         if (run.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
-        String actorId = identityPort.resolveActorId(user);
-        if ("NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
-            NodeExecutionEntity failedAi = findLatestFailedAiValidationExecution(run.getId())
-                    .orElseThrow(() -> new ConflictException("No failed AI validation execution found for retry"));
-            runStateTxService.resetRunForValidationRetry(run.getId(), failedAi.getNodeId(), actorId, failedAi.getAttemptNo());
-        } else if (RETRYABLE_AGENT_ERROR_CODES.contains(run.getErrorCode())) {
-            NodeExecutionEntity failedExecution = findLatestFailedExecution(run.getId(), run.getErrorCode())
-                    .orElseThrow(() -> new ConflictException("No failed execution found for retry"));
-            runStateTxService.resetRunForAgentRetry(run.getId(), failedExecution.getNodeId(), actorId,
-                    failedExecution.getAttemptNo(), run.getErrorCode());
-        } else {
+        if (!RETRYABLE_AI_ERROR_CODES.contains(run.getErrorCode())) {
             throw new ConflictException("Retry is not supported for error code: " + run.getErrorCode());
         }
-        return getRunEntity(runId);
-    }
-
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public RunEntity giveUpRun(UUID runId, User user) {
-        RunEntity run = getRunEntity(runId);
-        if (run.getStatus() != RunStatus.FAILED || !"NODE_VALIDATION_FAILED".equals(run.getErrorCode())) {
-            throw new ConflictException("Give up is allowed only for failed AI node validation");
-        }
-        String failureTarget = giveUpTransitionResolver.resolveFailureTarget(run);
-        NodeExecutionEntity failedAi = findLatestFailedAiValidationExecution(run.getId())
-                .orElseThrow(() -> new ConflictException("No failed AI validation execution found for give-up"));
         String actorId = identityPort.resolveActorId(user);
-        runStateTxService.giveUpRun(run.getId(), failureTarget, failedAi.getNodeId(), actorId);
+        NodeExecutionEntity failedExecution = findLatestRetryableFailedAiExecution(run.getId(), run.getErrorCode())
+                .orElseThrow(() -> new ConflictException("No failed AI execution found for retry"));
+        RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.rollbackFailedExecution(
+                run,
+                failedExecution.getId()
+        );
+        if (workspaceResult.preAttemptSha() != null) {
+            auditTxService.appendAudit(
+                    run.getId(),
+                    failedExecution.getId(),
+                    null,
+                    "workspace_rollback_applied",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    jsonPayloads.mapOf(
+                            "target_node_id", failedExecution.getNodeId(),
+                            "target_node_kind", NodeKind.AI,
+                            "pre_attempt_sha", workspaceResult.preAttemptSha(),
+                            "checkpoint_ref", workspaceResult.checkpointRef(),
+                            "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
+                            "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
+                    )
+            );
+        }
+        runStateTxService.resetRunForManualAiRetry(
+                run.getId(),
+                failedExecution.getNodeId(),
+                actorId,
+                failedExecution.getAttemptNo(),
+                failedExecution.getErrorCode()
+        );
         return getRunEntity(runId);
     }
 
@@ -288,7 +326,21 @@ public class RunLifecycleService {
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
 
-    private Optional<NodeExecutionEntity> findLatestFailedAiValidationExecution(UUID runId) {
+    private Set<String> collectProvidedEnvVars(Map<String, Object> env) {
+        if (env == null || env.isEmpty()) {
+            return Set.of();
+        }
+        TreeSet<String> provided = new TreeSet<>();
+        for (String key : env.keySet()) {
+            String normalized = TextUtil.trimToNull(key);
+            if (normalized != null) {
+                provided.add(normalized);
+            }
+        }
+        return provided;
+    }
+
+    private Optional<NodeExecutionEntity> findLatestRetryableFailedAiExecution(UUID runId, String errorCode) {
         List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         for (int i = executions.size() - 1; i >= 0; i--) {
             NodeExecutionEntity execution = executions.get(i);
@@ -296,21 +348,6 @@ public class RunLifecycleService {
                 continue;
             }
             if (!NodeKind.AI.equals(execution.getNodeKind())) {
-                continue;
-            }
-            if (!"NODE_VALIDATION_FAILED".equals(execution.getErrorCode())) {
-                continue;
-            }
-            return Optional.of(execution);
-        }
-        return Optional.empty();
-    }
-
-    private Optional<NodeExecutionEntity> findLatestFailedExecution(UUID runId, String errorCode) {
-        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
-        for (int i = executions.size() - 1; i >= 0; i--) {
-            NodeExecutionEntity execution = executions.get(i);
-            if (execution.getStatus() != NodeExecutionStatus.FAILED) {
                 continue;
             }
             if (errorCode != null && !errorCode.equals(execution.getErrorCode())) {

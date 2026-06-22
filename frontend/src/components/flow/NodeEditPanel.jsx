@@ -1,9 +1,13 @@
-import { Button, Card, Divider, Input, InputNumber, List, Select, Typography } from 'antd';
+import { Button, Card, Input, InputNumber, List, Select, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import { configureMonacoThemes } from '../../utils/monacoTheme.js';
 import { EXECUTION_CONTEXT_TYPES } from '../../utils/flowValidator.js';
 import { DEFAULT_AI_ROUTING_TYPE, DEFAULT_REWORK } from '../../utils/flowSerializer.js';
+import {
+  isExecutionContextSourceNodeRequired,
+  shouldShowExecutionContextSourceNode,
+} from '../../utils/flowExecutionContext.js';
 
 const { Title, Text } = Typography;
 
@@ -70,6 +74,11 @@ export function NodeEditPanel({ editor }) {
   const outputsAutoManaged = selectedNodeKind === 'human_input';
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
+  const expectedMutations = Array.isArray(selectedNode?.data?.expectedMutations)
+    ? selectedNode.data.expectedMutations
+    : [];
+  const showExpectedChangesSection = SHOW_EXPECTED_CHANGES_EDITOR || expectedMutations.length > 0;
+  const isExpectedChangesReadOnly = isReadOnly || !SHOW_EXPECTED_CHANGES_EDITOR;
   const aiRoutingType = selectedNodeKind === 'ai'
     ? ((selectedNode?.data?.routingType || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
     : DEFAULT_AI_ROUTING_TYPE;
@@ -276,9 +285,7 @@ export function NodeEditPanel({ editor }) {
           </div>
         )}
         {showExecutionContextEditor && (
-          <>
-            <Divider />
-            <div>
+            <div className="flow-section">
               <Title level={5}>Execution context</Title>
               <Text className="muted">Node input data</Text>
               {executionContextAutoManaged && (
@@ -320,7 +327,6 @@ export function NodeEditPanel({ editor }) {
                           title="Artifact lookup scope: run or project."
                           onChange={(value) => updateSelectedNodeList('executionContext', index, {
                             scope: value,
-                            node_id: value === 'project' ? undefined : entry.node_id,
                           })}
                         />
                         {selectedNodeKind === 'ai' && (
@@ -334,13 +340,15 @@ export function NodeEditPanel({ editor }) {
                             })}
                           />
                         )}
-                        {(entry.scope || 'run') === 'run' && (
+                        {shouldShowExecutionContextSourceNode(entry.scope) && (
                           <Select
                             value={entry.node_id || undefined}
                             options={nodeIdOptions.filter((opt) => opt.value !== selectedNode.id)}
-                            placeholder="source-node"
+                            placeholder={isExecutionContextSourceNodeRequired(entry.scope) ? 'source-node' : 'source-node (optional)'}
                             disabled={isReadOnly || executionContextAutoManaged}
-                            title="Source node of the artifact in the current run."
+                            title={isExecutionContextSourceNodeRequired(entry.scope)
+                              ? 'Source node of the artifact in the current run.'
+                              : 'Optional source node filter for project-scoped artifact lookup.'}
                             allowClear
                             popupClassName="node-source-select-dropdown"
                             popupMatchSelectWidth
@@ -389,7 +397,6 @@ export function NodeEditPanel({ editor }) {
                 )}
               </div>
             </div>
-          </>
         )}
 
         {selectedNodeKind === 'ai' && (
@@ -403,6 +410,17 @@ export function NodeEditPanel({ editor }) {
                   disabled={isReadOnly}
                   title="Instruction for the AI node."
                   onChange={(event) => updateSelectedNode({ instruction: event.target.value })}
+                />
+              </div>
+            </div>
+            <div>
+              <Text className="muted">Model (optional)</Text>
+              <div className="field-control">
+                <Input
+                  value={selectedNode.data.model || ''}
+                  disabled={isReadOnly}
+                  placeholder="e.g. claude-opus-4-8 - substituted as {{MODEL}} in launch command"
+                  onChange={(event) => updateSelectedNode({ model: event.target.value || null })}
                 />
               </div>
             </div>
@@ -454,9 +472,7 @@ export function NodeEditPanel({ editor }) {
         )}
 
         {selectedNodeKind === 'command' && (
-          <>
-            <Divider />
-            <div>
+          <div className="flow-section">
               <Text className="muted">Bash commands</Text>
               <div className="field-control">
                 <Input.TextArea
@@ -469,122 +485,10 @@ export function NodeEditPanel({ editor }) {
                 />
               </div>
             </div>
-          </>
-        )}
-
-        {selectedNodeKind === 'ai' && (
-          <>
-            <Divider />
-            <div>
-              <Title level={5}>Retry policy</Title>
-              <Text className="muted">Auto-retry on selected errors</Text>
-              <div className="field-control" style={{ marginTop: 8 }}>
-                <Text className="muted mono">attempts</Text>
-                <InputNumber
-                  min={1}
-                  precision={0}
-                  value={selectedNode.data.retryPolicy?.attempts ?? null}
-                  disabled={isReadOnly}
-                  placeholder="2"
-                  style={{ width: '100%' }}
-                  onChange={(value) => {
-                    if (value === null || value === undefined || Number.isNaN(value)) {
-                      updateSelectedNode({ retryPolicy: null });
-                      return;
-                    }
-                    const current = selectedNode.data.retryPolicy || { onErrors: [] };
-                    updateSelectedNode({
-                      retryPolicy: {
-                        ...current,
-                        attempts: Number.parseInt(value, 10),
-                        onErrors: Array.isArray(current.onErrors) ? current.onErrors : [],
-                      },
-                    });
-                  }}
-                />
-              </div>
-              <div className="field-control" style={{ marginTop: 8 }}>
-                <Text className="muted mono">on_errors</Text>
-                <Select
-                  mode="multiple"
-                  value={selectedNode.data.retryPolicy?.onErrors || []}
-                  options={retryErrorOptions}
-                  optionFilterProp="label"
-                  optionLabelProp="label"
-                  disabled={isReadOnly}
-                  placeholder="Select errors"
-                  onChange={(value) => {
-                    const normalized = (value || [])
-                      .map((item) => String(item || '').trim())
-                      .filter((item) => item.length > 0);
-                    const current = selectedNode.data.retryPolicy || {};
-                    if (normalized.length === 0 && !current.attempts) {
-                      updateSelectedNode({ retryPolicy: null });
-                      return;
-                    }
-                    updateSelectedNode({
-                      retryPolicy: {
-                        attempts: Number.parseInt(current.attempts, 10) || 1,
-                        onErrors: normalized,
-                      },
-                    });
-                  }}
-                />
-                {(selectedNode.data.retryPolicy?.onErrors || []).length > 0 && (
-                  <Text type="secondary" style={{ display: 'block', marginTop: 6 }}>
-                    {`Selected: ${(selectedNode.data.retryPolicy.onErrors || [])
-                      .map((code) => retryErrorLabelByCode.get(code) || 'Unknown error')
-                      .join('; ')}`}
-                  </Text>
-                )}
-              </div>
-            </div>
-            <Divider />
-            <div className="linked-block">
-              <div className="linked-header">
-                <Title level={5}>Linked skills</Title>
-                <Text className="muted">AI only</Text>
-              </div>
-              <Select
-                mode="multiple"
-                options={skillOptions}
-                value={selectedNode.data.skillRefs || []}
-                disabled={isReadOnly}
-                onChange={(value) => updateSelectedNode({ skillRefs: value })}
-                placeholder="Select skills"
-              />
-              <List
-                dataSource={selectedNode.data.skillRefs || []}
-                locale={{ emptyText: 'No linked skills' }}
-                renderItem={(ref) => {
-                  const skill = skillsCatalog.find((item) => item.canonical === ref);
-                  const description = skill?.description || '';
-                  const snippet = description.length > 80
-                    ? `${description.slice(0, 80)}...`
-                    : description;
-                  return (
-                    <List.Item className="linked-item">
-                      <div className="linked-rule-row">
-                        <span className="mono linked-rule-name">{ref}</span>
-                      </div>
-                      {snippet && (
-                        <Text type="secondary" className="linked-rule-description">
-                          {snippet}
-                        </Text>
-                      )}
-                    </List.Item>
-                  );
-                }}
-              />
-            </div>
-          </>
         )}
 
         {selectedNodeKind !== 'terminal' && (
-          <>
-            <Divider />
-
-            <div>
+          <div className="flow-section">
               <Title level={5}>Expected outputs</Title>
               <Text className="muted">Generated artifacts</Text>
               {outputsAutoManaged && (
@@ -644,53 +548,134 @@ export function NodeEditPanel({ editor }) {
                 )}
               </div>
 
-              {SHOW_EXPECTED_CHANGES_EDITOR && (
+              {showExpectedChangesSection && (
                 <>
-                  <Text className="muted" style={{ marginTop: 12 }}>Expected changes</Text>
+                  <Title level={5} style={{ marginTop: 12 }}>Expected mutations</Title>
+                  <Text className="muted">Modified artifacts</Text>
                   <div className="context-list">
-                    {(selectedNode.data.expectedMutations || []).map((entry, index) => (
+                    {expectedMutations.map((entry, index) => (
                       <div key={`mutation-${index}`} className="mutation-row">
                         <Select
                           value={entry.scope || 'project'}
                           options={SCOPE_OPTIONS}
-                          disabled={isReadOnly}
+                          disabled={isExpectedChangesReadOnly}
                           title="Scope where the expected change should happen."
                           onChange={(value) => updateSelectedNodeList('expectedMutations', index, { scope: value })}
                         />
                         <Input
                           value={entry.path || ''}
                           placeholder="path"
-                          disabled={isReadOnly}
+                          disabled={isExpectedChangesReadOnly}
                           title="Path of the file that must be changed."
                           onChange={(event) => updateSelectedNodeList('expectedMutations', index, { path: event.target.value })}
                         />
-                        <Button
-                          size="small"
-                          type="default"
-                          danger
-                          icon={<DeleteOutlined />}
-                          disabled={isReadOnly}
-                          onClick={() => removeSelectedNodeListItem('expectedMutations', index)}
+                        <Input
+                          value={entry.node_id || ''}
+                          placeholder="node_id (glob only)"
+                          disabled={isExpectedChangesReadOnly}
+                          title="Optional source node for DB-backed glob resolution."
+                          onChange={(event) => updateSelectedNodeList('expectedMutations', index, { node_id: event.target.value })}
                         />
+                        {SHOW_EXPECTED_CHANGES_EDITOR && (
+                          <Button
+                            size="small"
+                            type="default"
+                            danger
+                            icon={<DeleteOutlined />}
+                            disabled={isExpectedChangesReadOnly}
+                            onClick={() => removeSelectedNodeListItem('expectedMutations', index)}
+                          />
+                        )}
                       </div>
                     ))}
-                    <Button
-                      type="default"
-                      icon={<PlusOutlined />}
-                      disabled={isReadOnly}
-                      onClick={() => addSelectedNodeListItem('expectedMutations', { path: '', required: true, scope: 'project' })}
-                    >
-                      Add change
-                    </Button>
+                    {SHOW_EXPECTED_CHANGES_EDITOR && (
+                      <Button
+                        type="default"
+                        icon={<PlusOutlined />}
+                        disabled={isExpectedChangesReadOnly}
+                        onClick={() => addSelectedNodeListItem('expectedMutations', { path: '', required: true, scope: 'project', node_id: '' })}
+                      >
+                        Add change
+                      </Button>
+                    )}
                   </div>
                 </>
               )}
             </div>
+        )}
 
-            {selectedNodeKind === 'ai' && (
-              <>
-                <Divider />
-                <div>
+        {selectedNodeKind === 'ai' && (
+          <div className="flow-section">
+            <Title level={5}>Retry policy</Title>
+            <Text className="muted">Auto-retry on selected errors</Text>
+            <div className="field-control" style={{ marginTop: 8 }}>
+              <Text className="muted mono">attempts</Text>
+              <InputNumber
+                min={1}
+                precision={0}
+                value={selectedNode.data.retryPolicy?.attempts ?? null}
+                disabled={isReadOnly}
+                placeholder="2"
+                style={{ width: '100%' }}
+                onChange={(value) => {
+                  if (value === null || value === undefined || Number.isNaN(value)) {
+                    updateSelectedNode({ retryPolicy: null });
+                    return;
+                  }
+                  const current = selectedNode.data.retryPolicy || { onErrors: [] };
+                  updateSelectedNode({
+                    retryPolicy: {
+                      ...current,
+                      attempts: Number.parseInt(value, 10),
+                      onErrors: Array.isArray(current.onErrors) ? current.onErrors : [],
+                    },
+                  });
+                }}
+              />
+            </div>
+            <div className="field-control" style={{ marginTop: 8 }}>
+              <Text className="muted mono">on_errors</Text>
+              <Select
+                mode="multiple"
+                value={selectedNode.data.retryPolicy?.onErrors || []}
+                options={retryErrorOptions}
+                optionFilterProp="label"
+                optionLabelProp="label"
+                disabled={isReadOnly}
+                placeholder="Select errors"
+                onChange={(value) => {
+                  const normalized = (value || [])
+                    .map((item) => String(item || '').trim())
+                    .filter((item) => item.length > 0);
+                  const current = selectedNode.data.retryPolicy || {};
+                  if (normalized.length === 0 && !current.attempts) {
+                    updateSelectedNode({ retryPolicy: null });
+                    return;
+                  }
+                  updateSelectedNode({
+                    retryPolicy: {
+                      attempts: Number.parseInt(current.attempts, 10) || 1,
+                      onErrors: normalized,
+                    },
+                  });
+                }}
+              />
+              {(selectedNode.data.retryPolicy?.onErrors || []).length > 0 && (
+                <Text type="secondary" style={{ display: 'block', marginTop: 6 }}>
+                  {`Selected: ${(selectedNode.data.retryPolicy.onErrors || [])
+                    .map((code) => retryErrorLabelByCode.get(code) || 'Unknown error')
+                    .join('; ')}`}
+                </Text>
+              )}
+            </div>
+          </div>
+        )}
+
+        {selectedNodeKind !== 'terminal' && (
+            <div className="flow-section">
+              <Title level={5}>Transitions</Title>
+              {selectedNodeKind === 'ai' && (
+                <div className="transition-block">
                   <Text className="muted">Routing type</Text>
                   <div className="field-control">
                     <Select
@@ -718,99 +703,7 @@ export function NodeEditPanel({ editor }) {
                     />
                   </div>
                 </div>
-                {aiRoutingType === 'dynamic' && (
-                  <div>
-                    <Text className="muted">Dynamic handlers</Text>
-                    <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-                      Add custom `on_*` handlers used by route from step-summary.
-                    </Text>
-                    <div className="context-list">
-                      {dynamicAiHandlers.map((handler, index) => {
-                        const normalizedName = normalizeCustomHandlerName(handler?.name);
-                        const isReserved = AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
-                        return (
-                          <div key={`custom-handler-${index}`} className="context-row">
-                            <div className="context-row-header">
-                              <Text className="muted">Handler #{index + 1}</Text>
-                              <Button
-                                size="small"
-                                type="default"
-                                danger
-                                className="artifact-delete-btn"
-                                icon={<DeleteOutlined />}
-                                disabled={isReadOnly}
-                                onClick={() => removeSelectedNodeListItem('customHandlers', index)}
-                              />
-                            </div>
-                            <div className="context-row-fields">
-                              <Input
-                                value={handler?.name || ''}
-                                disabled={isReadOnly}
-                                placeholder="on_rework"
-                                title="Custom route name, e.g. on_rework"
-                                status={isReserved ? 'error' : ''}
-                                onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
-                                onBlur={(event) => {
-                                  const value = normalizeCustomHandlerName(event.target.value);
-                                  upsertAiCustomHandler(index, { name: value });
-                                }}
-                              />
-                              {isReserved && (
-                                <Text type="danger">System handler name is not allowed for dynamic routes.</Text>
-                              )}
-                              <Select
-                                value={handler?.transition || undefined}
-                                disabled={isReadOnly}
-                                allowClear
-                                options={nodeIdOptions}
-                                placeholder="Select transition target"
-                                onChange={(value) => upsertAiCustomHandler(index, { transition: value || '' })}
-                              />
-                              <InputNumber
-                                min={1}
-                                step={1}
-                                precision={0}
-                                value={handler?.maxLoopCount ?? null}
-                                disabled={isReadOnly}
-                                style={{ width: '100%' }}
-                                placeholder="max_loop_count (optional)"
-                                onChange={(value) => {
-                                  const normalized = Number.isInteger(value) && value > 0 ? value : null;
-                                  upsertAiCustomHandler(index, { maxLoopCount: normalized });
-                                }}
-                              />
-                              {isAiTargetNode(handler?.transition) && (
-                                <Select
-                                  value={handler?.sessionPolicy || undefined}
-                                  disabled={isReadOnly}
-                                  allowClear
-                                  options={SESSION_POLICY_OPTIONS}
-                                  placeholder="session_policy (optional)"
-                                  onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
-                                />
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                      <Button
-                        type="default"
-                        icon={<PlusOutlined />}
-                        disabled={isReadOnly}
-                        onClick={addAiCustomHandler}
-                      >
-                        Add handler
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-
-            <Divider />
-
-            <div>
-              <Title level={5}>Transitions</Title>
+              )}
               {(selectedNodeKind === 'ai' || selectedNodeKind === 'command') && (
                 <>
                   {(selectedNodeKind === 'command' || aiRoutingType === 'static') && (
@@ -891,6 +784,92 @@ export function NodeEditPanel({ editor }) {
                     </>
                   )}
                 </>
+              )}
+              {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
+                <div className="transition-block">
+                  <Text className="muted">Dynamic handlers</Text>
+                  <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
+                    Add custom `on_*` handlers used by route from step-summary.
+                  </Text>
+                  <div className="context-list">
+                    {dynamicAiHandlers.map((handler, index) => {
+                      const normalizedName = normalizeCustomHandlerName(handler?.name);
+                      const isReserved = AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
+                      return (
+                        <div key={`custom-handler-${index}`} className="context-row">
+                          <div className="context-row-header">
+                            <Text className="muted">Handler #{index + 1}</Text>
+                            <Button
+                              size="small"
+                              type="default"
+                              danger
+                              className="artifact-delete-btn"
+                              icon={<DeleteOutlined />}
+                              disabled={isReadOnly}
+                              onClick={() => removeSelectedNodeListItem('customHandlers', index)}
+                            />
+                          </div>
+                          <div className="context-row-fields">
+                            <Input
+                              value={handler?.name || ''}
+                              disabled={isReadOnly}
+                              placeholder="on_rework"
+                              title="Custom route name, e.g. on_rework"
+                              status={isReserved ? 'error' : ''}
+                              onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
+                              onBlur={(event) => {
+                                const value = normalizeCustomHandlerName(event.target.value);
+                                upsertAiCustomHandler(index, { name: value });
+                              }}
+                            />
+                            {isReserved && (
+                              <Text type="danger">System handler name is not allowed for dynamic routes.</Text>
+                            )}
+                            <Select
+                              value={handler?.transition || undefined}
+                              disabled={isReadOnly}
+                              allowClear
+                              options={nodeIdOptions}
+                              placeholder="Select transition target"
+                              onChange={(value) => upsertAiCustomHandler(index, { transition: value || '' })}
+                            />
+                            <InputNumber
+                              min={1}
+                              step={1}
+                              precision={0}
+                              value={handler?.maxLoopCount ?? null}
+                              disabled={isReadOnly}
+                              style={{ width: '100%' }}
+                              placeholder="max_loop_count (optional)"
+                              onChange={(value) => {
+                                const normalized = Number.isInteger(value) && value > 0 ? value : null;
+                                upsertAiCustomHandler(index, { maxLoopCount: normalized });
+                              }}
+                            />
+                            {isAiTargetNode(handler?.transition) && (
+                              <Select
+                                value={handler?.sessionPolicy || undefined}
+                                disabled={isReadOnly}
+                                allowClear
+                                options={SESSION_POLICY_OPTIONS}
+                                placeholder="session_policy (optional)"
+                                onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <Button
+                      type="default"
+                      icon={<PlusOutlined />}
+                      disabled={isReadOnly}
+                      onClick={addAiCustomHandler}
+                    >
+                      Add handler
+                    </Button>
+                  </div>
+                </div>
               )}
               {selectedNodeKind === 'human_input' && (
                 <>
@@ -979,7 +958,46 @@ export function NodeEditPanel({ editor }) {
                 </>
               )}
             </div>
-          </>
+        )}
+
+        {selectedNodeKind === 'ai' && (
+          <div className="flow-section linked-block">
+            <div className="linked-header">
+              <Title level={5}>Linked skills</Title>
+              <Text className="muted">AI only</Text>
+            </div>
+            <Select
+              mode="multiple"
+              options={skillOptions}
+              value={selectedNode.data.skillRefs || []}
+              disabled={isReadOnly}
+              onChange={(value) => updateSelectedNode({ skillRefs: value })}
+              placeholder="Select skills"
+            />
+            <List
+              dataSource={selectedNode.data.skillRefs || []}
+              locale={{ emptyText: 'No linked skills' }}
+              renderItem={(ref) => {
+                const skill = skillsCatalog.find((item) => item.canonical === ref);
+                const description = skill?.description || '';
+                const snippet = description.length > 80
+                  ? `${description.slice(0, 80)}...`
+                  : description;
+                return (
+                  <List.Item className="linked-item">
+                    <div className="linked-rule-row">
+                      <span className="mono linked-rule-name">{ref}</span>
+                    </div>
+                    {snippet && (
+                      <Text type="secondary" className="linked-rule-description">
+                        {snippet}
+                      </Text>
+                    )}
+                  </List.Item>
+                );
+              }}
+            />
+          </div>
         )}
       </div>
     </Card>

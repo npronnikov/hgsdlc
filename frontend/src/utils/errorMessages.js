@@ -93,6 +93,8 @@ const RULES = [
   { re: /expected_mutations entry is required: (.+)/i, msg: (_, id) => `expected_mutations entry is required: ${id}` },
   { re: /expected_mutations required flag is missing: (.+)/i, msg: (_, id) => `expected_mutations required flag is missing: ${id}` },
   { re: /expected_mutations path is required: (.+)/i, msg: (_, id) => `expected_mutations path is required: ${id}` },
+  { re: /expected_mutations only supports project scope: (.+)/i, msg: (_, id) => `expected_mutations supports only scope=project: ${id}` },
+  { re: /expected_mutations node_id is only allowed for glob paths: (.+)/i, msg: (_, id) => `expected_mutations node_id is allowed only for glob paths: ${id}` },
   { re: /skill_refs only allowed for AI nodes: (.+)/i, msg: (_, id) => `skill_refs are allowed only for AI nodes: ${id}` },
   { re: /Start AI node requires instruction: (.+)/i, msg: (_, id) => `Start AI node requires instruction: ${id}` },
   { re: /Executor node requires on_success: (.+)/i, msg: (_, id) => `Executor node requires on_success: ${id}` },

@@ -3,10 +3,13 @@ package ru.hgd.sdlc.application.execution.support;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -14,8 +17,13 @@ import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.file.FileSystems;
 import java.nio.file.Path;
+import java.nio.file.PathMatcher;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.UUID;
 
 @Component
 public class ArtifactPathResolver {
@@ -24,17 +32,20 @@ public class ArtifactPathResolver {
     private final WorkspaceFs workspaceFs;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final WorkspacePort workspacePort;
+    private final ExecutionArtifactVersionRepository artifactVersionRepository;
 
     public ArtifactPathResolver(
             RunWorkspacePaths runWorkspacePaths,
             WorkspaceFs workspaceFs,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
-            WorkspacePort workspacePort
+            WorkspacePort workspacePort,
+            ExecutionArtifactVersionRepository artifactVersionRepository
     ) {
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspaceFs = workspaceFs;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.workspacePort = workspacePort;
+        this.artifactVersionRepository = artifactVersionRepository;
     }
 
     public ArtifactScope toArtifactScope(String scopeRaw) {
@@ -101,6 +112,10 @@ public class ArtifactPathResolver {
     public Path resolveArtifactRefPath(RunEntity run, String sourceNodeId, String scopeRaw, String fileName) {
         if ("project".equals(defaultScope(scopeRaw))) {
             if (runWorkspacePaths.isGlobPattern(fileName)) {
+                if (sourceNodeId != null && !sourceNodeId.isBlank()) {
+                    return resolveArtifactRefGlobMatchFromDb(
+                            run.getId(), sourceNodeId, runWorkspacePaths.resolveProjectRoot(run), fileName);
+                }
                 return resolveArtifactRefGlobMatch(runWorkspacePaths.resolveProjectRoot(run), fileName);
             }
             return runWorkspacePaths.resolvePath(run, "project", fileName);
@@ -127,19 +142,7 @@ public class ArtifactPathResolver {
     }
 
     public Path resolveArtifactRefGlobMatch(Path base, String pattern) {
-        List<Path> matches;
-        try {
-            matches = workspacePort.glob(base, pattern).stream()
-                    .map((path) -> path.toAbsolutePath().normalize())
-                    .filter((path) -> path.startsWith(base))
-                    .sorted((left, right) -> left.toString().compareTo(right.toString()))
-                    .toList();
-        } catch (IOException ex) {
-            throw new RunStepService.NodeFailureException(
-                    "MISSING_EXECUTION_CONTEXT",
-                    "Failed to resolve artifact_ref glob: " + pattern,
-                    false);
-        }
+        List<Path> matches = resolveGlobMatches(base, pattern);
         if (matches.isEmpty()) {
             return null;
         }
@@ -150,5 +153,69 @@ public class ArtifactPathResolver {
                     false);
         }
         return matches.getFirst();
+    }
+
+    private Path resolveArtifactRefGlobMatchFromDb(
+            UUID runId, String nodeId, Path projectRoot, String relativeGlobPattern) {
+        List<Path> matches = resolveDbGlobMatches(runId, nodeId, projectRoot, relativeGlobPattern);
+        if (matches.isEmpty()) {
+            return null;
+        }
+        if (matches.size() > 1) {
+            throw new RunStepService.NodeFailureException(
+                    "MISSING_EXECUTION_CONTEXT",
+                    "artifact_ref glob matched multiple DB records for node " + nodeId
+                            + ": " + relativeGlobPattern + " (matches: " + matches.size() + ")",
+                    false);
+        }
+        return matches.getFirst();
+    }
+
+    public List<Path> resolveExpectedMutationCandidatePaths(RunEntity run, PathRequirement requirement) {
+        if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
+            return List.of();
+        }
+        if (!runWorkspacePaths.isGlobPattern(requirement.getPath())) {
+            return List.of(runWorkspacePaths.resolvePath(run, requirement.getScope(), requirement.getPath()));
+        }
+        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
+        if (requirement.getNodeId() != null && !requirement.getNodeId().isBlank()) {
+            return resolveDbGlobMatches(run.getId(), requirement.getNodeId(), projectRoot, requirement.getPath());
+        }
+        return resolveGlobMatches(projectRoot, requirement.getPath());
+    }
+
+    private List<Path> resolveGlobMatches(Path base, String pattern) {
+        try {
+            return workspacePort.glob(base, pattern).stream()
+                    .map((path) -> path.toAbsolutePath().normalize())
+                    .filter((path) -> path.startsWith(base))
+                    .sorted((left, right) -> left.toString().compareTo(right.toString()))
+                    .toList();
+        } catch (IOException ex) {
+            throw new RunStepService.NodeFailureException(
+                    "MISSING_EXECUTION_CONTEXT",
+                    "Failed to resolve artifact_ref glob: " + pattern,
+                    false);
+        }
+    }
+
+    private List<Path> resolveDbGlobMatches(
+            UUID runId, String nodeId, Path projectRoot, String relativeGlobPattern) {
+        List<ArtifactVersionEntity> candidates =
+                artifactVersionRepository.findByRunIdAndNodeIdAndKind(runId, nodeId, ArtifactKind.PRODUCED);
+
+        PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + relativeGlobPattern);
+
+        return candidates.stream()
+                .map(av -> Path.of(av.getPath()).toAbsolutePath().normalize())
+                .filter(abs -> abs.startsWith(projectRoot))
+                .map(abs -> projectRoot.relativize(abs))
+                .filter(matcher::matches)
+                .map(rel -> projectRoot.resolve(rel).normalize())
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new))
+                .stream()
+                .sorted(Comparator.comparing(Path::toString))
+                .toList();
     }
 }

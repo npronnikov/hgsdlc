@@ -19,6 +19,7 @@ import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -71,9 +72,16 @@ public class ExternalRuntimeController {
                 request.featureRequest(),
                 aiSessionMode,
                 publishMode,
+                request.gateMode(),
                 request.workBranch(),
                 request.prCommitStrategy(),
-                request.debugMode()
+                request.env(),
+                request.outboundHooks() == null ? java.util.List.of() : request.outboundHooks().stream()
+                        .map(hook -> new ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry(hook.hookId()))
+                        .toList(),
+                request.debugMode(),
+                null,
+                null
         );
 
         RunEntity run = executionCommandUseCase.createRun(command, null);
@@ -98,11 +106,16 @@ public class ExternalRuntimeController {
             @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("env") Map<String, Object> env,
+            @JsonProperty("outbound_hooks") java.util.List<ExternalRunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode
     ) {}
+
+    record ExternalRunOutboundHookRequest(@JsonProperty("hook_id") UUID hookId) {}
 
     @ExceptionHandler(ForbiddenException.class)
     @ResponseStatus(HttpStatus.FORBIDDEN)

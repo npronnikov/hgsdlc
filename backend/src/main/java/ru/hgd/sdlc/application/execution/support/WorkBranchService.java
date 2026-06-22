@@ -13,6 +13,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -77,16 +78,16 @@ public class WorkBranchService {
                 throw new NodeFailureException("CHECKOUT_FAILED", "Failed to clean project root before checkout");
             }
         }
-        workspaceFs.createDirectories(runWorkspaceRoot);
         try {
-            CommandResult cloneResult = executeGitCommand(
+            CommandResult rawCloneResult = executeGitCommand(
                     run.getId(),
                     List.of("git", "clone", "--branch", run.getTargetBranch(), "--single-branch", repoUrl, projectRoot.toString()),
-                    runWorkspaceRoot,
+                    workspaceParent,
                     settingsService.getAiTimeoutSeconds(),
                     checkoutStdout,
                     checkoutStderr
             );
+            CommandResult cloneResult = relocateCheckoutResult(run, rawCloneResult, checkoutStdout, checkoutStderr);
             if (cloneResult.exitCode() != 0) {
                 String stderr = TextUtil.trimToNull(cloneResult.stderr());
                 String reason = stderr == null ? "unknown git error" : TextUtil.truncate(stderr, 2000);
@@ -109,9 +110,11 @@ public class WorkBranchService {
                         )
                 );
             }
-            prepareWorkBranch(run, projectRoot, runWorkspaceRoot);
+            prepareWorkBranch(run, projectRoot);
             return cloneResult;
         } catch (IOException ex) {
+            checkoutStdout = relocateCheckoutLog(run, checkoutStdout, "checkout.stdout.log");
+            checkoutStderr = relocateCheckoutLog(run, checkoutStderr, "checkout.stderr.log");
             throw new NodeFailureException(
                     "CHECKOUT_FAILED",
                     "git clone I/O failure: " + ex.getMessage()
@@ -129,11 +132,10 @@ public class WorkBranchService {
         }
     }
 
-    public void prepareWorkBranch(RunEntity run, Path projectRoot, Path runWorkspaceRoot) {
-        Path workspaceParent = runWorkspaceRoot.getParent() == null ? runWorkspaceRoot : runWorkspaceRoot.getParent();
-        String suffix = run.getId() + ".work-branch";
-        Path stdoutPath = workspaceParent.resolve(suffix + ".stdout.log");
-        Path stderrPath = workspaceParent.resolve(suffix + ".stderr.log");
+    public void prepareWorkBranch(RunEntity run, Path projectRoot) {
+        Path runtimeLogsRoot = runWorkspacePaths.resolveRuntimeLogsRoot(run);
+        Path stdoutPath = runtimeLogsRoot.resolve("work-branch.stdout.log");
+        Path stderrPath = runtimeLogsRoot.resolve("work-branch.stderr.log");
 
         CommandResult existsResult;
         try {
@@ -210,9 +212,9 @@ public class WorkBranchService {
     }
 
     public String readGitHead(RunEntity run, Path projectRoot) {
-        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
-        Path stdoutPath = runScopeRoot.resolve("logs").resolve("git-head.stdout.log");
-        Path stderrPath = runScopeRoot.resolve("logs").resolve("git-head.stderr.log");
+        Path runtimeLogsRoot = runWorkspacePaths.resolveRuntimeLogsRoot(run);
+        Path stdoutPath = runtimeLogsRoot.resolve("git-head.stdout.log");
+        Path stderrPath = runtimeLogsRoot.resolve("git-head.stderr.log");
         try {
             CommandResult result = executeGitCommand(
                     null,
@@ -262,6 +264,32 @@ public class WorkBranchService {
     private CommandResult executeGitCommand(UUID runId, List<String> command, Path workingDirectory,
                                              int timeoutSeconds, Path stdoutPath, Path stderrPath) throws IOException {
         return gitCommandRunner.runGitCommand(runId, command, workingDirectory, timeoutSeconds, stdoutPath, stderrPath);
+    }
+
+    private CommandResult relocateCheckoutResult(RunEntity run, CommandResult result, Path stdoutPath, Path stderrPath) {
+        Path relocatedStdout = relocateCheckoutLog(run, stdoutPath, "checkout.stdout.log");
+        Path relocatedStderr = relocateCheckoutLog(run, stderrPath, "checkout.stderr.log");
+        return new CommandResult(
+                result.exitCode(),
+                result.stdout(),
+                result.stderr(),
+                relocatedStdout.toString(),
+                relocatedStderr.toString()
+        );
+    }
+
+    private Path relocateCheckoutLog(RunEntity run, Path source, String targetFileName) {
+        Path target = runWorkspacePaths.resolveRuntimeLogsRoot(run).resolve(targetFileName);
+        if (source.equals(target) || !workspacePort.exists(source)) {
+            return target;
+        }
+        try {
+            workspacePort.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+            workspacePort.deleteIfExists(source);
+            return target;
+        } catch (IOException ex) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Failed to relocate checkout log: " + source);
+        }
     }
 
     private void deleteDirectoryContents(Path directory) {

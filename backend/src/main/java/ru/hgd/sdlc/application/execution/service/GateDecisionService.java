@@ -31,6 +31,7 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -42,6 +43,7 @@ import java.util.function.Consumer;
 
 @Service
 public class GateDecisionService {
+    private static final String BENCHMARK_SYSTEM_USERNAME = "benchmark-system";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -125,9 +127,15 @@ public class GateDecisionService {
         gateDecisionPolicyService.validateApproveCommand(command);
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateApproveGateState(gate, command.expectedGateVersion()));
+        enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        String approveCommitSha = gateApproveCommitService.commitApprove(ctx.run(), ctx.gate());
+        String approveCommitSha = gateApproveCommitService.commitApprove(
+                ctx.run(),
+                ctx.gate(),
+                command.comment(),
+                user == null ? null : user.getUsername()
+        );
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),
@@ -151,6 +159,7 @@ public class GateDecisionService {
         gateDecisionPolicyService.validateReworkCommand(command);
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion()));
+        enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_REWORK);
         if (transitionTarget == null) {
@@ -219,6 +228,18 @@ public class GateDecisionService {
 
     private record GateContext(
             GateInstanceEntity gate, RunEntity run, FlowModel flowModel, NodeModel node) {}
+
+    private void enforceBenchmarkGateManualDecisionAllowed(RunEntity run, User user) {
+        String flowCanonicalName = run == null ? null : TextUtil.trimToNull(run.getFlowCanonicalName());
+        if (flowCanonicalName == null || !flowCanonicalName.startsWith("benchmark:")) {
+            return;
+        }
+        String actorUsername = user == null ? null : TextUtil.trimToNull(user.getUsername());
+        if (BENCHMARK_SYSTEM_USERNAME.equals(actorUsername)) {
+            return;
+        }
+        throw new ForbiddenException("Benchmark gates must be resolved from Benchmark Lab");
+    }
 
     private GateInstanceEntity getGateEntity(UUID gateId) {
         return gateInstanceRepository.findById(gateId)

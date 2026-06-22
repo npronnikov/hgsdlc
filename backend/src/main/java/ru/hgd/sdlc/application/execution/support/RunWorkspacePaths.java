@@ -45,6 +45,12 @@ public class RunWorkspacePaths {
         return resolveProjectScopeRoot(resolveRunWorkspaceRoot(run));
     }
 
+    public Path resolveRuntimeLogsRoot(RunEntity run) {
+        Path path = resolveRunScopeRoot(resolveRunWorkspaceRoot(run)).resolve("logs");
+        workspaceFs.createDirectories(path);
+        return path;
+    }
+
     public Path resolveNodeExecutionRoot(RunEntity run, NodeExecutionEntity execution) {
         Path path = resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
                 .resolve("nodes")

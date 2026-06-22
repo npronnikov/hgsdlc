@@ -46,6 +46,18 @@ class SkillTemplateControllerTest {
     }
 
     @Test
+    void getTemplateForCodexProviderReturnsContent() throws Exception {
+        String token = loginAsTestUser();
+
+        mockMvc.perform(get("/api/skill-templates/codex")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.provider").value("codex"))
+                .andExpect(jsonPath("$.data.template").isString())
+                .andExpect(jsonPath("$.data.frontmatterSummary").isArray());
+    }
+
+    @Test
     void getTemplateForUnknownProviderReturns400() throws Exception {
         String token = loginAsTestUser();
 

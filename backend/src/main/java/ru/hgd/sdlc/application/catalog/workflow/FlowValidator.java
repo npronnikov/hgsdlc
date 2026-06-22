@@ -493,6 +493,9 @@ public class FlowValidator {
             if (entry.getPath() == null || entry.getPath().isBlank()) {
                 errors.add("execution_context path is required: " + node.getId());
             } else {
+                if (isGlobInFileName(entry.getPath())) {
+                    errors.add("execution_context glob in file name is forbidden: " + node.getId() + " -> " + entry.getPath());
+                }
                 String scope = normalize(entry.getScope());
                 if (scope == null) {
                     errors.add("execution_context scope is required: " + node.getId());
@@ -524,6 +527,8 @@ public class FlowValidator {
                 }
                 if (entry.getPath() == null || entry.getPath().isBlank()) {
                     errors.add("produced_artifacts path is required: " + node.getId());
+                } else if (isGlobInFileName(entry.getPath())) {
+                    errors.add("produced_artifacts glob in file name is forbidden: " + node.getId() + " -> " + entry.getPath());
                 }
                 String scope = normalize(entry.getScope());
                 if (scope == null) {
@@ -553,6 +558,12 @@ public class FlowValidator {
                     errors.add("expected_mutations scope is required: " + node.getId());
                 } else if (!Set.of("project", "run").contains(scope)) {
                     errors.add("Unsupported expected_mutations scope: " + node.getId());
+                } else if (!"project".equals(scope)) {
+                    errors.add("expected_mutations only supports project scope: " + node.getId());
+                }
+                boolean glob = isGlobPattern(entry.getPath());
+                if (!glob && entry.getNodeId() != null && !entry.getNodeId().isBlank()) {
+                    errors.add("expected_mutations node_id is only allowed for glob paths: " + node.getId());
                 }
             }
         }
@@ -775,6 +786,30 @@ public class FlowValidator {
             return null;
         }
         return trimmed;
+    }
+
+    private boolean isGlobInFileName(String path) {
+        String normalized = normalizePath(path);
+        if (normalized == null) {
+            return false;
+        }
+        int slash = normalized.lastIndexOf('/');
+        String fileName = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+        if (fileName.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < fileName.length(); i++) {
+            char ch = fileName.charAt(i);
+            if (ch == '*' || ch == '?' || ch == '[' || ch == ']') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isGlobPattern(String path) {
+        String normalized = normalizePath(path);
+        return normalized != null && normalized.contains("*");
     }
 
     private record HumanInputArtifactExpectation(

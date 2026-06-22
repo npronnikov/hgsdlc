@@ -24,9 +24,24 @@ public class RuntimeRestMapper {
                 request.featureRequest(),
                 request.aiSessionMode(),
                 request.publishMode(),
+                request.gateMode(),
                 request.workBranch(),
                 request.prCommitStrategy(),
-                request.debugMode()
+                request.env(),
+                request.outboundHooks() == null ? List.of() : request.outboundHooks().stream()
+                        .map(hook -> new RunOutboundHookEntry(hook.hookId()))
+                        .toList(),
+                request.debugMode(),
+                null,
+                null
+        );
+    }
+
+    public PurgeRunsBeforeCommand toPurgeRunsBeforeCommand(RuntimeController.RunPurgeRequest request, String requestedBy) {
+        return new PurgeRunsBeforeCommand(
+                request == null ? null : request.deleteBefore(),
+                request != null && Boolean.TRUE.equals(request.dryRun()),
+                requestedBy
         );
     }
 
@@ -42,11 +57,16 @@ public class RuntimeRestMapper {
     }
 
     public RuntimeController.RunResponse toRunResponse(RunEntity run, GateInstanceEntity currentGate) {
-        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate));
+        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate), null, parseJson(run.getTokenUsageJson()));
     }
 
     public RuntimeController.RunResponse toRunResponseWithFlowSnapshot(RunEntity run, GateInstanceEntity currentGate) {
-        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate), parseJson(run.getFlowSnapshotJson()));
+        return RuntimeController.RunResponse.from(
+                run,
+                toGateSummaryResponse(currentGate),
+                parseJson(run.getFlowSnapshotJson()),
+                parseJson(run.getTokenUsageJson())
+        );
     }
 
     public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateInstanceEntity gate) {
@@ -69,7 +89,7 @@ public class RuntimeRestMapper {
     }
 
     public RuntimeController.NodeExecutionResponse toNodeExecutionResponse(NodeExecutionEntity execution) {
-        return RuntimeController.NodeExecutionResponse.from(execution);
+        return RuntimeController.NodeExecutionResponse.from(execution, parseJson(execution.getTokenUsageJson()));
     }
 
     public RuntimeController.ArtifactResponse toArtifactResponse(ru.hgd.sdlc.domain.execution.ArtifactVersionEntity artifact) {
@@ -189,6 +209,14 @@ public class RuntimeRestMapper {
                 result.events().stream().map(this::toAuditEventResponse).toList(),
                 result.nextCursor(),
                 result.hasMore()
+        );
+    }
+
+    public RuntimeController.RunPurgeResponse toRunPurgeResponse(PurgeRunsBeforeResult result) {
+        return new RuntimeController.RunPurgeResponse(
+                result.candidateRunCount(),
+                result.benchmarkReferenceCount(),
+                result.workspaceDirectoryCount()
         );
     }
 

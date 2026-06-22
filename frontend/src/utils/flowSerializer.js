@@ -152,6 +152,7 @@ export function toNodeData(node, isStart) {
       };
     }),
     instruction: node.instruction || '',
+    model: node.model || '',
     retryPolicy,
     routingType,
     customHandlers,
@@ -159,7 +160,10 @@ export function toNodeData(node, isStart) {
     allowedRoles: node.allowed_roles || node.allowedRoles || [],
     responseSchema: node.response_schema ? JSON.stringify(node.response_schema, null, 2) : '',
     producedArtifacts,
-    expectedMutations: node.expected_mutations || node.expectedMutations || [],
+    expectedMutations: (node.expected_mutations || node.expectedMutations || []).map((mutation) => ({
+      ...mutation,
+      node_id: mutation?.node_id || mutation?.nodeId || '',
+    })),
     onSuccess: extractHandlerTransition(node.on_success || node.onSuccess),
     onFailure: extractHandlerTransition(node.on_failure || node.onFailure),
     onSubmit: extractHandlerTransition(node.on_submit || node.onSubmit),

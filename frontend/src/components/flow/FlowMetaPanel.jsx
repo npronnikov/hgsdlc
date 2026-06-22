@@ -68,6 +68,7 @@ export function FlowMetaPanel({ editor }) {
                 { value: 'qwen', label: 'qwen' },
                 { value: 'gigacode', label: 'gigacode' },
                 { value: 'claude', label: 'claude' },
+                { value: 'codex', label: 'codex' },
               ]}
               placeholder="Select coding agent"
               title="Which coding agent this flow is executed with."
@@ -211,7 +212,7 @@ export function FlowMetaPanel({ editor }) {
               options={nodes
                 .filter((node) => (node.data?.nodeKind || node.data?.type) === 'terminal')
                 .map((node) => ({ value: node.id, label: node.id }))}
-              title="Terminal node used for implicit failure and give-up path."
+              title="Terminal node used for implicit failure transitions after unrecoverable run errors."
             />
           </div>
         </div>

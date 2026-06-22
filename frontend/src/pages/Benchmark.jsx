@@ -8,12 +8,14 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
+import { benchmarkLabPath } from '../utils/benchmarkRoutes.js';
 
 const { Text, Paragraph } = Typography;
 const CODING_AGENT_OPTIONS = [
   { value: 'qwen', label: 'qwen' },
   { value: 'gigacode', label: 'gigacode' },
   { value: 'claude', label: 'claude' },
+  { value: 'codex', label: 'codex' },
 ];
 const RUNS_PREVIEW_LIMIT = 2;
 const SORT_OPTIONS = [
@@ -259,7 +261,7 @@ export default function Benchmark() {
       }
       message.success('Benchmark run started');
       setRunModalOpen(false);
-      navigate(`/benchmark/lab/${runModalCase.id}`);
+      navigate(benchmarkLabPath(runModalCase.id));
     } catch (err) {
       message.error(err.message || 'Failed to start run');
     } finally {
@@ -350,7 +352,7 @@ export default function Benchmark() {
       key={run.id}
       type="button"
       className="benchmark-table-run-chip"
-      onClick={(e) => { e.stopPropagation(); navigate(`/benchmark/lab/${run.case_id || bc.id}`); }}
+      onClick={(e) => { e.stopPropagation(); navigate(benchmarkLabPath(run.case_id || bc.id)); }}
     >
       <div className="benchmark-table-run-title">
         {run.artifact_id || run.artifact_type || formatStatus(run.status)}
@@ -518,25 +520,25 @@ export default function Benchmark() {
 
       <Row gutter={[10, 10]} className="gates-inbox-summary-grid">
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card">
+          <Card className="gates-inbox-summary-card" hoverable size="small">
             <div className="card-label">Cases</div>
             <div className="gates-inbox-summary-value">{stats.cases}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting" hoverable size="small">
             <div className="card-label">Running</div>
             <div className="gates-inbox-summary-value">{stats.running}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval" hoverable size="small">
             <div className="card-label">Waiting Comparison</div>
             <div className="gates-inbox-summary-value">{stats.waiting}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-input">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-input" hoverable size="small">
             <div className="card-label">Completed</div>
             <div className="gates-inbox-summary-value">{stats.completed}</div>
           </Card>
@@ -566,7 +568,7 @@ export default function Benchmark() {
               ),
             }}
             rowClassName={rowClassName}
-            onRow={(bc) => ({ onClick: () => navigate(`/benchmark/lab/${bc.id}`) })}
+            onRow={(bc) => ({ onClick: () => navigate(benchmarkLabPath(bc.id)) })}
           />
         ) : (
           <div className="benchmark-mobile-list">
@@ -585,7 +587,7 @@ export default function Benchmark() {
                     key={bc.id}
                     size="small"
                     className={`benchmark-mobile-card ${rowClassName(bc)}`}
-                    onClick={() => navigate(`/benchmark/lab/${bc.id}`)}
+                    onClick={() => navigate(benchmarkLabPath(bc.id))}
                   >
                     <div className="benchmark-mobile-head">
                       <div className="benchmark-table-case-main">{caseDisplayName(bc)}</div>
@@ -728,13 +730,24 @@ export default function Benchmark() {
         destroyOnClose
       >
         <Form form={runForm} layout="vertical" onFinish={handleStartRun} style={{ marginTop: 16 }}>
-          <Form.Item
-            label="Coding agent"
-            name="coding_agent"
-            rules={[{ required: true, message: 'Coding agent is required' }]}
-          >
-            <Select options={CODING_AGENT_OPTIONS} />
-          </Form.Item>
+          <Row gutter={12}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Coding agent"
+                name="coding_agent"
+                rules={[{ required: true, message: 'Coding agent is required' }]}
+              >
+                <Select options={CODING_AGENT_OPTIONS} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item label="Project" name="project_id">
+                <Select
+                  options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
           {normalizeCodingAgent(runFormCodingAgent)
             && runtimeCodingAgent
             && normalizeCodingAgent(runFormCodingAgent) !== runtimeCodingAgent && (
@@ -745,11 +758,6 @@ export default function Benchmark() {
                 message={`Runtime coding_agent is "${runtimeCodingAgent}". Run with "${normalizeCodingAgent(runFormCodingAgent)}" will fail (CODING_AGENT_MISMATCH).`}
               />
           )}
-          <Form.Item label="Project" name="project_id">
-            <Select
-              options={projects.map((p) => ({ value: p.id, label: p.name }))}
-            />
-          </Form.Item>
           <Form.Item label="Instruction" name="instruction">
             <Input.TextArea rows={4} />
           </Form.Item>

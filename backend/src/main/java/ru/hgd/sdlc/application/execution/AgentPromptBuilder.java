@@ -212,14 +212,13 @@ public class AgentPromptBuilder {
     }
 
     private String buildFooterSection(List<String> skills, PromptTexts texts) {
-        StringBuilder sb = new StringBuilder();
         if (skills == null || skills.isEmpty()) {
-            sb.append(texts.footerNoSkills()).append("\n");
-        } else {
-            sb.append(texts.skillsListHeader()).append("\n");
-            for (String skill : skills) {
-                sb.append("- ").append(skill).append("\n");
-            }
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(texts.skillsListHeader()).append("\n");
+        for (String skill : skills) {
+            sb.append("- ").append(skill).append("\n");
         }
         sb.append("\n");
         return sb.toString();

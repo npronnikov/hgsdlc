@@ -9,10 +9,12 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -21,6 +23,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
@@ -28,6 +31,7 @@ import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.time.Instant;
 import java.util.List;
@@ -45,6 +49,7 @@ public class RunStateTxService {
     );
 
     private final ExecutionRunRepository runRepository;
+    private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
@@ -52,18 +57,22 @@ public class RunStateTxService {
     private final ClockPort clockPort;
     private final RunWorkspacePaths runWorkspacePaths;
     private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
+    private final HookDispatchService hookDispatchService;
 
     public RunStateTxService(
             ExecutionRunRepository runRepository,
+            ExecutionRunScheduleRepository runScheduleRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionAuditEventRepository auditEventRepository,
             JsonPayloads jsonPayloads,
             ClockPort clockPort,
             RunWorkspacePaths runWorkspacePaths,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
+            HookDispatchService hookDispatchService
     ) {
         this.runRepository = runRepository;
+        this.runScheduleRepository = runScheduleRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.auditEventRepository = auditEventRepository;
@@ -71,6 +80,140 @@ public class RunStateTxService {
         this.clockPort = clockPort;
         this.runWorkspacePaths = runWorkspacePaths;
         this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
+        this.hookDispatchService = hookDispatchService;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity createRun(
+            UUID runId,
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String flowSnapshotJson,
+            AiSessionMode aiSessionMode,
+            String runSessionId,
+            RunPublishMode publishMode,
+            String workBranch,
+            PrCommitStrategy prCommitStrategy,
+            RunPublishStatus publishStatus,
+            RunPublishStatus pushStatus,
+            RunPublishStatus prStatus,
+            String currentNodeId,
+            String featureRequest,
+            String environmentJson,
+            String contextFileManifestJson,
+            String workspaceRoot,
+            String createdBy,
+            Instant createdAt,
+            RunGateMode gateMode,
+            boolean skipGates,
+            boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor
+    ) {
+        RunEntity entity = RunEntity.builder()
+                .id(runId)
+                .projectId(projectId)
+                .targetBranch(targetBranch)
+                .flowCanonicalName(flowCanonicalName)
+                .flowSnapshotJson(flowSnapshotJson)
+                .aiSessionMode(aiSessionMode)
+                .runSessionId(runSessionId)
+                .publishMode(publishMode)
+                .workBranch(workBranch)
+                .prCommitStrategy(prCommitStrategy)
+                .publishStatus(publishStatus)
+                .pushStatus(pushStatus)
+                .prStatus(prStatus)
+                .status(RunStatus.CREATED)
+                .currentNodeId(currentNodeId)
+                .featureRequest(featureRequest)
+                .environmentJson(environmentJson)
+                .contextFileManifestJson(contextFileManifestJson)
+                .workspaceRoot(workspaceRoot)
+                .scheduleId(scheduleId)
+                .scheduledFor(scheduledFor)
+                .createdBy(createdBy)
+                .createdAt(createdAt)
+                .gateMode(gateMode)
+                .skipGates(skipGates)
+                .debugMode(debugMode)
+                .build();
+        runRepository.save(entity);
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                "run_created",
+                ActorType.HUMAN,
+                createdBy,
+                jsonPayloads.mapOf(
+                        "project_id", projectId,
+                        "target_branch", targetBranch,
+                        "flow_canonical_name", flowCanonicalName,
+                        "ai_session_mode", aiSessionMode == null ? null : aiSessionMode.apiValue(),
+                        "run_session_id", runSessionId,
+                        "publish_mode", publishMode == null ? null : publishMode.name().toLowerCase(Locale.ROOT),
+                        "gate_mode", gateMode == null ? null : gateMode.name().toLowerCase(Locale.ROOT),
+                        "work_branch", workBranch,
+                        "pr_commit_strategy", prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT)
+                )
+        );
+        return entity;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity createRun(
+            UUID runId,
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String flowSnapshotJson,
+            AiSessionMode aiSessionMode,
+            String runSessionId,
+            RunPublishMode publishMode,
+            String workBranch,
+            PrCommitStrategy prCommitStrategy,
+            RunPublishStatus publishStatus,
+            RunPublishStatus pushStatus,
+            RunPublishStatus prStatus,
+            String currentNodeId,
+            String featureRequest,
+            String contextFileManifestJson,
+            String workspaceRoot,
+            String createdBy,
+            Instant createdAt,
+            RunGateMode gateMode,
+            boolean skipGates,
+            boolean debugMode
+    ) {
+        return createRun(
+                runId,
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                flowSnapshotJson,
+                aiSessionMode,
+                runSessionId,
+                publishMode,
+                workBranch,
+                prCommitStrategy,
+                publishStatus,
+                pushStatus,
+                prStatus,
+                currentNodeId,
+                featureRequest,
+                null,
+                contextFileManifestJson,
+                workspaceRoot,
+                createdBy,
+                createdAt,
+                gateMode,
+                skipGates,
+                debugMode,
+                null,
+                null
+        );
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -97,50 +240,33 @@ public class RunStateTxService {
             boolean skipGates,
             boolean debugMode
     ) {
-        RunEntity entity = RunEntity.builder()
-                .id(runId)
-                .projectId(projectId)
-                .targetBranch(targetBranch)
-                .flowCanonicalName(flowCanonicalName)
-                .flowSnapshotJson(flowSnapshotJson)
-                .aiSessionMode(aiSessionMode)
-                .runSessionId(runSessionId)
-                .publishMode(publishMode)
-                .workBranch(workBranch)
-                .prCommitStrategy(prCommitStrategy)
-                .publishStatus(publishStatus)
-                .pushStatus(pushStatus)
-                .prStatus(prStatus)
-                .status(RunStatus.CREATED)
-                .currentNodeId(currentNodeId)
-                .featureRequest(featureRequest)
-                .contextFileManifestJson(contextFileManifestJson)
-                .workspaceRoot(workspaceRoot)
-                .createdBy(createdBy)
-                .createdAt(createdAt)
-                .skipGates(skipGates)
-                .debugMode(debugMode)
-                .build();
-        runRepository.save(entity);
-        appendAuditInternal(
+        return createRun(
                 runId,
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                flowSnapshotJson,
+                aiSessionMode,
+                runSessionId,
+                publishMode,
+                workBranch,
+                prCommitStrategy,
+                publishStatus,
+                pushStatus,
+                prStatus,
+                currentNodeId,
+                featureRequest,
                 null,
-                null,
-                "run_created",
-                ActorType.HUMAN,
+                contextFileManifestJson,
+                workspaceRoot,
                 createdBy,
-                jsonPayloads.mapOf(
-                        "project_id", projectId,
-                        "target_branch", targetBranch,
-                        "flow_canonical_name", flowCanonicalName,
-                        "ai_session_mode", aiSessionMode == null ? null : aiSessionMode.apiValue(),
-                        "run_session_id", runSessionId,
-                        "publish_mode", publishMode == null ? null : publishMode.name().toLowerCase(Locale.ROOT),
-                        "work_branch", workBranch,
-                        "pr_commit_strategy", prCommitStrategy == null ? null : prCommitStrategy.name().toLowerCase(Locale.ROOT)
-                )
+                createdAt,
+                skipGates ? RunGateMode.SKIP_ALL_GATES : RunGateMode.REQUIRE_ALL_GATES,
+                skipGates,
+                debugMode,
+                null,
+                null
         );
-        return entity;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -150,6 +276,7 @@ public class RunStateTxService {
             run.setStatus(RunStatus.RUNNING);
             run.setStartedAt(startedAt);
             runRepository.save(run);
+            syncScheduleLastRunStatus(run);
             appendAuditInternal(runId, null, null, AuditEvent.RUN_STARTED, ActorType.SYSTEM, "runtime", Map.of());
         }
         return run;
@@ -169,6 +296,7 @@ public class RunStateTxService {
         run.setPushStatus(RunPublishStatus.SKIPPED);
         run.setPrStatus(RunPublishStatus.SKIPPED);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         restoreQuarantineBestEffort(run);
 
         gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
@@ -226,6 +354,7 @@ public class RunStateTxService {
         run.setCurrentNodeId(targetNodeId);
         run.setStatus(RunStatus.RUNNING);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         payload.put("transition", transitionLabel);
         payload.put("target_node_id", targetNodeId);
@@ -278,6 +407,7 @@ public class RunStateTxService {
             run.setPrStatus(RunPublishStatus.SKIPPED);
         }
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         String auditEventType = terminalStatus == RunStatus.FAILED ? AuditEvent.RUN_FAILED : AuditEvent.RUN_COMPLETED;
         appendAuditInternal(runId, executionId, null, auditEventType, ActorType.SYSTEM, "runtime",
                 Map.of("terminal_status", terminalStatus.name().toLowerCase()));
@@ -285,7 +415,13 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity resetRunForValidationRetry(UUID runId, String nodeId, String actorId, int previousAttemptNo) {
+    public RunEntity resetRunForManualAiRetry(
+            UUID runId,
+            String nodeId,
+            String actorId,
+            int previousAttemptNo,
+            String errorCode
+    ) {
         RunEntity run = getRun(runId);
         run.setStatus(RunStatus.RUNNING);
         run.setCurrentNodeId(nodeId);
@@ -293,6 +429,7 @@ public class RunStateTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(
                 runId,
                 null,
@@ -301,67 +438,10 @@ public class RunStateTxService {
                 ActorType.HUMAN,
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
                 jsonPayloads.mapOf(
-                        "reason", AuditEvent.NODE_VALIDATION_FAILED,
+                        "reason", errorCode == null ? null : errorCode.toLowerCase(),
                         "node_id", nodeId,
-                        "previous_attempt_no", previousAttemptNo
-                )
-        );
-        return run;
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void resetRunForAgentRetry(UUID runId, String nodeId, String actorId, int previousAttemptNo, String errorCode) {
-        RunEntity run = getRun(runId);
-        run.setStatus(RunStatus.RUNNING);
-        run.setCurrentNodeId(nodeId);
-        run.setErrorCode(null);
-        run.setErrorMessage(null);
-        run.setFinishedAt(null);
-        runRepository.save(run);
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "run_retry_requested",
-                ActorType.HUMAN,
-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf(
-                        "reason", errorCode.toLowerCase(),
-                        "node_id", nodeId,
-                        "previous_attempt_no", previousAttemptNo
-                )
-        );
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RunEntity giveUpRun(UUID runId, String failureNodeId, String failedNodeId, String actorId) {
-        RunEntity run = getRun(runId);
-        run.setStatus(RunStatus.RUNNING);
-        run.setCurrentNodeId(failureNodeId);
-        run.setErrorCode(null);
-        run.setErrorMessage(null);
-        run.setFinishedAt(null);
-        runRepository.save(run);
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "run_give_up_requested",
-                ActorType.HUMAN,
-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf("failed_node_id", failedNodeId, "failure_target_node_id", failureNodeId)
-        );
-        appendAuditInternal(
-                runId,
-                null,
-                null,
-                "transition_applied",
-                ActorType.HUMAN,
-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf(
-                        "transition", TransitionName.IMPLICIT_FAILURE,
-                        "target_node_id", failureNodeId,
-                        "failed_node_id", failedNodeId
+                        "previous_attempt_no", previousAttemptNo,
+                        "rollback_to_pre_attempt", true
                 )
         );
         return run;
@@ -381,6 +461,7 @@ public class RunStateTxService {
         run.setErrorMessage(message);
         run.setFinishedAt(clockPort.now());
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         restoreQuarantineBestEffort(run);
         appendAuditInternal(
                 runId,
@@ -423,6 +504,8 @@ public class RunStateTxService {
                 .build();
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
+        WebhookEvent.fromAuditEvent(eventType)
+                .ifPresent(webhookEvent -> hookDispatchService.dispatch(runId, webhookEvent));
         return saved;
     }
 
@@ -437,6 +520,19 @@ public class RunStateTxService {
                 event.getNodeExecutionId(),
                 event.getGateId(),
                 event.getPayloadJson() == null ? "{}" : TextUtil.truncate(event.getPayloadJson(), 16000)
+        );
+    }
+
+    private void syncScheduleLastRunStatus(RunEntity run) {
+        UUID scheduleId = run.getScheduleId();
+        if (scheduleId == null || run.getId() == null || run.getStatus() == null) {
+            return;
+        }
+        runScheduleRepository.updateLastRunStatusIfLastRunMatches(
+                scheduleId,
+                run.getId(),
+                run.getStatus().name().toLowerCase(Locale.ROOT),
+                clockPort.now()
         );
     }
 

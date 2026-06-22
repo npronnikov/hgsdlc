@@ -23,7 +23,11 @@ public class ApiKeyCleanupJob {
     @Scheduled(cron = "0 0 3 * * *")
     public void cleanupExpiredRevokedKeys() {
         Instant threshold = Instant.now().minus(30, ChronoUnit.DAYS);
-        repository.deleteExpiredRevokedBefore(threshold);
-        log.info("API key cleanup completed: removed revoked keys expired before {}", threshold);
+        try {
+            repository.deleteExpiredRevokedBefore(threshold);
+            log.info("api_key_cleanup_completed threshold={}", threshold);
+        } catch (RuntimeException ex) {
+            log.error("api_key_cleanup_failed threshold={}", threshold, ex);
+        }
     }
 }

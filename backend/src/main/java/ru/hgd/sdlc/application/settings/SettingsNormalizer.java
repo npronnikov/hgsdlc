@@ -28,8 +28,11 @@ public class SettingsNormalizer {
             return DEFAULT_CATALOG_PUBLISH_MODE;
         }
         String normalized = mode.trim().toLowerCase();
-        if (!normalized.equals("local") && !normalized.equals("pr") && !normalized.equals("branch")) {
-            throw new ValidationException("publish_mode must be local, branch or pr");
+        if (!normalized.equals("local")
+                && !normalized.equals("pr")
+                && !normalized.equals("branch")
+                && !normalized.equals("direct_push")) {
+            throw new ValidationException("publish_mode must be local, branch, direct_push or pr");
         }
         return normalized;
     }

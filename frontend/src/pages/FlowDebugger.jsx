@@ -15,6 +15,7 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import { v4 as uuidv4 } from 'uuid';
+import { parse as parseYaml } from 'yaml';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import LiveGraph from '../components/run/LiveGraph.jsx';
@@ -32,6 +33,7 @@ import {
   getMaxPublishedMinorForMajor,
   getDraftForMajor,
 } from '../utils/flowVersionUtils.js';
+import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 
 const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
@@ -112,6 +114,21 @@ function timeElapsed(isoStart, nowMs) {
 
 function isDraftVersion(version) {
   return version?.status === 'DRAFT' || version?.status === 'draft';
+}
+
+// Isolated 1s ticker for a single run-list row. Keeps the per-second re-render
+// scoped to the tiny label instead of re-rendering the whole FlowDebugger
+// (which drags in LiveGraph/ReactFlow and the Monaco-heavy info panel).
+function RunListElapsed({ createdAt, active }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) {
+      return undefined;
+    }
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [active]);
+  return <>{active ? `running ${timeElapsed(createdAt, now)}` : timeAgo(createdAt)}</>;
 }
 
 function DraftYamlEditor({
@@ -292,6 +309,7 @@ export default function FlowDebugger() {
   const [publishing, setPublishing] = useState(false);
   const [applyingVersion, setApplyingVersion] = useState(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
+  const [runDraftRequiredEnvVars, setRunDraftRequiredEnvVars] = useState([]);
   const [publishModeOptions, setPublishModeOptions] = useState([
     { value: 'local', label: 'Local (commit only)' },
     { value: 'branch', label: 'Branch (push branch)' },
@@ -302,7 +320,6 @@ export default function FlowDebugger() {
   const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
-  const [now, setNow] = useState(() => Date.now());
   const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
   const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
@@ -407,13 +424,6 @@ export default function FlowDebugger() {
   }, [loadFlow]);
 
   useEffect(() => {
-    const hasActive = debugRunsWithLiveStatus.some((r) => ACTIVE_RUN_STATUSES.includes(r.status));
-    if (!hasActive) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [debugRunsWithLiveStatus]);
-
-  useEffect(() => {
     const onFullscreenChange = () => {
       setIsGraphFullscreen(document.fullscreenElement === graphPanelRef.current);
       setIsInfoFullscreen(document.fullscreenElement === infoPanelRef.current);
@@ -442,7 +452,7 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async (featureRequest, targetBranch, publishMode, workBranch) => {
+  const runDraft = async (featureRequest, targetBranch, publishMode, workBranch, envValues) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return false;
@@ -478,7 +488,9 @@ export default function FlowDebugger() {
           publish_mode: normalizedPublishMode,
           pr_commit_strategy: normalizedPublishMode === 'pr' ? 'squash' : undefined,
           work_branch: resolvedWorkBranch,
+          gate_mode: 'require_all_gates',
           debug_mode: true,
+          env: buildEnvObject(envValues || {}),
         }),
       });
       const newRunId = created.run_id;
@@ -496,7 +508,7 @@ export default function FlowDebugger() {
     }
   };
 
-  const openRunDraftDialog = () => {
+  const openRunDraftDialog = async () => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return;
@@ -510,12 +522,26 @@ export default function FlowDebugger() {
       message.warning('Save draft before run');
       return;
     }
+    let envKeys = [];
+    if (baseFlowId && draftVersion?.version) {
+      try {
+        const draftFlow = await apiRequest(`/flows/${baseFlowId}/versions/${draftVersion.version}`);
+        const parsed = parseYaml(draftFlow?.flow_yaml || '');
+        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
+        envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
+      } catch (err) {
+        message.error(err.message || 'Failed to load draft flow details');
+        return;
+      }
+    }
+    setRunDraftRequiredEnvVars(envKeys);
     const selectedProject = projects.find((project) => project.id === selectedProjectId);
     runDraftForm.setFieldsValue({
       feature_request: '',
       target_branch: selectedProject?.default_branch || 'main',
       work_branch: '',
       publish_mode: publishModeOptions?.[0]?.value || 'local',
+      env: {},
     });
     setRunDraftModalOpen(true);
   };
@@ -528,10 +554,12 @@ export default function FlowDebugger() {
         values.target_branch,
         values.publish_mode,
         values.work_branch,
+        values.env,
       );
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
+        setRunDraftRequiredEnvVars([]);
       }
     } catch (err) {
       if (!err?.errorFields) {
@@ -893,6 +921,7 @@ export default function FlowDebugger() {
         executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
         producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
         skillRefs: snapshotNode.skill_refs || snapshotNode.skillRefs || [],
+        model: snapshotNode.model || '',
         nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || selectedNodeExec?.node_kind || '',
       },
     };
@@ -1221,7 +1250,7 @@ export default function FlowDebugger() {
                               </Text>
                             </Space>
                             <Text type="secondary" style={{ fontSize: 11 }}>
-                              {isRunActive ? `running ${timeElapsed(r.created_at, now)}` : timeAgo(r.created_at)}
+                              <RunListElapsed createdAt={r.created_at} active={isRunActive} />
                             </Text>
                           </Space>
                         </List.Item>
@@ -1426,7 +1455,10 @@ export default function FlowDebugger() {
         cancelText="Cancel"
         confirmLoading={starting}
         onOk={confirmRunDraft}
-        onCancel={() => setRunDraftModalOpen(false)}
+        onCancel={() => {
+          setRunDraftModalOpen(false);
+          setRunDraftRequiredEnvVars([]);
+        }}
         destroyOnClose
       >
         <Form form={runDraftForm} layout="vertical">
@@ -1482,6 +1514,24 @@ export default function FlowDebugger() {
               placeholder="Describe the requested change"
             />
           </Form.Item>
+          {runDraftRequiredEnvVars.length > 0 && (
+            <Card
+              size="small"
+              title="Environment variables"
+              style={{ marginBottom: 8 }}
+            >
+              {runDraftRequiredEnvVars.map((key) => (
+                <Form.Item
+                  key={key}
+                  label={`env.${key}`}
+                  name={['env', key]}
+                  rules={[{ required: true, whitespace: true, message: `Enter value for env.${key}` }]}
+                >
+                  <Input />
+                </Form.Item>
+              ))}
+            </Card>
+          )}
         </Form>
       </Modal>
     </div>

@@ -61,6 +61,9 @@ public class NodeExecutionEntity {
     @Column(name = "step_summary_json", columnDefinition = "TEXT")
     private String stepSummaryJson;
 
+    @Column(name = "token_usage_json", columnDefinition = "TEXT")
+    private String tokenUsageJson;
+
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;

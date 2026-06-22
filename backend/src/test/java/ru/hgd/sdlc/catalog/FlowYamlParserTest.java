@@ -6,8 +6,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 class FlowYamlParserTest {
 
@@ -275,6 +280,102 @@ class FlowYamlParserTest {
         FlowModel model = parser.parse(yaml);
         Assertions.assertEquals(3, model.getNodes().size());
         Assertions.assertTrue(model.getNodes().get(0).getInstruction().contains("step.ai_review.verdict"));
+    }
+
+    @Test
+    void openspecFullCycleUsesSpecsIndexAsScalarArtifactContract() throws IOException {
+        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
+        String yaml = Files.readString(workspaceRoot.resolve(
+                "docs/aidlc/flows/openspec-full-cycle/1.0/FLOW.yaml"));
+        FlowModel model = parser.parse(yaml);
+
+        NodeModel aiPropose = model.getNodes().stream()
+                .filter(node -> "ai-propose".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        NodeModel aiApply = model.getNodes().stream()
+                .filter(node -> "ai-apply".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        NodeModel aiVerify = model.getNodes().stream()
+                .filter(node -> "ai-verify".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        NodeModel aiArchive = model.getNodes().stream()
+                .filter(node -> "ai-archive".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+
+        Assertions.assertTrue(aiPropose.getProducedArtifacts().stream().anyMatch(requirement ->
+                        "openspec/changes/*/specs-index.md".equals(requirement.getPath())),
+                "ai-propose must publish specs-index.md for downstream nodes");
+
+        Assertions.assertTrue(aiApply.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/proposal.md".equals(entry.getPath())),
+                "ai-apply must consume proposal.md");
+        Assertions.assertTrue(aiApply.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/specs-index.md".equals(entry.getPath())),
+                "ai-apply must consume specs-index.md");
+        Assertions.assertFalse(aiApply.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/specs/*/spec.md".equals(entry.getPath())),
+                "ai-apply must not consume multiple spec.md files via scalar artifact_ref");
+
+        Assertions.assertTrue(aiVerify.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/proposal.md".equals(entry.getPath())),
+                "ai-verify must consume proposal.md");
+        Assertions.assertTrue(aiVerify.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/specs-index.md".equals(entry.getPath())),
+                "ai-verify must consume specs-index.md");
+
+        Assertions.assertTrue(aiArchive.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/tasks.md".equals(entry.getPath())),
+                "ai-archive must consume tasks.md");
+        Assertions.assertTrue(aiArchive.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/specs-index.md".equals(entry.getPath())),
+                "ai-archive must consume specs-index.md");
+        Assertions.assertFalse(aiArchive.getExecutionContext().stream().anyMatch(entry ->
+                        "openspec/changes/*/specs/*/spec.md".equals(entry.getPath())),
+                "ai-archive must not consume multiple spec.md files via scalar artifact_ref");
+    }
+
+    @Test
+    void expectedMutationsNodeIdParsesFromYaml() {
+        String yaml = """
+                id: mutation-node-id
+                version: "1.0"
+                canonical_name: mutation-node-id@1.0
+                title: Mutation Node Id
+                start_node_id: mutate
+                failure_node_id: done
+                nodes:
+                  - id: mutate
+                    title: Mutate
+                    type: command
+                    instruction: echo ok
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: "openspec/changes/*/tasks.md"
+                        node_id: ai-propose
+                        required: true
+                    on_success:
+                      transition: done
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+
+        FlowModel model = parser.parse(yaml);
+        NodeModel mutate = model.getNodes().stream()
+                .filter(node -> "mutate".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+
+        Assertions.assertEquals(1, mutate.getExpectedMutations().size());
+        Assertions.assertEquals("ai-propose", mutate.getExpectedMutations().getFirst().getNodeId());
     }
 
     private String terminalOnlyFlowYaml(String flowId) {

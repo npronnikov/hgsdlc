@@ -10,6 +10,7 @@
     "payload" : {
       "ai_session_mode" : "isolated_attempt_sessions",
       "flow_canonical_name" : "baseline-flow@1.0",
+      "gate_mode" : "require_all_gates",
       "pr_commit_strategy" : null,
       "project_id" : "<uuid>",
       "publish_mode" : "local",
@@ -56,9 +57,9 @@
     "node_execution_id" : null,
     "payload" : {
       "stderr" : "Switched to a new branch 'run/<uuid>'\n",
-      "stderr_path" : "<path>/workspace/<uuid>.work-branch.stderr.log",
+      "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/work-branch.stderr.log",
       "stdout" : "",
-      "stdout_path" : "<path>/workspace/<uuid>.work-branch.stdout.log",
+      "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/work-branch.stdout.log",
       "target_branch" : "main",
       "work_branch" : "run/<uuid>"
     },
@@ -76,9 +77,9 @@
       "head" : "<hex>",
       "project_root" : "<path>/workspace/<uuid>",
       "stderr" : "Cloning into '<path>/workspace/<uuid>'...\n",
-      "stderr_path" : "<path>/workspace/<uuid>.checkout.stderr.log",
+      "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stderr.log",
       "stdout" : "",
-      "stdout_path" : "<path>/workspace/<uuid>.checkout.stdout.log",
+      "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stdout.log",
       "target_branch" : "main",
       "work_branch" : "run/<uuid>"
     },

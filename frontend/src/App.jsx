@@ -1,5 +1,7 @@
 import React from 'react';
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import {
+  HashRouter, Navigate, Route, Routes, useLocation, useParams,
+} from 'react-router-dom';
 import { Spin } from 'antd';
 import AppShell from './components/AppShell.jsx';
 import Login from './pages/Login.jsx';
@@ -20,6 +22,7 @@ import Settings from './pages/Settings.jsx';
 import AuditRuntime from './pages/AuditRuntime.jsx';
 import AuditAgent from './pages/AuditAgent.jsx';
 import AuditReview from './pages/AuditReview.jsx';
+import Autonomy from './pages/Autonomy.jsx';
 import PromptPackage from './pages/PromptPackage.jsx';
 import Artifacts from './pages/Artifacts.jsx';
 import DeltaSummary from './pages/DeltaSummary.jsx';
@@ -28,6 +31,7 @@ import ProductPipelineMvp from './pages/ProductPipelineMvp.jsx';
 import Benchmark from './pages/Benchmark.jsx';
 import BenchmarkLab from './pages/BenchmarkLab.jsx';
 import FlowDebugger from './pages/FlowDebugger.jsx';
+import Schedule from './pages/Schedule.jsx';
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
 
 function RequireAuth({ children }) {
@@ -60,6 +64,12 @@ function RequireAnyRole({ roles, children }) {
     return <Navigate to="/overview" replace />;
   }
   return children;
+}
+
+function LegacyBenchmarkLabRedirect() {
+  const { caseId } = useParams();
+  const location = useLocation();
+  return <Navigate to={`/benchmark/${caseId}${location.search || ''}`} replace />;
 }
 
 export default function App() {
@@ -115,6 +125,7 @@ export default function App() {
             <Route path="requests" element={<Requests />} />
             <Route path="run-launch" element={<RunLaunch />} />
             <Route path="run-console" element={<RunConsole />} />
+            <Route path="schedule" element={<Schedule />} />
             <Route path="settings" element={<Settings />} />
             <Route path="gates-inbox" element={<GatesInbox />} />
             <Route path="gate-input" element={<HumanGate />} />
@@ -125,10 +136,13 @@ export default function App() {
             <Route path="audit-review" element={<AuditReview />} />
             <Route path="prompt-package" element={<PromptPackage />} />
             <Route path="artifacts" element={<Artifacts />} />
+            <Route path="autonomy" element={<Navigate to="/projects" replace />} />
+            <Route path="projects/:projectId/autonomy" element={<Autonomy />} />
             <Route path="delta-summary" element={<DeltaSummary />} />
             <Route path="product-pipeline" element={<ProductPipelineMvp />} />
             <Route path="benchmark" element={<Benchmark />} />
-            <Route path="benchmark/lab/:caseId" element={<BenchmarkLab />} />
+            <Route path="benchmark/:caseId" element={<BenchmarkLab />} />
+            <Route path="benchmark/lab/:caseId" element={<LegacyBenchmarkLabRedirect />} />
             <Route path="flow-debug" element={<FlowDebugger />} />
             <Route
               path="users"

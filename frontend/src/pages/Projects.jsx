@@ -1,22 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Dropdown, Form, Input, Modal, Select, Space, message } from 'antd';
 import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
+import { buildProjectAutonomyPath } from '../utils/projectAutonomy.js';
 
 const canCreateProject = (role) => role === 'ADMIN' || role === 'FLOW_CONFIGURATOR' || role === 'PRODUCT_OWNER';
 const { TextArea } = Input;
 
 export default function Projects() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState(null);
-  const [viewingProject, setViewingProject] = useState(null);
   const [statusFilter, setStatusFilter] = useState('active');
   const [form] = Form.useForm();
 
@@ -51,14 +53,6 @@ export default function Projects() {
       default_branch: project.default_branch,
     });
     setIsModalOpen(true);
-  };
-
-  const openView = (project) => {
-    setViewingProject(project);
-  };
-
-  const closeView = () => {
-    setViewingProject(null);
   };
 
   const submitForm = async () => {
@@ -196,7 +190,7 @@ export default function Projects() {
                 key={project.id}
                 className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
                 hoverable
-                onClick={() => openView(project)}
+                onClick={() => navigate(buildProjectAutonomyPath(project.id))}
               >
                 <div className="resource-card-header">
                   <div className="resource-card-title">
@@ -271,43 +265,6 @@ export default function Projects() {
           </Form.Item>
         </Form>
       </Modal>
-
-      <Modal
-        title="Project parameters"
-        open={!!viewingProject}
-        onCancel={closeView}
-        footer={null}
-      >
-        {viewingProject && (
-          <div className="form-stack">
-            <div>
-              <div className="muted">Project ID</div>
-              <div className="mono">{viewingProject.id}</div>
-            </div>
-            <div>
-              <div className="muted">Name</div>
-              <div>{viewingProject.name}</div>
-            </div>
-            <div>
-              <div className="muted">Repository</div>
-              <div className="mono project-repo-url">{viewingProject.repo_url}</div>
-            </div>
-            <div>
-              <div className="muted">Default branch</div>
-              <div className="mono">{viewingProject.default_branch}</div>
-            </div>
-            <div>
-              <div className="muted">Status</div>
-              <StatusTag value={viewingProject.status} />
-            </div>
-            <div>
-              <div className="muted">Last run</div>
-              <div className="mono">{viewingProject.last_run_id || '—'}</div>
-            </div>
-          </div>
-        )}
-      </Modal>
-
     </div>
   );
 }

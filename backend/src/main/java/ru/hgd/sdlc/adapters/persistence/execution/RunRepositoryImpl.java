@@ -26,6 +26,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.save(run);
     }
     @Override
+    public List<RunEntity> saveAll(List<RunEntity> runs) {
+        return repository.saveAll(runs);
+    }
+    @Override
     public List<RunEntity> findAllByOrderByCreatedAtDesc() {
         return repository.findAllByOrderByCreatedAtDesc();
     }
@@ -62,9 +66,27 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.findByStatusInOrderByCreatedAtAsc(statuses);
     }
     @Override
+    public List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt) {
+        return repository.findByCreatedAtBeforeOrderByCreatedAtAsc(createdAt);
+    }
+    @Override
     public List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId) {
         return repository.findByProjectIdOrderByCreatedAtDesc(projectId);
     }
+
+    @Override
+    public List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
+            UUID projectId,
+            Instant finishedFromInclusive,
+            Instant finishedToExclusive
+    ) {
+        return repository.findCompletedProductionByProjectIdAndFinishedAtBetween(
+                projectId,
+                finishedFromInclusive,
+                finishedToExclusive
+        );
+    }
+
     @Override
     public List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
             String flowCanonicalName,
@@ -72,5 +94,20 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
             Pageable pageable
     ) {
         return repository.findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(flowCanonicalName, debugMode, pageable);
+    }
+
+    @Override
+    public boolean existsActiveByScheduleIdAndStatuses(UUID scheduleId, Collection<RunStatus> statuses) {
+        return repository.existsActiveByScheduleIdAndStatuses(scheduleId, statuses);
+    }
+
+    @Override
+    public Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId) {
+        return repository.findFirstByScheduleIdOrderByCreatedAtDesc(scheduleId);
+    }
+
+    @Override
+    public void deleteByIdIn(Collection<UUID> runIds) {
+        repository.deleteByIdIn(runIds);
     }
 }

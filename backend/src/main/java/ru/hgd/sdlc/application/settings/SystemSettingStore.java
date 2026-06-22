@@ -21,6 +21,7 @@ public class SystemSettingStore {
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
     private static final String DEFAULT_RULES_POLICY = "smart";
+    private static final boolean DEFAULT_AGENT_LOGIN_SHELL_ENABLED = true;
     private static final String DEFAULT_CATALOG_REPO_URL = "";
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
     private static final boolean DEFAULT_CATALOG_VERIFY_CHECKSUM = true;
@@ -170,6 +171,19 @@ public class SystemSettingStore {
         return repository.findById(SettingsService.PROMPT_LANGUAGE_KEY);
     }
 
+    public boolean isAgentLoginShellEnabled() {
+        return repository.findById(SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY)
+                .map(SystemSetting::getSettingValue)
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .map(Boolean::parseBoolean)
+                .orElse(DEFAULT_AGENT_LOGIN_SHELL_ENABLED);
+    }
+
+    public Optional<SystemSetting> getAgentLoginShellEnabledSetting() {
+        return repository.findById(SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY);
+    }
+
     public String getCatalogRepoUrl() {
         return repository.findById(SettingsService.CATALOG_REPO_URL_KEY)
                 .map(SystemSetting::getSettingValue)
@@ -284,6 +298,10 @@ public class SystemSettingStore {
         return upsert(SettingsService.PROMPT_LANGUAGE_KEY, normalizer.normalizePromptLanguage(language), actorId);
     }
 
+    public SystemSetting updateAgentLoginShellEnabled(boolean enabled, String actorId) {
+        return upsert(SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY, Boolean.toString(enabled), actorId);
+    }
+
     public SystemSetting updateRuntimeAgentLaunchCommand(String codingAgent, String launchCommand, String actorId) {
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
         String normalizedCommand = normalizer.normalizeAgentLaunchCommand(launchCommand);
@@ -365,8 +383,8 @@ public class SystemSettingStore {
         if (aiTimeoutSeconds < 10) {
             throw new ValidationException("ai_timeout_seconds must be at least 10");
         }
-        if (aiTimeoutSeconds > 7200) {
-            throw new ValidationException("ai_timeout_seconds must not exceed 7200");
+        if (aiTimeoutSeconds > 14400) {
+            throw new ValidationException("ai_timeout_seconds must not exceed 14400");
         }
     }
 }

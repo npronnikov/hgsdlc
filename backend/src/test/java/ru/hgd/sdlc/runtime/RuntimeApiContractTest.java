@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -25,6 +26,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -209,6 +211,32 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void runAndNodeResponsesExposeTokenUsage() throws Exception {
+        var flow = createPublishedFlow(
+                "token-usage-contract-flow",
+                aiTokenUsageFlowYaml("token-usage-contract-flow", "[[TOKEN_USAGE_CODEX]] produce usage"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Token usage contract");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.token_usage.known").value(true))
+                .andExpect(jsonPath("$.data.token_usage.input_tokens").value(120))
+                .andExpect(jsonPath("$.data.token_usage.output_tokens").value(45))
+                .andExpect(jsonPath("$.data.token_usage.total_tokens").value(165));
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].token_usage.known").value(true))
+                .andExpect(jsonPath("$.data[0].token_usage.total_tokens").value(165));
+    }
+
+    @Test
     void reworkDiscardAvailabilityReflectsCheckpointPresence() throws Exception {
         var flow = createPublishedFlow(
                 "discard-unavailable-flow",
@@ -307,10 +335,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void retryAiValidationReturnsRunningOnValidState() throws Exception {
+    void retryRunEndpointReturns200ForFailedAiAgentExecution() throws Exception {
         var flow = createPublishedFlow(
                 "retry-contract-flow",
-                aiValidationFailureFlowYaml("retry-contract-flow"),
+                aiAgentFailureFlowYaml("retry-contract-flow"),
                 "ai-start"
         );
 
@@ -326,38 +354,10 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void giveUpAiValidationReturnsRunningOnValidState() throws Exception {
-        var flow = createPublishedFlow(
-                "give-up-contract-flow",
-                aiValidationFailureFlowYaml("give-up-contract-flow"),
-                "ai-start"
-        );
-
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Give up contract");
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
-
-        mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
+    void giveUpEndpointIsNotExposed() throws Exception {
+        mockMvc.perform(post("/api/runs/{runId}/give-up", UUID.randomUUID())
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.run_id").isString())
-                .andExpect(jsonPath("$.data.status").value("running"))
-                .andExpect(jsonPath("$.data.resource_version").isNumber());
-    }
-
-    @Test
-    void giveUpAiValidationReturns409WhenRunNotFailed() throws Exception {
-        var flow = createPublishedFlow(
-                "give-up-reject-flow",
-                terminalOnlyFlowYaml("give-up-reject-flow"),
-                "complete"
-        );
-
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Give up reject contract");
-        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
-
-        mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isConflict());
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -403,6 +403,8 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
         );
         assertTrue(runIds.contains(firstDebugRun.toString()));
         assertTrue(runIds.contains(secondDebugRun.toString()));
+        assertEquals(RunGateMode.REQUIRE_ALL_GATES, runRepository.findById(firstDebugRun).orElseThrow().getGateMode());
+        assertEquals(RunGateMode.REQUIRE_ALL_GATES, runRepository.findById(secondDebugRun).orElseThrow().getGateMode());
 
         mockMvc.perform(get("/api/runs/debug")
                         .param("canonicalName", flow.getCanonicalName())
@@ -411,6 +413,75 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].debug_mode").value(true));
+    }
+
+    @Test
+    void createRunAcceptsRequirePoGatesOnly() throws Exception {
+        var flow = createPublishedFlow("gate-mode-contract-flow", terminalOnlyFlowYaml("gate-mode-contract-flow"), "complete");
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Gate mode require PO only contract",
+                "isolated_attempt_sessions",
+                "require_po_gates_only"
+        );
+        assertEquals(RunGateMode.REQUIRE_PO_GATES_ONLY, runRepository.findById(runId).orElseThrow().getGateMode());
+    }
+
+    @Test
+    void createRunDefaultsGateModeToRequireAll() throws Exception {
+        var flow = createPublishedFlow("gate-mode-default-contract-flow", terminalOnlyFlowYaml("gate-mode-default-contract-flow"), "complete");
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Gate mode default contract",
+                "isolated_attempt_sessions",
+                null
+        );
+        assertEquals(RunGateMode.REQUIRE_ALL_GATES, runRepository.findById(runId).orElseThrow().getGateMode());
+    }
+
+    @Test
+    void createRunWithRequiredEnvSucceedsContract() throws Exception {
+        var flow = createPublishedFlow("env-contract-flow", aiEnvFlowYaml("env-contract-flow"), "ai-step");
+
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Env success contract",
+                "isolated_attempt_sessions",
+                null,
+                Map.of("ticket", "ABC-1", "team", "core")
+        );
+
+        assertTrue(runRepository.findById(runId).orElseThrow().getEnvironmentJson().contains("ticket"));
+    }
+
+    @Test
+    void createRunMissingRequiredEnvReturnsBadRequestContract() throws Exception {
+        var flow = createPublishedFlow("env-contract-missing-flow", aiEnvFlowYaml("env-contract-missing-flow"), "ai-step");
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Env missing contract",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "env", Map.of("ticket", "ABC-1")
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value(containsString("Missing env variables: team")));
     }
 
     @Test
@@ -482,6 +553,53 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 """.formatted(flowId, flowId);
     }
 
+    private String aiAgentFailureFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Agent Failure Flow
+                description: AI node fails with agent execution error
+                status: published
+                start_node_id: ai-start
+                failure_node_id: terminal-fail
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      [[FAIL]] force agent failure
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
     private String terminalOnlyFlowYaml(String flowId) {
         return """
                 id: %s
@@ -499,6 +617,44 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 nodes:
                   - id: complete
                     title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String aiEnvFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Contract Env Flow
+                description: Runtime contract env validation flow
+                status: published
+                start_node_id: ai-step
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: ai-step
+                    title: AI Step
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    instruction: |
+                      Use ${env.ticket} for ${env["team"]}.
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+
+                  - id: complete
+                    title: Complete
                     type: terminal
                     execution_context: []
                     produced_artifacts: []
@@ -564,6 +720,46 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private String aiTokenUsageFlowYaml(String flowId, String instruction) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Token Usage Contract Flow
+                description: Runtime token usage response contract flow
+                status: published
+                start_node_id: implement-change
+                failure_node_id: complete
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: implement-change
+                    title: Implement Change
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      %s
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, instruction);
     }
 
     private String discardUnavailableFlowYaml(String flowId) {
@@ -756,6 +952,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "feature_request", featureRequest,
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
+                "gate_mode", "require_all_gates",
                 "debug_mode", true
         ));
         MvcResult result = mockMvc.perform(post("/api/runs")

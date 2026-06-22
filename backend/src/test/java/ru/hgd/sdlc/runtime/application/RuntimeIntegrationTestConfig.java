@@ -59,6 +59,7 @@ public class RuntimeIntegrationTestConfig {
         private static final String FAIL_MARKER = "[[FAIL]]";
         private static final String REWORK_ONCE_MARKER = "[[CRITIC_REWORK_ONCE]]";
         private static final String ALWAYS_REWORK_MARKER = "[[CRITIC_ALWAYS_REWORK]]";
+        private static final String TOKEN_USAGE_CODEX_MARKER = "[[TOKEN_USAGE_CODEX]]";
 
         public StubCodingAgentStrategy(
                 RuleRepository ruleRepository,
@@ -84,7 +85,7 @@ public class RuntimeIntegrationTestConfig {
 
         @Override
         public String codingAgent() {
-            return "stub";
+            return "codex";
         }
 
         @Override
@@ -144,10 +145,17 @@ public class RuntimeIntegrationTestConfig {
                 writeStepSummaryIfNeeded(request, nodeExecutionRoot);
 
                 boolean shouldFail = shouldFail(request.node().getInstruction());
+                String tokenUsageScript = shouldEmitCodexTokenUsage(request.node().getInstruction())
+                        ? "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":120,\"output_tokens\":45,"
+                                + "\"cached_input_tokens\":8,\"cache_creation_input_tokens\":2,"
+                                + "\"cache_read_input_tokens\":6,\"reasoning_output_tokens\":9,\"total_tokens\":165}}'; "
+                        : "";
                 String script = shouldFail
                         ? "echo '{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"stub ai output\"}}}'; "
+                                + tokenUsageScript
                                 + "echo '{\"type\":\"error\",\"message\":\"stub failure\"}'; exit 1"
                         : "echo '{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"stub ai output\"}}}'; "
+                                + tokenUsageScript
                                 + "echo '{\"type\":\"result\",\"result\":\" done\"}'; exit 0";
 
                 return new AgentInvocationContext(
@@ -256,6 +264,10 @@ public class RuntimeIntegrationTestConfig {
 
         private boolean shouldFail(String instruction) {
             return instruction != null && instruction.contains(FAIL_MARKER);
+        }
+
+        private boolean shouldEmitCodexTokenUsage(String instruction) {
+            return instruction != null && instruction.contains(TOKEN_USAGE_CODEX_MARKER);
         }
 
         private void writeFile(Path path, String content) throws IOException {

@@ -43,6 +43,27 @@ class SettingsServiceTest {
     }
 
     @Test
+    void defaultAgentLaunchCommandsIncludeModelPlaceholder() {
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertEquals(
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                service.getRuntimeAgentLaunchCommand("qwen")
+        );
+        Assertions.assertEquals(
+                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}",
+                service.getRuntimeAgentLaunchCommand("claude")
+        );
+        Assertions.assertEquals(
+                "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}",
+                service.getRuntimeAgentLaunchCommand("codex")
+        );
+    }
+
+    @Test
     void rulesPolicyIsPersistedAndReturnedInRuntimeSettings() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
@@ -64,7 +85,7 @@ class SettingsServiceTest {
                 900,
                 false,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
                 "project_only",
                 "",
@@ -100,7 +121,7 @@ class SettingsServiceTest {
                 900,
                 false,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
                 null,
                 "",
@@ -134,7 +155,7 @@ class SettingsServiceTest {
                 900,
                 true,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
                 "flow_only",
                 "",
@@ -145,6 +166,99 @@ class SettingsServiceTest {
         Assertions.assertEquals("true", storage.get(SettingsService.ALLOW_PARALLEL_RUNS_KEY).getSettingValue());
         Assertions.assertTrue(service.isAllowParallelRuns());
         Assertions.assertTrue(service.getRuntimeSettings().allowParallelRuns());
+    }
+
+    @Test
+    void aiTimeoutAllowsFourHoursButRejectsAnythingHigher() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+
+        service.updateRuntimeSettings(
+                "/tmp/workspace",
+                "qwen",
+                14400,
+                false,
+                "en",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen init",
+                "smart",
+                "",
+                false,
+                true,
+                "tester"
+        );
+
+        Assertions.assertEquals(14400, service.getAiTimeoutSeconds());
+        Assertions.assertEquals("14400", storage.get(SettingsService.AI_TIMEOUT_SECONDS_KEY).getSettingValue());
+
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> service.updateRuntimeSettings(
+                        "/tmp/workspace",
+                        "qwen",
+                        14401,
+                        false,
+                        "en",
+                        "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                        "qwen init",
+                        "smart",
+                        "",
+                        false,
+                        true,
+                        "tester"
+                )
+        );
+    }
+
+    @Test
+    void agentLoginShellFlagDefaultsToTrueAndCanBeDisabled() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+        Assertions.assertTrue(service.isAgentLoginShellEnabled());
+        Assertions.assertTrue(service.getRuntimeSettings().agentLoginShellEnabled());
+
+        service.updateRuntimeSettings(
+                "/tmp/workspace",
+                "qwen",
+                900,
+                false,
+                "en",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen -p \"/init\" --approval-mode yolo",
+                "smart",
+                "",
+                false,
+                false,
+                "tester"
+        );
+
+        Assertions.assertEquals("false", storage.get(SettingsService.AGENT_LOGIN_SHELL_ENABLED_KEY).getSettingValue());
+        Assertions.assertFalse(service.isAgentLoginShellEnabled());
+        Assertions.assertFalse(service.getRuntimeSettings().agentLoginShellEnabled());
     }
 
     @Test
@@ -241,7 +355,7 @@ class SettingsServiceTest {
                 1200,
                 true,
                 "ru",
-                "claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
+                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
                 "claude -p \"/init\" --permission-mode acceptEdits",
                 "flow_only",
                 "{\"agent\":\"claude\"}",

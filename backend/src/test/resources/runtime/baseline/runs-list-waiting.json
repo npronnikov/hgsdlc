@@ -71,6 +71,7 @@
     "started_at" : "<instant>",
     "status" : "waiting_gate",
     "target_branch" : "main",
+    "token_usage" : null,
     "work_branch" : "run/<uuid>",
     "workspace_root" : "<path>/workspace/<uuid>"
   } ],

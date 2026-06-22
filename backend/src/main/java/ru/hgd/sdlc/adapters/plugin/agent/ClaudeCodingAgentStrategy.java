@@ -42,6 +42,6 @@ public class ClaudeCodingAgentStrategy extends CodingAgentPort {
         if (mode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
             return baseCommand + " --resume " + shellQuote(sessionId);
         }
-        return baseCommand + " -n " + shellQuote(sessionId);
+        return baseCommand + " --session-id " + shellQuote(sessionId);
     }
 }

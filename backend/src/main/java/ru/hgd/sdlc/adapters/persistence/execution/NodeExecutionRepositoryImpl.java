@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -109,5 +110,10 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
                 status,
                 errorCode
         );
+    }
+
+    @Override
+    public void deleteByRunIdIn(Collection<UUID> runIds) {
+        repository.deleteByRunIdIn(runIds);
     }
 }

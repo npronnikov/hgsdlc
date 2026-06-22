@@ -119,4 +119,44 @@ class AgentPromptBuilderTest {
         Assertions.assertFalse(promptPackage.prompt().contains("Build plan"));
         Assertions.assertFalse(promptPackage.prompt().contains("User Request:"));
     }
+
+    @Test
+    void buildDoesNotMentionSkillsWhenNoSkillsAreAttached() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService
+        );
+
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .featureRequest("Сделай задачу")
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .startNodeId("ai-step")
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("ai-step")
+                .instruction("Выполни шаг")
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .nodeId("ai-step")
+                .attemptNo(1)
+                .build();
+
+        AgentPromptBuilder.AgentPromptPackage promptPackage = builder.build(
+                run,
+                flowModel,
+                node,
+                execution,
+                List.of(),
+                List.of()
+        );
+
+        Assertions.assertFalse(promptPackage.prompt().contains("Используй подключенные skill."));
+        Assertions.assertFalse(promptPackage.prompt().contains("Use connected skills."));
+    }
 }

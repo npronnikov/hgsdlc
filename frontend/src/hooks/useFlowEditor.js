@@ -461,6 +461,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       type: kind,
       executionContext: [],
       instruction: '',
+      model: '',
       routingType: kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined,
       retryPolicy: null,
       skillRefs: [],
@@ -762,6 +763,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         lines.push('    instruction: |');
         data.instruction.split('\n').forEach((line) => lines.push(`      ${line}`));
       }
+      if (nodeKind === 'ai' && data.model && String(data.model).trim()) {
+        lines.push(`    model: ${String(data.model).trim()}`);
+      }
       const normalizedAllowedRoles = (data.allowedRoles || [])
         .filter((role) => typeof role === 'string' && role.trim())
         .map((role) => role.trim());
@@ -822,6 +826,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
             lines.push(`        scope: ${mutation.scope}`);
           }
           lines.push(`        path: ${mutation.path}`);
+          if (mutation.node_id) {
+            lines.push(`        node_id: ${mutation.node_id}`);
+          }
           lines.push(`        required: ${!!mutation.required}`);
         });
       } else {

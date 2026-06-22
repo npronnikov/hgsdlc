@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
@@ -13,6 +14,7 @@ import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
@@ -38,6 +40,7 @@ public class RuntimeCommandService implements
     private final GateDecisionService gateDecisionService;
     private final RunPublishService runPublishService;
     private final GateAskService gateAskService;
+    private final RunCleanupService runCleanupService;
     private final TaskExecutor taskExecutor;
 
     public RuntimeCommandService(
@@ -46,6 +49,7 @@ public class RuntimeCommandService implements
             GateDecisionService gateDecisionService,
             RunPublishService runPublishService,
             GateAskService gateAskService,
+            RunCleanupService runCleanupService,
             TaskExecutor taskExecutor
     ) {
         this.runLifecycleService = runLifecycleService;
@@ -53,6 +57,7 @@ public class RuntimeCommandService implements
         this.gateDecisionService = gateDecisionService;
         this.runPublishService = runPublishService;
         this.gateAskService = gateAskService;
+        this.runCleanupService = runCleanupService;
         this.taskExecutor = taskExecutor;
     }
 
@@ -96,16 +101,16 @@ public class RuntimeCommandService implements
         runLifecycleService.recoverActiveRuns();
     }
 
+    public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
+        return runCleanupService.purgeRunsBefore(command);
+    }
+
     public void processRunStep(UUID runId) {
         runStepService.processRunStep(runId);
     }
 
     public RunEntity retryRun(UUID runId, User user) {
         return runLifecycleService.retryRun(runId, user);
-    }
-
-    public RunEntity giveUpRun(UUID runId, User user) {
-        return runLifecycleService.giveUpRun(runId, user);
     }
 
     public RunEntity retryPublish(UUID runId, User user) {
@@ -117,7 +122,7 @@ public class RuntimeCommandService implements
             try {
                 startRun(runId);
             } catch (Exception ex) {
-                log.error("Failed to start run {}", runId, ex);
+                log.error("async_run_failed operation=start_run run_id={}", runId, ex);
             }
         });
     }
@@ -127,7 +132,7 @@ public class RuntimeCommandService implements
             try {
                 processRunStep(runId);
             } catch (Exception ex) {
-                log.error("Async tick failed for run {}", runId, ex);
+                log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
             }
         });
     }

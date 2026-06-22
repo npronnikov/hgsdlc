@@ -8,7 +8,9 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -20,6 +22,7 @@ import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import java.time.Instant;
 import java.util.Locale;
@@ -30,20 +33,26 @@ public class PublishPipelineTxService {
     private static final Logger log = LoggerFactory.getLogger(PublishPipelineTxService.class);
 
     private final ExecutionRunRepository runRepository;
+    private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
+    private final HookDispatchService hookDispatchService;
 
     public PublishPipelineTxService(
             ExecutionRunRepository runRepository,
+            ExecutionRunScheduleRepository runScheduleRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionAuditEventRepository auditEventRepository,
-            JsonPayloads jsonPayloads
+            JsonPayloads jsonPayloads,
+            HookDispatchService hookDispatchService
     ) {
         this.runRepository = runRepository;
+        this.runScheduleRepository = runScheduleRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
+        this.hookDispatchService = hookDispatchService;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -70,7 +79,8 @@ public class PublishPipelineTxService {
         if (run.getPublishMode() == RunPublishMode.PR) {
             run.setPushStatus(RunPublishStatus.PENDING);
             run.setPrStatus(RunPublishStatus.PENDING);
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH) {
+        } else if (run.getPublishMode() == RunPublishMode.BRANCH
+                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
             run.setPushStatus(RunPublishStatus.PENDING);
             run.setPrStatus(RunPublishStatus.SKIPPED);
         } else {
@@ -82,6 +92,7 @@ public class PublishPipelineTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(
                 runId,
                 executionId,
@@ -112,7 +123,8 @@ public class PublishPipelineTxService {
             if (run.getPrStatus() == RunPublishStatus.FAILED) {
                 run.setPrStatus(RunPublishStatus.PENDING);
             }
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH) {
+        } else if (run.getPublishMode() == RunPublishMode.BRANCH
+                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
             if (run.getPushStatus() == RunPublishStatus.FAILED || run.getPushStatus() == RunPublishStatus.SKIPPED) {
                 run.setPushStatus(RunPublishStatus.PENDING);
             }
@@ -125,6 +137,7 @@ public class PublishPipelineTxService {
         run.setErrorCode(null);
         run.setErrorMessage(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(runId, null, null, "publish_started", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("publish_mode", run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(Locale.ROOT)));
         return run;
@@ -218,6 +231,7 @@ public class PublishPipelineTxService {
         run.setErrorMessage(TextUtil.trimToNull(errorMessage));
         run.setFinishedAt(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(
                 runId,
                 null,
@@ -245,7 +259,8 @@ public class PublishPipelineTxService {
         if (run.getPublishMode() == RunPublishMode.PR) {
             run.setPushStatus(RunPublishStatus.SUCCEEDED);
             run.setPrStatus(RunPublishStatus.SUCCEEDED);
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH) {
+        } else if (run.getPublishMode() == RunPublishMode.BRANCH
+                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
             run.setPushStatus(RunPublishStatus.SUCCEEDED);
             run.setPrStatus(RunPublishStatus.SKIPPED);
         } else {
@@ -257,9 +272,24 @@ public class PublishPipelineTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(Instant.now());
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        hookDispatchService.dispatch(runId, WebhookEvent.PUBLISH_COMPLETED);
         appendAuditInternal(runId, null, null, AuditEvent.RUN_COMPLETED, ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("terminal_status", RunStatus.COMPLETED.name().toLowerCase(Locale.ROOT)));
         return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void appendPublishAuditEvent(UUID runId, String eventType, Object payload) {
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                eventType,
+                ActorType.SYSTEM,
+                "runtime",
+                payload
+        );
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -282,6 +312,7 @@ public class PublishPipelineTxService {
         run.setErrorMessage(null);
         run.setFinishedAt(null);
         runRepository.save(run);
+        syncScheduleLastRunStatus(run);
         appendAuditInternal(
                 runId,
                 null,
@@ -320,7 +351,22 @@ public class PublishPipelineTxService {
                 .build();
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
+        WebhookEvent.fromAuditEvent(eventType)
+                .ifPresent(webhookEvent -> hookDispatchService.dispatch(runId, webhookEvent));
         return saved;
+    }
+
+    private void syncScheduleLastRunStatus(RunEntity run) {
+        UUID scheduleId = run.getScheduleId();
+        if (scheduleId == null || run.getId() == null || run.getStatus() == null) {
+            return;
+        }
+        runScheduleRepository.updateLastRunStatusIfLastRunMatches(
+                scheduleId,
+                run.getId(),
+                run.getStatus().name().toLowerCase(Locale.ROOT),
+                Instant.now()
+        );
     }
 
     private void logAuditEvent(AuditEventEntity event) {

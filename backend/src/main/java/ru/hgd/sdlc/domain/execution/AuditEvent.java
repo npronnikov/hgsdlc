@@ -7,6 +7,7 @@ public final class AuditEvent {
     public static final String RUN_COMPLETED = "run_completed";
     public static final String RUN_RECOVERED = "run_recovered";
     public static final String NODE_VALIDATION_FAILED = "node_validation_failed";
+    public static final String NODE_VALIDATION_IGNORED = "node_validation_ignored";
     public static final String NODE_EXECUTION_FAILED = "node_execution_failed";
     public static final String NODE_AUTO_RETRY_EXHAUSTED = "node_auto_retry_exhausted";
     public static final String NODE_AUTO_RETRY_SCHEDULED = "node_auto_retry_scheduled";

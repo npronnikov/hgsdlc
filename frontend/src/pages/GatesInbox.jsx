@@ -301,31 +301,31 @@ export default function GatesInbox() {
 
       <Row gutter={[10, 10]} className="gates-inbox-summary-grid">
         <Col xs={24} sm={12} lg={5}>
-          <Card className="gates-inbox-summary-card">
+          <Card className="gates-inbox-summary-card" hoverable size="small">
             <div className="card-label">Total</div>
             <div className="gates-inbox-summary-value">{stats.total}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={5}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-approval" hoverable size="small">
             <div className="card-label">Approval Gates</div>
             <div className="gates-inbox-summary-value">{stats.approvals}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={5}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-input">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-input" hoverable size="small">
             <div className="card-label">Input Gates</div>
             <div className="gates-inbox-summary-value">{stats.inputs}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={5}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting" hoverable size="small">
             <div className="card-label">Awaiting Decision</div>
             <div className="gates-inbox-summary-value">{stats.awaitingDecision}</div>
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={4}>
-          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting">
+          <Card className="gates-inbox-summary-card gates-inbox-summary-card-awaiting" hoverable size="small">
             <div className="card-label">Awaiting Input</div>
             <div className="gates-inbox-summary-value">{stats.awaitingInput}</div>
           </Card>

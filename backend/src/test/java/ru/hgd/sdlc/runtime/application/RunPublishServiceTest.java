@@ -16,27 +16,25 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
 class RunPublishServiceTest {
 
     @Test
     void publishRunBlocksWhenQuarantineRestoreFails() throws Exception {
         UUID runId = UUID.randomUUID();
-        RunEntity run = RunEntity.builder()
-                .id(runId)
-                .status(RunStatus.WAITING_PUBLISH)
-                .publishMode(RunPublishMode.LOCAL)
-                .targetBranch("main")
-                .workBranch("codex/test")
-                .flowCanonicalName("flow@1.0")
-                .featureRequest("feature")
-                .build();
+        RunEntity run = baseRun(runId, RunPublishMode.LOCAL);
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
@@ -59,15 +57,13 @@ class RunPublishServiceTest {
         Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
         Mockito.when(runtimeSettings.localGitEmail()).thenReturn("bot@example.com");
 
-        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(
-                new ProcessExecutionPort.ProcessExecutionResult(0, "ok", "", "stdout", "stderr")
-        );
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
 
         Mockito.doThrow(new ValidationException("restore failed"))
                 .when(quarantineService)
                 .restoreForPublish(run, Path.of("/tmp/workspace"));
 
-        RunPublishService service = new RunPublishService(
+        RunPublishService service = newService(
                 runRepository,
                 projectRepository,
                 publishPipelineTxService,
@@ -76,9 +72,7 @@ class RunPublishServiceTest {
                 taskExecutor,
                 scmApiClient,
                 runWorkspacePaths,
-                quarantineService,
-                new ClassPathResource("runtime/publish-commit-message-template.txt"),
-                new ClassPathResource("runtime/publish-pr-body-template.md")
+                quarantineService
         );
 
         service.publishRun(runId);
@@ -91,5 +85,227 @@ class RunPublishServiceTest {
                 Mockito.contains("restore failed")
         );
         Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCommitSucceeded(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void directPushFailsWhenTargetBranchIsNotAncestor() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
+        run.setPublishCommitSha("abc123");
+        UUID projectId = run.getProjectId();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        TaskExecutor taskExecutor = Runnable::run;
+        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            List<String> command = request.command();
+            if (command.contains("merge-base")) {
+                return fail("target moved");
+            }
+            return ok();
+        });
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmApiClient,
+                runWorkspacePaths,
+                quarantineService
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("push"),
+                Mockito.eq("TARGET_BRANCH_MOVED"),
+                Mockito.contains("Target branch moved")
+        );
+    }
+
+    @Test
+    void directPushMapsNonFastForwardToTargetPushRejected() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
+        run.setPublishCommitSha("abc123");
+        UUID projectId = run.getProjectId();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        TaskExecutor taskExecutor = Runnable::run;
+        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            List<String> command = request.command();
+            if (command.stream().anyMatch(part -> part.contains("HEAD:main"))) {
+                return fail("non-fast-forward");
+            }
+            return ok();
+        });
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmApiClient,
+                runWorkspacePaths,
+                quarantineService
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("push"),
+                Mockito.eq("TARGET_PUSH_REJECTED"),
+                Mockito.contains("Push rejected")
+        );
+    }
+
+    @Test
+    void directPushHappyPathCompletes() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
+        run.setPublishCommitSha("abc123");
+        UUID projectId = run.getProjectId();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        TaskExecutor taskExecutor = Runnable::run;
+        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmApiClient,
+                runWorkspacePaths,
+                quarantineService
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishPushSucceeded(runId);
+        Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
+    }
+
+    private RunPublishService newService(
+            ExecutionRunRepository runRepository,
+            ProjectRepository projectRepository,
+            PublishPipelineTxService publishPipelineTxService,
+            ProcessExecutionPort processExecutionPort,
+            SettingsService settingsService,
+            TaskExecutor taskExecutor,
+            ScmApiClient scmApiClient,
+            RunWorkspacePaths runWorkspacePaths,
+            AgentWorkspaceQuarantineService quarantineService
+    ) {
+        return new RunPublishService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmApiClient,
+                runWorkspacePaths,
+                quarantineService,
+                new ClassPathResource("runtime/publish-commit-message-template.txt"),
+                new ClassPathResource("runtime/publish-pr-body-template.md")
+        );
+    }
+
+    private RunEntity baseRun(UUID runId, RunPublishMode publishMode) {
+        return RunEntity.builder()
+                .id(runId)
+                .projectId(UUID.randomUUID())
+                .status(RunStatus.WAITING_PUBLISH)
+                .publishMode(publishMode)
+                .targetBranch("main")
+                .workBranch("codex/test")
+                .flowCanonicalName("flow@1.0")
+                .featureRequest("feature")
+                .pushStatus(RunPublishStatus.PENDING)
+                .prStatus(RunPublishStatus.SKIPPED)
+                .createdBy("tester")
+                .createdAt(Instant.now())
+                .build();
+    }
+
+    private Project baseProject(UUID projectId) {
+        return Project.builder()
+                .id(projectId)
+                .name("demo")
+                .repoUrl("https://example.com/repo.git")
+                .defaultBranch("main")
+                .status(ProjectStatus.ACTIVE)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+    }
+
+    private SettingsService runtimeSettingsService(String token) {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
+        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
+        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("bot@example.com");
+        Mockito.when(runtimeSettings.scmApiToken()).thenReturn(token);
+        Mockito.when(runtimeSettings.gitUsername()).thenReturn("bot");
+        return settingsService;
+    }
+
+    private RunWorkspacePaths workspacePaths(RunEntity run) {
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/workspace"));
+        Mockito.when(paths.resolveRunScopeRoot(Path.of("/tmp/workspace")))
+                .thenReturn(Path.of("/tmp/workspace/.hgsdlc"));
+        return paths;
+    }
+
+    private ProcessExecutionPort.ProcessExecutionResult ok() {
+        return new ProcessExecutionPort.ProcessExecutionResult(0, "ok", "", "stdout", "stderr");
+    }
+
+    private ProcessExecutionPort.ProcessExecutionResult fail(String stderr) {
+        return new ProcessExecutionPort.ProcessExecutionResult(1, "", stderr, "stdout", "stderr");
     }
 }

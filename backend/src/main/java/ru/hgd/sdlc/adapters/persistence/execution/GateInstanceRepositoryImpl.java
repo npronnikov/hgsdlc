@@ -42,4 +42,14 @@ public class GateInstanceRepositoryImpl implements ExecutionGateInstanceReposito
     public List<GateInstanceEntity> findByRunIdOrderByOpenedAtDesc(UUID runId) {
         return repository.findByRunIdOrderByOpenedAtDesc(runId);
     }
+
+    @Override
+    public List<GateInstanceEntity> findByRunIdInOrderByOpenedAtDesc(Collection<UUID> runIds) {
+        return repository.findByRunIdInOrderByOpenedAtDesc(runIds);
+    }
+
+    @Override
+    public void deleteByRunIdIn(Collection<UUID> runIds) {
+        repository.deleteByRunIdIn(runIds);
+    }
 }

@@ -97,6 +97,42 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void aiFailureStillCapturesTokenUsageBeforeRunFails() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-failure-token-usage-flow",
+                aiFlowYaml("ai-failure-token-usage-flow", "[[FAIL]] [[TOKEN_USAGE_CODEX]] trigger", true),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Failed AI with usage");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+        Assertions.assertTrue(failed.getTokenUsageJson() != null && failed.getTokenUsageJson().contains("\"total_tokens\":165"));
+
+        ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)
+                .stream()
+                .filter((item) -> "ai-start".equals(item.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertTrue(execution.getTokenUsageJson() != null && execution.getTokenUsageJson().contains("\"total_tokens\":165"));
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
+        boolean hasTokenUsageCaptured = false;
+        for (JsonNode event : events) {
+            if ("token_usage_captured".equals(event.path("event_type").asText())) {
+                hasTokenUsageCaptured = true;
+                break;
+            }
+        }
+        Assertions.assertTrue(hasTokenUsageCaptured, "Expected token_usage_captured event before failure handling");
+    }
+
+    @Test
     void aiAutoRetryOnConfiguredErrorsUsesAdditionalAttemptsThenOnFailure() throws Exception {
         var flow = createPublishedFlow(
                 "ai-auto-retry-flow",
@@ -305,6 +341,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         boolean hasGateReworkRequested = false;
         boolean hasRevisitRequested = false;
         boolean hasWorkspaceRollbackApplied = false;
+        boolean rollbackPayloadHasCheckpointDetails = false;
         boolean hasGateSubmit = false;
         for (JsonNode event : events) {
             String eventType = event.path("event_type").asText();
@@ -316,6 +353,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
             }
             if ("workspace_rollback_applied".equals(eventType)) {
                 hasWorkspaceRollbackApplied = true;
+                JsonNode payload = event.path("payload");
+                rollbackPayloadHasCheckpointDetails =
+                        !payload.path("pre_attempt_sha").asText().isBlank()
+                                && !payload.path("checkpoint_ref").asText().isBlank();
             }
             if ("gate_input_submitted".equals(eventType)) {
                 hasGateSubmit = true;
@@ -324,6 +365,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(hasGateReworkRequested, "Expected gate_rework_requested event");
         Assertions.assertTrue(hasRevisitRequested, "Expected revisit_requested event");
         Assertions.assertTrue(hasWorkspaceRollbackApplied, "Expected workspace_rollback_applied event");
+        Assertions.assertTrue(rollbackPayloadHasCheckpointDetails, "Expected rollback audit payload to include checkpoint details");
         Assertions.assertTrue(hasGateSubmit, "Expected gate_input_submitted event");
     }
 
@@ -599,42 +641,150 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void aiValidationFailureGiveUpCompletesViaOnFailurePath() throws Exception {
+    void manualRetryAfterAutoRetryExhaustionRestartsSameAiNodeFromCheckpoint() throws Exception {
         var flow = createPublishedFlow(
-                "ai-validation-give-up-flow",
-                aiValidationFailureFlowYaml("ai-validation-give-up-flow"),
+                "ai-manual-retry-after-auto-retry-flow",
+                aiAutoRetryFlowYaml("ai-manual-retry-after-auto-retry-flow", 2),
                 "ai-start"
         );
 
-        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Give up validation failure");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Manual retry after auto-retry exhaustion");
         RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
-
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
-        Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
+        Assertions.assertEquals("AGENT_EXECUTION_FAILED", failed.getErrorCode());
 
-        // Give up — flow should transition to terminal-fail and end as FAILED
-        mockMvc.perform(post("/api/runs/{runId}/give-up", runId)
+        mockMvc.perform(post("/api/runs/{runId}/retry", runId)
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("running"));
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.status").value("running"));
 
-        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
-        Assertions.assertEquals(RunStatus.FAILED, completed.getStatus());
+        RunEntity failedAgain = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+        Assertions.assertEquals(RunStatus.FAILED, failedAgain.getStatus());
 
-        // Verify audit event run_give_up_requested present
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "ai-start");
+        Assertions.assertTrue(executions.getFirst().getAttemptNo() >= 4);
+
         MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode events = parseJson(readBody(auditResult)).path("data");
-        boolean hasGiveUpAudit = false;
+        boolean hasWorkspaceRollbackApplied = false;
+        boolean hasRollbackRetryAudit = false;
         for (JsonNode event : events) {
-            if ("run_give_up_requested".equals(event.path("event_type").asText())) {
-                hasGiveUpAudit = true;
-                break;
+            if ("workspace_rollback_applied".equals(event.path("event_type").asText())) {
+                hasWorkspaceRollbackApplied = true;
+            }
+            if ("run_retry_requested".equals(event.path("event_type").asText())
+                    && event.path("payload").path("rollback_to_pre_attempt").asBoolean()) {
+                hasRollbackRetryAudit = true;
             }
         }
-        Assertions.assertTrue(hasGiveUpAudit, "Expected run_give_up_requested audit event");
+        Assertions.assertTrue(hasWorkspaceRollbackApplied, "Expected workspace_rollback_applied event");
+        Assertions.assertTrue(hasRollbackRetryAudit, "Expected rollback_to_pre_attempt marker on run_retry_requested");
+    }
+
+    @Test
+    void aiMissingExpectedMutationDoesNotFailWhenFlowPolicyDisabled() throws Exception {
+        var flow = createPublishedFlow(
+                "ai-missing-mutation-policy-disabled-flow",
+                aiMissingMutationPolicyDisabledFlowYaml("ai-missing-mutation-policy-disabled-flow"),
+                "ai-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Missing mutation should not fail");
+        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
+        Assertions.assertEquals("terminal", completed.getCurrentNodeId());
+
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        ru.hgd.sdlc.domain.execution.NodeExecutionEntity aiExecution = executions.stream()
+                .filter((exec) -> "ai-start".equals(exec.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("succeeded", aiExecution.getStatus().name().toLowerCase());
+        Assertions.assertNull(aiExecution.getErrorCode());
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode auditEvents = parseJson(readBody(auditResult)).path("data");
+        boolean hasIgnoredValidation = false;
+        boolean hasFailedValidation = false;
+        for (JsonNode event : auditEvents) {
+            String eventType = event.path("event_type").asText();
+            if ("node_validation_ignored".equals(eventType)) {
+                hasIgnoredValidation = true;
+            }
+            if ("node_validation_failed".equals(eventType)) {
+                hasFailedValidation = true;
+            }
+        }
+        Assertions.assertTrue(hasIgnoredValidation, "Expected node_validation_ignored audit event");
+        Assertions.assertFalse(hasFailedValidation, "Did not expect node_validation_failed audit event");
+    }
+
+    @Test
+    void commandMissingProducedArtifactGlobDoesNotFailWhenFlowPolicyDisabled() throws Exception {
+        var flow = createPublishedFlow(
+                "command-missing-produced-artifact-glob-policy-disabled-flow",
+                commandMissingProducedArtifactGlobPolicyDisabledFlowYaml("command-missing-produced-artifact-glob-policy-disabled-flow"),
+                "command-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Missing produced artifact should not fail");
+        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
+        Assertions.assertEquals("terminal", completed.getCurrentNodeId());
+
+        List<ru.hgd.sdlc.domain.execution.NodeExecutionEntity> executions =
+                nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+        ru.hgd.sdlc.domain.execution.NodeExecutionEntity commandExecution = executions.stream()
+                .filter((exec) -> "command-start".equals(exec.getNodeId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("succeeded", commandExecution.getStatus().name().toLowerCase());
+        Assertions.assertNull(commandExecution.getErrorCode());
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode auditEvents = parseJson(readBody(auditResult)).path("data");
+        boolean hasIgnoredValidation = false;
+        boolean hasFailedValidation = false;
+        for (JsonNode event : auditEvents) {
+            String eventType = event.path("event_type").asText();
+            if ("node_validation_ignored".equals(eventType)) {
+                hasIgnoredValidation = true;
+            }
+            if ("node_validation_failed".equals(eventType)) {
+                hasFailedValidation = true;
+            }
+        }
+        Assertions.assertTrue(hasIgnoredValidation, "Expected node_validation_ignored audit event");
+        Assertions.assertFalse(hasFailedValidation, "Did not expect node_validation_failed audit event");
+    }
+
+    @Test
+    void commandMissingProducedArtifactGlobFailsWhenFlowPolicyEnabled() throws Exception {
+        var flow = createPublishedFlow(
+                "command-missing-produced-artifact-glob-policy-enabled-flow",
+                commandMissingProducedArtifactGlobPolicyEnabledFlowYaml("command-missing-produced-artifact-glob-policy-enabled-flow"),
+                "command-start"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Missing produced artifact glob should fail");
+        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.FAILED);
+
+        Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
+        Assertions.assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
+        Assertions.assertEquals("terminal-fail", failed.getCurrentNodeId());
     }
 
     private GateInstanceEntity waitForDifferentGate(UUID runId, UUID previousGateId, Duration timeout) {
@@ -1153,6 +1303,112 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId, attempts);
+    }
+
+    private String aiMissingMutationPolicyDisabledFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: AI Missing Mutation Policy Disabled Flow
+                description: Missing required expected_mutation does not fail when flow policy disables it
+                status: published
+                start_node_id: ai-start
+                failure_node_id: terminal-fail
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: false
+
+                nodes:
+                  - id: ai-start
+                    title: AI Start
+                    type: ai
+                    routing_type: static
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      Produce no mutation
+                    skill_refs: []
+                    produced_artifacts: []
+                    expected_mutations:
+                      - scope: project
+                        path: README.md
+                        required: true
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal
+                    title: Terminal Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private String commandMissingProducedArtifactGlobPolicyDisabledFlowYaml(String flowId) {
+        return commandMissingProducedArtifactGlobFlowYaml(flowId, false);
+    }
+
+    private String commandMissingProducedArtifactGlobPolicyEnabledFlowYaml(String flowId) {
+        return commandMissingProducedArtifactGlobFlowYaml(flowId, true);
+    }
+
+    private String commandMissingProducedArtifactGlobFlowYaml(String flowId, boolean failOnMissingDeclaredOutput) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Command Missing Produced Artifact Glob Policy Disabled Flow
+                description: Missing required produced_artifact glob does not fail when flow policy disables it
+                status: published
+                start_node_id: command-start
+                failure_node_id: terminal-fail
+                rule_refs: []
+                fail_on_missing_declared_output: %s
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: command-start
+                    title: Command Start
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      true
+                    produced_artifacts:
+                      - scope: project
+                        path: reports/*.md
+                        required: true
+                    expected_mutations: []
+                    on_success:
+                      transition: terminal
+                    on_failure:
+                      transition: terminal-fail
+
+                  - id: terminal
+                    title: Terminal Success
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+
+                  - id: terminal-fail
+                    title: Terminal Failure
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, failOnMissingDeclaredOutput);
     }
 
     private String aiAutoRetryFlowYaml(String flowId, int attempts) {

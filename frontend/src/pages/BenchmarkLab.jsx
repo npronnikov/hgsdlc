@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Badge, Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
 } from 'antd';
@@ -18,6 +19,8 @@ import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 import { toRussianError } from '../utils/errorMessages.js';
+import { resolveBenchmarkRunInstruction } from '../utils/benchmarkRunInfo.js';
+import { resolveFullscreenOverlayContainer } from '../utils/fullscreenOverlays.js';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
 
@@ -288,13 +291,6 @@ function isFileDifferent(file) {
   return contentA !== contentB;
 }
 
-function resolvePortalContainer() {
-  if (typeof document === 'undefined') {
-    return null;
-  }
-  return document.fullscreenElement || document.body;
-}
-
 export default function BenchmarkLab() {
   const { caseId } = useParams();
   const { isDark } = useThemeMode();
@@ -324,7 +320,7 @@ export default function BenchmarkLab() {
   const [graphArm, setGraphArm] = useState('A');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'workbench', 'info', 'verdict']);
   const [isWorkbenchFullscreen, setIsWorkbenchFullscreen] = useState(false);
-  const [portalContainer, setPortalContainer] = useState(() => resolvePortalContainer());
+  const [portalContainer, setPortalContainer] = useState(() => resolveFullscreenOverlayContainer());
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
   const [resultsSelectedFilePath, setResultsSelectedFilePath] = useState(null);
   const [resultsFileFilter, setResultsFileFilter] = useState('different');
@@ -884,6 +880,11 @@ export default function BenchmarkLab() {
   const projectName = (id) => projects.find((p) => p.id === id)?.name || id;
   const headerProjectId = graphRuntimeRun?.project_id || benchCase?.project_id || projectId;
   const headerProjectName = headerProjectId ? projectName(headerProjectId) : null;
+  const runInfoInstruction = resolveBenchmarkRunInstruction({
+    graphRuntimeRun,
+    benchCase,
+    instruction,
+  });
   const hasAnyPanelVisible = visiblePanels.length > 0;
   const showLeftColumn = visiblePanels.includes('versions') || visiblePanels.includes('runs');
   const showCenterColumn = visiblePanels.includes('workbench');
@@ -892,7 +893,7 @@ export default function BenchmarkLab() {
   useEffect(() => {
     const onFullscreenChange = () => {
       setIsWorkbenchFullscreen(document.fullscreenElement === workbenchPanelRef.current);
-      setPortalContainer(resolvePortalContainer());
+      setPortalContainer(resolveFullscreenOverlayContainer());
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
     onFullscreenChange();
@@ -1296,11 +1297,6 @@ export default function BenchmarkLab() {
                     <Text type="secondary" style={{ fontSize: 12 }}>#{shortId(selectedRuntimeRunId)}</Text>
                   )}
                 </Space>
-                {graphRuntimeRun?.status && (
-                  <Tag color={benchmarkRunStatusColor(graphRuntimeRun.status)} style={{ margin: 0 }}>
-                    {String(graphRuntimeRun.status || '').toLowerCase()}
-                  </Tag>
-                )}
               </div>
               <div style={{ flex: 1, minHeight: 0 }}>
                 {graphRuntimeRun?.flow_snapshot ? (
@@ -1309,6 +1305,8 @@ export default function BenchmarkLab() {
                     nodeExecutions={graphNodeExecutions}
                     activeNodeId={graphRuntimeRun.current_node_id}
                     isActive={graphRunIsActive}
+                    initialDirection="TB"
+                    allowDirectionToggle={false}
                   />
                 ) : (
                   <Empty
@@ -1414,7 +1412,7 @@ export default function BenchmarkLab() {
     }] : []),
     {
       key: 'edit-a',
-      label: `Edit A${benchCase?.artifact_id ? ` (${benchCase.artifact_id})` : ''}`,
+      label: 'Edit Run A skill',
       children: (
         <div className="bench-lab-tab-content">
           {skillContentA !== null ? (
@@ -1472,7 +1470,7 @@ export default function BenchmarkLab() {
     },
     {
       key: 'edit-b',
-      label: `Edit B${benchCase?.artifact_id_b ? ` (${benchCase.artifact_id_b})` : ''}`,
+      label: 'Edit Run B skill',
       children: (
         <div className="bench-lab-tab-content">
           {skillContentB !== null ? (
@@ -1847,7 +1845,7 @@ export default function BenchmarkLab() {
                         </div>
                         <div className="bench-lab-info-row">
                           <Text type="secondary">Instruction</Text>
-                          <Text ellipsis style={{ maxWidth: 180 }}>{benchCase?.instruction || instruction || '—'}</Text>
+                          <Text ellipsis style={{ maxWidth: 180 }}>{runInfoInstruction}</Text>
                         </div>
                       </div>
                       <div className="bench-lab-info-divider" />
@@ -1957,7 +1955,7 @@ export default function BenchmarkLab() {
         )}
       </div>
 
-      {contextMenuState.open && canEditReview && (
+      {contextMenuState.open && canEditReview && portalContainer && createPortal(
         <div
           className="benchmark-editor-context-menu"
           style={{
@@ -1977,12 +1975,14 @@ export default function BenchmarkLab() {
           >
             {contextMenuCommentExists ? 'Edit line comment' : 'Add line comment'}
           </Button>
-        </div>
+        </div>,
+        portalContainer,
       )}
 
       <Modal
         title="Line comment"
         open={!!lineCommentDraft}
+        getContainer={portalContainer || document.body}
         onCancel={() => setLineCommentDraft(null)}
         onOk={saveLineCommentDraft}
         okText="Save"

@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -80,6 +81,18 @@ public class RuntimeController {
                 .toList();
     }
 
+    @PostMapping("/runs/purge")
+    public RunPurgeResponse purgeRuns(
+            @RequestBody RunPurgeRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        return mapper.toRunPurgeResponse(
+                executionCommandUseCase.purgeRunsBefore(
+                        mapper.toPurgeRunsBeforeCommand(request, user == null ? "system" : user.getUsername())
+                )
+        );
+    }
+
     @GetMapping("/runs/debug")
     public List<RunResponse> listDebugRuns(
             @RequestParam String canonicalName,
@@ -110,14 +123,6 @@ public class RuntimeController {
     @PostMapping("/runs/{runId}/retry")
     public RunResponse retryRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         RunEntity run = executionCommandUseCase.retryRun(runId, user);
-        executionCommandUseCase.dispatchProcessRunStep(runId);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponse(run, currentGate);
-    }
-
-    @PostMapping("/runs/{runId}/give-up")
-    public RunResponse giveUpRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        RunEntity run = executionCommandUseCase.giveUpRun(runId, user);
         executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         return mapper.toRunResponse(run, currentGate);
@@ -288,9 +293,21 @@ public class RuntimeController {
             @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("env") Map<String, Object> env,
+            @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode
+    ) {}
+
+    public record RunOutboundHookRequest(
+            @JsonProperty("hook_id") UUID hookId
+    ) {}
+
+    public record RunPurgeRequest(
+            @JsonProperty("delete_before") Instant deleteBefore,
+            @JsonProperty("dry_run") Boolean dryRun
     ) {}
 
     public record RunCreateResponse(
@@ -300,6 +317,12 @@ public class RuntimeController {
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("run_session_id") String runSessionId,
             @JsonProperty("resource_version") long resourceVersion
+    ) {}
+
+    public record RunPurgeResponse(
+            @JsonProperty("candidate_run_count") int candidateRunCount,
+            @JsonProperty("benchmark_reference_count") int benchmarkReferenceCount,
+            @JsonProperty("workspace_directory_count") int workspaceDirectoryCount
     ) {}
 
     public record RunResponse(
@@ -332,13 +355,18 @@ public class RuntimeController {
             @JsonProperty("resource_version") long resourceVersion,
             @JsonProperty("current_gate") GateSummaryResponse currentGate,
             @JsonProperty("debug_mode") boolean debugMode,
-            @JsonProperty("flow_snapshot") Object flowSnapshot
+            @JsonProperty("flow_snapshot") Object flowSnapshot,
+            @JsonProperty("token_usage") Object tokenUsage
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null);
+            return from(run, currentGate, null, null);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
+            return from(run, currentGate, flowSnapshot, null);
+        }
+
+        static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot, Object tokenUsage) {
             return new RunResponse(
                     run.getId(),
                     run.getProjectId(),
@@ -369,7 +397,8 @@ public class RuntimeController {
                     run.getResourceVersion(),
                     currentGate,
                     run.isDebugMode(),
-                    flowSnapshot
+                    flowSnapshot,
+                    tokenUsage
             );
         }
     }
@@ -390,9 +419,10 @@ public class RuntimeController {
             @JsonProperty("pre_attempt_created_at") Instant preAttemptCreatedAt,
             @JsonProperty("agent_session_id") String agentSessionId,
             @JsonProperty("step_summary_json") String stepSummaryJson,
+            @JsonProperty("token_usage") Object tokenUsage,
             @JsonProperty("resource_version") long resourceVersion
     ) {
-        static NodeExecutionResponse from(ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution) {
+        static NodeExecutionResponse from(ru.hgd.sdlc.domain.execution.NodeExecutionEntity execution, Object tokenUsage) {
             return new NodeExecutionResponse(
                     execution.getId(),
                     execution.getRunId(),
@@ -409,6 +439,7 @@ public class RuntimeController {
                     execution.getPreAttemptCreatedAt(),
                     execution.getAgentSessionId(),
                     execution.getStepSummaryJson(),
+                    tokenUsage,
                     execution.getResourceVersion()
             );
         }

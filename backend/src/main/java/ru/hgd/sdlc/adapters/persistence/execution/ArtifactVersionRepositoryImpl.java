@@ -2,8 +2,10 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,5 +37,15 @@ public class ArtifactVersionRepositoryImpl implements ExecutionArtifactVersionRe
     @Override
     public List<ArtifactVersionEntity> findByRunIdOrderByCreatedAtDesc(UUID runId) {
         return repository.findByRunIdOrderByCreatedAtDesc(runId);
+    }
+
+    @Override
+    public List<ArtifactVersionEntity> findByRunIdAndNodeIdAndKind(UUID runId, String nodeId, ArtifactKind kind) {
+        return repository.findByRunIdAndNodeIdAndKind(runId, nodeId, kind);
+    }
+
+    @Override
+    public void deleteByRunIdIn(Collection<UUID> runIds) {
+        repository.deleteByRunIdIn(runIds);
     }
 }

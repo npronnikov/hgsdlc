@@ -47,6 +47,19 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data.agent_launch_command").exists());
     }
 
+    @Test
+    void publishModesEndpointIncludesDirectPush() throws Exception {
+        String token = loginAsTestUser();
+
+        mockMvc.perform(get("/api/settings/publish-modes")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("context", "run_launch"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.options[*].value")
+                        .value(org.hamcrest.Matchers.hasItem("direct_push")));
+    }
+
     private String loginAsTestUser() throws Exception {
         String payload = objectMapper.writeValueAsString(Map.of(
                 "username", "test",

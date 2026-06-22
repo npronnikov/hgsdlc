@@ -79,7 +79,13 @@ public class CatalogService implements CatalogRepairUseCase {
 
         Path mirrorRoot;
         try {
-            mirrorRoot = catalogGitService.syncAndGetMirrorPath(repoUrl, branch, settingsService.getWorkspaceRoot());
+            boolean forceReclone = mode == RepairMode.FULL_REPAIR;
+            mirrorRoot = catalogGitService.syncAndGetMirrorPath(
+                    repoUrl,
+                    branch,
+                    settingsService.getWorkspaceRoot(),
+                    forceReclone
+            );
         } catch (Exception ex) {
             return RepairResult.failed(
                     "Catalog sync failed: " + ex.getMessage(),

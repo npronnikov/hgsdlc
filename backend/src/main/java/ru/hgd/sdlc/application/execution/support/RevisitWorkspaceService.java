@@ -43,14 +43,33 @@ public class RevisitWorkspaceService {
             String targetNodeId,
             boolean keepChanges
     ) {
-        if (keepChanges) {
-            return new RevisitWorkspaceResult(null, null, List.of(), List.of());
-        }
         NodeExecutionEntity targetExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), targetNodeId)
                 .orElseThrow(() -> new ValidationException(
                         "PRE_ATTEMPT_SHA_NOT_FOUND: execution not found for node " + targetNodeId
                 ));
+        return rollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges);
+    }
+
+    public RevisitWorkspaceResult rollbackFailedExecution(RunEntity run, UUID failedExecutionId) {
+        NodeExecutionEntity failedExecution = nodeExecutionRepository.findById(failedExecutionId)
+                .orElseThrow(() -> new ValidationException("Failed execution not found: " + failedExecutionId));
+        if (!"ai".equals(TextUtil.normalize(failedExecution.getNodeKind()))) {
+            throw new ValidationException("Manual retry rollback requires AI execution");
+        }
+        return rollbackToExecution(run, failedExecution, failedExecutionId, failedExecution.getNodeId(), false);
+    }
+
+    private RevisitWorkspaceResult rollbackToExecution(
+            RunEntity run,
+            NodeExecutionEntity targetExecution,
+            UUID sourceNodeExecutionId,
+            String targetNodeId,
+            boolean keepChanges
+    ) {
+        if (keepChanges) {
+            return new RevisitWorkspaceResult(null, null, List.of(), List.of());
+        }
         String preAttemptSha = TextUtil.trimToNull(targetExecution.getPreAttemptSha());
         String checkpointRef = TextUtil.trimToNull(targetExecution.getCheckpointRef());
         if (preAttemptSha == null) {
@@ -64,14 +83,7 @@ public class RevisitWorkspaceService {
                 .resolve("revisit-reset");
         Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
 
-        CommandResult resetResult = runGitCommand(
-                run.getId(),
-                List.of("git", "reset", "--hard", preAttemptSha),
-                workingDirectory,
-                operationRoot.resolve("revisit_reset.stdout.log"),
-                operationRoot.resolve("revisit_reset.stderr.log")
-        );
-        ensureCommandSuccess("git reset --hard", preAttemptSha, targetNodeId, resetResult);
+        restoreWorkspaceFromCheckpoint(run, preAttemptSha, workingDirectory, operationRoot, targetNodeId);
 
         CommandResult cleanResult = runGitCommand(
                 run.getId(),
@@ -119,6 +131,56 @@ public class RevisitWorkspaceService {
                 invalidatedExecutionIds,
                 List.copyOf(invalidatedNodeIds)
         );
+    }
+
+    private void restoreWorkspaceFromCheckpoint(
+            RunEntity run,
+            String checkpointSha,
+            Path workingDirectory,
+            Path operationRoot,
+            String targetNodeId
+    ) {
+        CommandResult restoreResult = runGitCommand(
+                run.getId(),
+                List.of("git", "restore", "--source=" + checkpointSha, "--staged", "--worktree", "."),
+                workingDirectory,
+                operationRoot.resolve("revisit_restore.stdout.log"),
+                operationRoot.resolve("revisit_restore.stderr.log")
+        );
+        ensureCommandSuccess("git restore --source", checkpointSha, targetNodeId, restoreResult);
+
+        ensureStillOnWorkBranch(run, checkpointSha, workingDirectory, operationRoot, targetNodeId);
+    }
+
+    private void ensureStillOnWorkBranch(
+            RunEntity run,
+            String checkpointSha,
+            Path workingDirectory,
+            Path operationRoot,
+            String targetNodeId
+    ) {
+        CommandResult branchResult = runGitCommand(
+                run.getId(),
+                List.of("git", "branch", "--show-current"),
+                workingDirectory,
+                operationRoot.resolve("revisit_branch.stdout.log"),
+                operationRoot.resolve("revisit_branch.stderr.log")
+        );
+        ensureCommandSuccess("git branch --show-current", checkpointSha, targetNodeId, branchResult);
+        String branchName = TextUtil.trimToNull(branchResult.stdout());
+        if (!run.getWorkBranch().equals(branchName)) {
+            throw new RunStepService.NodeFailureException(
+                    "REVISIT_WORKSPACE_RESET_FAILED",
+                    "Rollback left work branch context: expected " + run.getWorkBranch() + ", actual " + branchName,
+                    false,
+                    jsonPayloads.mapOf(
+                            "target_node_id", targetNodeId,
+                            "pre_attempt_sha", checkpointSha,
+                            "expected_work_branch", run.getWorkBranch(),
+                            "actual_work_branch", branchName
+                    )
+            );
+        }
     }
 
     private List<NodeExecutionEntity> findDownstreamExecutions(

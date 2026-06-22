@@ -7,6 +7,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.log.AgentLogParser;
+import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.CodexAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.GigacodeAgentLogParser;
+import ru.hgd.sdlc.application.execution.log.QwenAgentLogParser;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -21,6 +26,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -33,6 +39,8 @@ public class NodeLogService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final ObjectMapper objectMapper;
     private final WorkspacePort workspacePort;
+    private final List<AgentLogParser> agentLogParsers;
+    private final AgentLogParser qwenAgentLogParser;
 
     public NodeLogService(
             ExecutionRunRepository runRepository,
@@ -46,6 +54,13 @@ public class NodeLogService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.objectMapper = objectMapper;
         this.workspacePort = workspacePort;
+        this.qwenAgentLogParser = new QwenAgentLogParser(objectMapper);
+        this.agentLogParsers = List.of(
+                new ClaudeAgentLogParser(objectMapper),
+                new CodexAgentLogParser(objectMapper),
+                new GigacodeAgentLogParser(objectMapper),
+                qwenAgentLogParser
+        );
     }
 
     @Transactional(readOnly = true)
@@ -65,7 +80,7 @@ public class NodeLogService {
             return new NodeLogResult("", offset, running);
         }
         if (NodeKind.AI.equals(execution.getNodeKind())) {
-            return readAiNodeLog(logPath, offset, running);
+            return readAiNodeLog(run, logPath, offset, running);
         }
         return readRawNodeLog(logPath, offset, running);
     }
@@ -87,7 +102,7 @@ public class NodeLogService {
         }
     }
 
-    private NodeLogResult readAiNodeLog(Path logPath, long offset, boolean running) {
+    private NodeLogResult readAiNodeLog(RunEntity run, Path logPath, long offset, boolean running) {
         try {
             WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(logPath, offset, NODE_LOG_CHUNK_SIZE);
             if (chunk.normalizedOffset() >= chunk.fileLength()) {
@@ -105,7 +120,7 @@ public class NodeLogService {
                 return new NodeLogResult("", chunk.normalizedOffset(), running);
             }
             String rawChunk = new String(chunk.data(), 0, consumedBytes, StandardCharsets.UTF_8);
-            String content = parseAiStreamChunk(rawChunk);
+            String content = resolveParser(resolveCodingAgent(run)).parseChunk(rawChunk);
             return new NodeLogResult(content, chunk.normalizedOffset() + consumedBytes, running);
         } catch (IOException ex) {
             log.warn("Failed to read AI node log at {}: {}", logPath, ex.getMessage());
@@ -122,133 +137,24 @@ public class NodeLogService {
         return eof ? readBytes : 0;
     }
 
-    private String parseAiStreamChunk(String rawChunk) {
-        StringBuilder output = new StringBuilder();
-        int start = 0;
-        while (start < rawChunk.length()) {
-            int newline = rawChunk.indexOf('\n', start);
-            int end = newline >= 0 ? newline : rawChunk.length();
-            String line = rawChunk.substring(start, end);
-            appendAiStreamLine(output, line);
-            if (newline < 0) {
-                break;
-            }
-            start = newline + 1;
-        }
-        return output.toString();
-    }
-
-    private void appendAiStreamLine(StringBuilder output, String line) {
-        String trimmed = line == null ? "" : line.trim();
-        if (trimmed.isEmpty()) {
-            return;
+    private String resolveCodingAgent(RunEntity run) {
+        String flowSnapshotJson = run.getFlowSnapshotJson();
+        if (flowSnapshotJson == null || flowSnapshotJson.isBlank()) {
+            return "qwen";
         }
         try {
-            JsonNode root = objectMapper.readTree(trimmed);
-            String extracted = extractAiStreamText(root);
-            if (extracted != null && !extracted.isEmpty()) {
-                output.append(extracted);
-            }
+            JsonNode root = objectMapper.readTree(flowSnapshotJson);
+            return root.path("coding_agent").asText("qwen");
         } catch (JsonProcessingException ex) {
-            output.append(line).append('\n');
+            return "qwen";
         }
     }
 
-    private String extractAiStreamText(JsonNode root) {
-        if (root == null || root.isMissingNode() || root.isNull()) {
-            return "";
-        }
-        String type = root.path("type").asText("");
-        if ("stream_event".equals(type)) {
-            return extractStreamEventText(root.path("event"));
-        }
-        if ("result".equals(type)) {
-            return extractFirstText(root.path("result"), root.path("output_text"), root.path("text"));
-        }
-        if ("error".equals(type)) {
-            return extractFirstText(root.path("message"), root.path("error"));
-        }
-        return "";
-    }
-
-    private String extractStreamEventText(JsonNode event) {
-        if (event == null || event.isMissingNode() || event.isNull()) {
-            return "";
-        }
-        String eventType = event.path("type").asText("");
-        return switch (eventType) {
-            case "content_block_delta", "message_delta" -> extractDeltaText(event.path("delta"));
-            case "content_block_start" -> extractContentBlockText(event.path("content_block"));
-            default -> "";
-        };
-    }
-
-    private String extractDeltaText(JsonNode delta) {
-        if (delta == null || delta.isMissingNode() || delta.isNull()) {
-            return "";
-        }
-        String deltaType = delta.path("type").asText("");
-        if ("thinking_delta".equals(deltaType)) {
-            return extractFirstText(delta.path("thinking"));
-        }
-        if ("text_delta".equals(deltaType)) {
-            return extractFirstText(delta.path("text"));
-        }
-        return extractFirstText(
-                delta.path("text"),
-                delta.path("thinking"),
-                delta.path("content"),
-                delta.path("output_text"),
-                delta.path("result")
-        );
-    }
-
-    private String extractContentBlockText(JsonNode contentBlock) {
-        if (contentBlock == null || contentBlock.isMissingNode() || contentBlock.isNull()) {
-            return "";
-        }
-        String blockType = contentBlock.path("type").asText("");
-        if ("thinking".equals(blockType)) {
-            return extractFirstText(contentBlock.path("thinking"));
-        }
-        if ("text".equals(blockType)) {
-            return extractFirstText(contentBlock.path("text"));
-        }
-        return extractFirstText(
-                contentBlock.path("text"),
-                contentBlock.path("thinking"),
-                contentBlock.path("content")
-        );
-    }
-
-    private String extractFirstText(JsonNode... nodes) {
-        for (JsonNode node : nodes) {
-            String value = extractText(node);
-            if (value != null && !value.isEmpty()) {
-                return value;
-            }
-        }
-        return "";
-    }
-
-    private String extractText(JsonNode node) {
-        if (node == null || node.isMissingNode() || node.isNull()) {
-            return "";
-        }
-        if (node.isTextual()) {
-            return node.asText();
-        }
-        if (node.isArray()) {
-            StringBuilder sb = new StringBuilder();
-            for (JsonNode item : node) {
-                sb.append(extractText(item));
-            }
-            return sb.toString();
-        }
-        if (node.isObject()) {
-            return extractFirstText(node.path("text"), node.path("content"), node.path("message"), node.path("output_text"));
-        }
-        return "";
+    private AgentLogParser resolveParser(String codingAgent) {
+        return agentLogParsers.stream()
+                .filter(parser -> parser.supports(codingAgent))
+                .findFirst()
+                .orElse(qwenAgentLogParser);
     }
 
     private RunEntity getRunEntity(UUID runId) {

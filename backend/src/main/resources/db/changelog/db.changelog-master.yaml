@@ -103,3 +103,17 @@ databaseChangeLog:
       file: db/changelog/056-api-key-allowed-projects.sql
   - include:
       file: db/changelog/057-node-checkpoint-ref.sql
+  - include:
+      file: db/changelog/058-runtime-gate-mode.sql
+  - include:
+      file: db/changelog/059-runtime-run-environment.sql
+  - include:
+      file: db/changelog/060-run-schedules.sql
+  - include:
+      file: db/changelog/061-webhook-hooks.sql
+  - include:
+      file: db/changelog/062-run-hooks.sql
+  - include:
+      file: db/changelog/063-outbound-hook-header-name.sql
+  - include:
+      file: db/changelog/064-runtime-token-usage.sql

@@ -30,6 +30,7 @@ import StatusTag from '../StatusTag.jsx';
 import { apiRequest } from '../../api/request.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
+import { formatRunConsoleUserRequest } from '../../utils/runConsoleUserRequest.js';
 
 const { Text, Title } = Typography;
 
@@ -47,6 +48,42 @@ function shortSha(value) {
     return '—';
   }
   return String(value).slice(0, 10);
+}
+
+function formatDateTime(value) {
+  if (!value) {
+    return '—';
+  }
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) {
+    return '—';
+  }
+  return new Date(timestamp).toLocaleString();
+}
+
+function formatElapsedDuration(totalSeconds) {
+  const safeSeconds = Math.max(0, Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0);
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const seconds = safeSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function formatRunElapsed(startedAt, finishedAt, nowTimestamp) {
+  if (!startedAt) {
+    return '—';
+  }
+  const startedTimestamp = new Date(startedAt).getTime();
+  if (!Number.isFinite(startedTimestamp)) {
+    return '—';
+  }
+  const finishedTimestamp = finishedAt ? new Date(finishedAt).getTime() : NaN;
+  const effectiveEnd = Number.isFinite(finishedTimestamp) ? finishedTimestamp : nowTimestamp;
+  const diffMs = Math.max(0, effectiveEnd - startedTimestamp);
+  return formatElapsedDuration(diffMs / 1000);
 }
 
 function isPublishPhaseVisible(run) {
@@ -91,6 +128,9 @@ function publishHeadline(run) {
   if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
     return 'Published to branch';
   }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
+    return 'Published directly to target branch';
+  }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
     return 'Published locally';
   }
@@ -116,6 +156,9 @@ function publishSubtitle(run) {
   if (run.publish_mode === 'branch') {
     return 'Runtime prepares final commit and pushes work branch without creating pull request.';
   }
+  if (run.publish_mode === 'direct_push') {
+    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
+  }
   if (run.publish_mode === 'local') {
     return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
   }
@@ -124,6 +167,13 @@ function publishSubtitle(run) {
   }
   return 'Publish mode is not set for this run.';
 }
+
+const DIRECT_PUSH_ERROR_HINTS = {
+  TARGET_BRANCH_MOVED: 'Target branch moved before publish. Retry the run after syncing with latest target branch state.',
+  TARGET_PUSH_REJECTED: 'Remote rejected direct push (non-fast-forward or policy). Re-run from fresh branch state.',
+  TARGET_PUSH_AUTH_FAILED: 'Authentication failed for direct push. Check SCM credentials and permissions.',
+  TARGET_SYNC_FAILED: 'Failed to fetch target branch before push. Check network/remote availability.',
+};
 
 function parseCanonicalSkillRef(skillRef) {
   if (!skillRef) {
@@ -216,6 +266,75 @@ function normalizePath(value) {
   return String(value || '').trim().replace(/\\/g, '/');
 }
 
+function hasGlobSyntax(value) {
+  return /[*?[\]]/.test(String(value || ''));
+}
+
+function escapeRegexChar(value) {
+  return value.replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+}
+
+function globToRegex(glob) {
+  const source = normalizePath(glob);
+  let pattern = '';
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i];
+    if (char === '*') {
+      const next = source[i + 1];
+      if (next === '*') {
+        const after = source[i + 2];
+        if (after === '/') {
+          pattern += '(?:.*/)?';
+          i += 2;
+          continue;
+        }
+        pattern += '.*';
+        i += 1;
+        continue;
+      }
+      pattern += '[^/]*';
+      continue;
+    }
+    if (char === '?') {
+      pattern += '[^/]';
+      continue;
+    }
+    if (char === '[') {
+      const closeIndex = source.indexOf(']', i + 1);
+      if (closeIndex > i + 1) {
+        pattern += source.slice(i, closeIndex + 1);
+        i = closeIndex;
+        continue;
+      }
+    }
+    pattern += escapeRegexChar(char);
+  }
+  return new RegExp(`^${pattern}$`);
+}
+
+function globMatchesPath(path, pattern) {
+  const normalizedPath = normalizePath(path).replace(/^\/+/, '');
+  const normalizedPattern = normalizePath(pattern).replace(/^\/+/, '');
+  if (!normalizedPath || !normalizedPattern) {
+    return false;
+  }
+  try {
+    const regex = globToRegex(normalizedPattern);
+    if (regex.test(normalizedPath)) {
+      return true;
+    }
+    const segments = normalizedPath.split('/');
+    for (let i = 1; i < segments.length; i += 1) {
+      if (regex.test(segments.slice(i).join('/'))) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function pathMatchesDeclaration(artifactPath, declaredPath) {
   const normalizedDeclared = normalizePath(declaredPath);
   if (!normalizedDeclared) {
@@ -224,6 +343,9 @@ function pathMatchesDeclaration(artifactPath, declaredPath) {
   const normalizedArtifact = normalizePath(artifactPath);
   if (normalizedArtifact === normalizedDeclared) {
     return true;
+  }
+  if (hasGlobSyntax(normalizedDeclared)) {
+    return globMatchesPath(normalizedArtifact, normalizedDeclared);
   }
   return normalizedArtifact.endsWith(`/${normalizedDeclared}`);
 }
@@ -240,8 +362,8 @@ function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
       const data = await apiRequest(`/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offsetRef.current}`);
       if (data.content) {
         setContent((prev) => prev + data.content);
-        offsetRef.current = data.offset;
       }
+      offsetRef.current = data.offset;
       setRunning(data.running);
       if (data.running) {
         timerRef.current = setTimeout(poll, 2000);
@@ -281,6 +403,20 @@ function LogViewer({ runId, nodeExecutionId, monacoTheme }) {
   );
 }
 
+// Isolated ticker: re-renders only this tiny label once per second while the run
+// is active, instead of re-rendering the whole (Monaco-heavy) NodeDetailPanel.
+function RunElapsed({ startedAt, finishedAt, active }) {
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active || !startedAt || finishedAt) {
+      return undefined;
+    }
+    const timerId = window.setInterval(() => setNowTimestamp(Date.now()), 1000);
+    return () => window.clearInterval(timerId);
+  }, [active, startedAt, finishedAt]);
+  return <span className="mono">{formatRunElapsed(startedAt, finishedAt, nowTimestamp)}</span>;
+}
+
 export default function NodeDetailPanel({
   nodeModel,
   nodeExecution,
@@ -308,12 +444,44 @@ export default function NodeDetailPanel({
   const [selectedArtifactContent, setSelectedArtifactContent] = useState('');
   const [artifactContentLoading, setArtifactContentLoading] = useState(false);
   const [artifactContentError, setArtifactContentError] = useState('');
+  const [inboundHooks, setInboundHooks] = useState([]);
+  const [outboundRecords, setOutboundRecords] = useState([]);
+  const [hooksLoading, setHooksLoading] = useState(false);
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
   const producedArtifacts = nodeModel?.data?.producedArtifacts || nodeModel?.producedArtifacts || [];
   const configuredSkillRefs = nodeModel?.data?.skillRefs || nodeModel?.skillRefs || [];
   const selectedNodeId = String(nodeModel?.id || '').trim();
+
+  useEffect(() => {
+    if (!runId) {
+      setInboundHooks([]);
+      setOutboundRecords([]);
+      return;
+    }
+    let active = true;
+    const loadHooks = async () => {
+      setHooksLoading(true);
+      try {
+        const [inboundData, outboundData] = await Promise.all([
+          apiRequest(`/runs/${runId}/inbound-hooks`).catch(() => []),
+          apiRequest(`/runs/${runId}/outbound-records`).catch(() => []),
+        ]);
+        if (!active) return;
+        setInboundHooks(Array.isArray(inboundData) ? inboundData : []);
+        setOutboundRecords(Array.isArray(outboundData) ? outboundData : []);
+      } finally {
+        if (active) setHooksLoading(false);
+      }
+    };
+    loadHooks();
+    const timer = setInterval(loadHooks, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [runId]);
   const executionContextRows = Array.isArray(executionContext)
     ? executionContext.map((entry, index) => {
       const normalized = (entry && typeof entry === 'object' && !Array.isArray(entry)) ? entry : { value: entry };
@@ -338,6 +506,7 @@ export default function NodeDetailPanel({
   const isHumanInputNode = normalizedNodeKind === 'human_input';
   const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
   const isArtifactsTabEligibleNode = isAiNode || isHumanInputNode;
+  const runStartedAtLabel = formatDateTime(run?.started_at);
 
   useEffect(() => {
     let cancelled = false;
@@ -575,6 +744,9 @@ export default function NodeDetailPanel({
     }
 
     const publishPhaseVisible = isPublishPhaseVisible(run);
+    const directPushErrorHint = run?.publish_mode === 'direct_push'
+      ? DIRECT_PUSH_ERROR_HINTS[run?.error_code] || null
+      : null;
     const publishStages = [
       {
         key: 'publish',
@@ -586,7 +758,9 @@ export default function NodeDetailPanel({
         key: 'push',
         label: 'Push',
         status: publishPhaseVisible ? run?.push_status : null,
-        hint: 'Push work branch to remote',
+        hint: run?.publish_mode === 'direct_push'
+          ? 'Push HEAD directly to target branch'
+          : 'Push work branch to remote',
       },
       {
         key: 'pr',
@@ -602,6 +776,9 @@ export default function NodeDetailPanel({
         label: 'Run Info',
         children: (
           <Descriptions size="small" column={1} bordered>
+            <Descriptions.Item label="User Request">
+              {formatRunConsoleUserRequest(run?.feature_request)}
+            </Descriptions.Item>
             <Descriptions.Item label="Run Status">
               {run?.status ? <StatusTag value={run.status} /> : '—'}
             </Descriptions.Item>
@@ -616,6 +793,16 @@ export default function NodeDetailPanel({
             </Descriptions.Item>
             <Descriptions.Item label="Work Branch">
               <span className="mono">{run?.work_branch || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Started At">
+              <span className="mono">{runStartedAtLabel}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Elapsed">
+              <RunElapsed
+                startedAt={run?.started_at}
+                finishedAt={run?.finished_at}
+                active={isRunActive}
+              />
             </Descriptions.Item>
             <Descriptions.Item label="Publish Mode">
               {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
@@ -711,6 +898,9 @@ export default function NodeDetailPanel({
                   <Text>
                     <Text strong>Step:</Text> {run?.publish_error_step || '—'}
                   </Text>
+                  {directPushErrorHint && (
+                    <Text type="warning">{directPushErrorHint}</Text>
+                  )}
                   <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
                 </Space>
               </Card>
@@ -755,6 +945,44 @@ export default function NodeDetailPanel({
           />
         ),
       },
+      {
+        key: 'hooks',
+        label: 'Hooks',
+        children: (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Table
+              title={() => 'Incoming'}
+              rowKey="id"
+              size="small"
+              loading={hooksLoading}
+              pagination={false}
+              dataSource={inboundHooks}
+              columns={[
+                { title: 'Hook', dataIndex: 'hook_name' },
+                { title: 'Value', dataIndex: 'value', ellipsis: true },
+                { title: 'Updated', dataIndex: 'updated_at', render: (value) => value ? new Date(value).toLocaleString() : '—' },
+              ]}
+              locale={{ emptyText: 'No incoming hook values' }}
+            />
+            <Table
+              title={() => 'Outgoing'}
+              rowKey="id"
+              size="small"
+              loading={hooksLoading}
+              pagination={false}
+              dataSource={outboundRecords}
+              columns={[
+                { title: 'Hook', dataIndex: 'hook_name' },
+                { title: 'Event', dataIndex: 'event' },
+                { title: 'HTTP', dataIndex: 'http_status', render: (value) => value ?? '—' },
+                { title: 'Error', dataIndex: 'error', ellipsis: true, render: (value) => value || '—' },
+                { title: 'Fired', dataIndex: 'fired_at', render: (value) => value ? new Date(value).toLocaleString() : '—' },
+              ]}
+              locale={{ emptyText: 'No outgoing hook records' }}
+            />
+          </Space>
+        ),
+      },
     ];
 
     const runActiveTab = activeTabKey && runTabItems.some((item) => item.key === activeTabKey)
@@ -766,6 +994,7 @@ export default function NodeDetailPanel({
         <Tabs
           activeKey={runActiveTab}
           onChange={onTabChange || undefined}
+          destroyOnHidden
           style={{ flex: 1, overflow: 'auto', padding: '0 8px' }}
           items={runTabItems}
         />
@@ -928,8 +1157,12 @@ export default function NodeDetailPanel({
     </div>
   );
 
+  const nodeModelValue = isAiNode
+    ? (nodeModel?.data?.model || nodeModel?.model || 'default')
+    : null;
+
   const infoTab = nodeExecution ? (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
+    <div className="node-detail-info-tab">
       <Descriptions size="small" column={1} bordered>
         <Descriptions.Item label="Status">
           <Tag color={STATUS_COLORS[status] || 'default'}>{status}</Tag>
@@ -941,6 +1174,11 @@ export default function NodeDetailPanel({
         <Descriptions.Item label="Finished">
           {nodeExecution.finished_at ? new Date(nodeExecution.finished_at).toLocaleString() : '—'}
         </Descriptions.Item>
+        {isAiNode && (
+          <Descriptions.Item label="Node Model">
+            <span className="mono">{nodeModelValue}</span>
+          </Descriptions.Item>
+        )}
         {nodeExecution.error_code && (
           <Descriptions.Item label="Error Code">
             <Tag color="error">{nodeExecution.error_code}</Tag>
@@ -952,7 +1190,7 @@ export default function NodeDetailPanel({
       </Descriptions>
 
       {isAiNode && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="node-detail-skills-section">
           <Text strong>Skills used in this execution</Text>
           {skillsLoading && <Spin size="small" />}
           {!skillsLoading && skillsError && <Text type="danger">{skillsError}</Text>}
@@ -961,6 +1199,7 @@ export default function NodeDetailPanel({
           )}
           {!skillsLoading && !skillsError && skillContents.length > 0 && (
             <Collapse
+              className="node-detail-skills-collapse"
               size="small"
               items={skillContents.map((skill, index) => ({
                 key: `${skill.ref}-${index}`,
@@ -973,14 +1212,16 @@ export default function NodeDetailPanel({
                 children: skill.error ? (
                   <Text type="danger">{skill.error}</Text>
                 ) : (
-                  <Editor
-                    height="220px"
-                    language="markdown"
-                    value={skill.textContent || '(empty)'}
-                    beforeMount={configureMonacoThemes}
-                    theme={monacoTheme}
-                    options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
-                  />
+                  <div className="node-detail-skill-content">
+                    <Editor
+                      height="100%"
+                      language="markdown"
+                      value={skill.textContent || '(empty)'}
+                      beforeMount={configureMonacoThemes}
+                      theme={monacoTheme}
+                      options={{ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false, wordWrap: 'on' }}
+                    />
+                  </div>
                 ),
               }))}
             />
@@ -1157,6 +1398,7 @@ export default function NodeDetailPanel({
       <Tabs
         activeKey={detailActiveTab}
         onChange={onTabChange || undefined}
+        destroyOnHidden
         className="node-detail-tabs"
         style={{ flex: 1, minHeight: 0 }}
         items={detailTabItems}

@@ -8,6 +8,12 @@ import LiveGraph from '../components/run/LiveGraph.jsx';
 import 'reactflow/dist/style.css';
 import { parse as parseYaml } from 'yaml';
 import { v4 as uuidv4 } from 'uuid';
+import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
+
+function normalizeAgent(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  return normalized || null;
+}
 
 function parseFlowSnapshot(flowYaml) {
   if (!flowYaml) {
@@ -41,7 +47,9 @@ export default function RunLaunch() {
   const [selectedFlowId, setSelectedFlowId] = useState(null);
   const [selectedFlowCanonical, setSelectedFlowCanonical] = useState(null);
   const [launchConfig, setLaunchConfig] = useState(null);
+  const [requiredEnvVars, setRequiredEnvVars] = useState([]);
   const [publishModeOptions, setPublishModeOptions] = useState([{ value: 'branch', label: 'Branch' }]);
+  const [outboundHooks, setOutboundHooks] = useState([]);
   const [launching, setLaunching] = useState(false);
   const projectIdValue = Form.useWatch('project_id', form);
   const targetBranchValue = Form.useWatch('target_branch', form);
@@ -52,11 +60,14 @@ export default function RunLaunch() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [projectData, flowData, publishModesData] = await Promise.all([
+        const [projectData, flowData, publishModesData, runtimeSettingsData, outboundHooksData] = await Promise.all([
           apiRequest('/projects'),
           apiRequest('/flows'),
           apiRequest('/settings/publish-modes?context=run_launch'),
+          apiRequest('/settings/runtime').catch(() => null),
+          apiRequest('/webhooks/outbound').catch(() => []),
         ]);
+        setOutboundHooks(Array.isArray(outboundHooksData) ? outboundHooksData : []);
         const availableModes = Array.isArray(publishModesData?.options)
           ? publishModesData.options.filter((item) => item?.value && item?.label)
           : [];
@@ -65,10 +76,14 @@ export default function RunLaunch() {
           (project) => (project?.status || '').toLowerCase() === 'active'
         );
         setProjects(activeProjects);
+        const runtimeCodingAgent = normalizeAgent(runtimeSettingsData?.coding_agent);
         const publishedFlows = (flowData || []).filter(
           (flow) => flow.status === 'published' && (!flow.lifecycle_status || flow.lifecycle_status === 'active')
         );
-        setFlows(publishedFlows);
+        const compatibleFlows = runtimeCodingAgent
+          ? publishedFlows.filter((flow) => normalizeAgent(flow?.coding_agent) === runtimeCodingAgent)
+          : publishedFlows;
+        setFlows(compatibleFlows);
 
         const paramProjectId = searchParams.get('projectId');
         const paramProjectIsActive = activeProjects.some((project) => project.id === paramProjectId);
@@ -83,6 +98,7 @@ export default function RunLaunch() {
           project_id: initialProjectId || undefined,
           target_branch: initialProject?.default_branch || 'main',
           ai_session_mode: 'isolated_attempt_sessions',
+          gate_mode: 'require_all_gates',
           publish_mode: 'branch',
           pr_commit_strategy: 'squash',
         });
@@ -128,6 +144,8 @@ export default function RunLaunch() {
   useEffect(() => {
     if (!selectedFlowId) {
       setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
+      setRequiredEnvVars([]);
+      form.setFieldValue('env', {});
       return;
     }
     const flow = flows.find((item) => item.flow_id === selectedFlowId);
@@ -139,9 +157,12 @@ export default function RunLaunch() {
         setLaunchConfig((prev) => ({ ...(prev || {}), loading: true }));
         const flowDetails = await apiRequest(`/flows/${selectedFlowId}`);
         const { snapshot, rawNodes } = parseFlowSnapshot(flowDetails.flow_yaml);
+        const keys = collectRequiredEnvVarsFromNodes(rawNodes);
         const skills = Array.from(new Set(
           rawNodes.flatMap((node) => node.skill_refs || [])
         ));
+        setRequiredEnvVars(keys);
+        form.setFieldValue('env', {});
         setLaunchConfig({
           loading: false,
           flow: flowDetails,
@@ -151,11 +172,13 @@ export default function RunLaunch() {
         });
       } catch (err) {
         message.error(err.message || 'Failed to load launch configuration');
+        setRequiredEnvVars([]);
+        form.setFieldValue('env', {});
         setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
       }
     };
     loadLaunchConfig();
-  }, [selectedFlowId, flows]);
+  }, [form, selectedFlowId, flows]);
 
   const handleLaunch = async () => {
     try {
@@ -175,9 +198,12 @@ export default function RunLaunch() {
           flow_canonical_name: selectedFlowCanonical,
           feature_request: values.feature_request,
           ai_session_mode: values.ai_session_mode,
+          gate_mode: values.gate_mode,
           publish_mode: values.publish_mode,
           work_branch: values.work_branch?.trim() || undefined,
           pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
+          env: buildEnvObject(values.env || {}),
+          outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
         }),
       });
       localStorage.setItem('lastRunId', response.run_id);
@@ -283,12 +309,31 @@ export default function RunLaunch() {
                       placeholder="Describe the requested change"
                     />
                   </Form.Item>
+                  {requiredEnvVars.length > 0 && (
+                    <Card
+                      size="small"
+                      title="Environment variables"
+                      style={{ marginBottom: 16 }}
+                    >
+                      {requiredEnvVars.map((key) => (
+                        <Form.Item
+                          key={key}
+                          label={`env.${key}`}
+                          name={['env', key]}
+                          rules={[{ required: true, whitespace: true, message: `Enter value for env.${key}` }]}
+                        >
+                          <Input />
+                        </Form.Item>
+                      ))}
+                    </Card>
+                  )}
                   <Form.Item name="ai_session_mode" hidden initialValue="isolated_attempt_sessions">
                     <Input />
                   </Form.Item>
                   <Row gutter={12}>
                     <Col xs={24} md={12}>
                       <Form.Item
+                        className="run-launch-publish-mode-item"
                         label="Publish mode"
                         name="publish_mode"
                         rules={[{ required: true, message: 'Select publish mode' }]}
@@ -306,6 +351,24 @@ export default function RunLaunch() {
                     </Col>
                     <Col xs={24} md={12}>
                       <Form.Item
+                        label="Gate mode"
+                        name="gate_mode"
+                        rules={[{ required: true, message: 'Select gate mode' }]}
+                        initialValue="require_all_gates"
+                      >
+                        <Select
+                          options={[
+                            { value: 'skip_all_gates', label: 'Skip all gates' },
+                            { value: 'require_all_gates', label: 'Require all gates' },
+                            { value: 'require_po_gates_only', label: 'Require PO gates only' },
+                          ]}
+                        />
+                      </Form.Item>
+                    </Col>
+                  </Row>
+                  <Row gutter={12}>
+                    <Col xs={24} md={12}>
+                      <Form.Item
                         label="Work branch"
                         name="work_branch"
                       >
@@ -313,6 +376,13 @@ export default function RunLaunch() {
                       </Form.Item>
                     </Col>
                   </Row>
+                  {publishModeValue === 'direct_push' && (
+                    <Form.Item className="run-launch-warning-item">
+                      <Tag color="warning" className="run-launch-warning-tag">
+                        Warning: If target branch changes before publish, run will fail with PUBLISH_FAILED.
+                      </Tag>
+                    </Form.Item>
+                  )}
                   {prModeEnabled && publishModeValue === 'pr' && (
                     <Form.Item
                       label="PR commit strategy"
@@ -327,6 +397,20 @@ export default function RunLaunch() {
                       />
                     </Form.Item>
                   )}
+                  <Form.Item
+                    label="Outbound hooks"
+                    name="outbound_hooks"
+                  >
+                    <Select
+                      mode="multiple"
+                      allowClear
+                      placeholder="Select hooks for this run"
+                      options={outboundHooks.map((hook) => ({
+                        value: hook.id,
+                        label: `${hook.name} · ${hook.event}`,
+                      }))}
+                    />
+                  </Form.Item>
                 </div>
 
                 <div className="run-launch-section run-launch-section-params">

@@ -104,7 +104,7 @@ public class PublicationPrPollService {
                     markFailed(request, "PR closed without merge");
                 }
             } catch (Exception ex) {
-                log.warn("Failed to poll PR merge state for request {}: {}", request.getId(), ex.getMessage());
+                log.error("pr_poll_failed request_id={}", request.getId(), ex);
             }
         }
     }

@@ -48,7 +48,8 @@ public abstract class CodingAgentPort {
         Path nodeExecutionRoot,
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
         AgentSessionCommandMode sessionCommandMode,
-        String sessionId
+        String sessionId,
+        String model
     ) {}
 
     public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
@@ -172,12 +173,13 @@ public abstract class CodingAgentPort {
             promptPath,
             projectRoot,
             request.sessionCommandMode(),
-            request.sessionId()
+            request.sessionId(),
+            request.model()
         );
         String commandScript = runInitBeforeLaunch
-                ? composeInitAndLaunchCommand(promptPackage.prompt(), promptPath, projectRoot, launchCommand)
+                ? composeInitAndLaunchCommand(promptPackage.prompt(), promptPath, projectRoot, launchCommand, request.model())
                 : launchCommand;
-        List<String> command = List.of("bash", "-lc", commandScript);
+        List<String> command = toShellCommand(commandScript);
 
         return new AgentInvocationContext(
             projectRoot,
@@ -355,38 +357,46 @@ public abstract class CodingAgentPort {
         Path promptPath,
         Path projectRoot,
         AgentSessionCommandMode sessionCommandMode,
-        String sessionId
+        String sessionId,
+        String model
     ) {
         String template = settingsService.getRuntimeAgentLaunchCommand(codingAgent());
-        String baseCommand = applyCommandTemplate(template, prompt, promptPath, projectRoot);
+        String baseCommand = applyCommandTemplate(template, prompt, promptPath, projectRoot, model);
         return appendSessionCommand(baseCommand, sessionCommandMode, sessionId);
     }
 
-    private String resolveInitCommand(String prompt, Path promptPath, Path projectRoot) {
+    private String resolveInitCommand(String prompt, Path promptPath, Path projectRoot, String model) {
         String template = settingsService.getRuntimeAgentInitCommand(codingAgent());
-        return applyCommandTemplate(template, prompt, promptPath, projectRoot);
+        return applyCommandTemplate(template, prompt, promptPath, projectRoot, model);
     }
 
     private String composeInitAndLaunchCommand(
             String prompt,
             Path promptPath,
             Path projectRoot,
-            String launchCommand
+            String launchCommand,
+            String model
     ) {
-        String initCommand = resolveInitCommand(prompt, promptPath, projectRoot);
-        String sharedRulesPath = shellQuote("AGENT.md");
+        String initCommand = resolveInitCommand(prompt, promptPath, projectRoot, model);
+        String sharedRulesPath = shellQuote("AGENTS.md");
         String agentRulesPath = shellQuote(codingAgent().toUpperCase() + ".md");
         String guardScript = "if [ -f " + sharedRulesPath + " ] || [ -f " + agentRulesPath + " ]; then true; "
-                + "else echo 'RULES_NOT_FOUND_AFTER_INIT: agent rules are missing after init (checked AGENT.md and "
+                + "else echo 'RULES_NOT_FOUND_AFTER_INIT: agent rules are missing after init (checked AGENTS.md and "
                 + codingAgent().toUpperCase() + ".md)' >&2; exit 42; fi";
         return initCommand + " && " + guardScript + " && " + launchCommand;
     }
 
-    private String applyCommandTemplate(String template, String prompt, Path promptPath, Path projectRoot) {
+    private String applyCommandTemplate(String template, String prompt, Path promptPath, Path projectRoot, String model) {
         return template
             .replace("{{PROMPT_FILE}}", shellQuote(promptPath == null ? "" : promptPath.toString()))
             .replace("{{PROMPT}}", shellQuote(prompt))
-            .replace("{{PROJECT_ROOT}}", shellQuote(projectRoot == null ? "" : projectRoot.toString()));
+            .replace("{{PROJECT_ROOT}}", shellQuote(projectRoot == null ? "" : projectRoot.toString()))
+            .replace("{{MODEL}}", model == null ? "" : model);
+    }
+
+    private List<String> toShellCommand(String script) {
+        String bashMode = settingsService.isAgentLoginShellEnabled() ? "-lc" : "-c";
+        return List.of("bash", bashMode, script);
     }
 
     protected String shellQuote(String value) {

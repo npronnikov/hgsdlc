@@ -1,9 +1,14 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.util.Map;
+import java.util.UUID;
 
 class InstructionTemplateRendererTest {
 
@@ -74,5 +79,22 @@ class InstructionTemplateRendererTest {
         );
 
         Assertions.assertEquals("TEMPLATE_SYNTAX_ERROR", ex.getErrorCode());
+    }
+
+    @Test
+    void rendersEnvValueFromResolverModel() {
+        StepContextResolver resolver = new StepContextResolver(
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                new ObjectMapper()
+        );
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .environmentJson("{\"ticket\":\"ABC-1\"}")
+                .build();
+        Map<String, Object> model = resolver.resolve(run, null);
+
+        String rendered = renderer.renderInstruction("Ticket: ${env.ticket}", model);
+
+        Assertions.assertTrue(rendered.contains("Ticket: ABC-1"));
     }
 }

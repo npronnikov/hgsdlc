@@ -35,8 +35,7 @@ CREATED → RUNNING → (цикл по нодам) → WAITING_GATE → RUNNING 
 ### Управление Run
 
 - **Отмена (Cancel)**: `POST /api/runs/{id}/cancel` — переводит в CANCELLED, прерывает текущий subprocess
-- **Retry**: `POST /api/runs/{id}/retry` — доступен при FAILED с кодами `AGENT_EXECUTION_FAILED` и `AGENT_SESSION_RESUME_FAILED`; перезапускает с текущей ноды
-- **Give Up**: `POST /api/runs/{id}/give-up` — форсирует завершение с FAILED, даже если дошли до terminal-ноды
+- **Retry**: `POST /api/runs/{id}/retry` — доступен при `FAILED` с кодами `NODE_VALIDATION_FAILED`, `AGENT_EXECUTION_FAILED`, `AGENT_SESSION_RESUME_FAILED`; сначала откатывает workspace к `pre_attempt_sha` последней failed AI-ноды, затем создаёт новый attempt на той же ноде
 - **Resume**: `POST /api/runs/{id}/resume` — ручное возобновление зависшего Run
 - **Retry Publish**: `POST /api/runs/{id}/publish/retry` — повторная попытка публикации при PUBLISH_FAILED
 
@@ -95,6 +94,12 @@ CREATED → RUNNING → (цикл по нодам) → WAITING_GATE → RUNNING 
 - **isolated_attempt_sessions** (по умолчанию): каждая попытка выполнения ai-ноды запускает агента с новой сессией
 - **shared_run_session**: все ai-ноды одного Run разделяют одну сессию агента — агент "помнит" предыдущий контекст
 
+Примечание для `coding_agent=codex`:
+
+- `shared_run_session` не поддерживается;
+- первый запуск ноды идёт без сохранённого `agent_session_id`;
+- `resume_previous_session` без сохранённого id использует временный fallback `codex exec resume --last`.
+
 ## Recovery
 
 При рестарте приложения `RuntimeRecoveryInitializer` находит все Run в активных статусах (RUNNING, WAITING_GATE) и вызывает `recoverActiveRuns()`, предотвращая "зависшие" задачи.
@@ -109,7 +114,8 @@ Run можно запустить с флагом `debug_mode=true`. Такие 
 - `skip_gates=true` на Run позволяет пропустить все гейты (кроме тех с ролью PRODUCT_OWNER) — используется в Benchmark
 - `debug_mode=true` помечает Run как отладочный — видимость в FlowDebugger
 - Каждый цикл выполнения ограничен 128 итерациями — при превышении Run падает с `RUNTIME_TICK_OVERFLOW`
-- Retry возможен только при ошибках `AGENT_EXECUTION_FAILED` и `AGENT_SESSION_RESUME_FAILED`
+- После исчерпания auto-retry run остаётся в `FAILED` до ручного retry
+- Retry возможен только при ошибках `NODE_VALIDATION_FAILED`, `AGENT_EXECUTION_FAILED` и `AGENT_SESSION_RESUME_FAILED`
 
 ## Связи с другими функциями
 

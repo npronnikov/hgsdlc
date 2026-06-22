@@ -33,6 +33,7 @@ public class SettingsRestMapper {
                 request.rulesPolicy(),
                 request.agentSettingsJson(),
                 request.agentSettingsJsonEnabled(),
+                request.agentLoginShellEnabled(),
                 actorId
         );
     }
@@ -79,6 +80,7 @@ public class SettingsRestMapper {
                 settings.agentSettingsJson(),
                 settings.agentSettingsJsonTemplate(),
                 settings.agentSettingsJsonEnabled(),
+                settings.agentLoginShellEnabled(),
                 settings.catalogRepoUrl(),
                 settings.catalogDefaultBranch(),
                 settings.catalogVerifyChecksum(),

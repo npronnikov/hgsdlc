@@ -12,7 +12,9 @@ import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
+import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -60,6 +62,7 @@ public class AiNodeExecutionService {
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
     private final RevisitOrchestrationService revisitOrchestrationService;
+    private final TokenUsageCaptureService tokenUsageCaptureService;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
 
     public AiNodeExecutionService(
@@ -77,6 +80,7 @@ public class AiNodeExecutionService {
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
             RevisitOrchestrationService revisitOrchestrationService,
+            TokenUsageCaptureService tokenUsageCaptureService,
             List<CodingAgentPort> codingAgentStrategies
     ) {
         this.instructionTemplateRenderer = instructionTemplateRenderer;
@@ -93,6 +97,7 @@ public class AiNodeExecutionService {
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
         this.revisitOrchestrationService = revisitOrchestrationService;
+        this.tokenUsageCaptureService = tokenUsageCaptureService;
         this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
                 : codingAgentStrategies)
                 .stream()
@@ -106,16 +111,20 @@ public class AiNodeExecutionService {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
         ReworkContext reworkContext = resolveReworkContext(run, node, flowModel);
+        AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
+        nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run.getId());
         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
-        AgentSessionSelection agentSessionSelection = selectAgentSession(run, node, reworkContext);
-        nodeExecutionTxService.assignAgentSession(
-                run.getId(),
-                execution.getId(),
-                agentSessionSelection.sessionMode(),
-                agentSessionSelection.sessionId()
-        );
+        AgentSessionSelection agentSessionSelection = selectAgentSession(run, node, strategy.codingAgent(), reworkContext);
+        if (agentSessionSelection.sessionId() != null) {
+            nodeExecutionTxService.assignAgentSession(
+                    run.getId(),
+                    execution.getId(),
+                    agentSessionSelection.sessionMode(),
+                    agentSessionSelection.sessionId()
+            );
+        }
         AgentInvocationContext agentInvocationContext;
         try {
             agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
@@ -128,7 +137,8 @@ public class AiNodeExecutionService {
                     runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
                     workflowProgress,
                     agentSessionSelection.commandMode(),
-                    agentSessionSelection.sessionId()));
+                    agentSessionSelection.sessionId(),
+                    node.getModel()));
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }
@@ -162,10 +172,16 @@ public class AiNodeExecutionService {
                         agentInvocationContext.workingDirectory().toString(),
                         agentInvocationContext.command(),
                         agentSessionSelection.sessionMode().apiValue(),
-                        agentSessionSelection.sessionId()));
+                        agentSessionSelection.sessionId(),
+                        agentSessionSelection.resumeStrategy(),
+                        agentSessionSelection.sessionLookup()));
 
-        Map<String, String> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
+        Map<String, Map<String, String>> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
         Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
+                run,
+                execution,
+                node.getProducedArtifacts());
+        Map<String, String> beforeExplicitProduced = nodeExecutionSupportService.snapshotExplicitProducedArtifacts(
                 run,
                 execution,
                 node.getProducedArtifacts());
@@ -179,9 +195,25 @@ public class AiNodeExecutionService {
                     agentInvocationContext.stdoutPath(),
                     agentInvocationContext.stderrPath());
         } catch (ProcessExecutionPort.ProcessCancelledException ex) {
+            tokenUsageCaptureService.captureAfterAiInvocation(
+                    run,
+                    execution,
+                    strategy.codingAgent(),
+                    agentInvocationContext.stdoutPath(),
+                    agentInvocationContext.stderrPath(),
+                    null
+            );
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
             return false;
         } catch (IOException ex) {
+            tokenUsageCaptureService.captureAfterAiInvocation(
+                    run,
+                    execution,
+                    strategy.codingAgent(),
+                    agentInvocationContext.stdoutPath(),
+                    agentInvocationContext.stderrPath(),
+                    null
+            );
             if (agentSessionSelection.commandMode() == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
                 auditTxService.appendAudit(
                         run.getId(),
@@ -192,6 +224,8 @@ public class AiNodeExecutionService {
                         "runtime",
                         jsonPayloads.mapOf(
                                 "session_id", agentSessionSelection.sessionId(),
+                                "resume_strategy", agentSessionSelection.resumeStrategy(),
+                                "session_lookup", agentSessionSelection.sessionLookup(),
                                 "node_execution_id", execution.getId(),
                                 "reason", ex.getMessage()
                         )
@@ -200,6 +234,14 @@ public class AiNodeExecutionService {
             }
             throw new RunStepService.NodeFailureException("AGENT_EXECUTION_FAILED", ex.getMessage(), false);
         }
+        tokenUsageCaptureService.captureAfterAiInvocation(
+                run,
+                execution,
+                strategy.codingAgent(),
+                agentInvocationContext.stdoutPath(),
+                agentInvocationContext.stderrPath(),
+                agentResult.exitCode()
+        );
         if (isRunCancelled(run.getId())) {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
             return false;
@@ -215,6 +257,8 @@ public class AiNodeExecutionService {
                         "runtime",
                         jsonPayloads.mapOf(
                                 "session_id", agentSessionSelection.sessionId(),
+                                "resume_strategy", agentSessionSelection.resumeStrategy(),
+                                "session_lookup", agentSessionSelection.sessionLookup(),
                                 "node_execution_id", execution.getId(),
                                 "reason", "exit_code=" + agentResult.exitCode(),
                                 "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
@@ -228,6 +272,8 @@ public class AiNodeExecutionService {
                         jsonPayloads.mapOf(
                                 "exit_code", agentResult.exitCode(),
                                 "session_id", agentSessionSelection.sessionId(),
+                                "resume_strategy", agentSessionSelection.resumeStrategy(),
+                                "session_lookup", agentSessionSelection.sessionLookup(),
                                 "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
                                 "stderr", TextUtil.truncate(agentResult.stderr(), 4000))
                 );
@@ -241,7 +287,15 @@ public class AiNodeExecutionService {
                             "stdout", TextUtil.truncate(agentResult.stdout(), 4000),
                             "stderr", TextUtil.truncate(agentResult.stderr(), 4000)));
         }
-        nodeExecutionSupportService.validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced);
+        nodeExecutionSupportService.validateNodeOutputs(
+                run,
+                node,
+                execution,
+                beforeMutations,
+                beforeGlobProduced,
+                beforeExplicitProduced,
+                attemptArtifactPolicy
+        );
 
         auditTxService.appendAudit(
                 run.getId(),
@@ -477,16 +531,26 @@ public class AiNodeExecutionService {
         return null;
     }
 
-    private AgentSessionSelection selectAgentSession(
+    AgentSessionSelection selectAgentSession(
             RunEntity run,
             NodeModel node,
+            String codingAgent,
             ReworkContext reworkContext
     ) {
         AiSessionMode runSessionMode = run.getAiSessionMode() == null
                 ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS
                 : run.getAiSessionMode();
+        String normalizedCodingAgent = TextUtil.normalize(codingAgent);
+        boolean codexAgent = "codex".equals(normalizedCodingAgent);
 
         if (runSessionMode == AiSessionMode.SHARED_RUN_SESSION) {
+            if (codexAgent) {
+                throw new RunStepService.NodeFailureException(
+                        "AI_SESSION_MODE_NOT_SUPPORTED",
+                        "shared_run_session is not supported for codex; use isolated_attempt_sessions",
+                        false
+                );
+            }
             String runSessionId = TextUtil.trimToNull(run.getRunSessionId());
             if (runSessionId == null) {
                 throw new RunStepService.NodeFailureException(
@@ -499,7 +563,13 @@ public class AiNodeExecutionService {
                     .existsByRunIdAndAgentSessionId(run.getId(), runSessionId)
                     ? AgentSessionCommandMode.RESUME_PREVIOUS_SESSION
                     : AgentSessionCommandMode.NEW_SESSION;
-            return new AgentSessionSelection(runSessionMode, commandMode, runSessionId);
+            return new AgentSessionSelection(
+                    runSessionMode,
+                    commandMode,
+                    runSessionId,
+                    commandMode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION ? "explicit" : null,
+                    "run_session"
+            );
         }
 
         if (reworkContext != null && "resume_previous_session".equals(reworkContext.sessionPolicy())) {
@@ -512,7 +582,7 @@ public class AiNodeExecutionService {
                     .map(NodeExecutionEntity::getAgentSessionId)
                     .map(TextUtil::trimToNull)
                     .orElse(null);
-            if (previousSessionId == null) {
+            if (previousSessionId == null && !codexAgent) {
                 throw new RunStepService.NodeFailureException(
                         "AGENT_SESSION_RESUME_FAILED",
                         "Requested resume_previous_session, but previous agent session was not found for node: " + node.getId(),
@@ -522,14 +592,27 @@ public class AiNodeExecutionService {
             return new AgentSessionSelection(
                     runSessionMode,
                     AgentSessionCommandMode.RESUME_PREVIOUS_SESSION,
-                    previousSessionId
+                    previousSessionId,
+                    previousSessionId == null ? "last" : "explicit",
+                    previousSessionId == null ? "codex_last" : "previous_execution"
             );
         }
 
+        if (codexAgent) {
+            return new AgentSessionSelection(
+                    runSessionMode,
+                    AgentSessionCommandMode.NEW_SESSION,
+                    null,
+                    null,
+                    null
+            );
+        }
         return new AgentSessionSelection(
                 runSessionMode,
                 AgentSessionCommandMode.NEW_SESSION,
-                UUID.randomUUID().toString()
+                UUID.randomUUID().toString(),
+                null,
+                "generated"
         );
     }
 
@@ -682,11 +765,13 @@ public class AiNodeExecutionService {
         }
     }
 
-    private record AgentSessionSelection(
+    record AgentSessionSelection(
             AiSessionMode sessionMode,
             AgentSessionCommandMode commandMode,
-            String sessionId
+            String sessionId,
+            String resumeStrategy,
+            String sessionLookup
     ) {}
 
-    private record ReworkContext(String sessionPolicy) {}
+    record ReworkContext(String sessionPolicy) {}
 }

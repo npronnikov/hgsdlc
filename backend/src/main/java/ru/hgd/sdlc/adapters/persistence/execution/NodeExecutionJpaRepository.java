@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,6 +35,8 @@ public interface NodeExecutionJpaRepository extends JpaRepository<NodeExecutionE
     int countByRunIdAndNodeIdAndStatus(UUID runId, String nodeId, NodeExecutionStatus status);
 
     List<NodeExecutionEntity> findByRunIdOrderByStartedAtAsc(UUID runId);
+
+    void deleteByRunIdIn(Collection<UUID> runIds);
 
     Optional<NodeExecutionEntity> findByIdAndRunId(UUID id, UUID runId);
 

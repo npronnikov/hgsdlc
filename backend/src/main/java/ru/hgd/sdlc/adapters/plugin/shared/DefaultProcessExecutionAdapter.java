@@ -38,6 +38,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
         pb.redirectError(request.stderrPath().toFile());
         try {
             Process process = pb.start();
+            process.getOutputStream().close();
             try {
                 long deadlineMs = System.currentTimeMillis() + (long) request.timeoutSeconds() * 1000L;
                 while (process.isAlive()) {

@@ -48,6 +48,7 @@ import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import { apiRequest } from '../api/request.js';
+import { shouldShowRunConsoleGate } from '../utils/runConsoleGatePolicy.js';
 
 const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
@@ -65,6 +66,8 @@ const INFO_PANEL_DEFAULT_HEIGHT_RATIO = 0.34;
 const INFO_PANEL_MIN_HEIGHT_PX = 220;
 const GRAPH_PANEL_MIN_HEIGHT_PX = 260;
 const PANEL_RESIZER_HEIGHT_PX = 10;
+const RUN_LIST_PAGE_SIZE = 10;
+const RUN_LIST_SCROLL_Y_FULL_HEIGHT = 'calc(100dvh - 330px)';
 
 function readNotifiedGatesFromSession() {
   if (typeof window === 'undefined' || !window.sessionStorage) {
@@ -144,6 +147,28 @@ function formatDate(value) {
   }).format(new Date(value));
 }
 
+function formatTokenCount(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) {
+    return '—';
+  }
+  return new Intl.NumberFormat('en-US').format(numeric);
+}
+
+function renderTokenUsageSummary(tokenUsage) {
+  if (!tokenUsage) {
+    return <Text type="secondary">—</Text>;
+  }
+  return (
+    <Space size={6} wrap>
+      <span className="mono">in {formatTokenCount(tokenUsage.input_tokens)}</span>
+      <span className="mono">out {formatTokenCount(tokenUsage.output_tokens)}</span>
+      <span className="mono">total {formatTokenCount(tokenUsage.total_tokens)}</span>
+      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">partial</Tag> : null}
+    </Space>
+  );
+}
+
 function resolveRunType(run) {
   if (String(run?.flow_canonical_name || '').startsWith('benchmark:')) {
     return 'benchmark';
@@ -161,6 +186,22 @@ function formatRunIdLabel(run) {
 
 function resolveRunProjectName(run, projectName) {
   return projectName || run?.project_name || run?.project_id || '—';
+}
+
+function resolveWorkflowConfigAgent(run) {
+  const snapshot = run?.flow_snapshot;
+  if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
+    return snapshot.coding_agent || snapshot.codingAgent || '—';
+  }
+  if (typeof snapshot === 'string' && snapshot.trim()) {
+    try {
+      const parsed = JSON.parse(snapshot);
+      return parsed?.coding_agent || parsed?.codingAgent || '—';
+    } catch (_) {
+      return '—';
+    }
+  }
+  return run?.coding_agent || '—';
 }
 
 function normalizeSearch(value) {
@@ -213,6 +254,9 @@ function publishHeadline(run) {
   if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
     return 'Published to branch';
   }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
+    return 'Published directly to target branch';
+  }
   if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
     return 'Published locally (legacy mode)';
   }
@@ -234,6 +278,9 @@ function publishSubtitle(run) {
   }
   if (run.publish_mode === 'branch') {
     return 'Runtime prepares final commit and pushes work branch without creating pull request.';
+  }
+  if (run.publish_mode === 'direct_push') {
+    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
   }
   if (run.publish_mode === 'local') {
     return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
@@ -837,29 +884,29 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
       </HeaderActionsPortal>
 
       <div className="run-console-summary-grid">
-        <Card className="run-console-summary-card">
+        <Card className="run-console-summary-card" hoverable size="small">
           <div className="card-label">Total Runs</div>
           <div className="run-console-summary-value">{stats.total}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-active">
+        <Card className="run-console-summary-card run-console-summary-card-active" hoverable size="small">
           <div className="card-label">Active</div>
           <div className="run-console-summary-value">{stats.active}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-waiting">
+        <Card className="run-console-summary-card run-console-summary-card-waiting" hoverable size="small">
           <div className="card-label">Waiting Gate</div>
           <div className="run-console-summary-value">{stats.waitingGate}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-failed">
+        <Card className="run-console-summary-card run-console-summary-card-failed" hoverable size="small">
           <div className="card-label">Publish Failed</div>
           <div className="run-console-summary-value">{stats.publishFailed}</div>
         </Card>
-        <Card className="run-console-summary-card run-console-summary-card-success">
+        <Card className="run-console-summary-card run-console-summary-card-success" hoverable size="small">
           <div className="card-label">Completed</div>
           <div className="run-console-summary-value">{stats.completed}</div>
         </Card>
       </div>
 
-      <Card className="run-console-list-table-card">
+      <Card className="run-console-list-table-card run-console-list-table-card--full-height">
         {rows.length === 0 ? (
           <Empty description="No runs match current filters" />
         ) : (
@@ -870,8 +917,8 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
             dataSource={rows}
             tableLayout="fixed"
             sticky
-            scroll={{ x: 1100, y: 'calc(100vh - 420px)' }}
-            pagination={{ pageSize: 20, showSizeChanger: false }}
+            scroll={{ x: 1100, y: RUN_LIST_SCROLL_Y_FULL_HEIGHT }}
+            pagination={{ pageSize: RUN_LIST_PAGE_SIZE, showSizeChanger: false, hideOnSinglePage: true }}
             rowClassName={(record) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record) => ({
               onClick: () => {
@@ -909,6 +956,28 @@ function nodeTimelineIcon(status) {
   if (status === 'waiting_gate') return <SyncOutlined style={{ fontSize: 12 }} />;
   if (status === 'cancelled') return <MinusCircleOutlined style={{ fontSize: 12 }} />;
   return <ClockCircleOutlined style={{ fontSize: 12 }} />;
+}
+
+function formatDuration(totalSeconds) {
+  const safeSeconds = Math.max(0, Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0);
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const seconds = safeSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function formatNodeExecutionDuration(exec, nowTimestamp) {
+  const startedAt = exec?.started_at ? new Date(exec.started_at).getTime() : NaN;
+  if (!Number.isFinite(startedAt)) {
+    return '—';
+  }
+  const finishedAt = exec?.finished_at ? new Date(exec.finished_at).getTime() : NaN;
+  const effectiveEnd = Number.isFinite(finishedAt) ? finishedAt : nowTimestamp;
+  const diffMs = Math.max(0, effectiveEnd - startedAt);
+  return formatDuration(diffMs / 1000);
 }
 
 function NodeLogTab({ runId, nodeExecutionId }) {
@@ -993,6 +1062,7 @@ function RunDetailView({ runId }) {
   const [isTimelineFullscreen, setIsTimelineFullscreen] = useState(false);
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
+  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
   const notificationPermissionRequestedRef = useRef(false);
   const centerColumnRef = useRef(null);
   const graphPanelRef = useRef(null);
@@ -1153,6 +1223,17 @@ function RunDetailView({ runId }) {
   }, [runId, run?.status]);
 
   useEffect(() => {
+    const hasActiveExecution = nodes.some((exec) => ACTIVE_STATUSES.includes(exec.status));
+    if (!hasActiveExecution) {
+      return undefined;
+    }
+    const timerId = window.setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [nodes]);
+
+  useEffect(() => {
     const onFullscreenChange = () => {
       setIsGraphFullscreen(document.fullscreenElement === graphPanelRef.current);
       setIsInfoFullscreen(document.fullscreenElement === infoPanelRef.current);
@@ -1166,7 +1247,7 @@ function RunDetailView({ runId }) {
 
   const prevGateIdRef = useRef(null);
   useEffect(() => {
-    const gateId = run?.current_gate?.gate_id;
+    const gateId = shouldShowRunConsoleGate(run) ? run?.current_gate?.gate_id : null;
     if (gateId && gateId !== prevGateIdRef.current) {
       setCenterTab('gate');
       setVisiblePanels((prev) => (prev.includes('graph') ? prev : [...prev, 'graph']));
@@ -1230,6 +1311,7 @@ function RunDetailView({ runId }) {
         executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
         producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
         skillRefs: snapshotNode.skill_refs || snapshotNode.skillRefs || [],
+        model: snapshotNode.model || '',
         nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || selectedNodeExecution?.node_kind || '',
       },
     };
@@ -1260,19 +1342,27 @@ function RunDetailView({ runId }) {
     }
   };
 
-  const latestFailedAiNode = nodes
-    .filter((n) => n.status === 'failed' && n.node_kind === 'ai' && n.error_code === 'NODE_VALIDATION_FAILED')
+  const RETRYABLE_AI_ERROR_CODES = [
+    'NODE_VALIDATION_FAILED',
+    'AGENT_EXECUTION_FAILED',
+    'AGENT_SESSION_RESUME_FAILED',
+  ];
+
+  const latestRetryableFailedAiNode = nodes
+    .filter((n) => n.status === 'failed'
+      && n.node_kind === 'ai'
+      && RETRYABLE_AI_ERROR_CODES.includes(n.error_code))
     .sort((a, b) => b.attempt_no - a.attempt_no)[0] || null;
 
-  const canRetryAiValidation = run != null
+  const canRetryAiNode = run != null
     && run.status === 'failed'
-    && run.error_code === 'NODE_VALIDATION_FAILED'
-    && latestFailedAiNode !== null;
+    && RETRYABLE_AI_ERROR_CODES.includes(run.error_code)
+    && latestRetryableFailedAiNode !== null;
 
-  const retryAiValidation = () => {
+  const retryAiNode = () => {
     Modal.confirm({
-      title: 'Retry AI node attempt?',
-      content: 'Runtime will start a new attempt on the same AI node with the same instruction and inputs.',
+      title: 'Retry AI node from checkpoint?',
+      content: 'Runtime will reset workspace to the node pre-attempt checkpoint and start a new attempt on the same AI node.',
       okText: 'Retry',
       cancelText: 'Cancel',
       onOk: async () => {
@@ -1282,25 +1372,6 @@ function RunDetailView({ runId }) {
           await load();
         } catch (err) {
           message.error(err.message || 'Failed to retry');
-        }
-      },
-    });
-  };
-
-  const giveUpAiValidation = () => {
-    Modal.confirm({
-      title: 'Give up and continue via failure path?',
-      content: 'Runtime will skip the AI node and continue the flow through failure path transition.',
-      okText: 'Give up',
-      okType: 'danger',
-      cancelText: 'Cancel',
-      onOk: async () => {
-        try {
-          await apiRequest(`/runs/${runId}/give-up`, { method: 'POST' });
-          message.success('Continuing via failure path');
-          await load();
-        } catch (err) {
-          message.error(err.message || 'Failed to give up');
         }
       },
     });
@@ -1444,6 +1515,7 @@ function RunDetailView({ runId }) {
 
   const runType = resolveRunType(run);
   const workspaceRoot = run.workspace_root || runtimeSettings?.workspace_root || '—';
+  const workflowConfigAgent = resolveWorkflowConfigAgent(run);
 
   const runSummaryItems = [
     { key: 'section-live', section: 'Live' },
@@ -1470,7 +1542,8 @@ function RunDetailView({ runId }) {
     { key: 'workflow', label: 'Workflow', tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
     { key: 'target-branch', label: 'Target Branch', tone: 'neutral', value: <span className="mono">{run.target_branch || '—'}</span> },
     { key: 'workspace', label: 'Workspace', tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
-    { key: 'coding-agent', label: 'Coding Agent', tone: 'neutral', value: <span className="mono">{runtimeSettings?.coding_agent || '—'}</span> },
+    { key: 'workflow-config-agent', label: 'Workflow Config Agent', tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
+    { key: 'token-usage', label: 'Token Usage', tone: 'metric', value: renderTokenUsageSummary(run.token_usage) },
     { key: 'audit-events', label: 'Audit Events', tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
   ];
 
@@ -1488,7 +1561,7 @@ function RunDetailView({ runId }) {
     </Space>
   ) : 'Information (Flow)';
 
-  const gateTab = run?.current_gate ? {
+  const gateTab = shouldShowRunConsoleGate(run) ? {
     key: 'gate',
     label: (
       <Space size={4}>
@@ -1550,14 +1623,9 @@ function RunDetailView({ runId }) {
                 Retry publish
               </Button>
             )}
-            {canRetryAiValidation && (
-              <Button type="primary" onClick={retryAiValidation} icon={<ReloadOutlined />}>
+            {canRetryAiNode && (
+              <Button type="primary" onClick={retryAiNode} icon={<ReloadOutlined />}>
                 Retry AI node
-              </Button>
-            )}
-            {canRetryAiValidation && (
-              <Button danger onClick={giveUpAiValidation}>
-                Give up
               </Button>
             )}
             <Button
@@ -1684,7 +1752,7 @@ function RunDetailView({ runId }) {
                         </div>
                       )
                     )}
-                    {centerTab === 'gate' && run.current_gate && (
+                    {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && (
                       <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                         <HumanGatePanel
                           runId={runId}
@@ -1833,7 +1901,10 @@ function RunDetailView({ runId }) {
                           <span className="run-console-debug-exec-meta">
                             <Tag style={{ margin: 0, fontSize: 10 }}>{exec.node_kind}</Tag>
                             <span className="mono">#{exec.attempt_no}</span>
-                            <span>{formatStatusLabel(exec.status)}</span>
+                            <span className="run-console-debug-exec-right">
+                              <span>{formatStatusLabel(exec.status)}</span>
+                              <span className="mono run-console-debug-exec-duration">{formatNodeExecutionDuration(exec, nowTimestamp)}</span>
+                            </span>
                           </span>
                         </span>
                       </button>

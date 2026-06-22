@@ -37,18 +37,24 @@ public class AgentTemplateLoader {
         if ("gigacode".equals(codingAgent)) {
             return "runtime/agent-settings-json/gigacode.settings.json";
         }
+        if ("codex".equals(codingAgent)) {
+            return "runtime/agent-settings-json/codex.settings.json";
+        }
         return "runtime/agent-settings-json/qwen.settings.json";
     }
 
     public String defaultAgentLaunchCommand(String codingAgent) {
         String normalized = normalizeCodingAgent(codingAgent);
         if ("claude".equals(normalized)) {
-            return "claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}";
+            return "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}";
         }
         if ("gigacode".equals(normalized)) {
             return "gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";
         }
-        return "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
+        if ("codex".equals(normalized)) {
+            return "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}";
+        }
+        return "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
     }
 
     public String defaultAgentInitCommand(String codingAgent) {
@@ -58,6 +64,9 @@ public class AgentTemplateLoader {
         }
         if ("gigacode".equals(normalized)) {
             return "gigacode -p \"/init\" --approval-mode auto-edit";
+        }
+        if ("codex".equals(normalized)) {
+            return "codex --yolo \"/init\"";
         }
         return "qwen -p \"/init\" --approval-mode yolo";
     }

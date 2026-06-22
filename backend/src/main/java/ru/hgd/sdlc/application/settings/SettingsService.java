@@ -25,6 +25,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String AGENT_RULES_POLICY_KEY_PREFIX = "runtime.rules_policy.";
     public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = "runtime.agent_settings_json.";
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";
+    public static final String AGENT_LOGIN_SHELL_ENABLED_KEY = "runtime.agent_login_shell_enabled";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
     public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
@@ -91,6 +92,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.rulesPolicy(),
                 command.agentSettingsJson(),
                 command.agentSettingsJsonEnabled(),
+                command.agentLoginShellEnabled(),
                 command.actorId()
         );
     }
@@ -185,6 +187,14 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getRuntimeAgentSettingsJsonSetting(codingAgent);
     }
 
+    public boolean isAgentLoginShellEnabled() {
+        return systemSettingStore.isAgentLoginShellEnabled();
+    }
+
+    public Optional<SystemSetting> getAgentLoginShellEnabledSetting() {
+        return systemSettingStore.getAgentLoginShellEnabledSetting();
+    }
+
     public int getAiTimeoutSeconds() {
         return systemSettingStore.getAiTimeoutSeconds();
     }
@@ -261,6 +271,10 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.updateRuntimeAgentSettingsJson(codingAgent, settingsJson, actorId);
     }
 
+    public SystemSetting updateAgentLoginShellEnabled(boolean enabled, String actorId) {
+        return systemSettingStore.updateAgentLoginShellEnabled(enabled, actorId);
+    }
+
     public RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
@@ -274,6 +288,36 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Boolean agentSettingsJsonEnabled,
             String actorId
     ) {
+        return updateRuntimeSettings(
+                workspaceRoot,
+                codingAgent,
+                aiTimeoutSeconds,
+                allowParallelRuns,
+                promptLanguage,
+                agentLaunchCommand,
+                agentInitCommand,
+                rulesPolicy,
+                agentSettingsJson,
+                agentSettingsJsonEnabled,
+                null,
+                actorId
+        );
+    }
+
+    public RuntimeSettings updateRuntimeSettings(
+            String workspaceRoot,
+            String codingAgent,
+            int aiTimeoutSeconds,
+            Boolean allowParallelRuns,
+            String promptLanguage,
+            String agentLaunchCommand,
+            String agentInitCommand,
+            String rulesPolicy,
+            String agentSettingsJson,
+            Boolean agentSettingsJsonEnabled,
+            Boolean agentLoginShellEnabled,
+            String actorId
+    ) {
         return runtimeSettingsAssembler.updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
@@ -285,6 +329,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 rulesPolicy,
                 agentSettingsJson,
                 agentSettingsJsonEnabled,
+                agentLoginShellEnabled,
                 actorId
         );
     }
@@ -341,6 +386,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String agentSettingsJson,
             String agentSettingsJsonTemplate,
             boolean agentSettingsJsonEnabled,
+            boolean agentLoginShellEnabled,
             String catalogRepoUrl,
             String catalogDefaultBranch,
             boolean catalogVerifyChecksum,

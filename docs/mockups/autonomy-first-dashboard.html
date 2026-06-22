@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HG SDLC Autonomy First Dashboard</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --surface-2: #f3f5f8;
+      --surface-3: #eef2f6;
+      --border: #e3e6ec;
+      --border-strong: #cdd2db;
+      --text: #0d1117;
+      --text-secondary: #4b5260;
+      --text-muted: #6b7384;
+      --primary: #10b981;
+      --primary-soft: rgba(16, 185, 129, 0.12);
+      --info: #1d4ed8;
+      --info-soft: rgba(29, 78, 216, 0.1);
+      --warning: #b45309;
+      --warning-soft: rgba(180, 83, 9, 0.12);
+      --danger: #b91c1c;
+      --danger-soft: rgba(185, 28, 28, 0.08);
+      --shadow-1: 0 1px 0 rgba(16, 24, 40, 0.04), 0 1px 2px rgba(16, 24, 40, 0.06);
+      --shadow-2: 0 12px 28px -24px rgba(15, 23, 42, 0.55);
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 999px;
+      --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      color: var(--text);
+      background:
+        radial-gradient(circle at top left, rgba(16, 185, 129, 0.08), transparent 28%),
+        radial-gradient(circle at top right, rgba(29, 78, 216, 0.06), transparent 24%),
+        linear-gradient(180deg, #f9fafb 0%, var(--bg) 100%);
+      letter-spacing: -0.01em;
+    }
+
+    .dashboard {
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 28px;
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      align-items: flex-start;
+      margin-bottom: 18px;
+    }
+
+    .title-block {
+      display: grid;
+      gap: 10px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      width: fit-content;
+      border-radius: var(--radius-sm);
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(29, 78, 216, 0.08));
+      border: 1px solid rgba(16, 185, 129, 0.18);
+      color: #065f46;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 34px;
+      line-height: 1.05;
+      font-weight: 700;
+    }
+
+    .subtitle {
+      max-width: 860px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+      font-size: 15px;
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.86);
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-1);
+      font-size: 13px;
+      font-weight: 600;
+      backdrop-filter: blur(10px);
+    }
+
+    .pill.active {
+      border-color: rgba(16, 185, 129, 0.28);
+      background: var(--primary-soft);
+      color: #065f46;
+    }
+
+    .hero-strip {
+      display: grid;
+      grid-template-columns: 1.35fr 0.65fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(243, 245, 248, 0.92));
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-2);
+      overflow: hidden;
+    }
+
+    .card-body {
+      padding: 16px;
+    }
+
+    .section-label {
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .metric {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: linear-gradient(165deg, var(--surface) 0%, var(--surface-3) 100%);
+      padding: 14px;
+      display: grid;
+      gap: 10px;
+      min-height: 122px;
+    }
+
+    .metric.critical {
+      border-color: rgba(185, 28, 28, 0.22);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(255, 245, 245, 0.96));
+    }
+
+    .metric.caution {
+      border-color: rgba(180, 83, 9, 0.22);
+    }
+
+    .metric.good {
+      border-color: rgba(16, 185, 129, 0.24);
+    }
+
+    .metric-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      align-items: flex-start;
+    }
+
+    .metric-title {
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    .metric-value {
+      font-size: 31px;
+      line-height: 1;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+    }
+
+    .metric-delta {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.4;
+    }
+
+    .metric-delta strong {
+      color: var(--text);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .badge.up {
+      color: #065f46;
+      background: rgba(16, 185, 129, 0.12);
+    }
+
+    .badge.flat {
+      color: #1e3a8a;
+      background: rgba(29, 78, 216, 0.1);
+    }
+
+    .badge.down {
+      color: #991b1b;
+      background: rgba(185, 28, 28, 0.12);
+    }
+
+    .status-overview {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin-top: 14px;
+    }
+
+    .state-card {
+      padding: 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.7);
+      display: grid;
+      gap: 6px;
+    }
+
+    .state-card .count {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+
+    .state-autonomous {
+      border-color: rgba(16, 185, 129, 0.25);
+      background: linear-gradient(180deg, rgba(16, 185, 129, 0.12), rgba(255, 255, 255, 0.85));
+    }
+
+    .state-assisted {
+      border-color: rgba(180, 83, 9, 0.24);
+      background: linear-gradient(180deg, rgba(245, 158, 11, 0.12), rgba(255, 255, 255, 0.85));
+    }
+
+    .state-fragile {
+      border-color: rgba(185, 28, 28, 0.2);
+      background: linear-gradient(180deg, rgba(239, 68, 68, 0.08), rgba(255, 255, 255, 0.9));
+    }
+
+    .attention-card {
+      display: grid;
+      gap: 14px;
+      height: 100%;
+    }
+
+    .attention-score {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding: 14px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(180deg, rgba(13, 17, 23, 0.95), rgba(30, 41, 59, 0.92));
+      color: #f8fafc;
+    }
+
+    .attention-score .big {
+      font-size: 46px;
+      line-height: 0.95;
+      font-weight: 700;
+      letter-spacing: -0.05em;
+    }
+
+    .attention-score .small {
+      max-width: 150px;
+      color: rgba(226, 232, 240, 0.72);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .attention-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .attention-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.76);
+    }
+
+    .attention-item strong {
+      display: block;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+
+    .attention-item span {
+      color: var(--text-secondary);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .attention-value {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--danger);
+      white-space: nowrap;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    .stage-strip {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .stage {
+      position: relative;
+      padding: 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.78);
+      min-height: 136px;
+      overflow: hidden;
+    }
+
+    .stage::after {
+      content: "";
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 12px;
+      height: 8px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.9), rgba(29, 78, 216, 0.18));
+      opacity: 0.85;
+      transform-origin: left center;
+    }
+
+    .stage.stage-1::after { transform: scaleX(1); }
+    .stage.stage-2::after { transform: scaleX(0.84); }
+    .stage.stage-3::after { transform: scaleX(0.69); }
+    .stage.stage-4::after { transform: scaleX(0.44); }
+    .stage.stage-5::after { transform: scaleX(0.36); }
+
+    .stage-name {
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .stage-value {
+      margin-top: 8px;
+      font-size: 30px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+    }
+
+    .stage-meta {
+      margin-top: 8px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .stage-loss {
+      margin-top: 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      background: rgba(185, 28, 28, 0.08);
+      color: #991b1b;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+
+    .failure-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .failure-item {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      padding: 12px;
+      background: rgba(255, 255, 255, 0.78);
+    }
+
+    .failure-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .failure-title {
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .failure-number {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: var(--danger);
+      font-size: 13px;
+    }
+
+    .bar {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface-3);
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+
+    .bar > span {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, rgba(185, 28, 28, 0.85), rgba(245, 158, 11, 0.72));
+    }
+
+    .failure-note {
+      color: var(--text-secondary);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .heatmap {
+      display: grid;
+      gap: 12px;
+    }
+
+    .heatmap-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 2px;
+    }
+
+    .legend {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .legend-scale {
+      width: 96px;
+      height: 10px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.1), rgba(245, 158, 11, 0.28), rgba(185, 28, 28, 0.45));
+    }
+
+    .heat-table {
+      width: 100%;
+      border-collapse: collapse;
+      border-spacing: 0;
+      overflow: hidden;
+      border-radius: var(--radius-md);
+    }
+
+    .heat-table th,
+    .heat-table td {
+      border-bottom: 1px solid var(--border);
+      padding: 11px 12px;
+      font-size: 12px;
+      text-align: left;
+      background: rgba(255, 255, 255, 0.84);
+    }
+
+    .heat-table th {
+      color: var(--text-muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      background: rgba(238, 242, 246, 0.96);
+    }
+
+    .project-cell {
+      display: grid;
+      gap: 4px;
+    }
+
+    .project-name {
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .project-meta {
+      color: var(--text-muted);
+      font-size: 11px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .heat-cell {
+      min-width: 88px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      border-radius: 10px;
+    }
+
+    .heat-1 { background: rgba(16, 185, 129, 0.09) !important; color: #065f46; }
+    .heat-2 { background: rgba(16, 185, 129, 0.14) !important; color: #065f46; }
+    .heat-3 { background: rgba(245, 158, 11, 0.18) !important; color: #92400e; }
+    .heat-4 { background: rgba(245, 158, 11, 0.28) !important; color: #78350f; }
+    .heat-5 { background: rgba(185, 28, 28, 0.18) !important; color: #991b1b; }
+
+    .foot-grid {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      gap: 14px;
+    }
+
+    .table-controls {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .chip-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      background: rgba(255, 255, 255, 0.8);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .chip.active {
+      color: #065f46;
+      border-color: rgba(16, 185, 129, 0.24);
+      background: rgba(16, 185, 129, 0.12);
+    }
+
+    table.rankings {
+      width: 100%;
+      border-collapse: collapse;
+      border-spacing: 0;
+      font-size: 13px;
+    }
+
+    .rankings th,
+    .rankings td {
+      padding: 13px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    .rankings th {
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      text-align: left;
+      background: rgba(238, 242, 246, 0.76);
+      position: sticky;
+      top: 0;
+    }
+
+    .rankings tr:hover td {
+      background: rgba(238, 242, 246, 0.7);
+    }
+
+    .rankings .mono {
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .rankings .score {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 108px;
+    }
+
+    .mini-bar {
+      width: 56px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface-3);
+      overflow: hidden;
+    }
+
+    .mini-bar > span {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, rgba(16, 185, 129, 0.95), rgba(29, 78, 216, 0.8));
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .status-pill.autonomous {
+      color: #065f46;
+      background: rgba(16, 185, 129, 0.12);
+    }
+
+    .status-pill.assisted {
+      color: #92400e;
+      background: rgba(245, 158, 11, 0.16);
+    }
+
+    .status-pill.fragile {
+      color: #991b1b;
+      background: rgba(185, 28, 28, 0.12);
+    }
+
+    .delta-good { color: var(--success, #059669); font-weight: 700; }
+    .delta-bad { color: var(--danger); font-weight: 700; }
+    .delta-neutral { color: var(--text-secondary); font-weight: 700; }
+
+    .sidebar-stack {
+      display: grid;
+      gap: 14px;
+    }
+
+    .list-card {
+      display: grid;
+      gap: 10px;
+    }
+
+    .list-entry {
+      display: grid;
+      gap: 4px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .list-entry:last-child {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    .list-entry strong {
+      font-size: 13px;
+    }
+
+    .list-entry span {
+      color: var(--text-secondary);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .summary-note {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.55;
+      margin-top: 12px;
+    }
+
+    .footer {
+      margin-top: 18px;
+      color: var(--text-muted);
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 1280px) {
+      .hero-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .hero-strip,
+      .main-grid,
+      .foot-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 920px) {
+      .dashboard {
+        padding: 18px;
+      }
+
+      .stage-strip,
+      .status-overview,
+      .failure-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .hero-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 680px) {
+      .topbar,
+      .table-controls,
+      .heatmap-head {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .hero-grid {
+        grid-template-columns: 1fr;
+      }
+
+      h1 {
+        font-size: 28px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="dashboard">
+    <div class="topbar">
+      <div class="title-block">
+        <div class="eyebrow">HG SDLC • Autonomy First</div>
+        <h1>Delivery dashboard for managed autonomy</h1>
+        <div class="subtitle">
+          Экран для Head of Engineering / Delivery: сначала показывает, где автономная разработка деградирует,
+          затем связывает это с human load и сравнением проектов за последние 7 дней.
+        </div>
+      </div>
+      <div class="controls">
+        <div class="pill">Portfolio: 18 projects</div>
+        <div class="pill active">7d</div>
+        <div class="pill">24h</div>
+        <div class="pill">30d</div>
+        <div class="pill">Updated 12:42 MSK</div>
+      </div>
+    </div>
+
+    <div class="hero-strip">
+      <div class="card">
+        <div class="card-body">
+          <div class="section-label">Portfolio health</div>
+          <div class="hero-grid" id="metric-grid"></div>
+          <div class="status-overview" id="status-overview"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body attention-card">
+          <div>
+            <div class="section-label">Attention score</div>
+            <div class="attention-score">
+              <div>
+                <div class="big">67</div>
+                <div style="margin-top:8px;font-size:13px;font-weight:600;">portfolio pressure</div>
+              </div>
+              <div class="small">
+                Основной вклад: высокая ручная нагрузка на 3 проекта, провалы publish и долгие decision gates.
+              </div>
+            </div>
+          </div>
+          <div class="attention-list" id="attention-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="main-grid">
+      <div class="card">
+        <div class="card-body">
+          <div class="section-label">Where autonomy breaks</div>
+          <div class="stage-strip" id="stage-strip"></div>
+          <div class="failure-grid" id="failure-grid"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body heatmap">
+          <div class="heatmap-head">
+            <div>
+              <div class="section-label">Human load by project</div>
+              <div class="summary-note" style="margin-top:6px;">
+                Типы вмешательства: decision gate, clarification, manual retry, manual publish, override.
+              </div>
+            </div>
+            <div class="legend">
+              low
+              <div class="legend-scale"></div>
+              high
+            </div>
+          </div>
+          <table class="heat-table" id="heat-table"></table>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot-grid">
+      <div class="card">
+        <div class="card-body">
+          <div class="table-controls">
+            <div>
+              <div class="section-label">Project ranking</div>
+              <div class="summary-note" style="margin-top:6px;">
+                Основная единица сравнения: проект. Базовый объем показывается как <strong>Runs (7d)</strong> и <strong>Completed Runs (7d)</strong>.
+              </div>
+            </div>
+            <div class="chip-row">
+              <div class="chip active">all</div>
+              <div class="chip">regressing</div>
+              <div class="chip">high volume</div>
+              <div class="chip">human-heavy</div>
+              <div class="chip">fragile</div>
+            </div>
+          </div>
+          <table class="rankings" id="project-table"></table>
+        </div>
+      </div>
+
+      <div class="sidebar-stack">
+        <div class="card">
+          <div class="card-body list-card">
+            <div class="section-label">Leadership prompts</div>
+            <div class="list-entry">
+              <strong>Where to intervene now</strong>
+              <span>CRM Sync, Internal Tools, and Billing Core generate 61% of all manual touches this week.</span>
+            </div>
+            <div class="list-entry">
+              <strong>What to scale</strong>
+              <span>Checkout, Search Relevance, and Docs Automation already behave as Autonomous references.</span>
+            </div>
+            <div class="list-entry">
+              <strong>What to review weekly</strong>
+              <span>Lead time variance is now more correlated with gate wait than with coding duration.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-body list-card">
+            <div class="section-label">Definitions</div>
+            <div class="list-entry">
+              <strong>Autonomous</strong>
+              <span>Высокий autonomy rate, низкий human touch, стабильный publish, низкий rework.</span>
+            </div>
+            <div class="list-entry">
+              <strong>Assisted</strong>
+              <span>Результат достигается, но человек регулярно нужен в gate, clarification или publish.</span>
+            </div>
+            <div class="list-entry">
+              <strong>Fragile</strong>
+              <span>Поток нестабилен: retries, publish failures, длинные gate waits и деградация lead time.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div>Standalone mockup with synthetic data. Not wired into frontend routes.</div>
+      <div>Path: <span style="font-family:var(--font-mono);">docs/mockups/autonomy-first-dashboard.html</span></div>
+    </div>
+  </div>
+
+  <script>
+    const metrics = [
+      { title: 'Autonomy Rate', value: '71%', delta: '+6 pp vs prev 7d', note: '132 autonomous completions out of 186 completed runs', badge: 'up', badgeText: 'improving', tone: 'good' },
+      { title: 'Human Touch Rate', value: '38%', delta: '-4 pp vs prev 7d', note: '99 runs required at least one human touch', badge: 'up', badgeText: 'downward', tone: 'good' },
+      { title: 'Median Lead Time', value: '4.8h', delta: '+0.9h vs prev 7d', note: 'P90 13.2h, mostly due to gate waiting on 3 projects', badge: 'down', badgeText: 'slower', tone: 'caution' },
+      { title: 'Publish Success', value: '92%', delta: '-3 pp vs prev 7d', note: '11 publish failures after runtime completion', badge: 'down', badgeText: 'regressed', tone: 'critical' },
+      { title: 'Rework Rate', value: '17%', delta: '+2 pp vs prev 7d', note: '31 runs needed retry, rerun, or multi-attempt execution', badge: 'down', badgeText: 'higher', tone: 'caution' },
+      { title: 'Runs (7d)', value: '261', delta: '+18 runs vs prev 7d', note: '186 completed, 22 failed, 53 still active or waiting', badge: 'flat', badgeText: 'higher volume', tone: '' }
+    ];
+
+    const states = [
+      { title: 'Autonomous projects', count: 7, note: 'High autonomy, low human touch, stable publish.', className: 'state-autonomous' },
+      { title: 'Assisted projects', count: 8, note: 'Working, but still expensive in team attention.', className: 'state-assisted' },
+      { title: 'Fragile projects', count: 3, note: 'Need intervention on runtime, prompts, or publish controls.', className: 'state-fragile' }
+    ];
+
+    const attentionItems = [
+      { title: 'CRM Sync', note: 'manual publish rate 31%, autonomy score 42', value: 'score 88' },
+      { title: 'Internal Tools', note: 'decision gate backlog, median gate wait 7.4h', value: 'score 79' },
+      { title: 'Billing Core', note: 'retry storm after validation, publish success 81%', value: 'score 76' }
+    ];
+
+    const stages = [
+      { name: 'Runs created', value: 261, meta: '100% of weekly project throughput enters here.', loss: null, className: 'stage-1' },
+      { name: 'Code generated', value: 219, meta: '42 runs stalled before stable artifact generation.', loss: '16% lost', className: 'stage-2' },
+      { name: 'Validated', value: 186, meta: 'Tests, checks, and local validation completed.', loss: '15% lost', className: 'stage-3' },
+      { name: 'Cleared gate', value: 118, meta: 'Main drop-off: waiting decision and clarification loops.', loss: '37% lost', className: 'stage-4' },
+      { name: 'Published', value: 107, meta: '11 additional runs failed during publish.', loss: '9% lost', className: 'stage-5' }
+    ];
+
+    const failures = [
+      { title: 'Waiting gate too long', number: '23 runs', width: '78%', note: 'Oldest open decision gate is 19.6h. Main hotspot: Internal Tools.' },
+      { title: 'Publish failed', number: '11 runs', width: '43%', note: 'Most failures happen after successful validation, which makes them expensive.' },
+      { title: 'Retry storm', number: '9 runs', width: '37%', note: 'Billing Core and CRM Sync create concentrated multi-attempt behavior.' },
+      { title: 'Clarification loop', number: '17 runs', width: '61%', note: 'Large prompts and ambiguous task setup still push work back to humans.' }
+    ];
+
+    const heatmapRows = [
+      { project: 'CRM Sync', meta: '78 runs • B2B integration', cells: [5, 3, 4, 5, 2] },
+      { project: 'Internal Tools', meta: '34 runs • Ops workflow', cells: [5, 4, 2, 2, 1] },
+      { project: 'Billing Core', meta: '29 runs • Revenue-critical', cells: [3, 2, 5, 4, 2] },
+      { project: 'Checkout', meta: '41 runs • Product squad', cells: [2, 1, 2, 1, 1] },
+      { project: 'Search Relevance', meta: '22 runs • AI ranking', cells: [1, 2, 1, 1, 1] }
+    ];
+
+    const projects = [
+      { name: 'Checkout', team: 'Commerce', status: 'Autonomous', runs: 41, completed: 37, autonomy: 88, humanTouch: 14, lead: '2.1h', publish: 98, rework: 4, attention: 19, delta: '+7 pp', trendClass: 'delta-good' },
+      { name: 'Search Relevance', team: 'Discovery', status: 'Autonomous', runs: 22, completed: 21, autonomy: 84, humanTouch: 18, lead: '3.0h', publish: 100, rework: 5, attention: 22, delta: '+4 pp', trendClass: 'delta-good' },
+      { name: 'Docs Automation', team: 'Enablement', status: 'Autonomous', runs: 18, completed: 17, autonomy: 81, humanTouch: 19, lead: '2.7h', publish: 100, rework: 6, attention: 24, delta: '+2 pp', trendClass: 'delta-good' },
+      { name: 'Partner Portal', team: 'Platform UX', status: 'Assisted', runs: 27, completed: 20, autonomy: 68, humanTouch: 31, lead: '4.4h', publish: 93, rework: 12, attention: 43, delta: '-1 pp', trendClass: 'delta-neutral' },
+      { name: 'Backoffice Admin', team: 'Operations', status: 'Assisted', runs: 16, completed: 12, autonomy: 61, humanTouch: 36, lead: '5.1h', publish: 92, rework: 17, attention: 51, delta: '-5 pp', trendClass: 'delta-bad' },
+      { name: 'Internal Tools', team: 'Core Ops', status: 'Assisted', runs: 34, completed: 23, autonomy: 49, humanTouch: 58, lead: '6.8h', publish: 90, rework: 18, attention: 79, delta: '-8 pp', trendClass: 'delta-bad' },
+      { name: 'Billing Core', team: 'Payments', status: 'Fragile', runs: 29, completed: 18, autonomy: 45, humanTouch: 47, lead: '7.2h', publish: 81, rework: 29, attention: 76, delta: '-11 pp', trendClass: 'delta-bad' },
+      { name: 'CRM Sync', team: 'RevOps', status: 'Fragile', runs: 78, completed: 38, autonomy: 42, humanTouch: 64, lead: '8.9h', publish: 77, rework: 34, attention: 88, delta: '-13 pp', trendClass: 'delta-bad' }
+    ];
+
+    const metricGrid = document.getElementById('metric-grid');
+    metricGrid.innerHTML = metrics.map((metric) => `
+      <div class="metric ${metric.tone}">
+        <div class="metric-top">
+          <div class="metric-title">${metric.title}</div>
+          <div class="badge ${metric.badge}">${metric.badgeText}</div>
+        </div>
+        <div class="metric-value">${metric.value}</div>
+        <div class="metric-delta"><strong>${metric.delta}</strong><br>${metric.note}</div>
+      </div>
+    `).join('');
+
+    const statusOverview = document.getElementById('status-overview');
+    statusOverview.innerHTML = states.map((state) => `
+      <div class="state-card ${state.className}">
+        <div class="section-label">${state.title}</div>
+        <div class="count">${state.count}</div>
+        <div class="summary-note" style="margin:0;">${state.note}</div>
+      </div>
+    `).join('');
+
+    const attentionList = document.getElementById('attention-list');
+    attentionList.innerHTML = attentionItems.map((item) => `
+      <div class="attention-item">
+        <div>
+          <strong>${item.title}</strong>
+          <span>${item.note}</span>
+        </div>
+        <div class="attention-value">${item.value}</div>
+      </div>
+    `).join('');
+
+    const stageStrip = document.getElementById('stage-strip');
+    stageStrip.innerHTML = stages.map((stage) => `
+      <div class="stage ${stage.className}">
+        <div class="stage-name">${stage.name}</div>
+        <div class="stage-value">${stage.value}</div>
+        <div class="stage-meta">${stage.meta}</div>
+        ${stage.loss ? `<div class="stage-loss">${stage.loss}</div>` : ''}
+      </div>
+    `).join('');
+
+    const failureGrid = document.getElementById('failure-grid');
+    failureGrid.innerHTML = failures.map((failure) => `
+      <div class="failure-item">
+        <div class="failure-head">
+          <div class="failure-title">${failure.title}</div>
+          <div class="failure-number">${failure.number}</div>
+        </div>
+        <div class="bar"><span style="width:${failure.width};"></span></div>
+        <div class="failure-note">${failure.note}</div>
+      </div>
+    `).join('');
+
+    const heatTable = document.getElementById('heat-table');
+    heatTable.innerHTML = `
+      <thead>
+        <tr>
+          <th>Project</th>
+          <th>Decision gate</th>
+          <th>Clarification</th>
+          <th>Manual retry</th>
+          <th>Manual publish</th>
+          <th>Override</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${heatmapRows.map((row) => `
+          <tr>
+            <td>
+              <div class="project-cell">
+                <div class="project-name">${row.project}</div>
+                <div class="project-meta">${row.meta}</div>
+              </div>
+            </td>
+            ${row.cells.map((cell) => `<td class="heat-cell heat-${cell}">${cell}</td>`).join('')}
+          </tr>
+        `).join('')}
+      </tbody>
+    `;
+
+    const projectTable = document.getElementById('project-table');
+    projectTable.innerHTML = `
+      <thead>
+        <tr>
+          <th>Project</th>
+          <th>Status</th>
+          <th>Runs (7d)</th>
+          <th>Completed</th>
+          <th>Autonomy</th>
+          <th>Human touch</th>
+          <th>Lead time</th>
+          <th>Publish</th>
+          <th>Rework</th>
+          <th>Attention</th>
+          <th>Delta</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${projects.map((project) => `
+          <tr>
+            <td>
+              <div class="project-cell">
+                <div class="project-name">${project.name}</div>
+                <div class="project-meta">
+                  <span>${project.team}</span>
+                  <span>${project.runs - project.completed} unfinished</span>
+                </div>
+              </div>
+            </td>
+            <td><span class="status-pill ${project.status.toLowerCase()}">${project.status}</span></td>
+            <td class="mono">${project.runs}</td>
+            <td class="mono">${project.completed}</td>
+            <td>
+              <div class="score">
+                <span class="mono">${project.autonomy}%</span>
+                <span class="mini-bar"><span style="width:${project.autonomy}%;"></span></span>
+              </div>
+            </td>
+            <td class="mono">${project.humanTouch}%</td>
+            <td class="mono">${project.lead}</td>
+            <td class="mono">${project.publish}%</td>
+            <td class="mono">${project.rework}%</td>
+            <td class="mono">${project.attention}</td>
+            <td class="${project.trendClass}">${project.delta}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    `;
+  </script>
+</body>
+</html>

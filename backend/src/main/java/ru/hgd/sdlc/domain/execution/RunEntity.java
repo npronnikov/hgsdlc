@@ -88,17 +88,29 @@ public class RunEntity {
     @Column(name = "feature_request", nullable = false, columnDefinition = "TEXT")
     private String featureRequest;
 
+    @Column(name = "environment_json", columnDefinition = "TEXT")
+    private String environmentJson;
+
     @Column(name = "context_file_manifest_json", columnDefinition = "TEXT")
     private String contextFileManifestJson;
 
     @Column(name = "workspace_root", length = 2048)
     private String workspaceRoot;
 
+    @Column(name = "schedule_id")
+    private UUID scheduleId;
+
+    @Column(name = "scheduled_for")
+    private Instant scheduledFor;
+
     @Column(name = "error_code", length = 128)
     private String errorCode;
 
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
+
+    @Column(name = "token_usage_json", columnDefinition = "TEXT")
+    private String tokenUsageJson;
 
     @Column(name = "debug_mode", nullable = false)
     @Builder.Default
@@ -107,6 +119,11 @@ public class RunEntity {
     @Column(name = "skip_gates", nullable = false)
     @Builder.Default
     private boolean skipGates = false;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "gate_mode", nullable = false, length = 32)
+    @Builder.Default
+    private RunGateMode gateMode = RunGateMode.REQUIRE_ALL_GATES;
 
     @Column(name = "created_by", nullable = false, length = 128)
     private String createdBy;

@@ -15,6 +15,8 @@ public interface ExecutionRunRepository {
 
     RunEntity save(RunEntity run);
 
+    List<RunEntity> saveAll(List<RunEntity> runs);
+
     List<RunEntity> findAllByOrderByCreatedAtDesc();
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
@@ -37,11 +39,25 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 
+    List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
+
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
+
+    List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
+            UUID projectId,
+            Instant finishedFromInclusive,
+            Instant finishedToExclusive
+    );
 
     List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
             String flowCanonicalName,
             boolean debugMode,
             Pageable pageable
     );
+
+    boolean existsActiveByScheduleIdAndStatuses(UUID scheduleId, Collection<RunStatus> statuses);
+
+    Optional<RunEntity> findFirstByScheduleIdOrderByCreatedAtDesc(UUID scheduleId);
+
+    void deleteByIdIn(Collection<UUID> runIds);
 }

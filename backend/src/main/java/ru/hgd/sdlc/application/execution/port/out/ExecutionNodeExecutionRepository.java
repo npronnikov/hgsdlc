@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.port.out;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -57,4 +58,6 @@ public interface ExecutionNodeExecutionRepository {
             NodeExecutionStatus status,
             String errorCode
     );
+
+    void deleteByRunIdIn(Collection<UUID> runIds);
 }

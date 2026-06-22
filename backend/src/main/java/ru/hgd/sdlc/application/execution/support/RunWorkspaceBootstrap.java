@@ -133,7 +133,7 @@ public class RunWorkspaceBootstrap {
 
         workspaceFs.createDirectories(runScopeRoot.resolve("context"));
         workspaceFs.createDirectories(runScopeRoot.resolve("nodes"));
-        workspaceFs.createDirectories(runScopeRoot.resolve("logs"));
+        workspaceFs.createDirectories(runWorkspacePaths.resolveRuntimeLogsRoot(run));
 
         writeContextManifest(runScopeRoot, run.getFeatureRequest(), parseContextManifestEntries(run.getContextFileManifestJson()));
         materializeAgentSettingsJson(run, projectRoot);
@@ -150,7 +150,10 @@ public class RunWorkspaceBootstrap {
 
     private void materializeAgentSettingsJson(RunEntity run, Path projectRoot) {
         String codingAgent = resolveRunCodingAgent(run);
-        if (!"qwen".equals(codingAgent) && !"claude".equals(codingAgent) && !"gigacode".equals(codingAgent)) {
+        if (!"qwen".equals(codingAgent)
+                && !"claude".equals(codingAgent)
+                && !"gigacode".equals(codingAgent)
+                && !"codex".equals(codingAgent)) {
             return;
         }
         if (!settingsService.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {

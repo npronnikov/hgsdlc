@@ -48,16 +48,24 @@ public class ExecutionTraceBuilder {
             String workingDirectory,
             List<String> command,
             String sessionMode,
-            String sessionId
+            String sessionId,
+            String resumeStrategy,
+            String sessionLookup
     ) {
-        return Map.of(
-                "node_id", node.getId(),
-                "prompt_checksum", promptChecksum,
-                "working_directory", workingDirectory,
-                "command", command,
-                "session_mode", sessionMode,
-                "session_id", sessionId
-        );
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("node_id", node.getId());
+        payload.put("prompt_checksum", promptChecksum);
+        payload.put("working_directory", workingDirectory);
+        payload.put("command", command);
+        payload.put("session_mode", sessionMode);
+        payload.put("session_id", sessionId);
+        payload.put("resume_strategy", resumeStrategy);
+        payload.put("session_lookup", sessionLookup);
+        String nodeModel = node.getModel() == null || node.getModel().trim().isEmpty()
+                ? "default"
+                : node.getModel();
+        payload.put("node_model", nodeModel);
+        return payload;
     }
 
     public Map<String, Object> agentInvocationFinishedPayload(

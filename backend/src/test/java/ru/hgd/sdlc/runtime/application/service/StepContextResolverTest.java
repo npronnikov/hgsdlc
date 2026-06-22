@@ -139,4 +139,21 @@ class StepContextResolverTest {
         Assertions.assertTrue(step.isEmpty());
         Assertions.assertEquals(runId.toString(), runModel.get("id"));
     }
+
+    @Test
+    void includesEnvModelFromRunEnvironmentJson() {
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .flowCanonicalName("flow/test@1.0")
+                .environmentJson("{\"ticket\":\"ABC-1\"}")
+                .build();
+        ExecutionNodeExecutionRepository repository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        StepContextResolver resolver = new StepContextResolver(repository, new ObjectMapper());
+
+        Map<String, Object> model = resolver.resolve(run, null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> env = (Map<String, Object>) model.get("env");
+
+        Assertions.assertEquals("ABC-1", env.get("ticket"));
+    }
 }

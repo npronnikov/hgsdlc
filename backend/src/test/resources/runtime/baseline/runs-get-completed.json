@@ -13,7 +13,7 @@
     "flow_canonical_name" : "baseline-flow@1.0",
     "flow_snapshot" : {
       "canonical_name" : "baseline-flow@1.0",
-      "coding_agent" : "stub",
+      "coding_agent" : "codex",
       "description" : "Runtime baseline flow for snapshots",
       "fail_on_missing_declared_output" : true,
       "fail_on_missing_expected_mutation" : true,
@@ -29,6 +29,7 @@
         "execution_context" : [ ],
         "expected_mutations" : [ {
           "modifiable" : null,
+          "node_id" : null,
           "path" : "README.md",
           "required" : true,
           "scope" : "project"
@@ -39,6 +40,7 @@
         "input_artifact" : null,
         "instruction" : "echo \"snapshot line\" >> README.md\n",
         "max_failure_transitions" : null,
+        "model" : null,
         "node_kind" : null,
         "on_success" : {
           "keep_changes" : null,
@@ -49,6 +51,7 @@
         "output_artifact" : null,
         "produced_artifacts" : [ {
           "modifiable" : true,
+          "node_id" : null,
           "path" : "summary.md",
           "required" : true,
           "scope" : "run"
@@ -77,6 +80,7 @@
         "input_artifact" : null,
         "instruction" : "Review snapshot changes.\n",
         "max_failure_transitions" : null,
+        "model" : null,
         "node_kind" : null,
         "on_approve" : {
           "keep_changes" : null,
@@ -116,6 +120,7 @@
         "input_artifact" : null,
         "instruction" : null,
         "max_failure_transitions" : null,
+        "model" : null,
         "node_kind" : null,
         "output_artifact" : null,
         "produced_artifacts" : [ ],
@@ -152,6 +157,7 @@
     "started_at" : "<instant>",
     "status" : "completed",
     "target_branch" : "main",
+    "token_usage" : null,
     "work_branch" : "run/<uuid>",
     "workspace_root" : "<path>/workspace/<uuid>"
   },

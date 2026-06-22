@@ -13,7 +13,7 @@ import { apiRequest } from '../api/request.js';
 
 const { Text } = Typography;
 const PAGE_LIMIT_DEFAULT = 12;
-const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode'];
+const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex'];
 const STATUS_OPTIONS = ['published', 'draft'];
 
 const truncateCardName = (value, max = 25) => {

@@ -19,6 +19,10 @@
       "items": { "$ref": "#/$defs/execution_context_entry" }
     },
     "instruction": { "type": "string" },
+    "model": {
+      "type": "string",
+      "description": "LLM model identifier passed as {{MODEL}} placeholder in the agent launch command. Overrides the model set in the launch command template."
+    },
     "routing_type": { "type": "string", "enum": ["static", "dynamic"] },
     "skill_refs": {
       "type": "array",
@@ -31,7 +35,7 @@
     },
     "expected_mutations": {
       "type": "array",
-      "items": { "$ref": "#/$defs/path_requirement" }
+      "items": { "$ref": "#/$defs/expected_mutation_requirement" }
     },
     "on_success": { "$ref": "#/$defs/handler_config" },
     "on_failure": { "$ref": "#/$defs/handler_config" },
@@ -87,6 +91,17 @@
         "scope": { "type": "string", "enum": ["project", "run"] },
         "required": { "type": "boolean" },
         "modifiable": { "type": "boolean" }
+      }
+    },
+    "expected_mutation_requirement": {
+      "type": "object",
+      "required": ["path", "required"],
+      "properties": {
+        "path": { "type": "string" },
+        "scope": { "type": "string", "enum": ["project", "run"] },
+        "required": { "type": "boolean" },
+        "modifiable": { "type": "boolean" },
+        "node_id": { "type": "string" }
       }
     }
   },
