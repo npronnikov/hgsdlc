@@ -63,6 +63,7 @@ class CodingAgentPortRulesPolicyTest {
                 nodeRoot,
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
+                null,
                 null
         ));
 
@@ -102,6 +103,7 @@ class CodingAgentPortRulesPolicyTest {
                 nodeRoot,
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
+                null,
                 null
         ));
 
@@ -144,6 +146,7 @@ class CodingAgentPortRulesPolicyTest {
                 nodeRoot,
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
+                null,
                 null
         ));
 
@@ -183,6 +186,7 @@ class CodingAgentPortRulesPolicyTest {
                 nodeRoot,
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
+                null,
                 null
         ));
 
@@ -215,6 +219,7 @@ class CodingAgentPortRulesPolicyTest {
                 nodeRoot,
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
+                null,
                 null
         ));
 
@@ -246,6 +251,7 @@ class CodingAgentPortRulesPolicyTest {
                 nodeRoot,
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
+                null,
                 null
         ));
 
@@ -253,6 +259,45 @@ class CodingAgentPortRulesPolicyTest {
         String script = context.command().get(2);
         Assertions.assertTrue(script.contains("qwen init"));
         Assertions.assertTrue(script.contains("RULES_NOT_FOUND_AFTER_INIT"));
+    }
+
+    @Test
+    void materializeSubstitutesModelPlaceholderInLaunchCommand() throws Exception {
+        TestHarness harness = new TestHarness("smart");
+        RunEntity run = newRun();
+        NodeExecutionEntity execution = newExecution(run.getId());
+        FlowModel flow = flowModel(List.of());
+        NodeModel node = NodeModel.builder()
+                .id("node-1")
+                .instruction("Do work")
+                .model("sonnet-4")
+                .skillRefs(List.of())
+                .build();
+
+        Mockito.when(harness.settingsService.getRuntimeAgentLaunchCommand("qwen"))
+                .thenReturn("qwen --model {{MODEL}} --approval-mode yolo {{PROMPT}}");
+
+        Path projectRoot = tempDir.resolve("project-model");
+        Path nodeRoot = tempDir.resolve("node-model");
+        Files.createDirectories(projectRoot);
+        Files.createDirectories(nodeRoot);
+        Files.writeString(projectRoot.resolve("AGENT.md"), "project rules", StandardCharsets.UTF_8);
+
+        AgentInvocationContext context = harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                node.getModel()
+        ));
+
+        Assertions.assertTrue(context.command().get(2).contains("--model sonnet-4"));
     }
 
     private RunEntity newRun() {
@@ -303,7 +348,7 @@ class CodingAgentPortRulesPolicyTest {
         private TestHarness(String rulesPolicy) {
             Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn(rulesPolicy);
             Mockito.when(settingsService.getRuntimeAgentLaunchCommand("qwen"))
-                    .thenReturn("qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}");
+                    .thenReturn("qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}");
             Mockito.when(settingsService.getRuntimeAgentInitCommand("qwen")).thenReturn("qwen init");
             Mockito.when(agentPromptBuilder.build(
                     Mockito.any(),

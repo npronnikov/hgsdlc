@@ -413,6 +413,17 @@ export function NodeEditPanel({ editor }) {
                 />
               </div>
             </div>
+            <div>
+              <Text className="muted">Model (optional)</Text>
+              <div className="field-control">
+                <Input
+                  value={selectedNode.data.model || ''}
+                  disabled={isReadOnly}
+                  placeholder="e.g. claude-opus-4-8 - substituted as {{MODEL}} in launch command"
+                  onChange={(event) => updateSelectedNode({ model: event.target.value || null })}
+                />
+              </div>
+            </div>
             {SHOW_AI_RESPONSE_SCHEMA_EDITOR && (
               <div>
                 <Text className="muted">Response schema (optional, JSON)</Text>

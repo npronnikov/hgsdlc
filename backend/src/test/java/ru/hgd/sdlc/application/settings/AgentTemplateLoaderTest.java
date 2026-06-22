@@ -10,8 +10,18 @@ class AgentTemplateLoaderTest {
         AgentTemplateLoader loader = new AgentTemplateLoader();
 
         Assertions.assertEquals(
-                "claude --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}",
+                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}",
                 loader.defaultAgentLaunchCommand("claude")
+        );
+    }
+
+    @Test
+    void codexLaunchCommandUsesModelPlaceholderViaEnvVar() {
+        AgentTemplateLoader loader = new AgentTemplateLoader();
+
+        Assertions.assertEquals(
+                "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}",
+                loader.defaultAgentLaunchCommand("codex")
         );
     }
 }

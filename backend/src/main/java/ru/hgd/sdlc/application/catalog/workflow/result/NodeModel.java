@@ -35,6 +35,7 @@ public class NodeModel {
     private List<ExecutionContextEntry> executionContext;
 
     private String instruction;
+    private String model;
 
     @JsonProperty("skill_refs")
     private List<String> skillRefs;

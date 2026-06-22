@@ -40,6 +40,7 @@
         "input_artifact" : null,
         "instruction" : "echo \"snapshot line\" >> README.md\n",
         "max_failure_transitions" : null,
+        "model" : null,
         "node_kind" : null,
         "on_success" : {
           "keep_changes" : null,
@@ -79,6 +80,7 @@
         "input_artifact" : null,
         "instruction" : "Review snapshot changes.\n",
         "max_failure_transitions" : null,
+        "model" : null,
         "node_kind" : null,
         "on_approve" : {
           "keep_changes" : null,
@@ -118,6 +120,7 @@
         "input_artifact" : null,
         "instruction" : null,
         "max_failure_transitions" : null,
+        "model" : null,
         "node_kind" : null,
         "output_artifact" : null,
         "produced_artifacts" : [ ],

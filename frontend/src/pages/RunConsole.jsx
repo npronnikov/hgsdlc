@@ -1311,6 +1311,7 @@ function RunDetailView({ runId }) {
         executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
         producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
         skillRefs: snapshotNode.skill_refs || snapshotNode.skillRefs || [],
+        model: snapshotNode.model || '',
         nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || selectedNodeExecution?.node_kind || '',
       },
     };

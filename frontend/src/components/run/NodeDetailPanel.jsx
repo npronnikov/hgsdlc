@@ -1157,6 +1157,10 @@ export default function NodeDetailPanel({
     </div>
   );
 
+  const nodeModelValue = isAiNode
+    ? (nodeModel?.data?.model || nodeModel?.model || 'default')
+    : null;
+
   const infoTab = nodeExecution ? (
     <div className="node-detail-info-tab">
       <Descriptions size="small" column={1} bordered>
@@ -1170,6 +1174,11 @@ export default function NodeDetailPanel({
         <Descriptions.Item label="Finished">
           {nodeExecution.finished_at ? new Date(nodeExecution.finished_at).toLocaleString() : '—'}
         </Descriptions.Item>
+        {isAiNode && (
+          <Descriptions.Item label="Node Model">
+            <span className="mono">{nodeModelValue}</span>
+          </Descriptions.Item>
+        )}
         {nodeExecution.error_code && (
           <Descriptions.Item label="Error Code">
             <Tag color="error">{nodeExecution.error_code}</Tag>

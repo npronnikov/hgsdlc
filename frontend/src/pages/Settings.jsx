@@ -38,10 +38,10 @@ const HOOK_NAME_RULES = [
 
 function defaultAgentLaunchCommand(agent) {
   const n = String(agent || '').trim().toLowerCase();
-  if (n === 'claude') return 'claude --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}';
+  if (n === 'claude') return 'claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}';
   if (n === 'gigacode') return 'gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages';
-  if (n === 'codex') return 'codex exec --yolo --json {{PROMPT}}';
-  return 'qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}';
+  if (n === 'codex') return 'CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}';
+  return 'qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}';
 }
 
 function defaultAgentInitCommand(agent) {

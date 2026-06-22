@@ -137,7 +137,8 @@ public class AiNodeExecutionService {
                     runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
                     workflowProgress,
                     agentSessionSelection.commandMode(),
-                    agentSessionSelection.sessionId()));
+                    agentSessionSelection.sessionId(),
+                    node.getModel()));
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }

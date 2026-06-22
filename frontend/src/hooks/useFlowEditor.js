@@ -461,6 +461,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       type: kind,
       executionContext: [],
       instruction: '',
+      model: '',
       routingType: kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined,
       retryPolicy: null,
       skillRefs: [],
@@ -761,6 +762,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       if (data.instruction) {
         lines.push('    instruction: |');
         data.instruction.split('\n').forEach((line) => lines.push(`      ${line}`));
+      }
+      if (nodeKind === 'ai' && data.model && String(data.model).trim()) {
+        lines.push(`    model: ${String(data.model).trim()}`);
       }
       const normalizedAllowedRoles = (data.allowedRoles || [])
         .filter((role) => typeof role === 'string' && role.trim())

@@ -152,6 +152,7 @@ export function toNodeData(node, isStart) {
       };
     }),
     instruction: node.instruction || '',
+    model: node.model || '',
     retryPolicy,
     routingType,
     customHandlers,

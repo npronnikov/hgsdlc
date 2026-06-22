@@ -43,6 +43,27 @@ class SettingsServiceTest {
     }
 
     @Test
+    void defaultAgentLaunchCommandsIncludeModelPlaceholder() {
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertEquals(
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                service.getRuntimeAgentLaunchCommand("qwen")
+        );
+        Assertions.assertEquals(
+                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}",
+                service.getRuntimeAgentLaunchCommand("claude")
+        );
+        Assertions.assertEquals(
+                "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}",
+                service.getRuntimeAgentLaunchCommand("codex")
+        );
+    }
+
+    @Test
     void rulesPolicyIsPersistedAndReturnedInRuntimeSettings() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
@@ -64,7 +85,7 @@ class SettingsServiceTest {
                 900,
                 false,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
                 "project_only",
                 "",
@@ -100,7 +121,7 @@ class SettingsServiceTest {
                 900,
                 false,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
                 null,
                 "",
@@ -134,7 +155,7 @@ class SettingsServiceTest {
                 900,
                 true,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
                 "flow_only",
                 "",
@@ -170,7 +191,7 @@ class SettingsServiceTest {
                 14400,
                 false,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
                 "smart",
                 "",
@@ -190,7 +211,7 @@ class SettingsServiceTest {
                         14401,
                         false,
                         "en",
-                        "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                        "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                         "qwen init",
                         "smart",
                         "",
@@ -226,7 +247,7 @@ class SettingsServiceTest {
                 900,
                 false,
                 "en",
-                "qwen --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen -p \"/init\" --approval-mode yolo",
                 "smart",
                 "",
@@ -334,7 +355,7 @@ class SettingsServiceTest {
                 1200,
                 true,
                 "ru",
-                "claude --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
+                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
                 "claude -p \"/init\" --permission-mode acceptEdits",
                 "flow_only",
                 "{\"agent\":\"claude\"}",

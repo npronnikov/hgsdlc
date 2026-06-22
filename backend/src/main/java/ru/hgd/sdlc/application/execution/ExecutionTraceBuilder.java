@@ -61,6 +61,10 @@ public class ExecutionTraceBuilder {
         payload.put("session_id", sessionId);
         payload.put("resume_strategy", resumeStrategy);
         payload.put("session_lookup", sessionLookup);
+        String nodeModel = node.getModel() == null || node.getModel().trim().isEmpty()
+                ? "default"
+                : node.getModel();
+        payload.put("node_model", nodeModel);
         return payload;
     }
 
