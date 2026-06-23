@@ -49,7 +49,7 @@ public class AgentTemplateLoader {
             return "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}";
         }
         if ("gigacode".equals(normalized)) {
-            return "gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";
+            return "gigacode --model {{MODEL}} -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";
         }
         if ("codex".equals(normalized)) {
             return "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}";

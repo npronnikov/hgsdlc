@@ -61,6 +61,10 @@ class SettingsServiceTest {
                 "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}",
                 service.getRuntimeAgentLaunchCommand("codex")
         );
+        Assertions.assertEquals(
+                "gigacode --model {{MODEL}} -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages",
+                service.getRuntimeAgentLaunchCommand("gigacode")
+        );
     }
 
     @Test

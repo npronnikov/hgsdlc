@@ -24,4 +24,14 @@ class AgentTemplateLoaderTest {
                 loader.defaultAgentLaunchCommand("codex")
         );
     }
+
+    @Test
+    void gigacodeLaunchCommandUsesModelPlaceholder() {
+        AgentTemplateLoader loader = new AgentTemplateLoader();
+
+        Assertions.assertEquals(
+                "gigacode --model {{MODEL}} -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages",
+                loader.defaultAgentLaunchCommand("gigacode")
+        );
+    }
 }
