@@ -63,15 +63,7 @@ public class TokenUsageTxService {
                 result.usage().known() ? "token_usage_captured" : "token_usage_unavailable",
                 ActorType.SYSTEM,
                 "runtime",
-                jsonPayloads.mapOf(
-                        "node_execution_id", nodeExecutionId,
-                        "node_id", execution.getNodeId(),
-                        "coding_agent", TextUtil.normalize(codingAgent),
-                        "source", result.source(),
-                        "warnings", result.warnings(),
-                        "run_aggregate_known", aggregate.known(),
-                        "missing_node_executions", aggregate.missingNodeExecutions()
-                )
+                buildAuditPayload(nodeExecutionId, execution.getNodeId(), codingAgent, result)
         );
     }
 
@@ -118,6 +110,31 @@ public class TokenUsageTxService {
         } catch (Exception ex) {
             return TokenUsage.unknown();
         }
+    }
+
+    private Object buildAuditPayload(
+            UUID nodeExecutionId,
+            String nodeId,
+            String codingAgent,
+            AgentTokenUsageParseResult result
+    ) {
+        if (result.usage().known()) {
+            return jsonPayloads.mapOf(
+                    "node_execution_id", nodeExecutionId,
+                    "node_id", nodeId,
+                    "coding_agent", TextUtil.normalize(codingAgent),
+                    "source", result.source(),
+                    "warnings", result.warnings(),
+                    "usage", CompactTokenUsagePayload.from(result.usage())
+            );
+        }
+        return jsonPayloads.mapOf(
+                "node_execution_id", nodeExecutionId,
+                "node_id", nodeId,
+                "coding_agent", TextUtil.normalize(codingAgent),
+                "source", result.source(),
+                "warnings", result.warnings()
+        );
     }
 
     private RunEntity getRun(UUID runId) {
