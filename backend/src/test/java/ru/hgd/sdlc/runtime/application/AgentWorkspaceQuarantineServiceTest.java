@@ -136,9 +136,6 @@ class AgentWorkspaceQuarantineServiceTest {
         Files.writeString(projectRoot.resolve(".qwen/runtime.txt"), "runtime", StandardCharsets.UTF_8);
         Files.writeString(projectRoot.resolve("QWEN.md"), "runtime qwen", StandardCharsets.UTF_8);
         Files.writeString(projectRoot.resolve("AGENT.md"), "runtime agent", StandardCharsets.UTF_8);
-        service.registerRuntimeOwnedPath(run, projectRoot, Path.of(".qwen/runtime.txt"));
-        service.registerRuntimeOwnedPath(run, projectRoot, Path.of("QWEN.md"));
-        service.registerRuntimeOwnedPath(run, projectRoot, Path.of("AGENT.md"));
 
         service.restoreForPublish(run, projectRoot);
         service.restoreForPublish(run, projectRoot);

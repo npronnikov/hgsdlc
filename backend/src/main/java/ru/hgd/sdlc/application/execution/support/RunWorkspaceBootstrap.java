@@ -50,8 +50,6 @@ public class RunWorkspaceBootstrap {
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
-
     public RunWorkspaceBootstrap(
             WorkBranchService workBranchService,
             SettingsService settingsService,
@@ -75,7 +73,6 @@ public class RunWorkspaceBootstrap {
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
         this.runWorkspacePaths = runWorkspacePaths;
-        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
     }
 
     public void ensureWorkspacePrepared(RunEntity run) {
@@ -111,10 +108,6 @@ public class RunWorkspaceBootstrap {
                                 "stderr", TextUtil.truncate(checkoutResult.stderr(), 12000)
                         )
                 );
-                String resolvedAgent = resolveRunCodingAgent(run);
-                String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(resolvedAgent);
-                agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
-                agentWorkspaceQuarantineService.prepareRuntimeView(run, projectRoot);
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());
@@ -137,8 +130,6 @@ public class RunWorkspaceBootstrap {
         workspaceFs.createDirectories(runWorkspacePaths.resolveRuntimeLogsRoot(run));
 
         writeContextManifest(runScopeRoot, run.getFeatureRequest(), parseContextManifestEntries(run.getContextFileManifestJson()));
-        materializeAgentSettingsJson(run, projectRoot);
-
         auditTxService.appendAudit(
                 run.getId(), null, null, "workspace_prepared", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
@@ -149,7 +140,7 @@ public class RunWorkspaceBootstrap {
         );
     }
 
-    private void materializeAgentSettingsJson(RunEntity run, Path projectRoot) {
+    public void materializeAgentSettingsJson(RunEntity run, Path projectRoot) {
         String codingAgent = resolveRunCodingAgent(run);
         if (!"qwen".equals(codingAgent)
                 && !"claude".equals(codingAgent)
@@ -165,11 +156,6 @@ public class RunWorkspaceBootstrap {
         Path settingsJsonPath = agentConfigRoot.resolve("settings.json");
         workspaceFs.createDirectories(agentConfigRoot);
         workspaceFs.writeFile(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
-        agentWorkspaceQuarantineService.registerRuntimeOwnedPath(
-                run,
-                projectRoot,
-                Path.of("." + codingAgent).resolve("settings.json")
-        );
         auditTxService.appendAudit(
                 run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())

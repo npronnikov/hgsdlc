@@ -68,7 +68,7 @@ class RunPublishServiceTest {
 
         Mockito.doThrow(new ValidationException("restore failed"))
                 .when(quarantineService)
-                .prepareGitCleanView(run, Path.of("/tmp/workspace"));
+                .restoreForPublish(run, Path.of("/tmp/workspace"));
 
         RunPublishService service = newService(
                 runRepository,

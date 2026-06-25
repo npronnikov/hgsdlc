@@ -252,7 +252,7 @@ public class RunPublishService {
 
     private void restoreQuarantinedAgentWorkspace(RunEntity run) {
         try {
-            agentWorkspaceQuarantineService.prepareGitCleanView(run, resolveProjectRoot(run));
+            agentWorkspaceQuarantineService.restoreForPublish(run, resolveProjectRoot(run));
         } catch (ValidationException ex) {
             throw new PublishException(
                     "commit",

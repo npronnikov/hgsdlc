@@ -28,12 +28,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class CheckpointServiceQuarantineTest {
 
     @Test
-    void checkpointSnapshotRestoresTrackedAgentFilesBeforeGitAdd() throws Exception {
-        Path repo = Files.createTempDirectory("checkpoint-quarantine");
+    void checkpointSnapshotUsesProjectViewWithoutQuarantinePreparation() throws Exception {
+        Path repo = Files.createTempDirectory("checkpoint-project-view");
         git(repo, "init");
         git(repo, "config", "user.name", "Tester");
         git(repo, "config", "user.email", "tester@example.com");
@@ -43,16 +44,49 @@ class CheckpointServiceQuarantineTest {
         git(repo, "commit", "-m", "seed");
 
         SettingsService settingsService = runtimeSettingsService();
-        AgentWorkspaceQuarantineService quarantineService = new AgentWorkspaceQuarantineService(
-                new ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter(),
-                new com.fasterxml.jackson.databind.ObjectMapper(),
-                settingsService
-        );
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
         RunEntity run = run(repo);
-        quarantineService.quarantineCurrentAgentWorkspace(run, repo, "project_only");
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        Mockito.when(runRepository.findById(run.getId())).thenReturn(Optional.of(run));
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, new WorkspaceFs(new ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter()));
+        CheckpointService service = new CheckpointService(
+                new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runRepository), settingsService),
+                Mockito.mock(NodeExecutionTxService.class),
+                Mockito.mock(AuditTxService.class),
+                runWorkspacePaths,
+                settingsService,
+                () -> Instant.parse("2026-06-25T12:00:00Z"),
+                new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())
+        );
+
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(run.getId())
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.parse("2026-06-25T12:00:00Z"))
+                .build();
+
+        service.takePreAttemptCheckpoint(run, execution);
+
+        verifyNoInteractions(quarantineService);
+    }
+
+    @Test
+    void checkpointSnapshotCapturesProjectOwnedAgentFilesFromProjectView() throws Exception {
+        Path repo = Files.createTempDirectory("checkpoint-project-owned");
+        git(repo, "init");
+        git(repo, "config", "user.name", "Tester");
+        git(repo, "config", "user.email", "tester@example.com");
         Files.createDirectories(repo.resolve(".qwen"));
-        Files.writeString(repo.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
-        quarantineService.registerRuntimeOwnedPath(run, repo, Path.of(".qwen/settings.json"));
+        Files.writeString(repo.resolve(".qwen/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        git(repo, "add", ".");
+        git(repo, "commit", "-m", "seed");
+
+        SettingsService settingsService = runtimeSettingsService();
+        RunEntity run = run(repo);
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         Mockito.when(runRepository.findById(run.getId())).thenReturn(Optional.of(run));
@@ -64,8 +98,7 @@ class CheckpointServiceQuarantineTest {
                 runWorkspacePaths,
                 settingsService,
                 () -> Instant.parse("2026-06-25T12:00:00Z"),
-                new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()),
-                quarantineService
+                new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())
         );
 
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -81,9 +114,8 @@ class CheckpointServiceQuarantineTest {
         service.takePreAttemptCheckpoint(run, execution);
 
         String ref = "refs/hgdlc/checkpoints/" + run.getId() + "/draft/base";
-        String patch = gitOutput(repo, "show", "--stat", ref);
-        assertFalse(patch.contains(".qwen/settings.json"));
-        assertFalse(patch.contains("delete mode"));
+        String tree = gitOutput(repo, "ls-tree", "-r", "--name-only", ref);
+        org.junit.jupiter.api.Assertions.assertTrue(tree.contains(".qwen/settings.json"));
     }
 
     private SettingsService runtimeSettingsService() {

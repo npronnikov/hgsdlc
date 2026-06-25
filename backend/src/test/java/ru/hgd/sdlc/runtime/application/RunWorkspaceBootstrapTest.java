@@ -35,7 +35,7 @@ class RunWorkspaceBootstrapTest {
     Path tempDir;
 
     @Test
-    void materializesCodexSettingsJsonWhenEnabled() throws Exception {
+    void bootstrapDoesNotMaterializeCodexSettingsJsonBeforeAiNodeExecution() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("codex")).thenReturn(true);
@@ -72,12 +72,11 @@ class RunWorkspaceBootstrapTest {
         bootstrap.ensureWorkspacePrepared(run);
 
         Path settingsPath = runWorkspaceRoot.resolve(".codex").resolve("settings.json");
-        Assertions.assertTrue(Files.exists(settingsPath));
-        Assertions.assertEquals("{\n  \"env\": {}\n}\n", Files.readString(settingsPath, StandardCharsets.UTF_8));
+        Assertions.assertFalse(Files.exists(settingsPath));
     }
 
     @Test
-    void checkoutBootstrapTransitionsQuarantineIntoRuntimeViewBeforeMaterializingSettings() throws Exception {
+    void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn("project_only");
@@ -136,8 +135,7 @@ class RunWorkspaceBootstrapTest {
 
         bootstrap.ensureWorkspacePrepared(run);
 
-        InOrder inOrder = Mockito.inOrder(quarantineService);
-        inOrder.verify(quarantineService).quarantineCurrentAgentWorkspace(run, runWorkspaceRoot, "project_only");
-        inOrder.verify(quarantineService).prepareRuntimeView(run, runWorkspaceRoot);
+        Mockito.verifyNoInteractions(quarantineService);
+        Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
     }
 }

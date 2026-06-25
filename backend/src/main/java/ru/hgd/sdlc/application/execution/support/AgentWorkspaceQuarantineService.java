@@ -77,18 +77,8 @@ public class AgentWorkspaceQuarantineService {
     }
 
     public void registerRuntimeOwnedPaths(RunEntity run, Path projectRoot, String requestedAgent) {
-        String agent = normalizeAgent(requestedAgent);
-        if (agent == null) {
-            agent = resolveRunCodingAgent(run);
-        }
-        if (agent == null) {
-            return;
-        }
-        String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(agent);
-        String normalizedRulesPolicy = normalizeRulesPolicy(rulesPolicy);
-        boolean flowHasRules = hasFlowRules(run);
-        boolean includeMarkdownRules = shouldQuarantineMarkdownRules(normalizedRulesPolicy, flowHasRules);
-        registerRuntimeOwnedPaths(run, projectRoot, requestedAgent, includeMarkdownRules);
+        // Runtime-owned agent files are disposable per-node artifacts.
+        // Registration is intentionally a no-op in the project-view/runtime-view model.
     }
 
     public void registerRuntimeOwnedPaths(
@@ -97,32 +87,13 @@ public class AgentWorkspaceQuarantineService {
             String requestedAgent,
             boolean includeMarkdownRules
     ) {
-        String agent = normalizeAgent(requestedAgent);
-        if (agent == null) {
-            agent = resolveRunCodingAgent(run);
-        }
-        if (agent == null) {
-            return;
-        }
-        Manifest manifest = readManifest(projectRoot);
-        boolean changed = false;
-        for (Path runtimeOwnedPath : resolveRuntimeOwnedPaths(agent, includeMarkdownRules)) {
-            changed |= upsertRuntimeOwnedEntry(manifest, agent, runtimeOwnedPath);
-        }
-        if (changed) {
-            writeManifest(projectRoot, manifest);
-        }
+        // Runtime-owned agent files are disposable per-node artifacts.
+        // Registration is intentionally a no-op in the project-view/runtime-view model.
     }
 
     public void registerRuntimeOwnedPath(RunEntity run, Path projectRoot, Path relativePath) {
-        String agent = resolveRunCodingAgent(run);
-        if (agent == null || relativePath == null) {
-            return;
-        }
-        Manifest manifest = readManifest(projectRoot);
-        if (upsertRuntimeOwnedEntry(manifest, agent, relativePath)) {
-            writeManifest(projectRoot, manifest);
-        }
+        // Runtime-owned agent files are disposable per-node artifacts.
+        // Registration is intentionally a no-op in the project-view/runtime-view model.
     }
 
     public void prepareGitCleanView(RunEntity run, Path projectRoot) {
@@ -130,26 +101,13 @@ public class AgentWorkspaceQuarantineService {
         if (agent == null) {
             return;
         }
-        Manifest manifest = readManifest(projectRoot);
-        boolean changed = false;
-        changed |= deleteRuntimeOwnedPaths(projectRoot, manifest, agent);
-        changed |= restoreOriginals(projectRoot, manifest, agent, KIND_TRACKED_ORIGINAL, true);
-        if (changed) {
-            writeManifest(projectRoot, manifest);
-        }
+        restoreInternal(projectRoot, agent, true);
         assertAgentPathsCleanForGit(projectRoot, agent);
     }
 
     public void prepareRuntimeView(RunEntity run, Path projectRoot) {
-        String agent = resolveRunCodingAgent(run);
-        if (agent == null) {
-            return;
-        }
-        Manifest manifest = readManifest(projectRoot);
-        boolean changed = moveTrackedOriginalsBackToQuarantine(projectRoot, manifest, agent);
-        if (changed) {
-            writeManifest(projectRoot, manifest);
-        }
+        // Project-owned files are already moved into quarantine by quarantineCurrentAgentWorkspace(...).
+        // No additional state transition is needed before runtime materialization.
     }
 
     public void restoreForPublish(RunEntity run, Path projectRoot) {
@@ -181,7 +139,6 @@ public class AgentWorkspaceQuarantineService {
     private void restoreInternal(Path projectRoot, String agent, boolean strict) {
         Manifest manifest = readManifest(projectRoot);
         boolean changed = false;
-        changed |= deleteRuntimeOwnedPaths(projectRoot, manifest, agent);
         changed |= restoreOriginals(projectRoot, manifest, agent, KIND_TRACKED_ORIGINAL, strict);
         changed |= restoreOriginals(projectRoot, manifest, agent, KIND_UNTRACKED_ORIGINAL, strict);
         if (changed) {
@@ -309,6 +266,7 @@ public class AgentWorkspaceQuarantineService {
                 throw new ValidationException("Runtime path exists but tracked original is missing: " + entry.path);
             }
             if (workspacePort.exists(source)) {
+                deleteRecursively(target);
                 movePath(source, target);
                 entry.state = STATE_RESTORED;
                 changed = true;
