@@ -1,6 +1,9 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -20,6 +23,7 @@ import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -33,6 +37,8 @@ import java.util.UUID;
 @Service
 public class CommandNodeExecutionService {
 
+    private final InstructionTemplateRenderer instructionTemplateRenderer;
+    private final StepContextResolver stepContextResolver;
     private final NodeExecutionSupportService nodeExecutionSupportService;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
@@ -42,8 +48,11 @@ public class CommandNodeExecutionService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspaceFs workspaceFs;
     private final RevisitOrchestrationService revisitOrchestrationService;
+    private final ObjectMapper objectMapper;
 
     public CommandNodeExecutionService(
+            InstructionTemplateRenderer instructionTemplateRenderer,
+            StepContextResolver stepContextResolver,
             NodeExecutionSupportService nodeExecutionSupportService,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
@@ -52,8 +61,11 @@ public class CommandNodeExecutionService {
             SettingsService settingsService,
             RunWorkspacePaths runWorkspacePaths,
             WorkspaceFs workspaceFs,
-            RevisitOrchestrationService revisitOrchestrationService
+            RevisitOrchestrationService revisitOrchestrationService,
+            ObjectMapper objectMapper
     ) {
+        this.instructionTemplateRenderer = instructionTemplateRenderer;
+        this.stepContextResolver = stepContextResolver;
         this.nodeExecutionSupportService = nodeExecutionSupportService;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
@@ -63,12 +75,15 @@ public class CommandNodeExecutionService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspaceFs = workspaceFs;
         this.revisitOrchestrationService = revisitOrchestrationService;
+        this.objectMapper = objectMapper;
     }
 
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
         nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
+        FlowModel flowModel = parseFlowSnapshot(run);
+        renderCommandTemplate(run, flowModel, node);
         Path nodeExecutionDir = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
         Path stdoutPath = nodeExecutionDir.resolve("command.stdout.log");
         Path stderrPath = nodeExecutionDir.resolve("command.stderr.log");
@@ -298,6 +313,32 @@ public class CommandNodeExecutionService {
     private static class RunCancelledException extends RuntimeException {
         private RunCancelledException(String message) {
             super(message);
+        }
+    }
+
+    private FlowModel parseFlowSnapshot(RunEntity run) {
+        try {
+            return objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Invalid run flow_snapshot_json");
+        }
+    }
+
+    private void renderCommandTemplate(RunEntity run, FlowModel flowModel, NodeModel node) {
+        String instruction = node == null ? null : node.getInstruction();
+        if (!instructionTemplateRenderer.hasTemplateSyntax(instruction)) {
+            return;
+        }
+        try {
+            Map<String, Object> model = stepContextResolver.resolve(run, flowModel);
+            String renderedInstruction = instructionTemplateRenderer.renderInstruction(instruction, model);
+            node.setInstruction(renderedInstruction);
+        } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
+            throw new RunStepService.NodeFailureException(
+                    ex.getErrorCode(),
+                    ex.getMessage(),
+                    false
+            );
         }
     }
 
