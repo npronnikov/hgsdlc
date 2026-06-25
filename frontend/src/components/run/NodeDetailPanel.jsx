@@ -525,9 +525,10 @@ export default function NodeDetailPanel({
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
   const normalizedNodeKind = String(nodeKind || '').toLowerCase();
   const isAiNode = normalizedNodeKind === 'ai';
+  const isCommandNode = normalizedNodeKind === 'command';
   const isHumanInputNode = normalizedNodeKind === 'human_input';
   const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
-  const isArtifactsTabEligibleNode = isAiNode || isHumanInputNode;
+  const isArtifactsTabEligibleNode = isAiNode || isCommandNode || isHumanInputNode;
   const runStartedAtLabel = formatDateTime(run?.started_at);
 
   useEffect(() => {
