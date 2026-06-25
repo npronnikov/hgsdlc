@@ -261,12 +261,28 @@ public class AgentWorkspaceQuarantineService {
     }
 
     private boolean hasRestoredOriginal(Manifest manifest, String agent, String path) {
-        ManifestEntry trackedEntry = findEntry(manifest, agent, KIND_TRACKED_ORIGINAL, path);
-        if (trackedEntry != null && STATE_RESTORED.equals(trackedEntry.state)) {
-            return true;
+        return hasRestoredOriginal(manifest, agent, path, KIND_TRACKED_ORIGINAL)
+                || hasRestoredOriginal(manifest, agent, path, KIND_UNTRACKED_ORIGINAL);
+    }
+
+    private boolean hasRestoredOriginal(Manifest manifest, String agent, String path, String kind) {
+        String manifestPath = toManifestPath(path);
+        for (ManifestEntry entry : findEntries(manifest, agent, kind)) {
+            if (!STATE_RESTORED.equals(entry.state)) {
+                continue;
+            }
+            if (isSameOrDescendantPath(entry.path, manifestPath)) {
+                return true;
+            }
         }
-        ManifestEntry untrackedEntry = findEntry(manifest, agent, KIND_UNTRACKED_ORIGINAL, path);
-        return untrackedEntry != null && STATE_RESTORED.equals(untrackedEntry.state);
+        return false;
+    }
+
+    private boolean isSameOrDescendantPath(String ancestorPath, String candidatePath) {
+        String normalizedAncestor = toManifestPath(ancestorPath);
+        String normalizedCandidate = toManifestPath(candidatePath);
+        return normalizedCandidate.equals(normalizedAncestor)
+                || normalizedCandidate.startsWith(normalizedAncestor + "/");
     }
 
     private boolean restoreOriginals(

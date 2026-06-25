@@ -273,6 +273,37 @@ class AgentWorkspaceQuarantineServiceTest {
         Assertions.assertTrue(ex.getMessage().contains("Missing tracked quarantine source"));
     }
 
+    @Test
+    void prepareGitCleanViewKeepsNestedTrackedFilesWhenRuntimeOwnedPathIsInsideRestoredRoot() throws Exception {
+        Path projectRoot = initGitRepo("nested-tracked");
+        Files.createDirectories(projectRoot.resolve(".qwen/skills/project-analysis"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve(".qwen/skills/project-analysis/SKILL.md"), "tracked-skill\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        RunEntity run = runForAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+        Files.createDirectories(projectRoot.resolve(".qwen"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
+        service.prepareGitCleanView(run, projectRoot);
+        service.registerRuntimeOwnedPath(run, projectRoot, Path.of(".qwen/skills"));
+
+        Assertions.assertEquals(
+                "tracked-skill\n",
+                Files.readString(projectRoot.resolve(".qwen/skills/project-analysis/SKILL.md"), StandardCharsets.UTF_8)
+        );
+
+        service.prepareGitCleanView(run, projectRoot);
+
+        Assertions.assertEquals(
+                "tracked-skill\n",
+                Files.readString(projectRoot.resolve(".qwen/skills/project-analysis/SKILL.md"), StandardCharsets.UTF_8)
+        );
+        Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain", "--", ".qwen"));
+    }
+
     private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(String runtimeAgent) {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn(runtimeAgent);
@@ -338,6 +369,19 @@ class AgentWorkspaceQuarantineServiceTest {
         if (exitCode != 0) {
             throw new IOException("git command failed: " + output);
         }
+    }
+
+    private String gitOutput(Path repo, String... args) throws Exception {
+        Process process = new ProcessBuilder(command(args))
+                .directory(repo.toFile())
+                .redirectErrorStream(true)
+                .start();
+        int exitCode = process.waitFor();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (exitCode != 0) {
+            throw new IOException("git command failed: " + output);
+        }
+        return output;
     }
 
     private java.util.List<String> command(String... args) {

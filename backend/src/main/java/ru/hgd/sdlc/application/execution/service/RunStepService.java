@@ -126,6 +126,24 @@ public class RunStepService {
         try {
             createCheckpointBeforeExecution(run, execution);
             return nodeExecutionRouter.execute(this, run, node, execution, nodeKind);
+        } catch (ValidationException ex) {
+            NodeFailureException checkpointFailure = new NodeFailureException(
+                    "CHECKPOINT_CREATION_FAILED",
+                    ex.getMessage(),
+                    "checkpoint_creation_failed",
+                    Map.of("error", ex.getMessage())
+            );
+            checkpointFailure.initCause(ex);
+            nodeExecutionTxService.markNodeExecutionFailed(
+                    run.getId(),
+                    execution.getId(),
+                    checkpointFailure.errorCode,
+                    checkpointFailure.getMessage(),
+                    checkpointFailure.auditEventType,
+                    checkpointFailure.getDetails()
+            );
+            failRun(run, checkpointFailure.errorCode, checkpointFailure.getMessage());
+            return false;
         } catch (NodeFailureException ex) {
             nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
                     ex.auditEventType, ex.getDetails());
@@ -426,9 +444,16 @@ public class RunStepService {
 
         public NodeFailureException(String errorCode, String message, boolean validationFailure,
                                     Map<String, Object> details) {
+            this(errorCode, message,
+                    validationFailure ? AuditEvent.NODE_VALIDATION_FAILED : AuditEvent.NODE_EXECUTION_FAILED,
+                    details);
+        }
+
+        public NodeFailureException(String errorCode, String message, String auditEventType,
+                                    Map<String, Object> details) {
             super(message);
             this.errorCode = errorCode;
-            this.auditEventType = validationFailure ? AuditEvent.NODE_VALIDATION_FAILED : AuditEvent.NODE_EXECUTION_FAILED;
+            this.auditEventType = auditEventType;
             this.details = details == null ? Map.of() : details;
         }
 

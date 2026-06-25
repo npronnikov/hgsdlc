@@ -22,6 +22,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
@@ -235,12 +236,53 @@ class RunStepServiceTest {
         Mockito.verify(commandNodeExecutionService).execute(service, run, node, execution);
     }
 
+    @Test
+    void processRunStepFailsRunWhenCheckpointThrowsValidationException() {
+        UUID runId = UUID.randomUUID();
+        NodeExecutionEntity nodeExec = nodeExecFor(runId, "step", "ai");
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRunWithAiFlow(runId, "step")));
+        Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
+                .thenReturn(Optional.empty());
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
+                Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("ai"), Mockito.anyInt()
+        )).thenReturn(nodeExec);
+        Mockito.doThrow(new ValidationException("quarantine dirty"))
+                .when(checkpointService)
+                .takePreAttemptCheckpoint(Mockito.any(), Mockito.any());
+
+        service.processRunStep(runId);
+
+        Mockito.verify(nodeExecutionTxService).markNodeExecutionFailed(
+                Mockito.eq(runId),
+                Mockito.eq(nodeExec.getId()),
+                Mockito.eq("CHECKPOINT_CREATION_FAILED"),
+                Mockito.eq("quarantine dirty"),
+                Mockito.eq("checkpoint_creation_failed"),
+                Mockito.anyMap()
+        );
+        Mockito.verify(runStateTxService).failRun(runId, "CHECKPOINT_CREATION_FAILED", "quarantine dirty");
+        Mockito.verify(nodeExecutionRouter, Mockito.never()).execute(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
+        );
+    }
+
     private RunEntity runningRunWithFlow(UUID runId, String currentNodeId) {
         return RunEntity.builder()
                 .id(runId)
                 .status(RunStatus.RUNNING)
                 .currentNodeId(currentNodeId)
                 .flowSnapshotJson(commandFlowJson(currentNodeId))
+                .workBranch("main")
+                .build();
+    }
+
+    private RunEntity runningRunWithAiFlow(UUID runId, String currentNodeId) {
+        return RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .currentNodeId(currentNodeId)
+                .flowSnapshotJson(aiFlowJson(currentNodeId))
                 .workBranch("main")
                 .build();
     }
@@ -270,6 +312,28 @@ class RunStepServiceTest {
                       "id": "%s",
                       "title": "Step",
                       "node_kind": "command",
+                      "execution_context": [],
+                      "produced_artifacts": [],
+                      "expected_mutations": []
+                    }
+                  ]
+                }
+                """.formatted(nodeId, nodeId);
+    }
+
+    private String aiFlowJson(String nodeId) {
+        return """
+                {
+                  "id": "test-flow",
+                  "version": "1.0",
+                  "canonical_name": "test@1.0",
+                  "title": "Test",
+                  "start_node_id": "%s",
+                  "nodes": [
+                    {
+                      "id": "%s",
+                      "title": "Step",
+                      "node_kind": "ai",
                       "execution_context": [],
                       "produced_artifacts": [],
                       "expected_mutations": []
