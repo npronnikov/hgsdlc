@@ -29,6 +29,7 @@ public class CheckpointService {
     private final SettingsService settingsService;
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
+    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
 
     public CheckpointService(
             RunGitCommandRunner gitCommandRunner,
@@ -37,7 +38,8 @@ public class CheckpointService {
             RunWorkspacePaths runWorkspacePaths,
             SettingsService settingsService,
             ClockPort clockPort,
-            JsonPayloads jsonPayloads
+            JsonPayloads jsonPayloads,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         this.gitCommandRunner = gitCommandRunner;
         this.nodeExecutionTxService = nodeExecutionTxService;
@@ -46,6 +48,7 @@ public class CheckpointService {
         this.settingsService = settingsService;
         this.clockPort = clockPort;
         this.jsonPayloads = jsonPayloads;
+        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
     }
 
     public void takePreAttemptCheckpoint(RunEntity run, NodeExecutionEntity execution) {
@@ -132,6 +135,7 @@ public class CheckpointService {
         Path tempIndexPath = operationRoot.resolve("checkpoint.index");
         try {
             Files.deleteIfExists(tempIndexPath);
+            agentWorkspaceQuarantineService.prepareGitCleanView(run, workingDirectory);
             ensureGitCommandSuccess(
                     "checkpoint read-tree --empty",
                     runGitCommand(

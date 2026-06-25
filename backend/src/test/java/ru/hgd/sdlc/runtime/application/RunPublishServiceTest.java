@@ -5,10 +5,13 @@ import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.ScmApiClient;
@@ -23,6 +26,10 @@ import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.io.IOException;
+import java.util.ArrayList;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -61,7 +68,7 @@ class RunPublishServiceTest {
 
         Mockito.doThrow(new ValidationException("restore failed"))
                 .when(quarantineService)
-                .restoreForPublish(run, Path.of("/tmp/workspace"));
+                .prepareGitCleanView(run, Path.of("/tmp/workspace"));
 
         RunPublishService service = newService(
                 runRepository,
@@ -226,6 +233,68 @@ class RunPublishServiceTest {
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
     }
 
+    @Test
+    void localPublishCommitExcludesRuntimeOwnedAgentFilesAndPreservesTrackedOriginals() throws Exception {
+        Path repo = Files.createTempDirectory("publish-quarantine");
+        git(repo, "init");
+        git(repo, "config", "user.name", "Tester");
+        git(repo, "config", "user.email", "tester@example.com");
+        Files.createDirectories(repo.resolve(".qwen"));
+        Files.writeString(repo.resolve(".qwen/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        git(repo, "add", ".");
+        git(repo, "commit", "-m", "seed");
+
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.LOCAL);
+        run.setWorkspaceRoot(repo.toString());
+        run.setFlowSnapshotJson("{\"coding_agent\":\"qwen\"}");
+        run.setStatus(RunStatus.WAITING_PUBLISH);
+
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("qwen");
+        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn("project_only");
+
+        AgentWorkspaceQuarantineService quarantineService = new AgentWorkspaceQuarantineService(
+                new DefaultWorkspaceAdapter(),
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                settingsService
+        );
+        quarantineService.quarantineCurrentAgentWorkspace(run, repo, "project_only");
+        Files.createDirectories(repo.resolve(".qwen/skills/runtime-skill"));
+        Files.writeString(repo.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(repo.resolve(".qwen/skills/runtime-skill/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
+        quarantineService.registerRuntimeOwnedPath(run, repo, Path.of(".qwen/settings.json"));
+        quarantineService.registerRuntimeOwnedPath(run, repo, Path.of(".qwen/skills/runtime-skill"));
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = new DefaultProcessExecutionAdapter(runRepository);
+        TaskExecutor taskExecutor = Runnable::run;
+        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmApiClient,
+                runWorkspacePaths,
+                quarantineService
+        );
+
+        service.publishRun(runId);
+
+        String commitText = gitOutput(repo, "show", "--stat", "HEAD");
+        org.junit.jupiter.api.Assertions.assertFalse(commitText.contains(".qwen/skills/runtime-skill/SKILL.md"));
+        org.junit.jupiter.api.Assertions.assertFalse(commitText.contains("D\t.qwen/settings.json"));
+    }
+
     private RunPublishService newService(
             ExecutionRunRepository runRepository,
             ProjectRepository projectRepository,
@@ -307,5 +376,31 @@ class RunPublishServiceTest {
 
     private ProcessExecutionPort.ProcessExecutionResult fail(String stderr) {
         return new ProcessExecutionPort.ProcessExecutionResult(1, "", stderr, "stdout", "stderr");
+    }
+
+    private void git(Path repo, String... args) throws Exception {
+        Process process = new ProcessBuilder(command(args)).directory(repo.toFile()).redirectErrorStream(true).start();
+        int exitCode = process.waitFor();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (exitCode != 0) {
+            throw new IOException(output);
+        }
+    }
+
+    private String gitOutput(Path repo, String... args) throws Exception {
+        Process process = new ProcessBuilder(command(args)).directory(repo.toFile()).redirectErrorStream(true).start();
+        int exitCode = process.waitFor();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (exitCode != 0) {
+            throw new IOException(output);
+        }
+        return output;
+    }
+
+    private List<String> command(String... args) {
+        ArrayList<String> command = new ArrayList<>();
+        command.add("git");
+        command.addAll(List.of(args));
+        return command;
     }
 }

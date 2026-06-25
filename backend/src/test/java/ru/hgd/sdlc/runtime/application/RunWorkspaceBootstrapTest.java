@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -18,10 +19,14 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 class RunWorkspaceBootstrapTest {
@@ -69,5 +74,70 @@ class RunWorkspaceBootstrapTest {
         Path settingsPath = runWorkspaceRoot.resolve(".codex").resolve("settings.json");
         Assertions.assertTrue(Files.exists(settingsPath));
         Assertions.assertEquals("{\n  \"env\": {}\n}\n", Files.readString(settingsPath, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void checkoutBootstrapTransitionsQuarantineIntoRuntimeViewBeforeMaterializingSettings() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn("project_only");
+        Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("qwen")).thenReturn(true);
+        Mockito.when(settingsService.getRuntimeAgentSettingsJson("qwen")).thenReturn("{\"mode\":\"runtime\"}\n");
+
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
+        WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
+                workBranchService,
+                settingsService,
+                workspaceFs,
+                workspacePort,
+                projectRepository,
+                Mockito.mock(RunStateTxService.class),
+                Mockito.mock(AuditTxService.class),
+                new JsonPayloads(new ObjectMapper()),
+                new ObjectMapper(),
+                runWorkspacePaths,
+                quarantineService
+        );
+
+        Path runWorkspaceRoot = tempDir.resolve("run-qwen");
+        Files.createDirectories(runWorkspaceRoot);
+        Mockito.when(workBranchService.runGitCheckout(Mockito.any(), Mockito.eq(runWorkspaceRoot)))
+                .thenAnswer(invocation -> {
+                    Files.createDirectories(runWorkspaceRoot.resolve(".git"));
+                    return new ru.hgd.sdlc.application.execution.result.CommandResult(0, "", "", "stdout", "stderr");
+                });
+        Mockito.when(workBranchService.readGitHead(Mockito.any(), Mockito.eq(runWorkspaceRoot))).thenReturn("abc123");
+
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(UUID.randomUUID())
+                .workspaceRoot(runWorkspaceRoot.toString())
+                .flowSnapshotJson("{\"coding_agent\":\"qwen\"}")
+                .targetBranch("main")
+                .workBranch("codex/test")
+                .featureRequest("Implement runtime quarantine")
+                .contextFileManifestJson("[]")
+                .build();
+        Mockito.when(projectRepository.findById(run.getProjectId())).thenReturn(Optional.of(
+                Project.builder()
+                        .id(run.getProjectId())
+                        .name("demo")
+                        .repoUrl("https://example.com/repo.git")
+                        .defaultBranch("main")
+                        .status(ProjectStatus.ACTIVE)
+                        .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
+                        .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))
+                        .build()
+        ));
+
+        bootstrap.ensureWorkspacePrepared(run);
+
+        InOrder inOrder = Mockito.inOrder(quarantineService);
+        inOrder.verify(quarantineService).quarantineCurrentAgentWorkspace(run, runWorkspaceRoot, "project_only");
+        inOrder.verify(quarantineService).prepareRuntimeView(run, runWorkspaceRoot);
     }
 }

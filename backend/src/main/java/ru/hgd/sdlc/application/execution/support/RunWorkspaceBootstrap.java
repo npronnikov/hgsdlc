@@ -114,6 +114,7 @@ public class RunWorkspaceBootstrap {
                 String resolvedAgent = resolveRunCodingAgent(run);
                 String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(resolvedAgent);
                 agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
+                agentWorkspaceQuarantineService.prepareRuntimeView(run, projectRoot);
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());
@@ -164,6 +165,11 @@ public class RunWorkspaceBootstrap {
         Path settingsJsonPath = agentConfigRoot.resolve("settings.json");
         workspaceFs.createDirectories(agentConfigRoot);
         workspaceFs.writeFile(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
+        agentWorkspaceQuarantineService.registerRuntimeOwnedPath(
+                run,
+                projectRoot,
+                Path.of("." + codingAgent).resolve("settings.json")
+        );
         auditTxService.appendAudit(
                 run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())

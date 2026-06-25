@@ -139,7 +139,6 @@ public class RunPublishService {
             configureLocalGitIdentity(run);
 
             if (run.getPublishCommitSha() == null || run.getPublishCommitSha().isBlank()) {
-                restoreQuarantinedAgentWorkspace(run);
                 String publishCommitSha = createFinalCommit(run);
                 publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
             }
@@ -217,6 +216,7 @@ public class RunPublishService {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
         }
         Path root = resolveProjectRoot(run);
+        restoreQuarantinedAgentWorkspace(run);
         runGitOrThrow(
                 run,
                 "final_add",
@@ -252,7 +252,7 @@ public class RunPublishService {
 
     private void restoreQuarantinedAgentWorkspace(RunEntity run) {
         try {
-            agentWorkspaceQuarantineService.restoreForPublish(run, resolveProjectRoot(run));
+            agentWorkspaceQuarantineService.prepareGitCleanView(run, resolveProjectRoot(run));
         } catch (ValidationException ex) {
             throw new PublishException(
                     "commit",
