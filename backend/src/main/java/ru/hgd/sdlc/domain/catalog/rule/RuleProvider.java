@@ -4,7 +4,8 @@ public enum RuleProvider {
     QWEN,
     GIGACODE,
     CLAUDE,
-    CODEX;
+    CODEX,
+    OPENCODE;
 
     public static RuleProvider from(String value) {
         if (value == null) {

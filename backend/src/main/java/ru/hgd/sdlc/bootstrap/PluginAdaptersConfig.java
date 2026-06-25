@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Configuration;
 import ru.hgd.sdlc.adapters.plugin.agent.ClaudeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.CodexCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.GigacodeCodingAgentStrategy;
+import ru.hgd.sdlc.adapters.plugin.agent.OpencodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.executor.*;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultIdentityAdapter;
@@ -127,6 +128,29 @@ public class PluginAdaptersConfig {
             AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
     ) {
         return new CodexCodingAgentStrategy(
+                ruleRepository,
+                skillRepository,
+                auditTxService,
+                agentPromptBuilder,
+                catalogContentResolver,
+                workspacePort,
+                settingsService,
+                agentWorkspaceQuarantineService
+        );
+    }
+
+    @Bean
+    public CodingAgentPort opencodeCodingAgentPort(
+            RuleRepository ruleRepository,
+            SkillRepository skillRepository,
+            AuditTxService auditTxService,
+            AgentPromptBuilder agentPromptBuilder,
+            CatalogContentResolver catalogContentResolver,
+            WorkspacePort workspacePort,
+            SettingsService settingsService,
+            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+    ) {
+        return new OpencodeCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
                 auditTxService,

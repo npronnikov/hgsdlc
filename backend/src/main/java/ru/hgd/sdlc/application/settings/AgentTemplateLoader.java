@@ -40,6 +40,9 @@ public class AgentTemplateLoader {
         if ("codex".equals(codingAgent)) {
             return "runtime/agent-settings-json/codex.settings.json";
         }
+        if ("opencode".equals(codingAgent)) {
+            return "runtime/agent-settings-json/opencode.settings.json";
+        }
         return "runtime/agent-settings-json/qwen.settings.json";
     }
 
@@ -54,6 +57,11 @@ public class AgentTemplateLoader {
         if ("codex".equals(normalized)) {
             return "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}";
         }
+        if ("opencode".equals(normalized)) {
+            // Флаги сверены с opencode CLI 1.17.9: позиционный message, -m provider/model,
+            // --format json (структурный вывод под парсеры), --dangerously-skip-permissions (non-interactive).
+            return "opencode run --model {{MODEL}} --format json --dangerously-skip-permissions {{PROMPT}}";
+        }
         return "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
     }
 
@@ -67,6 +75,10 @@ public class AgentTemplateLoader {
         }
         if ("codex".equals(normalized)) {
             return "codex --yolo \"/init\"";
+        }
+        if ("opencode".equals(normalized)) {
+            // TODO(OC-1): сверить с CLI; команда переопределяема через Settings.
+            return "opencode run \"/init\"";
         }
         return "qwen -p \"/init\" --approval-mode yolo";
     }

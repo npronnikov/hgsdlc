@@ -10,6 +10,8 @@ RUN chmod +x ./gradlew && ./gradlew --no-daemon clean bootJar
 FROM eclipse-temurin:21-jre-jammy AS runtime
 
 ARG QWEN_CLI_VERSION=0.14.0
+# OC-6: версию OpenCode CLI зафиксировать по факту проверки совместимости.
+ARG OPENCODE_CLI_VERSION=latest
 ARG NODE_VERSION=23.5.0
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -25,6 +27,7 @@ RUN apt-get update \
     && tar -xJf "node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" -C /usr/local --strip-components=1 --no-same-owner \
     && rm -f "node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" \
     && npm install -g "@qwen-code/qwen-code@${QWEN_CLI_VERSION}" \
+    && npm install -g "opencode-ai@${OPENCODE_CLI_VERSION}" \
     && npm cache clean --force \
     && rm -rf /var/lib/apt/lists/*
 

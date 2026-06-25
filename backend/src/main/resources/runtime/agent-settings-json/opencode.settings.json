@@ -1,0 +1,12 @@
+{
+  "env": {
+    "OPENCODE_API_KEY": "${OPENCODE_API_KEY}"
+  },
+  "approval": {
+    "mode": "never",
+    "sandbox": "workspace-write"
+  },
+  "context": {
+    "fileName": ["AGENTS.md", "OPENCODE.md"]
+  }
+}

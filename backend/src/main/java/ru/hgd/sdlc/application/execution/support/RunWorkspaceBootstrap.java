@@ -153,7 +153,8 @@ public class RunWorkspaceBootstrap {
         if (!"qwen".equals(codingAgent)
                 && !"claude".equals(codingAgent)
                 && !"gigacode".equals(codingAgent)
-                && !"codex".equals(codingAgent)) {
+                && !"codex".equals(codingAgent)
+                && !"opencode".equals(codingAgent)) {
             return;
         }
         if (!settingsService.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {
@@ -192,7 +193,7 @@ public class RunWorkspaceBootstrap {
                     "!.hgsdlc/nodes/", "!.hgsdlc/nodes/**",
                     ".hgsdlc/nodes/**/*.log", ".hgsdlc/nodes/**/prompt.md",
                     ".hgsdlc/nodes/**/step-summary.json",
-                    ".qwen/", ".gigacode/", ".claude/", ".cursor/"
+                    ".qwen/", ".gigacode/", ".claude/", ".codex/", ".opencode/", ".cursor/"
             ));
             String runtimeAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
             if (runtimeAgent != null && runtimeAgent.matches("[a-z0-9_-]+")) {

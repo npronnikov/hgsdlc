@@ -4,7 +4,8 @@ public enum SkillProvider {
     QWEN,
     GIGACODE,
     CLAUDE,
-    CODEX;
+    CODEX,
+    OPENCODE;
 
     public static SkillProvider from(String value) {
         if (value == null) {

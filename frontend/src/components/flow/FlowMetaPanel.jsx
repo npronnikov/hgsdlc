@@ -69,6 +69,7 @@ export function FlowMetaPanel({ editor }) {
                 { value: 'gigacode', label: 'gigacode' },
                 { value: 'claude', label: 'claude' },
                 { value: 'codex', label: 'codex' },
+                { value: 'opencode', label: 'opencode' },
               ]}
               placeholder="Select coding agent"
               title="Which coding agent this flow is executed with."

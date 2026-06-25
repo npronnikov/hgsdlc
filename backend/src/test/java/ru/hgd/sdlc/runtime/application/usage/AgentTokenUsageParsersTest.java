@@ -7,12 +7,36 @@ import ru.hgd.sdlc.adapters.plugin.agent.usage.ClaudeTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.agent.usage.CodexTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.agent.usage.FallbackTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.agent.usage.GigacodeTokenUsageParser;
+import ru.hgd.sdlc.adapters.plugin.agent.usage.OpencodeTokenUsageParser;
 import ru.hgd.sdlc.adapters.plugin.agent.usage.QwenTokenUsageParser;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseRequest;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 
 class AgentTokenUsageParsersTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void opencodeParserExtractsStepFinishTokens() {
+        OpencodeTokenUsageParser parser = new OpencodeTokenUsageParser(objectMapper);
+
+        AgentTokenUsageParseResult result = parser.parse(new AgentTokenUsageParseRequest(
+                "opencode",
+                """
+                {"type":"step_start","part":{"type":"step-start"}}
+                {"type":"text","part":{"type":"text","text":"PONG"}}
+                {"type":"step_finish","part":{"type":"step-finish","reason":"stop","tokens":{"total":6936,"input":6844,"output":2,"reasoning":90,"cache":{"write":0,"read":0}},"cost":0}}
+                """,
+                "",
+                0,
+                "ses_1"
+        ));
+
+        Assertions.assertTrue(result.usage().known());
+        Assertions.assertEquals(6844, result.usage().inputTokens());
+        Assertions.assertEquals(2, result.usage().outputTokens());
+        Assertions.assertEquals(6936, result.usage().totalTokens());
+        Assertions.assertEquals("stdout:step_finish.part.tokens", result.source());
+    }
 
     @Test
     void codexParserExtractsTurnCompletedUsage() {

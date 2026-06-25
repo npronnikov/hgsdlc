@@ -41,6 +41,7 @@ function defaultAgentLaunchCommand(agent) {
   if (n === 'claude') return 'claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}';
   if (n === 'gigacode') return 'gigacode -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages';
   if (n === 'codex') return 'CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}';
+  if (n === 'opencode') return 'opencode run --model {{MODEL}} --format json --dangerously-skip-permissions {{PROMPT}}';
   return 'qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}';
 }
 
@@ -49,6 +50,7 @@ function defaultAgentInitCommand(agent) {
   if (n === 'claude') return 'claude -p "/init" --permission-mode acceptEdits';
   if (n === 'gigacode') return 'gigacode -p "/init" --approval-mode auto-edit';
   if (n === 'codex') return 'codex --yolo "/init"';
+  if (n === 'opencode') return 'opencode run "/init"';
   return 'qwen -p "/init" --approval-mode yolo';
 }
 
@@ -61,6 +63,7 @@ function defaultAgentSettingsJsonTemplate(agent) {
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
   if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
   if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
+  if (n === 'opencode') return '{\n  "env": {\n    "OPENCODE_API_KEY": "${OPENCODE_API_KEY}"\n  }\n}\n';
   return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 
@@ -1114,6 +1117,7 @@ export default function Settings() {
                             { value: 'gigacode', label: 'gigacode' },
                             { value: 'claude', label: 'claude' },
                             { value: 'codex', label: 'codex' },
+                            { value: 'opencode', label: 'opencode' },
                           ]}
                         />
                       </Form.Item>

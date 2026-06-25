@@ -409,7 +409,7 @@ public class AgentWorkspaceQuarantineService {
             return null;
         }
         return switch (normalized) {
-            case "qwen", "claude", "gigacode", "codex" -> normalized;
+            case "qwen", "claude", "gigacode", "codex", "opencode" -> normalized;
             default -> null;
         };
     }
