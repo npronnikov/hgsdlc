@@ -695,7 +695,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     if (desc.includes('\n')) {
       lines.push('description: |');
       desc.split('\n').forEach((line) => lines.push(`  ${line}`));
-    } else {
+    } else if (desc) {
       lines.push(`description: ${desc}`);
     }
     lines.push(`start_node_id: ${flowMeta.startNodeId}`);
