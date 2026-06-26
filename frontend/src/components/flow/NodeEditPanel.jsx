@@ -71,6 +71,10 @@ export function NodeEditPanel({ editor }) {
     updateSelectedNode, renameSelectedNodeId,
     updateSelectedNodeList, addSelectedNodeListItem, removeSelectedNodeListItem,
   } = editor;
+  // Instruction обязателен только для стартовой AI-ноды и для human_input-гейта
+  // (см. backend FlowValidator). Показываем условный маркер обязательности.
+  const aiInstructionRequired = selectedNodeKind === 'ai' && selectedNode?.id === flowMeta?.startNodeId;
+  const gateInstructionRequired = selectedNodeKind === 'human_input';
   const outputsAutoManaged = selectedNodeKind === 'human_input';
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
@@ -402,13 +406,13 @@ export function NodeEditPanel({ editor }) {
         {selectedNodeKind === 'ai' && (
           <>
             <div>
-              <Text className="muted">Instruction</Text>
+              <Text className="muted">Instruction{aiInstructionRequired ? ' *' : ''}</Text>
               <div className="field-control">
                 <Input.TextArea
                   rows={3}
                   value={selectedNode.data.instruction}
                   disabled={isReadOnly}
-                  title="Instruction for the AI node."
+                  title="Instruction for the AI node. Required for the start AI node."
                   onChange={(event) => updateSelectedNode({ instruction: event.target.value })}
                 />
               </div>
@@ -458,13 +462,13 @@ export function NodeEditPanel({ editor }) {
 
         {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && (
           <div>
-            <Text className="muted">Instruction for gate</Text>
+            <Text className="muted">Instruction for gate{gateInstructionRequired ? ' *' : ''}</Text>
             <div className="field-control">
               <Input.TextArea
                 rows={3}
                 value={selectedNode.data.instruction}
                 disabled={isReadOnly}
-                title="Instruction text shown to the user at the human gate step."
+                title="Instruction text shown to the user at the human gate step. Required for human_input gates."
                 onChange={(event) => updateSelectedNode({ instruction: event.target.value })}
               />
             </div>
