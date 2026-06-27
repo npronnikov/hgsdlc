@@ -128,6 +128,13 @@ public class RuntimeController {
         return mapper.toRunResponse(run, currentGate);
     }
 
+    @PostMapping("/runs/{runId}/recover")
+    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
+        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+        return mapper.toRunResponse(run, currentGate);
+    }
+
     @PostMapping("/runs/{runId}/publish/retry")
     public RunResponse retryPublish(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);
@@ -217,6 +224,35 @@ public class RuntimeController {
         return mapper.toGateActionResponse(result, "on_rework");
     }
 
+    @PostMapping("/gates/{gateId}/takeover/start")
+    public GateActionResponse startTakeover(
+            @PathVariable UUID gateId,
+            @RequestBody GateTakeoverStartRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        GateActionResult result = executionCommandUseCase.startTakeover(
+                gateId,
+                mapper.toStartTakeoverCommand(request),
+                user
+        );
+        return mapper.toGateActionResponse(result, "takeover_start");
+    }
+
+    @PostMapping("/gates/{gateId}/takeover/continue")
+    public GateActionResponse continueTakeover(
+            @PathVariable UUID gateId,
+            @RequestBody GateTakeoverContinueRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        GateActionResult result = executionCommandUseCase.completeTakeover(
+                gateId,
+                mapper.toCompleteTakeoverCommand(request),
+                user
+        );
+        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        return mapper.toGateActionResponse(result, "on_approve");
+    }
+
     @GetMapping("/gates/{gateId}/changes")
     public GateChangesResponse gateChanges(
             @PathVariable UUID gateId,
@@ -230,9 +266,10 @@ public class RuntimeController {
     public GateDiffResponse gateDiff(
             @PathVariable UUID gateId,
             @RequestParam("path") String path,
+            @RequestParam(name = "review_head_sha", required = false) String reviewHeadSha,
             @AuthenticationPrincipal User user
     ) {
-        GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, user);
+        GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, reviewHeadSha, user);
         return mapper.toGateDiffResponse(result);
     }
 
@@ -536,6 +573,17 @@ public class RuntimeController {
             @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds
     ) {}
 
+    public record GateTakeoverStartRequest(
+            @JsonProperty("expected_gate_version") Long expectedGateVersion,
+            @JsonProperty("comment") String comment
+    ) {}
+
+    public record GateTakeoverContinueRequest(
+            @JsonProperty("expected_gate_version") Long expectedGateVersion,
+            @JsonProperty("comment") String comment,
+            @JsonProperty("expected_remote_head_sha") String expectedRemoteHeadSha
+    ) {}
+
     public record ArtifactContentResponse(
             @JsonProperty("artifact_version_id") UUID artifactVersionId,
             @JsonProperty("run_id") UUID runId,
@@ -591,7 +639,9 @@ public class RuntimeController {
             @JsonProperty("status_label") String statusLabel,
             @JsonProperty("git_changes") List<GitChangeResponse> gitChanges,
             @JsonProperty("git_summary") GitSummaryResponse gitSummary,
-            @JsonProperty("focus_file_path") String focusFilePath
+            @JsonProperty("focus_file_path") String focusFilePath,
+            @JsonProperty("review_base_head_sha") String reviewBaseHeadSha,
+            @JsonProperty("review_head_sha") String reviewHeadSha
     ) {}
 
     public record GateDiffResponse(

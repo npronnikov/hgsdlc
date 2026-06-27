@@ -9,6 +9,7 @@ public enum WebhookEvent {
     RUN_STARTED,
     RUN_COMPLETED,
     RUN_FAILED,
+    RUN_CRASHED,
     RUN_CANCELLED,
     GATE_WAITING,
     GATE_DECIDED,
@@ -25,6 +26,7 @@ public enum WebhookEvent {
             case AuditEvent.RUN_STARTED -> Optional.of(RUN_STARTED);
             case AuditEvent.RUN_COMPLETED -> Optional.of(RUN_COMPLETED);
             case AuditEvent.RUN_FAILED -> Optional.of(RUN_FAILED);
+            case AuditEvent.RUN_CRASHED -> Optional.of(RUN_CRASHED);
             case AuditEvent.RUN_CANCELLED -> Optional.of(RUN_CANCELLED);
             case AuditEvent.GATE_APPROVED, AuditEvent.GATE_INPUT_SUBMITTED -> Optional.of(GATE_DECIDED);
             case "run_waiting_publish" -> Optional.of(WAITING_PUBLISH);

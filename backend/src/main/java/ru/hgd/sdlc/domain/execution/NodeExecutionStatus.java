@@ -4,6 +4,7 @@ public enum NodeExecutionStatus {
     CREATED,
     RUNNING,
     WAITING_GATE,
+    CRASHED,
     SUCCEEDED,
     FAILED,
     CANCELLED

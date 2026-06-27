@@ -13,5 +13,7 @@ public record GateChangesResult(
         int filesChanged,
         int addedLines,
         int removedLines,
-        String focusFilePath
+        String focusFilePath,
+        String reviewBaseHeadSha,
+        String reviewHeadSha
 ) {}

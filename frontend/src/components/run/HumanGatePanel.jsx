@@ -5,6 +5,7 @@ import {
   Col,
   Collapse,
   ConfigProvider,
+  Descriptions,
   Drawer,
   Grid,
   Input,
@@ -28,6 +29,7 @@ import {
   ExpandOutlined,
   FullscreenExitOutlined,
   LeftOutlined,
+  ReloadOutlined,
   RightOutlined,
   SendOutlined,
 } from '@ant-design/icons';
@@ -91,6 +93,13 @@ function compactPathForHeader(path, maxLen = 60, compactMode = false) {
   }
   const compact = `${parts[0]}/.../${parts.slice(-2).join('/')}`;
   return truncateMiddle(compact.length < normalized.length ? compact : normalized, maxLen);
+}
+
+function shortSha(value) {
+  if (!value) {
+    return '—';
+  }
+  return String(value).slice(0, 10);
 }
 
 function buildTree(changesList) {
@@ -260,6 +269,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [gate, setGate] = useState(null);
   const [changes, setChanges] = useState([]);
   const [summary, setSummary] = useState({ files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
+  const [takeoverReview, setTakeoverReview] = useState({ baseHeadSha: '', headSha: '' });
   const [viewedFiles, setViewedFiles] = useState(new Set());
   const [selectedPath, setSelectedPath] = useState('');
   const [originalContent, setOriginalContent] = useState('');
@@ -272,6 +282,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [approveComment, setApproveComment] = useState('');
   const [reworkComment, setReworkComment] = useState('');
   const [reworkInstruction, setReworkInstruction] = useState('');
+  const [takeoverComment, setTakeoverComment] = useState('');
+  const [takeoverExpectedRemoteHeadSha, setTakeoverExpectedRemoteHeadSha] = useState('');
+  const [takeoverModalMode, setTakeoverModalMode] = useState(null);
   const [submitting, setSubmitting] = useState(null);
   const [editedByPath, setEditedByPath] = useState({});
 
@@ -325,6 +338,12 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     ? (hasAnyReworkRequests || hasManualReworkInstruction)
     : hasManualReworkInstruction;
   const userInstructions = gate?.payload?.user_instructions || '';
+  const takeoverPayload = gate?.payload && typeof gate.payload === 'object' && !Array.isArray(gate.payload)
+    ? gate.payload
+    : {};
+  const isTakeoverInProgress = gate?.status === 'takeover_in_progress' || run?.status === 'human_takeover';
+  const canStartTakeover = isApproval && gate?.status === 'awaiting_decision' && run?.status === 'waiting_gate';
+  const canContinueTakeover = isApproval && isTakeoverInProgress;
   const editableArtifacts = Array.isArray(gate?.payload?.human_input_artifacts) ? gate.payload.human_input_artifacts : [];
   const editablePaths = useMemo(
     () => editableArtifacts.map((artifact) => artifactEditablePath(artifact)).filter(Boolean),
@@ -447,6 +466,10 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       setGate(currentGate);
       setChanges(changesData.git_changes || []);
       setSummary(changesData.git_summary || { files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
+      setTakeoverReview({
+        baseHeadSha: changesData.review_base_head_sha || '',
+        headSha: changesData.review_head_sha || '',
+      });
       if (!selectedPath) {
         const first = changesData.focus_file_path
           || (changesData.git_changes || [])[0]?.path
@@ -495,7 +518,11 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       setLoadingDiff(true);
       try {
         const pathForDiff = selectedGitChange?.path || selectedPath;
-        const data = await apiRequest(`/gates/${gateId}/diff?path=${encodeURIComponent(pathForDiff)}`);
+        const params = new URLSearchParams({ path: pathForDiff });
+        if (isTakeoverInProgress && takeoverReview.headSha) {
+          params.set('review_head_sha', takeoverReview.headSha);
+        }
+        const data = await apiRequest(`/gates/${gateId}/diff?${params.toString()}`);
         setOriginalContent(data.original_content || '');
         setModifiedContent(data.modified_content || '');
         setPatchContent(data.patch || '');
@@ -509,7 +536,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       }
     };
     loadDiff();
-  }, [selectedPath, selectedGitChange, gateId]);
+  }, [selectedPath, selectedGitChange, gateId, isTakeoverInProgress, takeoverReview.headSha]);
 
   useEffect(() => {
     const node = editorTitleRef.current;
@@ -568,6 +595,12 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
 
   useEffect(() => {
     setReworkSessionPolicy('new_session');
+  }, [gate?.gate_id, gate?.resource_version]);
+
+  useEffect(() => {
+    setTakeoverComment('');
+    setTakeoverExpectedRemoteHeadSha('');
+    setTakeoverModalMode(null);
   }, [gate?.gate_id, gate?.resource_version]);
 
   useEffect(() => {
@@ -874,6 +907,63 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
   };
 
+  const startTakeover = async () => {
+    if (!gate) {
+      return false;
+    }
+    setSubmitting('takeover-start');
+    try {
+      await apiRequest(`/gates/${gate.gate_id}/takeover/start`, {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_gate_version: gate.resource_version,
+          comment: takeoverComment || null,
+        }),
+      });
+      message.success('Human takeover started');
+      setTakeoverModalMode(null);
+      await refresh();
+      return true;
+    } catch (err) {
+      message.error(err.message || 'Failed to start takeover');
+      await refresh();
+      return false;
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
+  const continueTakeover = async () => {
+    if (!gate) {
+      return false;
+    }
+    setSubmitting('takeover-continue');
+    try {
+      await apiRequest(`/gates/${gate.gate_id}/takeover/continue`, {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_gate_version: gate.resource_version,
+          comment: takeoverComment || null,
+          expected_remote_head_sha: takeoverExpectedRemoteHeadSha.trim() || null,
+        }),
+      });
+      message.success('Takeover changes accepted, resuming flow');
+      setTakeoverModalMode(null);
+      if (onResolved) {
+        await onResolved();
+      } else {
+        await refresh();
+      }
+      return true;
+    } catch (err) {
+      message.error(err.message || 'Failed to continue flow');
+      await refresh();
+      return false;
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
   const reworkItems = reworkRequests.map((request, idx) => ({
     key: request.id,
     label: `#${idx + 1} • ${request.path} • ${request.scope}`,
@@ -936,11 +1026,14 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
             )}
           </Space>
           <Space className="human-approval-summary-actions">
-            <Button size="small" type="primary" icon={<CommentOutlined />} onClick={openChat}>Ask agent</Button>
-            {isApproval && (
-              <>
-                <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
-              </>
+            <Button size="small" type="primary" icon={<CommentOutlined />} onClick={openChat}>Ask Agent</Button>
+            {isTakeoverInProgress && (
+              <Button size="small" icon={<ReloadOutlined />} onClick={refresh} loading={loading}>
+                Pull Diff
+              </Button>
+            )}
+            {isApproval && !isTakeoverInProgress && (
+              <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
             )}
             {isInput && (
               <Button
@@ -952,8 +1045,25 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 Submit input
               </Button>
             )}
-            {canUseRework && (
+            {canUseRework && !isTakeoverInProgress && (
               <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
+            )}
+            {canStartTakeover && (
+              <Button
+                size="small"
+                onClick={() => setTakeoverModalMode('start')}
+              >
+                Human Takeover
+              </Button>
+            )}
+            {canContinueTakeover && (
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => setTakeoverModalMode('continue')}
+              >
+                End Takeover
+              </Button>
             )}
           </Space>
         </div>
@@ -1389,6 +1499,44 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
             />
           </Space>
         )}
+      </Modal>
+
+      <Modal
+        title={takeoverModalMode === 'continue' ? 'End Human Takeover' : 'Human Takeover'}
+        open={takeoverModalMode !== null}
+        getContainer={portalContainer || document.body}
+        onCancel={() => setTakeoverModalMode(null)}
+        onOk={() => {
+          if (takeoverModalMode === 'continue') {
+            return continueTakeover();
+          }
+          return startTakeover();
+        }}
+        okText={takeoverModalMode === 'continue' ? 'End Takeover' : 'Start takeover'}
+        okButtonProps={{
+          loading: submitting === 'takeover-start' || submitting === 'takeover-continue',
+        }}
+      >
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          {takeoverModalMode === 'continue' ? (
+            <>
+              <Text>
+                When you finish your changes, commit and push them to remote, verify them in the gate, then press End Takeover.
+              </Text>
+            </>
+          ) : (
+            <Text>
+              Runtime will freeze this gate, snapshot and push the current work branch, then hand control to you.
+              Next: make manual changes in Git, commit and push them, then come back and use `End Takeover`.
+            </Text>
+          )}
+          <Input.TextArea
+            value={takeoverComment}
+            onChange={(event) => setTakeoverComment(event.target.value)}
+            placeholder="Comment for takeover audit trail"
+            autoSize={{ minRows: 2, maxRows: 4 }}
+          />
+        </Space>
       </Modal>
 
       <Drawer

@@ -51,8 +51,8 @@ import { apiRequest } from '../api/request.js';
 import { shouldShowRunConsoleGate } from '../utils/runConsoleGatePolicy.js';
 
 const { Text } = Typography;
-const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
-const FAILED_GROUP_STATUSES = ['failed', 'publish_failed', 'cancelled'];
+const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
+const FAILED_GROUP_STATUSES = ['failed', 'publish_failed', 'cancelled', 'crashed'];
 const RUN_CONSOLE_VIEW_PANELS = [
   { key: 'run', label: 'Run' },
   { key: 'graph', label: 'Graph' },
@@ -239,10 +239,10 @@ function isPublishPhaseVisible(run) {
 }
 
 function publishHeadline(run) {
-  if (['created', 'running', 'waiting_gate'].includes(run.status)) {
+  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
     return 'Publish not started yet';
   }
-  if (['failed', 'cancelled'].includes(run.status)) {
+  if (['failed', 'cancelled', 'crashed'].includes(run.status)) {
     return 'Publish skipped';
   }
   if (run.publish_status === 'failed') {
@@ -270,10 +270,10 @@ function publishHeadline(run) {
 }
 
 function publishSubtitle(run) {
-  if (['created', 'running', 'waiting_gate'].includes(run.status)) {
+  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
     return 'Workflow is still in progress. Publish starts after terminal node.';
   }
-  if (['failed', 'cancelled'].includes(run.status)) {
+  if (['failed', 'cancelled', 'crashed'].includes(run.status)) {
     return 'Run ended before publish phase, so publish pipeline was skipped.';
   }
   if (run.publish_mode === 'branch') {
@@ -1051,6 +1051,7 @@ function RunDetailView({ runId }) {
   const [runtimeSettings, setRuntimeSettings] = useState(null);
   const [auditEventsCount, setAuditEventsCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState(null);
   const [infoScope, setInfoScope] = useState('flow');
@@ -1342,6 +1343,19 @@ function RunDetailView({ runId }) {
     }
   };
 
+  const recoverRun = async () => {
+    try {
+      setRecovering(true);
+      await apiRequest(`/runs/${runId}/recover`, { method: 'POST' });
+      message.success('Run recovery requested');
+      await load();
+    } catch (err) {
+      message.error(err.message || 'Failed to recover run');
+    } finally {
+      setRecovering(false);
+    }
+  };
+
   const RETRYABLE_AI_ERROR_CODES = [
     'NODE_VALIDATION_FAILED',
     'AGENT_EXECUTION_FAILED',
@@ -1623,6 +1637,11 @@ function RunDetailView({ runId }) {
                 Retry publish
               </Button>
             )}
+            {run.status === 'crashed' && (
+              <Button type="primary" onClick={recoverRun} loading={recovering}>
+                Recover run
+              </Button>
+            )}
             {canRetryAiNode && (
               <Button type="primary" onClick={retryAiNode} icon={<ReloadOutlined />}>
                 Retry AI node
@@ -1633,7 +1652,7 @@ function RunDetailView({ runId }) {
               danger
               onClick={cancelRun}
               icon={<MinusCircleOutlined />}
-              disabled={['completed', 'failed', 'cancelled'].includes(run.status)}
+              disabled={['completed', 'failed', 'cancelled', 'crashed'].includes(run.status)}
             >
               Stop
             </Button>

@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
+import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -316,6 +317,7 @@ class RunPublishServiceTest {
                 scmApiClient,
                 runWorkspacePaths,
                 quarantineService,
+                Mockito.mock(RunBranchSyncService.class),
                 new ClassPathResource("runtime/publish-commit-message-template.txt"),
                 new ClassPathResource("runtime/publish-pr-body-template.md")
         );

@@ -18,7 +18,7 @@ public interface ExecutionFindUseCase {
 
     GateChangesResult findGateChanges(UUID gateId, User user);
 
-    GateDiffResult findGateDiff(UUID gateId, String path, User user);
+    GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user);
 
     ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId);
 

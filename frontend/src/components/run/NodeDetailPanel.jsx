@@ -41,7 +41,7 @@ const STATUS_COLORS = {
   created: 'default',
   skipped: 'default',
 };
-const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
+const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
 
 function shortSha(value) {
   if (!value) {
@@ -135,10 +135,10 @@ function publishHeadline(run) {
   if (!run) {
     return 'Publish pipeline';
   }
-  if (['created', 'running', 'waiting_gate'].includes(run.status)) {
+  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
     return 'Publish not started yet';
   }
-  if (['failed', 'cancelled'].includes(run.status)) {
+  if (['failed', 'cancelled', 'crashed'].includes(run.status)) {
     return 'Publish skipped';
   }
   if (run.publish_status === 'failed') {
@@ -169,10 +169,10 @@ function publishSubtitle(run) {
   if (!run) {
     return 'Publish mode is not set for this run.';
   }
-  if (['created', 'running', 'waiting_gate'].includes(run.status)) {
+  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
     return 'Workflow is still in progress. Publish starts after terminal node.';
   }
-  if (['failed', 'cancelled'].includes(run.status)) {
+  if (['failed', 'cancelled', 'crashed'].includes(run.status)) {
     return 'Run ended before publish phase, so publish pipeline was skipped.';
   }
   if (run.publish_mode === 'branch') {
@@ -459,6 +459,7 @@ export default function NodeDetailPanel({
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState('');
   const [retryPublishLoading, setRetryPublishLoading] = useState(false);
+  const [recoverRunLoading, setRecoverRunLoading] = useState(false);
   const [nodeArtifacts, setNodeArtifacts] = useState([]);
   const [artifactsLoading, setArtifactsLoading] = useState(false);
   const [artifactsError, setArtifactsError] = useState('');
@@ -522,6 +523,9 @@ export default function NodeDetailPanel({
     : [];
   const status = nodeExecution?.status;
   const isRunActive = ACTIVE_RUN_STATUSES.includes(String(run?.status || ''));
+  const takeoverPayload = run?.current_gate?.payload && typeof run.current_gate.payload === 'object' && !Array.isArray(run.current_gate.payload)
+    ? run.current_gate.payload
+    : {};
   const nodeKind = nodeModel?.data?.nodeKind || nodeModel?.nodeKind || '';
   const normalizedNodeKind = String(nodeKind || '').toLowerCase();
   const isAiNode = normalizedNodeKind === 'ai';
@@ -642,6 +646,24 @@ export default function NodeDetailPanel({
       message.error(err.message || 'Failed to retry publish');
     } finally {
       setRetryPublishLoading(false);
+    }
+  }, [onRunUpdated, runId]);
+
+  const recoverRun = useCallback(async () => {
+    if (!runId) {
+      return;
+    }
+    setRecoverRunLoading(true);
+    try {
+      await apiRequest(`/runs/${runId}/recover`, { method: 'POST' });
+      message.success('Run recovery requested');
+      if (onRunUpdated) {
+        await onRunUpdated();
+      }
+    } catch (err) {
+      message.error(err.message || 'Failed to recover run');
+    } finally {
+      setRecoverRunLoading(false);
     }
   }, [onRunUpdated, runId]);
 
@@ -830,9 +852,46 @@ export default function NodeDetailPanel({
             <Descriptions.Item label="Publish Mode">
               {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
             </Descriptions.Item>
+            {run?.status === 'crashed' && (
+              <Descriptions.Item label="Recovery">
+                <Button type="primary" onClick={recoverRun} loading={recoverRunLoading}>
+                  Recover run
+                </Button>
+              </Descriptions.Item>
+            )}
+            {run?.error_code && (
+              <Descriptions.Item label="Error Code">
+                <span className="mono">{run.error_code}</span>
+              </Descriptions.Item>
+            )}
+            {run?.error_message && (
+              <Descriptions.Item label="Error Message">
+                {run.error_message}
+              </Descriptions.Item>
+            )}
           </Descriptions>
         ),
       },
+      ...(run?.status === 'human_takeover' ? [{
+        key: 'takeover',
+        label: 'Takeover',
+        children: (
+          <Descriptions size="small" column={1} bordered>
+            <Descriptions.Item label="Branch">
+              <span className="mono">{takeoverPayload.takeover_branch || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Base HEAD">
+              <span className="mono">{takeoverPayload.takeover_base_head_sha || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Started By">
+              <span className="mono">{takeoverPayload.takeover_started_by || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="Started At">
+              <span className="mono">{formatDateTime(takeoverPayload.takeover_started_at)}</span>
+            </Descriptions.Item>
+          </Descriptions>
+        ),
+      }] : []),
       {
         key: 'publish',
         label: 'Publish',

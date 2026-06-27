@@ -9,8 +9,10 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
+import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
@@ -97,8 +99,20 @@ public class RuntimeCommandService implements
         return gateDecisionService.requestRework(gateId, command, user);
     }
 
+    public GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user) {
+        return gateDecisionService.startTakeover(gateId, command, user);
+    }
+
+    public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
+        return gateDecisionService.completeTakeover(gateId, command, user);
+    }
+
     public void recoverActiveRuns() {
         runLifecycleService.recoverActiveRuns();
+    }
+
+    public RunEntity recoverCrashedRun(UUID runId, User user) {
+        return runLifecycleService.recoverCrashedRun(runId, user);
     }
 
     public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {

@@ -29,6 +29,7 @@ import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
@@ -45,6 +46,7 @@ public class RunStateTxService {
     private static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
             GateStatus.AWAITING_INPUT,
             GateStatus.AWAITING_DECISION,
+            GateStatus.TAKEOVER_IN_PROGRESS,
             GateStatus.FAILED_VALIDATION
     );
 
@@ -442,6 +444,105 @@ public class RunStateTxService {
                         "node_id", nodeId,
                         "previous_attempt_no", previousAttemptNo,
                         "rollback_to_pre_attempt", true
+                )
+        );
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity startHumanTakeover(UUID runId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.WAITING_GATE) {
+            throw new ConflictException("Human takeover is allowed only for waiting-gate runs");
+        }
+        run.setStatus(RunStatus.HUMAN_TAKEOVER);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity completeHumanTakeover(UUID runId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.HUMAN_TAKEOVER) {
+            throw new ConflictException("Human takeover completion is allowed only for takeover runs");
+        }
+        run.setStatus(RunStatus.RUNNING);
+        run.setErrorCode(null);
+        run.setErrorMessage(null);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity markRunCrashed(UUID runId, String reason) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.RUNNING) {
+            throw new ConflictException("Crash reconciliation is allowed only for running runs");
+        }
+
+        Instant now = clockPort.now();
+        run.setStatus(RunStatus.CRASHED);
+        run.setErrorCode("RUNTIME_CRASHED");
+        run.setErrorMessage("Run crashed after backend restart reconciliation; manual recovery is required");
+        run.setFinishedAt(now);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+
+        NodeExecutionEntity crashedExecution = nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
+                        runId,
+                        List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING)
+                ).stream()
+                .findFirst()
+                .map(execution -> {
+                    execution.setStatus(NodeExecutionStatus.CRASHED);
+                    execution.setErrorCode("RUNTIME_CRASHED");
+                    execution.setErrorMessage("Execution crashed after backend restart reconciliation");
+                    execution.setFinishedAt(now);
+                    return nodeExecutionRepository.save(execution);
+                })
+                .orElse(null);
+
+        appendAuditInternal(
+                runId,
+                crashedExecution == null ? null : crashedExecution.getId(),
+                null,
+                AuditEvent.RUN_CRASHED,
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "previous_run_status", RunStatus.RUNNING.name().toLowerCase(Locale.ROOT),
+                        "current_node_id", run.getCurrentNodeId(),
+                        "crashed_node_execution_id", crashedExecution == null ? null : crashedExecution.getId(),
+                        "reason", TextUtil.trimToNull(reason) == null ? "backend_restart_reconciliation" : TextUtil.trimToNull(reason)
+                )
+        );
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity resetCrashedRunForRecovery(UUID runId, String actorId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.CRASHED) {
+            throw new ConflictException("Crash recovery is allowed only for crashed runs");
+        }
+        run.setStatus(RunStatus.RUNNING);
+        run.setFinishedAt(null);
+        run.setErrorCode(null);
+        run.setErrorMessage(null);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                AuditEvent.RUN_CRASH_RECOVERY_REQUESTED,
+                ActorType.HUMAN,
+                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
+                jsonPayloads.mapOf(
+                        "previous_status", RunStatus.CRASHED.name().toLowerCase(Locale.ROOT),
+                        "resumed_node_id", run.getCurrentNodeId()
                 )
         );
         return run;

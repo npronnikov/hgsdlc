@@ -6,7 +6,9 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
+import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -194,6 +196,42 @@ public class GateDecisionPolicyService {
                 && gate.getStatus() != GateStatus.AWAITING_INPUT
                 && gate.getStatus() != GateStatus.FAILED_VALIDATION) {
             throw new ConflictException("Gate is not accepting input");
+        }
+        if (gate.getResourceVersion() != expectedVersion) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+    }
+
+    public void validateStartTakeoverCommand(StartTakeoverCommand command) {
+        if (command == null || command.expectedGateVersion() == null) {
+            throw new ValidationException("expected_gate_version is required");
+        }
+    }
+
+    public void validateStartTakeoverGateState(GateInstanceEntity gate, Long expectedVersion) {
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
+            throw new ValidationException("Gate is not human_approval");
+        }
+        if (gate.getStatus() != GateStatus.AWAITING_DECISION) {
+            throw new ConflictException("Gate is not awaiting decision");
+        }
+        if (gate.getResourceVersion() != expectedVersion) {
+            throw new ConflictException("expected_gate_version mismatch");
+        }
+    }
+
+    public void validateCompleteTakeoverCommand(CompleteTakeoverCommand command) {
+        if (command == null || command.expectedGateVersion() == null) {
+            throw new ValidationException("expected_gate_version is required");
+        }
+    }
+
+    public void validateCompleteTakeoverGateState(GateInstanceEntity gate, Long expectedVersion) {
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
+            throw new ValidationException("Gate is not human_approval");
+        }
+        if (gate.getStatus() != GateStatus.TAKEOVER_IN_PROGRESS) {
+            throw new ConflictException("Gate is not in takeover");
         }
         if (gate.getResourceVersion() != expectedVersion) {
             throw new ConflictException("expected_gate_version mismatch");

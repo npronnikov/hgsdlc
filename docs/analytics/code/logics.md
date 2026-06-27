@@ -542,7 +542,7 @@ sequenceDiagram
 | `run_retry_requested` | запрос повтора |
 | `checkout_started/finished/failed` | работа с git при старте |
 | `workspace_prepared` | workspace готов |
-| `work_branch_prepared/recreated` | подготовка рабочей ветки |
+| `work_branch_created/recreated` | подготовка рабочей ветки |
 | `agent_settings_json_materialized` | записан settings.json агента |
 | `node_execution_started` | старт ноды |
 | `node_execution_succeeded` | успех ноды |

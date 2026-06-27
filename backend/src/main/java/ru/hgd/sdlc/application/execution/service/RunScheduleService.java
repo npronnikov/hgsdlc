@@ -49,6 +49,7 @@ public class RunScheduleService {
             RunStatus.CREATED,
             RunStatus.RUNNING,
             RunStatus.WAITING_GATE,
+            RunStatus.HUMAN_TAKEOVER,
             RunStatus.WAITING_PUBLISH,
             RunStatus.PUBLISH_FAILED
     );

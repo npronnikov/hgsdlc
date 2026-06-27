@@ -140,6 +140,21 @@ public class RuntimeRestMapper {
         );
     }
 
+    public StartTakeoverCommand toStartTakeoverCommand(RuntimeController.GateTakeoverStartRequest request) {
+        return new StartTakeoverCommand(
+                request.expectedGateVersion(),
+                request.comment()
+        );
+    }
+
+    public CompleteTakeoverCommand toCompleteTakeoverCommand(RuntimeController.GateTakeoverContinueRequest request) {
+        return new CompleteTakeoverCommand(
+                request.expectedGateVersion(),
+                request.comment(),
+                request.expectedRemoteHeadSha()
+        );
+    }
+
     public RuntimeController.GateActionResponse toGateActionResponse(GateActionResult result, String transition) {
         return RuntimeController.GateActionResponse.from(result.gate(), result.run(), transition);
     }
@@ -166,7 +181,9 @@ public class RuntimeRestMapper {
                         result.removedLines(),
                         result.statusLabel()
                 ),
-                result.focusFilePath()
+                result.focusFilePath(),
+                result.reviewBaseHeadSha(),
+                result.reviewHeadSha()
         );
     }
 

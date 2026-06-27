@@ -15,7 +15,7 @@ const APP_STATES = {
   RUN_STARTED: 'RUN_STARTED',
 };
 
-const RUN_ACTIVE_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
+const RUN_ACTIVE_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
 const HUMAN_GATE_KINDS = ['human_input', 'human_approval'];
 const STAGE_ROTATING_MESSAGES = [
   'Creating great work...',
@@ -608,7 +608,7 @@ export default function ProductPipelineMvp() {
   ]);
 
   const isFlowFinished = useMemo(
-    () => ['completed', 'failed', 'publish_failed'].includes(String(activeRun?.status || '').toLowerCase()),
+    () => ['completed', 'failed', 'publish_failed', 'crashed'].includes(String(activeRun?.status || '').toLowerCase()),
     [activeRun?.status]
   );
 

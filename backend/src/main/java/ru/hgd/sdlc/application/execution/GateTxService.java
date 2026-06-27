@@ -175,6 +175,35 @@ public class GateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateInstanceEntity startTakeover(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            Map<String, Object> payload
+    ) {
+        GateInstanceEntity gate = getGate(gateId);
+        gate.setStatus(GateStatus.TAKEOVER_IN_PROGRESS);
+        gate.setPayloadJson(jsonPayloads.toJson(payload));
+        gateInstanceRepository.save(gate);
+        return gate;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateInstanceEntity completeTakeover(
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            Map<String, Object> payload
+    ) {
+        GateInstanceEntity gate = getGate(gateId);
+        gate.setStatus(GateStatus.APPROVED);
+        gate.setClosedAt(Instant.now());
+        gate.setPayloadJson(jsonPayloads.toJson(payload));
+        gateInstanceRepository.save(gate);
+        return gate;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public GateInstanceEntity requestRework(
             UUID runId,
             UUID gateId,

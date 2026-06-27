@@ -264,6 +264,210 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void recoverRunEndpointReturnsUpdatedRunAfterCrash() throws Exception {
+        var flow = createPublishedFlow("ctrl-recover-crashed-flow", terminalOnlyFlowYaml("ctrl-recover-crashed-flow"), "complete");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Recover crashed run");
+        RunEntity run = runRepository.findById(runId).orElseThrow();
+        run.setStatus(RunStatus.CRASHED);
+        run.setErrorCode("RUNTIME_CRASHED");
+        run.setErrorMessage("Run crashed after backend restart reconciliation; manual recovery is required");
+        runRepository.save(run);
+
+        mockMvc.perform(post("/api/runs/{runId}/recover", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.run_id").value(runId.toString()))
+                .andExpect(jsonPath("$.data.status").isString());
+    }
+
+    @Test
+    void startTakeoverEndpointReturnsHumanTakeover() throws Exception {
+        var flow = createPublishedFlow("ctrl-start-takeover-flow", approvalFlowYaml("ctrl-start-takeover-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Start takeover");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("takeover_in_progress"))
+                .andExpect(jsonPath("$.data.next_run_status").value("human_takeover"));
+    }
+
+    @Test
+    void getRunReturnsCurrentGateDuringHumanTakeover() throws Exception {
+        var flow = createPublishedFlow("ctrl-get-run-takeover-flow", approvalFlowYaml("ctrl-get-run-takeover-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Expose current gate during takeover");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("human_takeover"))
+                .andExpect(jsonPath("$.data.current_gate.gate_id").value(gate.getId().toString()))
+                .andExpect(jsonPath("$.data.current_gate.status").value("takeover_in_progress"))
+                .andExpect(jsonPath("$.data.current_gate.payload.takeover_branch").isString())
+                .andExpect(jsonPath("$.data.current_gate.payload.takeover_started_by").isString());
+    }
+
+    @Test
+    void continueTakeoverEndpointReturnsRunningAfterRemoteCommit() throws Exception {
+        var flow = createPublishedFlow("ctrl-continue-takeover-flow", approvalFlowYaml("ctrl-continue-takeover-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String remoteHeadSha = pushHumanTakeoverCommit(run.getWorkBranch(), "controller takeover change");
+
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion(),
+                "comment", "Continue flow",
+                "expected_remote_head_sha", remoteHeadSha
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("approved"))
+                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+    }
+
+    @Test
+    void continueTakeoverEndpointRejectsExpectedVersionMismatch() throws Exception {
+        var flow = createPublishedFlow("ctrl-continue-takeover-version-flow", approvalFlowYaml("ctrl-continue-takeover-version-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover with wrong version");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        String remoteHeadSha = pushHumanTakeoverCommit(run.getWorkBranch(), "controller takeover mismatch");
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion() + 1,
+                "comment", "Continue flow",
+                "expected_remote_head_sha", remoteHeadSha
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void gateChangesShowsRemoteHumanChangesDuringTakeover() throws Exception {
+        var flow = createPublishedFlow("ctrl-takeover-changes-flow", approvalFlowYaml("ctrl-takeover-changes-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review human takeover changes");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        pushHumanTakeoverCommit(run.getWorkBranch(), "controller takeover review");
+
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.gate_status").value("takeover_in_progress"))
+                .andExpect(jsonPath("$.data.git_changes[0].path").value("README.md"))
+                .andExpect(jsonPath("$.data.git_changes[0].status").value("modified"))
+                .andExpect(jsonPath("$.data.git_summary.files_changed").value(1))
+                .andExpect(jsonPath("$.data.git_summary.added_lines").value(1));
+    }
+
+    @Test
+    void gateDiffShowsRemoteHumanDiffDuringTakeover() throws Exception {
+        var flow = createPublishedFlow("ctrl-takeover-diff-flow", approvalFlowYaml("ctrl-takeover-diff-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review human takeover diff");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        pushHumanTakeoverCommit(run.getWorkBranch(), "controller takeover diff");
+
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.path").value("README.md"))
+                .andExpect(jsonPath("$.data.patch").value(containsString("controller takeover diff")))
+                .andExpect(jsonPath("$.data.modified_content").value(containsString("controller takeover diff")));
+    }
+
+    @Test
     void giveUpEndpointIsNotExposed() throws Exception {
         mockMvc.perform(post("/api/runs/{runId}/give-up", UUID.randomUUID())
                         .header("Authorization", "Bearer " + token))
@@ -417,6 +621,32 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .finishedAt(createdAt.plusSeconds(60))
                 .build();
         return runRepository.save(run);
+    }
+
+    private String pushHumanTakeoverCommit(String workBranch, String marker) throws Exception {
+        Path cloneDir = tempDir.resolve("takeover-" + UUID.randomUUID());
+        runCommand(tempDir, "git", "clone", project.getRepoUrl(), cloneDir.toString());
+        runCommand(cloneDir, "git", "checkout", "--track", "origin/" + workBranch);
+        runCommand(cloneDir, "git", "config", "user.email", "human-takeover@example.com");
+        runCommand(cloneDir, "git", "config", "user.name", "Human Takeover");
+        Files.writeString(cloneDir.resolve("README.md"), Files.readString(cloneDir.resolve("README.md")) + marker + "\n");
+        runCommand(cloneDir, "git", "add", "README.md");
+        runCommand(cloneDir, "git", "commit", "-m", "Human takeover update");
+        runCommand(cloneDir, "git", "push");
+        return runCommand(cloneDir, "git", "rev-parse", "--verify", "HEAD");
+    }
+
+    private String runCommand(Path workingDir, String... command) throws Exception {
+        Process process = new ProcessBuilder(command)
+                .directory(workingDir.toFile())
+                .redirectErrorStream(true)
+                .start();
+        String output = new String(process.getInputStream().readAllBytes());
+        int exitCode = process.waitFor();
+        if (exitCode != 0) {
+            throw new IllegalStateException("Command failed: " + String.join(" ", command) + "\n" + output);
+        }
+        return output.trim();
     }
 
     private String terminalOnlyFlowYaml(String flowId) {

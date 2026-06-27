@@ -36,7 +36,7 @@ import {
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 
 const { Text } = Typography;
-const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'waiting_publish', 'publish_failed'];
+const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
 const DEBUG_VIEW_PANELS = [
   { key: 'versions', label: 'Versions' },
   { key: 'runs', label: 'Runs' },
@@ -86,9 +86,9 @@ function storeInfoPanelHeight(height) {
 
 function runStatusColor(status) {
   if (status === 'completed') return 'success';
-  if (status === 'failed') return 'error';
+  if (status === 'failed' || status === 'crashed') return 'error';
   if (['running', 'created'].includes(status)) return 'processing';
-  if (['waiting_gate', 'waiting_publish'].includes(status)) return 'warning';
+  if (['waiting_gate', 'human_takeover', 'waiting_publish'].includes(status)) return 'warning';
   if (status === 'cancelled') return 'default';
   return 'default';
 }
@@ -306,6 +306,7 @@ export default function FlowDebugger() {
   const [loadError, setLoadError] = useState(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [applyingVersion, setApplyingVersion] = useState(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
@@ -642,6 +643,21 @@ export default function FlowDebugger() {
       message.error(err.message || 'Failed to stop run');
     } finally {
       setStopping(false);
+    }
+  };
+
+  const recoverRun = async () => {
+    if (!selectedRunId) return;
+    setRecovering(true);
+    try {
+      await apiRequest(`/runs/${selectedRunId}/recover`, { method: 'POST' });
+      message.success('Run recovery requested');
+      refresh();
+      refreshDebugRuns();
+    } catch (err) {
+      message.error(err.message || 'Failed to recover run');
+    } finally {
+      setRecovering(false);
     }
   };
 
@@ -1141,6 +1157,11 @@ export default function FlowDebugger() {
                 Retry AI node
               </Button>
             )}
+            {run?.status === 'crashed' && (
+              <Button type="primary" onClick={recoverRun} loading={recovering}>
+                Recover run
+              </Button>
+            )}
             <Dropdown
               trigger={['click']}
               menu={viewsMenu}
@@ -1229,7 +1250,7 @@ export default function FlowDebugger() {
                     locale={{ emptyText: 'No runs yet' }}
                     renderItem={(r) => {
                       const isRunActive = ACTIVE_RUN_STATUSES.includes(r.status);
-                      const borderColor = ['waiting_gate', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
+                      const borderColor = ['waiting_gate', 'human_takeover', 'waiting_publish'].includes(r.status) ? '#fa8c16' : '#1677ff';
                       const runProjectName = r.project_id ? projectNameById.get(r.project_id) : null;
                       return (
                         <List.Item
