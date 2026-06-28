@@ -5544,6 +5544,12 @@ body {
   color: var(--text);
 }
 
+.human-gate-drawer-copy {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .human-gate-drawer-alert {
   font-size: 12px;
   line-height: 1.45;

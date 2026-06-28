@@ -40,6 +40,7 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../HumanFormViewer.jsx';
 import { apiRequest } from '../../api/request.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
+import { getTakeoverPanelConfig } from '../../utils/humanGateTakeoverDrawer.js';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 
 const { Title, Text } = Typography;
@@ -284,7 +285,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [reworkInstruction, setReworkInstruction] = useState('');
   const [takeoverComment, setTakeoverComment] = useState('');
   const [takeoverExpectedRemoteHeadSha, setTakeoverExpectedRemoteHeadSha] = useState('');
-  const [takeoverModalMode, setTakeoverModalMode] = useState(null);
+  const [takeoverPanelMode, setTakeoverPanelMode] = useState(null);
   const [submitting, setSubmitting] = useState(null);
   const [editedByPath, setEditedByPath] = useState({});
 
@@ -344,6 +345,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const isTakeoverInProgress = gate?.status === 'takeover_in_progress' || run?.status === 'human_takeover';
   const canStartTakeover = isApproval && gate?.status === 'awaiting_decision' && run?.status === 'waiting_gate';
   const canContinueTakeover = isApproval && isTakeoverInProgress;
+  const takeoverPanelConfig = useMemo(() => getTakeoverPanelConfig(takeoverPanelMode), [takeoverPanelMode]);
   const editableArtifacts = Array.isArray(gate?.payload?.human_input_artifacts) ? gate.payload.human_input_artifacts : [];
   const editablePaths = useMemo(
     () => editableArtifacts.map((artifact) => artifactEditablePath(artifact)).filter(Boolean),
@@ -600,7 +602,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   useEffect(() => {
     setTakeoverComment('');
     setTakeoverExpectedRemoteHeadSha('');
-    setTakeoverModalMode(null);
+    setTakeoverPanelMode(null);
   }, [gate?.gate_id, gate?.resource_version]);
 
   useEffect(() => {
@@ -921,7 +923,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         }),
       });
       message.success('Human takeover started');
-      setTakeoverModalMode(null);
+      setTakeoverPanelMode(null);
       await refresh();
       return true;
     } catch (err) {
@@ -948,7 +950,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         }),
       });
       message.success('Takeover changes accepted, resuming flow');
-      setTakeoverModalMode(null);
+      setTakeoverPanelMode(null);
       if (onResolved) {
         await onResolved();
       } else {
@@ -1051,7 +1053,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
             {canStartTakeover && (
               <Button
                 size="small"
-                onClick={() => setTakeoverModalMode('start')}
+                onClick={() => setTakeoverPanelMode('start')}
               >
                 Human Takeover
               </Button>
@@ -1060,7 +1062,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
               <Button
                 size="small"
                 type="primary"
-                onClick={() => setTakeoverModalMode('continue')}
+                onClick={() => setTakeoverPanelMode('continue')}
               >
                 End Takeover
               </Button>
@@ -1501,44 +1503,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         )}
       </Modal>
 
-      <Modal
-        title={takeoverModalMode === 'continue' ? 'End Human Takeover' : 'Human Takeover'}
-        open={takeoverModalMode !== null}
-        getContainer={portalContainer || document.body}
-        onCancel={() => setTakeoverModalMode(null)}
-        onOk={() => {
-          if (takeoverModalMode === 'continue') {
-            return continueTakeover();
-          }
-          return startTakeover();
-        }}
-        okText={takeoverModalMode === 'continue' ? 'End Takeover' : 'Start takeover'}
-        okButtonProps={{
-          loading: submitting === 'takeover-start' || submitting === 'takeover-continue',
-        }}
-      >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          {takeoverModalMode === 'continue' ? (
-            <>
-              <Text>
-                When you finish your changes, commit and push them to remote, verify them in the gate, then press End Takeover.
-              </Text>
-            </>
-          ) : (
-            <Text>
-              Runtime will freeze this gate, snapshot and push the current work branch, then hand control to you.
-              Next: make manual changes in Git, commit and push them, then come back and use `End Takeover`.
-            </Text>
-          )}
-          <Input.TextArea
-            value={takeoverComment}
-            onChange={(event) => setTakeoverComment(event.target.value)}
-            placeholder="Comment for takeover audit trail"
-            autoSize={{ minRows: 2, maxRows: 4 }}
-          />
-        </Space>
-      </Modal>
-
       <Drawer
         title={activeActionPanel === 'approve' ? 'Approve Project Changes' : 'Request Project Rework'}
         placement="right"
@@ -1680,6 +1644,88 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 Request rework
               </Button>
             )}
+          </div>
+        </div>
+      </Drawer>
+
+      <Drawer
+        title={takeoverPanelConfig?.drawerTitle || 'Human Takeover'}
+        placement="right"
+        width={460}
+        getContainer={portalContainer || document.body}
+        open={takeoverPanelMode !== null}
+        onClose={() => setTakeoverPanelMode(null)}
+      >
+        <div className="human-gate-drawer-content">
+          <div className="human-gate-drawer-body">
+            <div className="human-gate-drawer-hero">
+              <Text className="human-gate-drawer-kicker">{takeoverPanelConfig?.kicker || 'Current action'}</Text>
+              <Text className="human-gate-drawer-title">{takeoverPanelConfig?.title || 'Human takeover action'}</Text>
+              {takeoverPanelConfig?.description && (
+                <Text className="human-gate-drawer-copy">{takeoverPanelConfig.description}</Text>
+              )}
+              {takeoverPanelConfig?.followUp && (
+                <Text className="human-gate-drawer-copy">{takeoverPanelConfig.followUp}</Text>
+              )}
+            </div>
+
+            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              {takeoverPayload.takeover_branch && (
+                <>
+                  <Text className="muted">Takeover branch</Text>
+                  <Tag className="mono" style={{ width: 'fit-content' }}>{takeoverPayload.takeover_branch}</Tag>
+                </>
+              )}
+
+              {(takeoverPayload.takeover_base_head_sha || takeoverReview.baseHeadSha) && (
+                <>
+                  <Text className="muted">Base HEAD</Text>
+                  <Tag className="mono" style={{ width: 'fit-content' }}>
+                    {shortSha(takeoverPayload.takeover_base_head_sha || takeoverReview.baseHeadSha)}
+                  </Tag>
+                </>
+              )}
+
+              {takeoverPanelConfig?.showExpectedRemoteHeadSha && (
+                <>
+                  <Text className="muted">Expected remote HEAD SHA</Text>
+                  <Input
+                    value={takeoverExpectedRemoteHeadSha}
+                    onChange={(event) => setTakeoverExpectedRemoteHeadSha(event.target.value)}
+                    placeholder={takeoverReview.headSha || 'Optional verification SHA'}
+                  />
+                  <Text type="secondary">
+                    Optional. Use this to verify that the remote branch still points to the commit you reviewed.
+                  </Text>
+                </>
+              )}
+
+              <Text className="muted">Comment</Text>
+              <Input.TextArea
+                value={takeoverComment}
+                onChange={(event) => setTakeoverComment(event.target.value)}
+                placeholder="Comment for takeover audit trail"
+                autoSize={{ minRows: 2, maxRows: 4 }}
+              />
+            </Space>
+          </div>
+
+          <div className="human-gate-drawer-footer">
+            <Button
+              type="primary"
+              onClick={async () => {
+                const ok = takeoverPanelMode === 'continue'
+                  ? await continueTakeover()
+                  : await startTakeover();
+                if (!ok) {
+                  return;
+                }
+                setTakeoverPanelMode(null);
+              }}
+              loading={submitting === takeoverPanelConfig?.submitAction}
+            >
+              {takeoverPanelConfig?.submitText || 'Confirm'}
+            </Button>
           </div>
         </div>
       </Drawer>
