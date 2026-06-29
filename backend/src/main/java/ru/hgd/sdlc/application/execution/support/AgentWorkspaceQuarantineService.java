@@ -170,6 +170,9 @@ public class AgentWorkspaceQuarantineService {
 
         deleteRecursively(quarantineTarget);
         movePath(sourcePath, quarantineTarget);
+        if (tracked) {
+            cleanGitIndexBestEffort(projectRoot, relativePath);
+        }
 
         ManifestEntry entry = existing == null ? new ManifestEntry() : existing;
         entry.agent = agent;
@@ -197,6 +200,42 @@ public class AgentWorkspaceQuarantineService {
         entry.state = STATE_REGISTERED;
         manifest.entries.add(entry);
         return true;
+    }
+
+    private void cleanGitIndexBestEffort(Path projectRoot, Path relativePath) {
+        if (projectRoot == null || relativePath == null) {
+            return;
+        }
+        if (!workspacePort.exists(projectRoot.resolve(".git"))) {
+            return;
+        }
+        try {
+            runCommand(List.of(
+                    "git", "-C", projectRoot.toAbsolutePath().normalize().toString(),
+                    "rm", "-rf", "--cached", "--ignore-unmatch",
+                    relativePath.toString().replace('\\', '/')
+            ));
+        } catch (Exception ex) {
+            log.warn("Best-effort git index cleanup failed for quarantined path {}: {}", relativePath, ex.getMessage());
+        }
+    }
+
+    private void restoreGitIndexBestEffort(Path projectRoot, String relativePathStr) {
+        if (projectRoot == null || relativePathStr == null || relativePathStr.isBlank()) {
+            return;
+        }
+        if (!workspacePort.exists(projectRoot.resolve(".git"))) {
+            return;
+        }
+        try {
+            runCommand(List.of(
+                    "git", "-C", projectRoot.toAbsolutePath().normalize().toString(),
+                    "add",
+                    relativePathStr.replace('\\', '/')
+            ));
+        } catch (Exception ex) {
+            log.warn("Best-effort git index restore failed for {}: {}", relativePathStr, ex.getMessage());
+        }
     }
 
     private boolean deleteRuntimeOwnedPaths(Path projectRoot, Manifest manifest, String agent) {
@@ -268,11 +307,9 @@ public class AgentWorkspaceQuarantineService {
             if (workspacePort.exists(source)) {
                 deleteRecursively(target);
                 movePath(source, target);
-                entry.state = STATE_RESTORED;
-                changed = true;
-                continue;
-            }
-            if (workspacePort.exists(target)) {
+                if (Boolean.TRUE.equals(entry.tracked)) {
+                    restoreGitIndexBestEffort(projectRoot, entry.path);
+                }
                 entry.state = STATE_RESTORED;
                 changed = true;
                 continue;
