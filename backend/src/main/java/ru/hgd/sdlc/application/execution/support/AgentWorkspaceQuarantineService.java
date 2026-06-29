@@ -65,14 +65,23 @@ public class AgentWorkspaceQuarantineService {
         boolean quarantineMarkdownRules = shouldQuarantineMarkdownRules(normalizedRulesPolicy, flowHasRules);
         Manifest manifest = readManifest(projectRoot);
         boolean changed = false;
+        List<QuarantineMove> moves = new ArrayList<>();
         for (PathSpec pathSpec : resolveAgentPaths(agent, quarantineMarkdownRules)) {
             if (pathSpec.quarantineOriginal()) {
                 boolean tracked = isTrackedInGit(projectRoot, pathSpec.relativePath());
-                changed |= quarantineOriginalIfNeeded(manifest, projectRoot, agent, pathSpec.relativePath(), tracked);
+                changed |= quarantineOriginalIfNeeded(manifest, projectRoot, agent, pathSpec.relativePath(), tracked, moves);
             }
         }
         if (changed) {
-            writeManifest(projectRoot, manifest);
+            try {
+                writeManifest(projectRoot, manifest);
+            } catch (RuntimeException ex) {
+                // Files were already physically moved into quarantine, but the manifest — the only
+                // record restore relies on — failed to persist. Roll the moves back so the project
+                // files are not orphaned, then propagate the original failure.
+                rollbackQuarantineMoves(moves);
+                throw ex;
+            }
         }
     }
 
@@ -153,7 +162,8 @@ public class AgentWorkspaceQuarantineService {
             Path projectRoot,
             String agent,
             Path relativePath,
-            boolean tracked
+            boolean tracked,
+            List<QuarantineMove> moves
     ) {
         String manifestPath = toManifestPath(relativePath);
         String kind = tracked ? KIND_TRACKED_ORIGINAL : KIND_UNTRACKED_ORIGINAL;
@@ -172,6 +182,7 @@ public class AgentWorkspaceQuarantineService {
 
         deleteRecursively(quarantineTarget);
         movePath(sourcePath, quarantineTarget);
+        moves.add(new QuarantineMove(quarantineTarget, sourcePath));
         if (tracked) {
             cleanGitIndexBestEffort(projectRoot, relativePath);
         }
@@ -187,6 +198,24 @@ public class AgentWorkspaceQuarantineService {
             manifest.entries.add(entry);
         }
         return true;
+    }
+
+    private void rollbackQuarantineMoves(List<QuarantineMove> moves) {
+        for (int i = moves.size() - 1; i >= 0; i--) {
+            QuarantineMove move = moves.get(i);
+            try {
+                movePath(move.quarantineTarget(), move.originalPath());
+            } catch (RuntimeException ex) {
+                // Best-effort rollback: keep undoing the rest and never mask the original failure.
+                log.error(
+                        "Failed to roll back quarantine move {} -> {}: {}",
+                        move.quarantineTarget(),
+                        move.originalPath(),
+                        ex.getMessage(),
+                        ex
+                );
+            }
+        }
     }
 
     private boolean upsertRuntimeOwnedEntry(Manifest manifest, String agent, Path relativePath) {
@@ -304,7 +333,13 @@ public class AgentWorkspaceQuarantineService {
             Path source = projectRoot.resolve(entry.quarantinePath).normalize();
             Path target = projectRoot.resolve(entry.path).normalize();
             if (workspacePort.exists(target) && !workspacePort.exists(source)) {
-                throw new ValidationException("Runtime path exists but tracked original is missing: " + entry.path);
+                if (strict) {
+                    throw new ValidationException("Runtime path exists but tracked original is missing: " + entry.path);
+                }
+                // Best-effort restore must tolerate a missing quarantine source: log and keep going
+                // so the remaining manifest entries are still restored.
+                log.warn("Best-effort restore: quarantine source missing for {}, leaving runtime path in place", entry.path);
+                continue;
             }
             if (workspacePort.exists(source)) {
                 deleteRecursively(target);
@@ -334,14 +369,19 @@ public class AgentWorkspaceQuarantineService {
             }
             Path target = projectRoot.resolve(entry.path).normalize();
             Path source = projectRoot.resolve(entry.quarantinePath).normalize();
-            if (workspacePort.exists(source)) {
-                deleteRecursively(target);
+            if (workspacePort.exists(target)) {
+                // target may hold the agent's modified version. Always preserve it into the
+                // quarantine slot, replacing any stale content there, instead of discarding it.
+                if (workspacePort.exists(source)) {
+                    deleteRecursively(source);
+                }
+                movePath(target, source);
                 entry.state = STATE_QUARANTINED;
                 changed = true;
                 continue;
             }
-            if (workspacePort.exists(target)) {
-                movePath(target, source);
+            if (workspacePort.exists(source)) {
+                // Nothing at the project path; the quarantine slot already holds the content.
                 entry.state = STATE_QUARANTINED;
                 changed = true;
             }
@@ -681,6 +721,9 @@ public class AgentWorkspaceQuarantineService {
     }
 
     private record PathSpec(Path relativePath, boolean quarantineOriginal) {
+    }
+
+    private record QuarantineMove(Path quarantineTarget, Path originalPath) {
     }
 
     public static final class Manifest {
