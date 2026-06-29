@@ -301,10 +301,35 @@ class AgentWorkspaceQuarantineServiceTest {
         Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain", "--", ".qwen"));
     }
 
+    @Test
+    void prepareGitCleanViewIgnoresDirtyMarkdownRulesUnderProjectOnlyPolicy() throws Exception {
+        Path projectRoot = initGitRepo("project-only-md");
+        Files.createDirectories(projectRoot.resolve(".claude"));
+        Files.writeString(projectRoot.resolve(".claude/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve("CLAUDE.md"), "project rules\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("claude", "project_only");
+        RunEntity run = runForAgent("claude");
+        // project_only leaves CLAUDE.md in place — it is not quarantined.
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        // The agent legitimately edits the project-owned markdown rules in place.
+        Files.writeString(projectRoot.resolve("CLAUDE.md"), "project rules edited by agent\n", StandardCharsets.UTF_8);
+
+        // Must not throw: the dirty markdown was intentionally left untouched by the policy.
+        Assertions.assertDoesNotThrow(() -> service.prepareGitCleanView(run, projectRoot));
+    }
+
     private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(String runtimeAgent) {
+        return serviceWithRuntimeAgent(runtimeAgent, "flow_only");
+    }
+
+    private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(String runtimeAgent, String rulesPolicy) {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn(runtimeAgent);
-        Mockito.when(settingsService.getRuntimeAgentRulesPolicy(Mockito.anyString())).thenReturn("flow_only");
+        Mockito.when(settingsService.getRuntimeAgentRulesPolicy(Mockito.anyString())).thenReturn(rulesPolicy);
         return new AgentWorkspaceQuarantineService(new DefaultWorkspaceAdapter(), new ObjectMapper(), settingsService);
     }
 

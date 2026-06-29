@@ -102,7 +102,9 @@ public class AgentWorkspaceQuarantineService {
             return;
         }
         restoreInternal(projectRoot, agent, true);
-        assertAgentPathsCleanForGit(projectRoot, agent);
+        String rulesPolicy = normalizeRulesPolicy(settingsService.getRuntimeAgentRulesPolicy(agent));
+        boolean includeMarkdownRules = shouldQuarantineMarkdownRules(rulesPolicy, hasFlowRules(run));
+        assertAgentPathsCleanForGit(projectRoot, agent, includeMarkdownRules);
     }
 
     public void prepareRuntimeView(RunEntity run, Path projectRoot) {
@@ -347,15 +349,26 @@ public class AgentWorkspaceQuarantineService {
         return changed;
     }
 
-    private void assertAgentPathsCleanForGit(Path projectRoot, String agent) {
+    private void assertAgentPathsCleanForGit(Path projectRoot, String agent, boolean includeMarkdownRules) {
         if (!workspacePort.exists(projectRoot.resolve(".git"))) {
             return;
         }
         List<String> command = new ArrayList<>(List.of(
                 "git", "-C", projectRoot.toAbsolutePath().normalize().toString(), "status", "--porcelain", "--"
         ));
-        for (PathSpec pathSpec : resolveAgentPaths(agent, true)) {
+        boolean hasPaths = false;
+        for (PathSpec pathSpec : resolveAgentPaths(agent, includeMarkdownRules)) {
+            // Only assert cleanliness for paths that are actually quarantined under the
+            // current policy. Paths left in place (e.g. markdown rules under project_only)
+            // are intentionally untouched and may legitimately be dirty.
+            if (!pathSpec.quarantineOriginal()) {
+                continue;
+            }
             command.add(pathSpec.relativePath().toString().replace('\\', '/'));
+            hasPaths = true;
+        }
+        if (!hasPaths) {
+            return;
         }
         String output = runCommand(command);
         if (TextUtil.trimToNull(output) != null) {
