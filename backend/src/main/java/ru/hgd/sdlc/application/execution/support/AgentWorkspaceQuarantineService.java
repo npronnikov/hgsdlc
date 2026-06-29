@@ -314,14 +314,6 @@ public class AgentWorkspaceQuarantineService {
                 changed = true;
                 continue;
             }
-            if (workspacePort.exists(target)) {
-                if (Boolean.TRUE.equals(entry.tracked)) {
-                    restoreGitIndexBestEffort(projectRoot, entry.path);
-                }
-                entry.state = STATE_RESTORED;
-                changed = true;
-                continue;
-            }
             if (strict && KIND_TRACKED_ORIGINAL.equals(kind)) {
                 throw new ValidationException("Missing tracked quarantine source for " + entry.path);
             }
