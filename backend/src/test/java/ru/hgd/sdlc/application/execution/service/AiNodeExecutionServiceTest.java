@@ -301,7 +301,7 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
-    void executeFailsWithRestoreErrorWhenProjectViewRecoveryFails() throws Exception {
+    void executePreservesOriginalErrorWhenProjectViewRecoveryFails() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -346,6 +346,8 @@ class AiNodeExecutionServiceTest {
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
-        Assertions.assertEquals("AGENT_QUARANTINE_RESTORE_FAILED", ex.getErrorCode());
+        // Restore failure is logged but not propagated — original agent error must survive
+        Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
+        Mockito.verify(agentWorkspaceQuarantineService).restoreForPublish(run, projectRoot);
     }
 }
