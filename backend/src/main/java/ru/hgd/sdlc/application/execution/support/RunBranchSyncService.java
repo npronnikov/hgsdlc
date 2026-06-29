@@ -131,7 +131,7 @@ public class RunBranchSyncService {
         runGitOrThrow(
                 run,
                 "clean_work_branch",
-                List.of("git", "-C", projectRoot(run).toString(), "clean", "-fd")
+                List.of("git", "-C", projectRoot(run).toString(), "clean", "-fd", "-e", ".hgsdlc/")
         );
     }
 

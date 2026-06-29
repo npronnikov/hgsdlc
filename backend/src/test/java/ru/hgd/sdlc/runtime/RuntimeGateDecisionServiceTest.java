@@ -240,6 +240,46 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void completeTakeoverPreservesRunScopedArtifactsForNextNode() throws Exception {
+        var flow = createPublishedFlow(
+                "gate-takeover-preserve-run-artifacts",
+                takeoverPreserveRunArtifactsFlowYaml("gate-takeover-preserve-run-artifacts"),
+                "write-plan"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Preserve run artifacts after takeover");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        Path runArtifactPath = Path.of(run.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve("write-plan")
+                .resolve("attempt-1")
+                .resolve("implementation-plan.md");
+        Assertions.assertTrue(Files.exists(runArtifactPath), "Plan artifact should exist before takeover");
+
+        gateDecisionService.startTakeover(
+                gate.getId(),
+                new StartTakeoverCommand(gate.getResourceVersion(), "Take over locally"),
+                flowConfigurator
+        );
+
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        gateDecisionService.completeTakeover(
+                gate.getId(),
+                new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, true),
+                flowConfigurator
+        );
+
+        RunEntity continuedRun = runRepository.findById(runId)
+                .orElseThrow(() -> new IllegalStateException("Run not found after takeover completion"));
+        Assertions.assertEquals(RunStatus.RUNNING, continuedRun.getStatus());
+        Assertions.assertEquals("apply-plan", continuedRun.getCurrentNodeId());
+        Assertions.assertTrue(Files.exists(runArtifactPath), "Plan artifact should survive takeover completion");
+    }
+
+    @Test
     void submitInputRequiredArtifactMustBeModified() throws Exception {
         var flow = createPublishedFlow("gate-required-input", humanInputFlowYaml("gate-required-input"), "draft-questions");
 
@@ -1205,6 +1245,82 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId, marker);
+    }
+
+    private String takeoverPreserveRunArtifactsFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Takeover Preserve Run Artifacts Flow
+                description: Ensure takeover completion does not delete run-scoped artifacts
+                status: published
+                start_node_id: write-plan
+                rule_refs: []
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: write-plan
+                    title: Write Plan
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context: []
+                    instruction: |
+                      echo "plan for takeover" > implementation-plan.md
+                    produced_artifacts:
+                      - scope: run
+                        path: implementation-plan.md
+                        required: true
+                    expected_mutations: []
+                    on_success:
+                      transition: review-plan
+                    on_failure:
+                      transition: complete
+
+                  - id: review-plan
+                    title: Review Plan
+                    type: human_approval
+                    execution_context: []
+                    instruction: |
+                      Review the plan.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve:
+                      transition: apply-plan
+                    on_rework:
+                      transition: write-plan
+                    allowed_roles:
+                      - FLOW_CONFIGURATOR
+
+                  - id: apply-plan
+                    title: Apply Plan
+                    type: command
+                    checkpoint_before_run: false
+                    execution_context:
+                      - type: artifact_ref
+                        node_id: write-plan
+                        path: implementation-plan.md
+                        scope: run
+                        required: true
+                        modifiable: false
+                        transfer_mode: by_ref
+                    instruction: |
+                      echo "apply plan"
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
     }
 
     private String humanApprovalFlowYamlWithoutAllowedRoles(String flowId, String marker) {
