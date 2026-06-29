@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
@@ -11,6 +13,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -133,7 +136,6 @@ class AgentWorkspaceQuarantineServiceTest {
         Files.writeString(projectRoot.resolve(".qwen/runtime.txt"), "runtime", StandardCharsets.UTF_8);
         Files.writeString(projectRoot.resolve("QWEN.md"), "runtime qwen", StandardCharsets.UTF_8);
         Files.writeString(projectRoot.resolve("AGENT.md"), "runtime agent", StandardCharsets.UTF_8);
-        service.registerRuntimeOwnedPaths(run, projectRoot, "qwen");
 
         service.restoreForPublish(run, projectRoot);
         service.restoreForPublish(run, projectRoot);
@@ -210,6 +212,95 @@ class AgentWorkspaceQuarantineServiceTest {
         Assertions.assertFalse(Files.exists(projectRoot.resolve(".qwen")));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "qwen,.qwen/settings.json,QWEN.md",
+            "claude,.claude/settings.json,CLAUDE.md",
+            "gigacode,.gigacode/settings.json,GIGACODE.md",
+            "codex,.codex/settings.json,CODEX.md"
+    })
+    void prepareGitCleanViewRestoresTrackedAgentRootsForEverySupportedAgent(
+            String agent,
+            String settingsPath,
+            String markdownName
+    ) throws Exception {
+        Path projectRoot = initGitRepo("tracked-" + agent);
+        Files.createDirectories(projectRoot.resolve(Path.of(settingsPath).getParent()));
+        Files.writeString(projectRoot.resolve(settingsPath), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve(markdownName), "tracked-" + agent + "\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent(agent);
+        RunEntity run = runForAgent(agent);
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "flow_only");
+        Files.createDirectories(projectRoot.resolve(Path.of(settingsPath).getParent()));
+        Files.writeString(projectRoot.resolve(settingsPath), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
+        service.registerRuntimeOwnedPath(run, projectRoot, Path.of("." + agent).resolve("settings.json"));
+
+        service.prepareGitCleanView(run, projectRoot);
+
+        Assertions.assertEquals(
+                "{\"mode\":\"project\"}\n",
+                Files.readString(projectRoot.resolve(settingsPath), StandardCharsets.UTF_8)
+        );
+        Assertions.assertEquals(
+                "tracked-" + agent + "\n",
+                Files.readString(projectRoot.resolve(markdownName), StandardCharsets.UTF_8)
+        );
+    }
+
+    @Test
+    void prepareGitCleanViewFailsWhenTrackedOriginalWasLost() throws Exception {
+        Path projectRoot = initGitRepo("missing-tracked");
+        Files.createDirectories(projectRoot.resolve(".qwen"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        RunEntity run = runForAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+        deleteRecursively(projectRoot.resolve(".hgsdlc/quarantine/original/.qwen"));
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.prepareGitCleanView(run, projectRoot)
+        );
+        Assertions.assertTrue(ex.getMessage().contains("Missing tracked quarantine source"));
+    }
+
+    @Test
+    void prepareGitCleanViewKeepsNestedTrackedFilesWhenRuntimeOwnedPathIsInsideRestoredRoot() throws Exception {
+        Path projectRoot = initGitRepo("nested-tracked");
+        Files.createDirectories(projectRoot.resolve(".qwen/skills/project-analysis"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve(".qwen/skills/project-analysis/SKILL.md"), "tracked-skill\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        RunEntity run = runForAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+        Files.createDirectories(projectRoot.resolve(".qwen"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
+        service.prepareGitCleanView(run, projectRoot);
+        service.registerRuntimeOwnedPath(run, projectRoot, Path.of(".qwen/skills"));
+
+        Assertions.assertEquals(
+                "tracked-skill\n",
+                Files.readString(projectRoot.resolve(".qwen/skills/project-analysis/SKILL.md"), StandardCharsets.UTF_8)
+        );
+
+        service.prepareGitCleanView(run, projectRoot);
+
+        Assertions.assertEquals(
+                "tracked-skill\n",
+                Files.readString(projectRoot.resolve(".qwen/skills/project-analysis/SKILL.md"), StandardCharsets.UTF_8)
+        );
+        Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain", "--", ".qwen"));
+    }
+
     private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(String runtimeAgent) {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn(runtimeAgent);
@@ -254,5 +345,46 @@ class AgentWorkspaceQuarantineServiceTest {
             return;
         }
         Files.deleteIfExists(path);
+    }
+
+    private Path initGitRepo(String name) throws Exception {
+        Path repo = tempDir.resolve(name);
+        Files.createDirectories(repo);
+        git(repo, "init");
+        git(repo, "config", "user.name", "Tester");
+        git(repo, "config", "user.email", "tester@example.com");
+        return repo;
+    }
+
+    private void git(Path repo, String... args) throws Exception {
+        Process process = new ProcessBuilder(command(args))
+                .directory(repo.toFile())
+                .redirectErrorStream(true)
+                .start();
+        int exitCode = process.waitFor();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (exitCode != 0) {
+            throw new IOException("git command failed: " + output);
+        }
+    }
+
+    private String gitOutput(Path repo, String... args) throws Exception {
+        Process process = new ProcessBuilder(command(args))
+                .directory(repo.toFile())
+                .redirectErrorStream(true)
+                .start();
+        int exitCode = process.waitFor();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (exitCode != 0) {
+            throw new IOException("git command failed: " + output);
+        }
+        return output;
+    }
+
+    private java.util.List<String> command(String... args) {
+        java.util.List<String> command = new java.util.ArrayList<>();
+        command.add("git");
+        command.addAll(java.util.List.of(args));
+        return command;
     }
 }

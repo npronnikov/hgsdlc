@@ -1,0 +1,261 @@
+package ru.hgd.sdlc.application.execution.support;
+
+import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+
+@Service
+public class RunBranchSyncService {
+    private static final String DEFAULT_PUSH_USER = "x-access-token";
+
+    private final RunGitCommandRunner gitCommandRunner;
+    private final RunWorkspacePaths runWorkspacePaths;
+    private final SettingsService settingsService;
+    private final ProjectRepository projectRepository;
+
+    public RunBranchSyncService(
+            RunGitCommandRunner gitCommandRunner,
+            RunWorkspacePaths runWorkspacePaths,
+            SettingsService settingsService,
+            ProjectRepository projectRepository
+    ) {
+        this.gitCommandRunner = gitCommandRunner;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.settingsService = settingsService;
+        this.projectRepository = projectRepository;
+    }
+
+    public void ensureOnWorkBranch(RunEntity run) {
+        runGitOrThrow(
+                run,
+                "checkout_work_branch",
+                List.of("git", "-C", projectRoot(run).toString(), "checkout", run.getWorkBranch())
+        );
+    }
+
+    public void configureLocalGitIdentity(RunEntity run) {
+        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
+        String localUser = TextUtil.trimToNull(settings.localGitUsername());
+        String localEmail = TextUtil.trimToNull(settings.localGitEmail());
+        if (localUser == null || localEmail == null) {
+            throw new BranchSyncException("identity", "LOCAL_AUTH_INVALID", "Runtime local git identity is empty");
+        }
+        runGitOrThrow(
+                run,
+                "config_user_name",
+                List.of("git", "-C", projectRoot(run).toString(), "config", "user.name", localUser)
+        );
+        runGitOrThrow(
+                run,
+                "config_user_email",
+                List.of("git", "-C", projectRoot(run).toString(), "config", "user.email", localEmail)
+        );
+    }
+
+    public String createHandoffSnapshotCommitIfNeeded(RunEntity run, GateInstanceEntity gate, String comment, String username) {
+        String status = trimStdout(runGitOrThrow(
+                run,
+                "status_porcelain",
+                List.of("git", "-C", projectRoot(run).toString(), "status", "--porcelain")
+        ));
+        if (status == null) {
+            return null;
+        }
+
+        runGitOrThrow(
+                run,
+                "handoff_add",
+                List.of("git", "-C", projectRoot(run).toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**")
+        );
+        runGitOrThrow(
+                run,
+                "handoff_commit",
+                List.of("git", "-C", projectRoot(run).toString(), "commit", "--allow-empty", "-m",
+                        buildSnapshotCommitMessage(run, gate, comment, username))
+        );
+        return resolveHead(run);
+    }
+
+    public void pushWorkBranch(RunEntity run, String remoteName) {
+        runGitOrThrow(
+                run,
+                "push_work_branch",
+                buildRemoteCommand(run, List.of("push", "--set-upstream", remoteName, run.getWorkBranch()))
+        );
+    }
+
+    public String resolveHead(RunEntity run) {
+        return resolveRevision(run, "HEAD");
+    }
+
+    public String fetchBranch(RunEntity run, String remoteName, String branch) {
+        runGitOrThrow(
+                run,
+                "fetch_branch",
+                buildRemoteCommand(run, List.of("fetch", remoteName, branch))
+        );
+        return resolveRevision(run, "FETCH_HEAD");
+    }
+
+    public boolean isAncestor(RunEntity run, String ancestorSha, String descendantSha) {
+        CommandResult result = runGit(
+                run,
+                "merge_base_is_ancestor",
+                List.of("git", "-C", projectRoot(run).toString(), "merge-base", "--is-ancestor", ancestorSha, descendantSha)
+        );
+        return result.exitCode() == 0;
+    }
+
+    public void resetWorkBranchToCommit(RunEntity run, String branch, String commitSha) {
+        ensureOnWorkBranch(run);
+        runGitOrThrow(
+                run,
+                "reset_work_branch",
+                List.of("git", "-C", projectRoot(run).toString(), "reset", "--hard", commitSha)
+        );
+        runGitOrThrow(
+                run,
+                "clean_work_branch",
+                List.of("git", "-C", projectRoot(run).toString(), "clean", "-fd", "-e", ".hgsdlc/")
+        );
+    }
+
+    private String resolveRevision(RunEntity run, String revision) {
+        CommandResult result = runGitOrThrow(
+                run,
+                "resolve_revision",
+                List.of("git", "-C", projectRoot(run).toString(), "rev-parse", "--verify", revision)
+        );
+        String sha = trimStdout(result);
+        if (sha == null) {
+            throw new BranchSyncException("revision", "REVISION_MISSING", "Failed to resolve git revision: " + revision);
+        }
+        return sha;
+    }
+
+    private CommandResult runGitOrThrow(RunEntity run, String operationName, List<String> command) {
+        CommandResult result = runGit(run, operationName, command);
+        if (result.exitCode() == 0) {
+            return result;
+        }
+        String message = TextUtil.trimToNull(result.stderr());
+        if (message == null) {
+            message = TextUtil.trimToNull(result.stdout());
+        }
+        throw new BranchSyncException(operationName, "GIT_COMMAND_FAILED", TextUtil.truncate(message, 1000));
+    }
+
+    private CommandResult runGit(RunEntity run, String operationName, List<String> command) {
+        Path opRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("takeover");
+        Path stdoutPath = opRoot.resolve(operationName + "-" + System.nanoTime() + ".stdout.log");
+        Path stderrPath = opRoot.resolve(operationName + "-" + System.nanoTime() + ".stderr.log");
+        try {
+            return gitCommandRunner.runGitCommand(run.getId(), command, projectRoot(run), stdoutPath, stderrPath);
+        } catch (IOException ex) {
+            throw new BranchSyncException(operationName, "GIT_COMMAND_IO_FAILED", ex.getMessage());
+        }
+    }
+
+    private List<String> buildRemoteCommand(RunEntity run, List<String> gitArgs) {
+        Project project = projectRepository.findById(run.getProjectId())
+                .orElseThrow(() -> new NotFoundException("Project not found: " + run.getProjectId()));
+        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
+        List<String> command = new ArrayList<>(List.of("git", "-C", projectRoot(run).toString()));
+        if (repoUrl != null && isHttpRepoUrl(repoUrl)) {
+            String token = TextUtil.trimToNull(settingsService.getRuntimeSettings().scmApiToken());
+            if (token != null) {
+                String username = TextUtil.trimToNull(settingsService.getRuntimeSettings().gitUsername());
+                if (username == null) {
+                    username = DEFAULT_PUSH_USER;
+                }
+                command.add("-c");
+                command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, token));
+            }
+        }
+        command.addAll(gitArgs);
+        return command;
+    }
+
+    private boolean isHttpRepoUrl(String repoUrl) {
+        try {
+            String scheme = URI.create(repoUrl).getScheme();
+            return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private String encodeBasicAuth(String username, String token) {
+        return Base64.getEncoder()
+                .encodeToString((username + ":" + token).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private Path projectRoot(RunEntity run) {
+        return runWorkspacePaths.resolveProjectRoot(run);
+    }
+
+    private String trimStdout(CommandResult result) {
+        String stdout = TextUtil.trimToNull(result.stdout());
+        if (stdout == null) {
+            return null;
+        }
+        return stdout.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String buildSnapshotCommitMessage(RunEntity run, GateInstanceEntity gate, String comment, String username) {
+        StringBuilder message = new StringBuilder()
+                .append("hgdlc(takeover): handoff snapshot gate=").append(gate.getId())
+                .append(" run=").append(run.getId());
+        String normalizedComment = TextUtil.trimToNull(comment);
+        String normalizedUsername = TextUtil.trimToNull(username);
+        if (normalizedUsername != null || normalizedComment != null) {
+            message.append("\n\n");
+        }
+        if (normalizedUsername != null) {
+            message.append("Takeover-Started-By: ").append(normalizedUsername);
+        }
+        if (normalizedComment != null) {
+            if (normalizedUsername != null) {
+                message.append('\n');
+            }
+            message.append("Takeover-Comment: ").append(normalizedComment);
+        }
+        return message.toString();
+    }
+
+    public static final class BranchSyncException extends RuntimeException {
+        private final String step;
+        private final String errorCode;
+
+        public BranchSyncException(String step, String errorCode, String message) {
+            super(message);
+            this.step = step;
+            this.errorCode = errorCode;
+        }
+
+        public String step() {
+            return step;
+        }
+
+        public String errorCode() {
+            return errorCode;
+        }
+    }
+}

@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -29,7 +30,6 @@ public class CheckpointService {
     private final SettingsService settingsService;
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
-
     public CheckpointService(
             RunGitCommandRunner gitCommandRunner,
             NodeExecutionTxService nodeExecutionTxService,
@@ -53,40 +53,43 @@ public class CheckpointService {
         if (!"ai".equals(nodeKind) && !"command".equals(nodeKind)) {
             return;
         }
+        try {
+            Path operationRoot = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
+            Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
+            ensureGitRepository(run, execution, workingDirectory, operationRoot);
+            configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
 
-        Path operationRoot = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
-        Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
-        ensureGitRepository(run, execution, workingDirectory, operationRoot);
-        configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
+            String checkpointRef = checkpointRef(run, execution);
+            String checkpointSha = resolveCheckpointRefSha(run, execution, checkpointRef, workingDirectory, operationRoot);
+            boolean createdNow = false;
+            if (checkpointSha == null) {
+                checkpointSha = createHiddenCheckpointCommit(run, execution, checkpointRef, workingDirectory, operationRoot);
+                createdNow = true;
+            }
 
-        String checkpointRef = checkpointRef(run, execution);
-        String checkpointSha = resolveCheckpointRefSha(run, execution, checkpointRef, workingDirectory, operationRoot);
-        boolean createdNow = false;
-        if (checkpointSha == null) {
-            checkpointSha = createHiddenCheckpointCommit(run, execution, checkpointRef, workingDirectory, operationRoot);
-            createdNow = true;
+            nodeExecutionTxService.markNodeExecutionPreAttempt(
+                    run.getId(),
+                    execution.getId(),
+                    checkpointSha,
+                    checkpointRef,
+                    clockPort.now()
+            );
+            auditTxService.appendAudit(
+                    run.getId(),
+                    execution.getId(),
+                    null,
+                    createdNow ? "checkpoint_created" : "checkpoint_loaded",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    jsonPayloads.mapOf(
+                            "pre_attempt_sha", checkpointSha,
+                            "checkpoint_ref", checkpointRef,
+                            "created", createdNow
+                    )
+            );
+        } catch (ValidationException ex) {
+            throw checkpointCreationFailure(ex.getMessage(), ex);
         }
-
-        nodeExecutionTxService.markNodeExecutionPreAttempt(
-                run.getId(),
-                execution.getId(),
-                checkpointSha,
-                checkpointRef,
-                clockPort.now()
-        );
-        auditTxService.appendAudit(
-                run.getId(),
-                execution.getId(),
-                null,
-                createdNow ? "checkpoint_created" : "checkpoint_loaded",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf(
-                        "pre_attempt_sha", checkpointSha,
-                        "checkpoint_ref", checkpointRef,
-                        "created", createdNow
-                )
-        );
     }
 
     private String checkpointRef(RunEntity run, NodeExecutionEntity execution) {
@@ -390,5 +393,16 @@ public class CheckpointService {
             return firstLine.toLowerCase(Locale.ROOT);
         }
         return null;
+    }
+
+    private RunStepService.NodeFailureException checkpointCreationFailure(String message, ValidationException cause) {
+        RunStepService.NodeFailureException failure = new RunStepService.NodeFailureException(
+                "CHECKPOINT_CREATION_FAILED",
+                message,
+                "checkpoint_creation_failed",
+                jsonPayloads.mapOf("error", message)
+        );
+        failure.initCause(cause);
+        return failure;
     }
 }

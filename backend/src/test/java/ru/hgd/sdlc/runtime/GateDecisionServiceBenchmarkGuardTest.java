@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
+import ru.hgd.sdlc.application.execution.service.HumanTakeoverService;
 import ru.hgd.sdlc.application.execution.service.RevisitOrchestrationService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
@@ -130,6 +131,7 @@ class GateDecisionServiceBenchmarkGuardTest {
         GateApproveCommitService gateApproveCommitService = Mockito.mock(GateApproveCommitService.class);
         GateTransitionService gateTransitionService = Mockito.mock(GateTransitionService.class);
         RevisitOrchestrationService revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
+        HumanTakeoverService humanTakeoverService = Mockito.mock(HumanTakeoverService.class);
 
         return new GateDecisionService(
                 runRepository,
@@ -145,7 +147,8 @@ class GateDecisionServiceBenchmarkGuardTest {
                 gateDecisionPolicyService,
                 gateApproveCommitService,
                 gateTransitionService,
-                revisitOrchestrationService
+                revisitOrchestrationService,
+                humanTakeoverService
         );
     }
 

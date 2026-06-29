@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
+import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.publication.ScmApiClient;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -52,6 +53,7 @@ public class RunPublishService {
     private final ScmApiClient scmApiClient;
     private final RunWorkspacePaths runWorkspacePaths;
     private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
+    private final RunBranchSyncService runBranchSyncService;
     private final String publishCommitMessageTemplate;
     private final String publishPrBodyTemplate;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
@@ -66,6 +68,7 @@ public class RunPublishService {
             ScmApiClient scmApiClient,
             RunWorkspacePaths runWorkspacePaths,
             AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
+            RunBranchSyncService runBranchSyncService,
             @Value("classpath:runtime/publish-commit-message-template.txt") Resource publishCommitMessageTemplateResource,
             @Value("classpath:runtime/publish-pr-body-template.md") Resource publishPrBodyTemplateResource
     ) {
@@ -78,6 +81,7 @@ public class RunPublishService {
         this.scmApiClient = scmApiClient;
         this.runWorkspacePaths = runWorkspacePaths;
         this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
+        this.runBranchSyncService = runBranchSyncService;
         this.publishCommitMessageTemplate = readTemplate(
                 publishCommitMessageTemplateResource,
                 "Failed to load runtime publish commit message template"
@@ -139,7 +143,6 @@ public class RunPublishService {
             configureLocalGitIdentity(run);
 
             if (run.getPublishCommitSha() == null || run.getPublishCommitSha().isBlank()) {
-                restoreQuarantinedAgentWorkspace(run);
                 String publishCommitSha = createFinalCommit(run);
                 publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
             }
@@ -176,39 +179,15 @@ public class RunPublishService {
     }
 
     private void ensureOnWorkBranch(RunEntity run) {
-        Path root = resolveProjectRoot(run);
-        runGitOrThrow(
-                run,
-                "checkout_work_branch",
-                List.of("git", "-C", root.toString(), "checkout", run.getWorkBranch()),
-                "commit"
-        );
+        runBranchSyncService.ensureOnWorkBranch(run);
     }
 
     private void configureLocalGitIdentity(RunEntity run) {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = TextUtil.trimToNull(settings.localGitUsername());
-        String localEmail = TextUtil.trimToNull(settings.localGitEmail());
-        if (localUser == null || localEmail == null) {
-            throw new PublishException(
-                    "commit",
-                    "LOCAL_AUTH_INVALID",
-                    "runtime local git identity is empty"
-            );
+        try {
+            runBranchSyncService.configureLocalGitIdentity(run);
+        } catch (RunBranchSyncService.BranchSyncException ex) {
+            throw new PublishException("commit", ex.errorCode(), ex.getMessage());
         }
-        Path root = resolveProjectRoot(run);
-        runGitOrThrow(
-                run,
-                "config_user_name",
-                List.of("git", "-C", root.toString(), "config", "user.name", localUser),
-                "commit"
-        );
-        runGitOrThrow(
-                run,
-                "config_user_email",
-                List.of("git", "-C", root.toString(), "config", "user.email", localEmail),
-                "commit"
-        );
     }
 
     private String createFinalCommit(RunEntity run) {
@@ -217,6 +196,7 @@ public class RunPublishService {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
         }
         Path root = resolveProjectRoot(run);
+        restoreQuarantinedAgentWorkspace(run);
         runGitOrThrow(
                 run,
                 "final_add",
@@ -263,13 +243,11 @@ public class RunPublishService {
     }
 
     private void pushWorkBranch(RunEntity run) {
-        List<String> command = buildPushCommand(run, List.of("push", "--set-upstream", "origin", run.getWorkBranch()));
-        runGitOrThrow(
-                run,
-                "final_push",
-                command,
-                "push"
-        );
+        try {
+            runBranchSyncService.pushWorkBranch(run, "origin");
+        } catch (RunBranchSyncService.BranchSyncException ex) {
+            throw new PublishException("push", ex.errorCode(), ex.getMessage());
+        }
     }
 
     private void pushTargetBranchDirect(RunEntity run) {
@@ -310,14 +288,11 @@ public class RunPublishService {
     }
 
     private void fetchTargetBranch(RunEntity run) {
-        Path root = resolveProjectRoot(run);
-        runGitOrThrowWithMapper(
-                run,
-                "fetch_target_branch",
-                List.of("git", "-C", root.toString(), "fetch", "origin", run.getTargetBranch()),
-                "push",
-                result -> new PublishException("push", "TARGET_SYNC_FAILED", "Failed to fetch target branch")
-        );
+        try {
+            runBranchSyncService.fetchBranch(run, "origin", run.getTargetBranch());
+        } catch (RunBranchSyncService.BranchSyncException ex) {
+            throw new PublishException("push", "TARGET_SYNC_FAILED", "Failed to fetch target branch");
+        }
     }
 
     private void ensureHeadContainsTarget(RunEntity run) {

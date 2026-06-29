@@ -46,6 +46,24 @@ class InstructionTemplateRendererTest {
     }
 
     @Test
+    void supportsBracketNotationForHyphenatedStepIds() {
+        String instruction = """
+                Title: ${step["command-render-run-env"].demo_title}
+                """;
+        Map<String, Object> model = Map.of(
+                "step",
+                Map.of(
+                        "command-render-run-env",
+                        Map.of("demo_title", "Run and env template rendering")
+                )
+        );
+
+        String rendered = renderer.renderInstruction(instruction, model);
+
+        Assertions.assertTrue(rendered.contains("Title: Run and env template rendering"));
+    }
+
+    @Test
     void supportsDefaultFallbackOperator() {
         String instruction = "Fix: ${step.ai_review.rework_instruction!\"(empty)\"}";
         Map<String, Object> model = Map.of(

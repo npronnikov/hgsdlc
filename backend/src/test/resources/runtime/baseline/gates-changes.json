@@ -29,6 +29,8 @@
       "removed_lines" : 0,
       "status_label" : "Ready for review"
     },
+    "review_base_head_sha" : null,
+    "review_head_sha" : null,
     "run_id" : "<uuid>",
     "status_label" : "Ready for review"
   },

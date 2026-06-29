@@ -137,6 +137,7 @@ export default function RunLaunch() {
     () => flows.map((flow) => ({
       value: flow.flow_id,
       label: flow.canonical_name || flow.flow_id,
+      canonicalName: flow.canonical_name || '',
     })),
     [flows]
   );
@@ -291,6 +292,12 @@ export default function RunLaunch() {
                       options={flowOptions}
                       value={selectedFlowId || undefined}
                       placeholder="Select a Flow to launch"
+                      showSearch
+                      optionFilterProp="label"
+                      filterOption={(input, option) => {
+                        const query = input.toLowerCase();
+                        return (option?.canonicalName || '').toLowerCase().includes(query);
+                      }}
                       onChange={(value) => {
                         setSelectedFlowId(value);
                         const flow = flows.find((item) => item.flow_id === value);

@@ -11,11 +11,13 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Component
@@ -23,7 +25,8 @@ public class AgentWorkspaceQuarantineService {
 
     private static final Logger log = LoggerFactory.getLogger(AgentWorkspaceQuarantineService.class);
     private static final String MANIFEST_VERSION = "1";
-    private static final String KIND_ORIGINAL = "ORIGINAL";
+    private static final String KIND_TRACKED_ORIGINAL = "TRACKED_ORIGINAL";
+    private static final String KIND_UNTRACKED_ORIGINAL = "UNTRACKED_ORIGINAL";
     private static final String KIND_RUNTIME_OWNED = "RUNTIME_OWNED";
     private static final String STATE_QUARANTINED = "QUARANTINED";
     private static final String STATE_RESTORED = "RESTORED";
@@ -63,9 +66,9 @@ public class AgentWorkspaceQuarantineService {
         Manifest manifest = readManifest(projectRoot);
         boolean changed = false;
         for (PathSpec pathSpec : resolveAgentPaths(agent, quarantineMarkdownRules)) {
-            changed |= upsertRuntimeOwnedEntry(manifest, agent, pathSpec.relativePath());
             if (pathSpec.quarantineOriginal()) {
-                changed |= quarantineOriginalIfNeeded(manifest, projectRoot, agent, pathSpec.relativePath());
+                boolean tracked = isTrackedInGit(projectRoot, pathSpec.relativePath());
+                changed |= quarantineOriginalIfNeeded(manifest, projectRoot, agent, pathSpec.relativePath(), tracked);
             }
         }
         if (changed) {
@@ -74,18 +77,8 @@ public class AgentWorkspaceQuarantineService {
     }
 
     public void registerRuntimeOwnedPaths(RunEntity run, Path projectRoot, String requestedAgent) {
-        String agent = normalizeAgent(requestedAgent);
-        if (agent == null) {
-            agent = resolveRunCodingAgent(run);
-        }
-        if (agent == null) {
-            return;
-        }
-        String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(agent);
-        String normalizedRulesPolicy = normalizeRulesPolicy(rulesPolicy);
-        boolean flowHasRules = hasFlowRules(run);
-        boolean includeMarkdownRules = shouldQuarantineMarkdownRules(normalizedRulesPolicy, flowHasRules);
-        registerRuntimeOwnedPaths(run, projectRoot, requestedAgent, includeMarkdownRules);
+        // Runtime-owned agent files are disposable per-node artifacts.
+        // Registration is intentionally a no-op in the project-view/runtime-view model.
     }
 
     public void registerRuntimeOwnedPaths(
@@ -94,21 +87,27 @@ public class AgentWorkspaceQuarantineService {
             String requestedAgent,
             boolean includeMarkdownRules
     ) {
-        String agent = normalizeAgent(requestedAgent);
-        if (agent == null) {
-            agent = resolveRunCodingAgent(run);
-        }
+        // Runtime-owned agent files are disposable per-node artifacts.
+        // Registration is intentionally a no-op in the project-view/runtime-view model.
+    }
+
+    public void registerRuntimeOwnedPath(RunEntity run, Path projectRoot, Path relativePath) {
+        // Runtime-owned agent files are disposable per-node artifacts.
+        // Registration is intentionally a no-op in the project-view/runtime-view model.
+    }
+
+    public void prepareGitCleanView(RunEntity run, Path projectRoot) {
+        String agent = resolveRunCodingAgent(run);
         if (agent == null) {
             return;
         }
-        Manifest manifest = readManifest(projectRoot);
-        boolean changed = false;
-        for (PathSpec pathSpec : resolveAgentPaths(agent, includeMarkdownRules)) {
-            changed |= upsertRuntimeOwnedEntry(manifest, agent, pathSpec.relativePath());
-        }
-        if (changed) {
-            writeManifest(projectRoot, manifest);
-        }
+        restoreInternal(projectRoot, agent, true);
+        assertAgentPathsCleanForGit(projectRoot, agent);
+    }
+
+    public void prepareRuntimeView(RunEntity run, Path projectRoot) {
+        // Project-owned files are already moved into quarantine by quarantineCurrentAgentWorkspace(...).
+        // No additional state transition is needed before runtime materialization.
     }
 
     public void restoreForPublish(RunEntity run, Path projectRoot) {
@@ -140,54 +139,23 @@ public class AgentWorkspaceQuarantineService {
     private void restoreInternal(Path projectRoot, String agent, boolean strict) {
         Manifest manifest = readManifest(projectRoot);
         boolean changed = false;
-
-        List<ManifestEntry> runtimeOwnedEntries = findEntries(manifest, agent, KIND_RUNTIME_OWNED);
-        for (ManifestEntry entry : runtimeOwnedEntries) {
-            ManifestEntry originalEntry = findEntry(manifest, agent, KIND_ORIGINAL, entry.path);
-            if (originalEntry != null && STATE_RESTORED.equals(originalEntry.state)) {
-                continue;
-            }
-            Path runtimeOwnedPath = projectRoot.resolve(entry.path).normalize();
-            deleteRecursively(runtimeOwnedPath);
-        }
-
-        List<ManifestEntry> originalEntries = findEntries(manifest, agent, KIND_ORIGINAL);
-        for (ManifestEntry entry : originalEntries) {
-            if (STATE_RESTORED.equals(entry.state)) {
-                continue;
-            }
-            if (TextUtil.trimToNull(entry.quarantinePath) == null) {
-                if (strict) {
-                    throw new ValidationException("Quarantine manifest is missing quarantine_path for " + entry.path);
-                }
-                continue;
-            }
-            Path source = projectRoot.resolve(entry.quarantinePath).normalize();
-            Path target = projectRoot.resolve(entry.path).normalize();
-            if (workspacePort.exists(source)) {
-                movePath(source, target);
-                entry.state = STATE_RESTORED;
-                changed = true;
-                continue;
-            }
-            if (workspacePort.exists(target)) {
-                entry.state = STATE_RESTORED;
-                changed = true;
-                continue;
-            }
-            if (strict) {
-                throw new ValidationException("Failed to restore quarantined path: " + entry.path);
-            }
-        }
-
+        changed |= restoreOriginals(projectRoot, manifest, agent, KIND_TRACKED_ORIGINAL, strict);
+        changed |= restoreOriginals(projectRoot, manifest, agent, KIND_UNTRACKED_ORIGINAL, strict);
         if (changed) {
             writeManifest(projectRoot, manifest);
         }
     }
 
-    private boolean quarantineOriginalIfNeeded(Manifest manifest, Path projectRoot, String agent, Path relativePath) {
+    private boolean quarantineOriginalIfNeeded(
+            Manifest manifest,
+            Path projectRoot,
+            String agent,
+            Path relativePath,
+            boolean tracked
+    ) {
         String manifestPath = toManifestPath(relativePath);
-        ManifestEntry existing = findEntry(manifest, agent, KIND_ORIGINAL, manifestPath);
+        String kind = tracked ? KIND_TRACKED_ORIGINAL : KIND_UNTRACKED_ORIGINAL;
+        ManifestEntry existing = findEntry(manifest, agent, kind, manifestPath);
         if (existing != null && STATE_QUARANTINED.equals(existing.state)) {
             return false;
         }
@@ -202,13 +170,17 @@ public class AgentWorkspaceQuarantineService {
 
         deleteRecursively(quarantineTarget);
         movePath(sourcePath, quarantineTarget);
+        if (tracked) {
+            cleanGitIndexBestEffort(projectRoot, relativePath);
+        }
 
         ManifestEntry entry = existing == null ? new ManifestEntry() : existing;
         entry.agent = agent;
-        entry.kind = KIND_ORIGINAL;
+        entry.kind = kind;
         entry.path = manifestPath;
         entry.quarantinePath = toManifestPath(projectRoot.relativize(quarantineTarget));
         entry.state = STATE_QUARANTINED;
+        entry.tracked = tracked;
         if (existing == null) {
             manifest.entries.add(entry);
         }
@@ -228,6 +200,201 @@ public class AgentWorkspaceQuarantineService {
         entry.state = STATE_REGISTERED;
         manifest.entries.add(entry);
         return true;
+    }
+
+    private void cleanGitIndexBestEffort(Path projectRoot, Path relativePath) {
+        if (projectRoot == null || relativePath == null) {
+            return;
+        }
+        if (!workspacePort.exists(projectRoot.resolve(".git"))) {
+            return;
+        }
+        try {
+            runCommand(List.of(
+                    "git", "-C", projectRoot.toAbsolutePath().normalize().toString(),
+                    "rm", "-rf", "--cached", "--ignore-unmatch",
+                    relativePath.toString().replace('\\', '/')
+            ));
+        } catch (Exception ex) {
+            log.warn("Best-effort git index cleanup failed for quarantined path {}: {}", relativePath, ex.getMessage());
+        }
+    }
+
+    private void restoreGitIndexBestEffort(Path projectRoot, String relativePathStr) {
+        if (projectRoot == null || relativePathStr == null || relativePathStr.isBlank()) {
+            return;
+        }
+        if (!workspacePort.exists(projectRoot.resolve(".git"))) {
+            return;
+        }
+        try {
+            runCommand(List.of(
+                    "git", "-C", projectRoot.toAbsolutePath().normalize().toString(),
+                    "add",
+                    relativePathStr.replace('\\', '/')
+            ));
+        } catch (Exception ex) {
+            log.warn("Best-effort git index restore failed for {}: {}", relativePathStr, ex.getMessage());
+        }
+    }
+
+    private boolean deleteRuntimeOwnedPaths(Path projectRoot, Manifest manifest, String agent) {
+        boolean changed = false;
+        for (ManifestEntry entry : findEntries(manifest, agent, KIND_RUNTIME_OWNED)) {
+            if (hasRestoredOriginal(manifest, agent, entry.path)) {
+                continue;
+            }
+            Path runtimeOwnedPath = projectRoot.resolve(entry.path).normalize();
+            if (workspacePort.exists(runtimeOwnedPath)) {
+                deleteRecursively(runtimeOwnedPath);
+            }
+            if (!STATE_RESTORED.equals(entry.state)) {
+                entry.state = STATE_RESTORED;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private boolean hasRestoredOriginal(Manifest manifest, String agent, String path) {
+        return hasRestoredOriginal(manifest, agent, path, KIND_TRACKED_ORIGINAL)
+                || hasRestoredOriginal(manifest, agent, path, KIND_UNTRACKED_ORIGINAL);
+    }
+
+    private boolean hasRestoredOriginal(Manifest manifest, String agent, String path, String kind) {
+        String manifestPath = toManifestPath(path);
+        for (ManifestEntry entry : findEntries(manifest, agent, kind)) {
+            if (!STATE_RESTORED.equals(entry.state)) {
+                continue;
+            }
+            if (isSameOrDescendantPath(entry.path, manifestPath)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isSameOrDescendantPath(String ancestorPath, String candidatePath) {
+        String normalizedAncestor = toManifestPath(ancestorPath);
+        String normalizedCandidate = toManifestPath(candidatePath);
+        return normalizedCandidate.equals(normalizedAncestor)
+                || normalizedCandidate.startsWith(normalizedAncestor + "/");
+    }
+
+    private boolean restoreOriginals(
+            Path projectRoot,
+            Manifest manifest,
+            String agent,
+            String kind,
+            boolean strict
+    ) {
+        boolean changed = false;
+        for (ManifestEntry entry : findEntries(manifest, agent, kind)) {
+            if (STATE_RESTORED.equals(entry.state)) {
+                continue;
+            }
+            if (TextUtil.trimToNull(entry.quarantinePath) == null) {
+                if (strict) {
+                    throw new ValidationException("Quarantine manifest is missing quarantine_path for " + entry.path);
+                }
+                continue;
+            }
+            Path source = projectRoot.resolve(entry.quarantinePath).normalize();
+            Path target = projectRoot.resolve(entry.path).normalize();
+            if (workspacePort.exists(target) && !workspacePort.exists(source)) {
+                throw new ValidationException("Runtime path exists but tracked original is missing: " + entry.path);
+            }
+            if (workspacePort.exists(source)) {
+                deleteRecursively(target);
+                movePath(source, target);
+                if (Boolean.TRUE.equals(entry.tracked)) {
+                    restoreGitIndexBestEffort(projectRoot, entry.path);
+                }
+                entry.state = STATE_RESTORED;
+                changed = true;
+                continue;
+            }
+            if (strict && KIND_TRACKED_ORIGINAL.equals(kind)) {
+                throw new ValidationException("Missing tracked quarantine source for " + entry.path);
+            }
+            if (strict) {
+                throw new ValidationException("Failed to restore quarantined path: " + entry.path);
+            }
+        }
+        return changed;
+    }
+
+    private boolean moveTrackedOriginalsBackToQuarantine(Path projectRoot, Manifest manifest, String agent) {
+        boolean changed = false;
+        for (ManifestEntry entry : findEntries(manifest, agent, KIND_TRACKED_ORIGINAL)) {
+            if (!STATE_RESTORED.equals(entry.state)) {
+                continue;
+            }
+            Path target = projectRoot.resolve(entry.path).normalize();
+            Path source = projectRoot.resolve(entry.quarantinePath).normalize();
+            if (workspacePort.exists(source)) {
+                deleteRecursively(target);
+                entry.state = STATE_QUARANTINED;
+                changed = true;
+                continue;
+            }
+            if (workspacePort.exists(target)) {
+                movePath(target, source);
+                entry.state = STATE_QUARANTINED;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private void assertAgentPathsCleanForGit(Path projectRoot, String agent) {
+        if (!workspacePort.exists(projectRoot.resolve(".git"))) {
+            return;
+        }
+        List<String> command = new ArrayList<>(List.of(
+                "git", "-C", projectRoot.toAbsolutePath().normalize().toString(), "status", "--porcelain", "--"
+        ));
+        for (PathSpec pathSpec : resolveAgentPaths(agent, true)) {
+            command.add(pathSpec.relativePath().toString().replace('\\', '/'));
+        }
+        String output = runCommand(command);
+        if (TextUtil.trimToNull(output) != null) {
+            throw new ValidationException("Agent paths must be clean before git snapshot: " + output.trim());
+        }
+    }
+
+    private boolean isTrackedInGit(Path projectRoot, Path relativePath) {
+        if (!workspacePort.exists(projectRoot.resolve(".git"))) {
+            return false;
+        }
+        String output = runCommand(List.of(
+                "git",
+                "-C",
+                projectRoot.toAbsolutePath().normalize().toString(),
+                "ls-files",
+                "--",
+                relativePath.toString().replace('\\', '/')
+        ));
+        return TextUtil.trimToNull(output) != null;
+    }
+
+    private String runCommand(List<String> command) {
+        try {
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+            try (InputStream inputStream = process.getInputStream()) {
+                int exitCode = process.waitFor();
+                String output = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+                if (exitCode != 0) {
+                    return "";
+                }
+                return output;
+            }
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to run git command: " + String.join(" ", command));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ValidationException("Interrupted while running git command: " + String.join(" ", command));
+        }
     }
 
     private Manifest readManifest(Path projectRoot) {
@@ -514,5 +681,6 @@ public class AgentWorkspaceQuarantineService {
         public String path;
         public String quarantinePath;
         public String state;
+        public Boolean tracked;
     }
 }

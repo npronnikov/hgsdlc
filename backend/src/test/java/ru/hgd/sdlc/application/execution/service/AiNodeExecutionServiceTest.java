@@ -18,8 +18,10 @@ import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
+import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -27,7 +29,9 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -50,6 +54,8 @@ class AiNodeExecutionServiceTest {
     private RevisitOrchestrationService revisitOrchestrationService;
     private TokenUsageCaptureService tokenUsageCaptureService;
     private CodingAgentPort codingAgentPort;
+    private AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
+    private RunWorkspaceBootstrap runWorkspaceBootstrap;
     private AiNodeExecutionService service;
 
     @BeforeEach
@@ -69,6 +75,8 @@ class AiNodeExecutionServiceTest {
         revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
         tokenUsageCaptureService = Mockito.mock(TokenUsageCaptureService.class);
         codingAgentPort = Mockito.mock(CodingAgentPort.class);
+        agentWorkspaceQuarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+        runWorkspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
         Mockito.when(codingAgentPort.codingAgent()).thenReturn("codex");
 
         service = new AiNodeExecutionService(
@@ -87,6 +95,8 @@ class AiNodeExecutionServiceTest {
                 new ObjectMapper(),
                 revisitOrchestrationService,
                 tokenUsageCaptureService,
+                agentWorkspaceQuarantineService,
+                runWorkspaceBootstrap,
                 List.of(codingAgentPort)
         );
     }
@@ -238,5 +248,106 @@ class AiNodeExecutionServiceTest {
         );
 
         Assertions.assertEquals("AI_SESSION_MODE_NOT_SUPPORTED", ex.getErrorCode());
+    }
+
+    @Test
+    void executeQuarantinesRuntimeWorkspaceAndRestoresProjectViewWhenMaterializationFails() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .status(RunStatus.RUNNING)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("ai")
+                .handlers(java.util.Map.of())
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path projectRoot = Path.of("/tmp/project-root");
+
+        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(Mockito.any())).thenReturn(false);
+        Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution)).thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
+                runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
+        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("codex")).thenReturn("project_only");
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
+        Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
+                .thenThrow(new CodingAgentException("TEST_STOP", "stop after quarantine"));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
+        Mockito.verify(agentWorkspaceQuarantineService)
+                .quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+        Mockito.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, projectRoot);
+        Mockito.verify(agentWorkspaceQuarantineService).restoreForPublish(run, projectRoot);
+    }
+
+    @Test
+    void executePreservesOriginalErrorWhenProjectViewRecoveryFails() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .status(RunStatus.RUNNING)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("ai")
+                .handlers(java.util.Map.of())
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path projectRoot = Path.of("/tmp/project-root");
+
+        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(Mockito.any())).thenReturn(false);
+        Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution)).thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
+                runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
+        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("codex")).thenReturn("project_only");
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
+        Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
+                .thenThrow(new CodingAgentException("TEST_STOP", "stop after quarantine"));
+        Mockito.doThrow(new ValidationException("restore failed"))
+                .when(agentWorkspaceQuarantineService)
+                .restoreForPublish(run, projectRoot);
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        // Restore failure is logged but not propagated — original agent error must survive
+        Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
+        Mockito.verify(agentWorkspaceQuarantineService).restoreForPublish(run, projectRoot);
     }
 }

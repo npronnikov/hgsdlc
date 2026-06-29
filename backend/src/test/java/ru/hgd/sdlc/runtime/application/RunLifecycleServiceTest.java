@@ -416,4 +416,74 @@ class RunLifecycleServiceTest {
 
         Mockito.verify(runPublishService).dispatchPublish(runId);
     }
+
+    @Test
+    void recoverActiveRunsCrashesRunningRunsWithoutAutoResumingWork() {
+        UUID runId = UUID.randomUUID();
+        RunEntity runningRun = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .build();
+
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
+                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+        )).thenReturn(List.of(runningRun));
+
+        service.recoverActiveRuns();
+
+        Mockito.verify(runStateTxService).markRunCrashed(runId, "backend_restart_reconciliation");
+        Mockito.verifyNoInteractions(runStepService);
+        Mockito.verifyNoInteractions(runPublishService);
+    }
+
+    @Test
+    void recoverActiveRunsLeavesWaitingGateAndWaitingPublishUnchanged() {
+        UUID waitingGateRunId = UUID.randomUUID();
+        UUID waitingPublishRunId = UUID.randomUUID();
+        RunEntity waitingGateRun = RunEntity.builder()
+                .id(waitingGateRunId)
+                .status(RunStatus.WAITING_GATE)
+                .build();
+        RunEntity waitingPublishRun = RunEntity.builder()
+                .id(waitingPublishRunId)
+                .status(RunStatus.WAITING_PUBLISH)
+                .build();
+
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
+                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+        )).thenReturn(List.of(waitingGateRun, waitingPublishRun));
+
+        service.recoverActiveRuns();
+
+        Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(waitingGateRunId, "backend_restart_reconciliation");
+        Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(waitingPublishRunId, "backend_restart_reconciliation");
+        Mockito.verifyNoInteractions(runStepService);
+        Mockito.verifyNoInteractions(runPublishService);
+    }
+
+    @Test
+    void recoverCrashedRunResetsStateAndProcessesCurrentNode() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity crashedRun = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.CRASHED)
+                .currentNodeId("draft")
+                .build();
+        RunEntity resumedRun = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .currentNodeId("draft")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(crashedRun), Optional.of(resumedRun));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
+        Mockito.when(runStateTxService.resetCrashedRunForRecovery(runId, "dev")).thenReturn(resumedRun);
+
+        RunEntity result = service.recoverCrashedRun(runId, user);
+
+        Assertions.assertEquals(RunStatus.RUNNING, result.getStatus());
+        Mockito.verify(runStateTxService).resetCrashedRunForRecovery(runId, "dev");
+        Mockito.verify(runStepService).processRunStep(runId);
+    }
 }

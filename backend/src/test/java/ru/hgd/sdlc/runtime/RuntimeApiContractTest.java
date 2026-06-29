@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -234,6 +236,23 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].token_usage.known").value(true))
                 .andExpect(jsonPath("$.data[0].token_usage.total_tokens").value(165));
+
+        MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode events = parseJson(readBody(auditResult)).path("data");
+        JsonNode captured = findAuditEvent(events, "token_usage_captured");
+        JsonNode payload = captured.path("payload");
+        assertNotNull(payload);
+        assertTrue(payload.path("usage").isObject());
+        assertEquals(120L, payload.path("usage").path("input_tokens").asLong());
+        assertEquals(45L, payload.path("usage").path("output_tokens").asLong());
+        assertEquals(165L, payload.path("usage").path("total_tokens").asLong());
+        assertTrue(payload.path("warnings").isArray());
+        assertFalse(payload.has("run_aggregate_known"));
+        assertFalse(payload.has("missing_node_executions"));
     }
 
     @Test
@@ -872,6 +891,15 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private JsonNode findAuditEvent(JsonNode events, String eventType) {
+        for (JsonNode event : events) {
+            if (eventType.equals(event.path("event_type").asText())) {
+                return event;
+            }
+        }
+        throw new AssertionError("Expected event not found: " + eventType);
     }
 
     private String humanInputReworkContractFlowYaml(String flowId) {

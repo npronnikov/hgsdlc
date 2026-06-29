@@ -26,6 +26,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private static final List<GateStatus> OPEN_GATE_STATUSES = List.of(
             GateStatus.AWAITING_INPUT,
             GateStatus.AWAITING_DECISION,
+            GateStatus.TAKEOVER_IN_PROGRESS,
             GateStatus.FAILED_VALIDATION
     );
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
@@ -124,8 +125,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Transactional(readOnly = true)
-    public GateDiffResult findGateDiff(UUID gateId, String path, User user) {
-        return gitReviewService.buildGateDiff(gateId, path, user);
+    public GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user) {
+        return gitReviewService.buildGateDiff(gateId, path, reviewHeadSha, user);
     }
 
     @Transactional(readOnly = true)

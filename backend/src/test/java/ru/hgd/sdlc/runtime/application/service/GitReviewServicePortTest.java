@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -41,6 +42,7 @@ class GitReviewServicePortTest {
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
@@ -50,6 +52,7 @@ class GitReviewServicePortTest {
                 objectMapper,
                 settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
+                runBranchSyncService,
                 processExecutionPort,
                 workspacePort,
                 artifactVersionRepository
@@ -146,6 +149,7 @@ class GitReviewServicePortTest {
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
@@ -155,6 +159,7 @@ class GitReviewServicePortTest {
                 objectMapper,
                 settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
+                runBranchSyncService,
                 processExecutionPort,
                 workspacePort,
                 artifactVersionRepository
@@ -232,6 +237,7 @@ class GitReviewServicePortTest {
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
@@ -241,6 +247,7 @@ class GitReviewServicePortTest {
                 objectMapper,
                 settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
+                runBranchSyncService,
                 processExecutionPort,
                 workspacePort,
                 artifactVersionRepository
@@ -334,6 +341,7 @@ class GitReviewServicePortTest {
         ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
@@ -343,6 +351,7 @@ class GitReviewServicePortTest {
                 objectMapper,
                 settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
+                runBranchSyncService,
                 processExecutionPort,
                 workspacePort,
                 artifactVersionRepository

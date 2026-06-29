@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -24,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -45,6 +47,7 @@ public class GitReviewService {
     private final ObjectMapper objectMapper;
     private final SettingsService settingsService;
     private final RunWorkspacePaths runWorkspacePaths;
+    private final RunBranchSyncService runBranchSyncService;
     private final ProcessExecutionPort processExecutionPort;
     private final WorkspacePort workspacePort;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
@@ -55,6 +58,7 @@ public class GitReviewService {
             ObjectMapper objectMapper,
             SettingsService settingsService,
             RunWorkspacePaths runWorkspacePaths,
+            RunBranchSyncService runBranchSyncService,
             ProcessExecutionPort processExecutionPort,
             WorkspacePort workspacePort,
             ExecutionArtifactVersionRepository artifactVersionRepository
@@ -64,6 +68,7 @@ public class GitReviewService {
         this.objectMapper = objectMapper;
         this.settingsService = settingsService;
         this.runWorkspacePaths = runWorkspacePaths;
+        this.runBranchSyncService = runBranchSyncService;
         this.processExecutionPort = processExecutionPort;
         this.workspacePort = workspacePort;
         this.artifactVersionRepository = artifactVersionRepository;
@@ -76,6 +81,9 @@ public class GitReviewService {
         FlowModel flowModel = parseFlowSnapshot(run);
         NodeModel node = requireNode(flowModel, gate.getNodeId());
         enforceGateRole(node, user);
+        if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
+            return collectTakeoverGateChanges(gate, run);
+        }
         List<GitChangeEntry> changes = listGitChanges(run);
         String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
@@ -91,7 +99,9 @@ public class GitReviewService {
                 changes.size(),
                 added,
                 removed,
-                focusFilePath
+                focusFilePath,
+                null,
+                null
         );
     }
 
@@ -181,12 +191,15 @@ public class GitReviewService {
     }
 
     @Transactional(readOnly = true)
-    public GateDiffResult buildGateDiff(UUID gateId, String path, User user) {
+    public GateDiffResult buildGateDiff(UUID gateId, String path, String reviewHeadSha, User user) {
         GateInstanceEntity gate = getGateEntity(gateId);
         RunEntity run = getRunEntity(gate.getRunId());
         FlowModel flowModel = parseFlowSnapshot(run);
         NodeModel node = requireNode(flowModel, gate.getNodeId());
         enforceGateRole(node, user);
+        if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
+            return buildTakeoverGateDiff(gate, run, path, reviewHeadSha);
+        }
         String sanitizedPath = sanitizeGitPath(path);
         CommandResult diffResult = runGitQuery(
                 run,
@@ -279,6 +292,87 @@ public class GitReviewService {
         return result;
     }
 
+    private GateChangesResult collectTakeoverGateChanges(GateInstanceEntity gate, RunEntity run) {
+        TakeoverReviewState reviewState = fetchTakeoverReviewState(gate, run);
+        List<GitChangeEntry> changes = listGitRangeChanges(run, reviewState.baseHeadSha(), reviewState.reviewHeadSha());
+        int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
+        int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
+        String focusFilePath = changes.stream()
+                .filter((c) -> "modified".equals(c.status()) && !c.binary())
+                .map(GitChangeEntry::path)
+                .findFirst()
+                .orElse(changes.isEmpty() ? null : changes.get(0).path());
+        String statusLabel = changes.isEmpty() ? "No human commits pushed yet" : "Review human changes";
+        return new GateChangesResult(
+                gate.getId(),
+                run.getId(),
+                gate.getGateKind().name().toLowerCase(Locale.ROOT),
+                gate.getStatus().name().toLowerCase(Locale.ROOT),
+                statusLabel,
+                changes,
+                changes.size(),
+                added,
+                removed,
+                focusFilePath,
+                reviewState.baseHeadSha(),
+                reviewState.reviewHeadSha()
+        );
+    }
+
+    private GateDiffResult buildTakeoverGateDiff(GateInstanceEntity gate, RunEntity run, String path, String reviewHeadSha) {
+        String sanitizedPath = sanitizeGitPath(path);
+        TakeoverReviewState reviewState = resolveTakeoverReviewState(gate, run, reviewHeadSha);
+        CommandResult diffResult = runGitQuery(
+                run,
+                List.of(
+                        "git", "diff", "--no-color", "--find-renames",
+                        reviewState.baseHeadSha() + ".." + reviewState.reviewHeadSha(),
+                        "--", sanitizedPath
+                )
+        );
+        if (diffResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read git diff for path: " + sanitizedPath);
+        }
+        return new GateDiffResult(
+                gate.getId(),
+                run.getId(),
+                sanitizedPath,
+                diffResult.stdout() == null ? "" : diffResult.stdout(),
+                readRevisionFileContent(run, reviewState.baseHeadSha(), sanitizedPath),
+                readRevisionFileContent(run, reviewState.reviewHeadSha(), sanitizedPath)
+        );
+    }
+
+    private List<GitChangeEntry> listGitRangeChanges(RunEntity run, String baseRevision, String headRevision) {
+        String revisionRange = baseRevision + ".." + headRevision;
+        CommandResult trackedResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--name-status", "--find-renames", revisionRange, "--")
+        );
+        if (trackedResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read takeover git changes for run: " + run.getId());
+        }
+        List<TrackedChange> trackedChanges = parseTrackedChanges(trackedResult.stdout());
+        CommandResult numstatResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--numstat", "--find-renames", revisionRange, "--")
+        );
+        if (numstatResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read takeover git numstat for run: " + run.getId());
+        }
+        Map<String, GitNumstat> numstatByPath = parseGitNumstat(numstatResult.stdout());
+
+        List<GitChangeEntry> result = new ArrayList<>();
+        for (TrackedChange trackedChange : trackedChanges) {
+            GitNumstat stat = numstatByPath.get(trackedChange.path());
+            int added = stat == null ? 0 : stat.added();
+            int removed = stat == null ? 0 : stat.removed();
+            boolean binary = stat != null && stat.binary();
+            result.add(new GitChangeEntry(trackedChange.path(), trackedChange.status(), added, removed, binary));
+        }
+        return result;
+    }
+
     private String resolveExcludedAgentPrefix(RunEntity run) {
         if (run == null) {
             return null;
@@ -353,13 +447,17 @@ public class GitReviewService {
     }
 
     private String readHeadFileContent(RunEntity run, String path) {
-        CommandResult existsResult = runGitQuery(run, List.of("git", "cat-file", "-e", "HEAD:" + path));
+        return readRevisionFileContent(run, "HEAD", path);
+    }
+
+    private String readRevisionFileContent(RunEntity run, String revision, String path) {
+        CommandResult existsResult = runGitQuery(run, List.of("git", "cat-file", "-e", revision + ":" + path));
         if (existsResult.exitCode() != 0) {
             return "";
         }
-        CommandResult showResult = runGitQuery(run, List.of("git", "show", "HEAD:" + path));
+        CommandResult showResult = runGitQuery(run, List.of("git", "show", revision + ":" + path));
         if (showResult.exitCode() != 0) {
-            throw new ValidationException("Failed to read base file content for path: " + path);
+            throw new ValidationException("Failed to read file content for path: " + path);
         }
         return showResult.stdout() == null ? "" : showResult.stdout();
     }
@@ -558,6 +656,40 @@ public class GitReviewService {
         return runWorkspacePaths.resolveProjectRoot(run);
     }
 
+    private TakeoverReviewState fetchTakeoverReviewState(GateInstanceEntity gate, RunEntity run) {
+        TakeoverMetadata metadata = parseTakeoverMetadata(gate);
+        String reviewHeadSha = runBranchSyncService.fetchBranch(run, metadata.remoteName(), metadata.branch());
+        return new TakeoverReviewState(metadata.baseHeadSha(), reviewHeadSha);
+    }
+
+    private TakeoverReviewState resolveTakeoverReviewState(GateInstanceEntity gate, RunEntity run, String reviewHeadSha) {
+        TakeoverMetadata metadata = parseTakeoverMetadata(gate);
+        String resolvedReviewHeadSha = TextUtil.trimToNull(reviewHeadSha);
+        if (resolvedReviewHeadSha == null) {
+            resolvedReviewHeadSha = runBranchSyncService.fetchBranch(run, metadata.remoteName(), metadata.branch());
+        }
+        return new TakeoverReviewState(metadata.baseHeadSha(), resolvedReviewHeadSha);
+    }
+
+    private TakeoverMetadata parseTakeoverMetadata(GateInstanceEntity gate) {
+        String payloadJson = TextUtil.trimToNull(gate.getPayloadJson());
+        if (payloadJson == null) {
+            throw new ValidationException("Takeover payload is missing");
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(payloadJson);
+            String branch = TextUtil.trimToNull(payload.path("takeover_branch").asText(null));
+            String baseHeadSha = TextUtil.trimToNull(payload.path("takeover_base_head_sha").asText(null));
+            String remoteName = TextUtil.trimToNull(payload.path("takeover_remote_name").asText(null));
+            if (branch == null || baseHeadSha == null) {
+                throw new ValidationException("Takeover payload is incomplete");
+            }
+            return new TakeoverMetadata(branch, baseHeadSha, remoteName == null ? "origin" : remoteName);
+        } catch (JsonProcessingException ex) {
+            throw new ValidationException("Takeover payload is invalid");
+        }
+    }
+
     private record GitNumstat(
             int added,
             int removed,
@@ -567,5 +699,16 @@ public class GitReviewService {
     private record TrackedChange(
             String path,
             String status
+    ) {}
+
+    private record TakeoverMetadata(
+            String branch,
+            String baseHeadSha,
+            String remoteName
+    ) {}
+
+    private record TakeoverReviewState(
+            String baseHeadSha,
+            String reviewHeadSha
     ) {}
 }

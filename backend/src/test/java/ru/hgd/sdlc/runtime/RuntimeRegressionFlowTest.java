@@ -122,14 +122,20 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andReturn();
         JsonNode events = parseJson(readBody(auditResult)).path("data");
-        boolean hasTokenUsageCaptured = false;
+        JsonNode capturedPayload = null;
         for (JsonNode event : events) {
             if ("token_usage_captured".equals(event.path("event_type").asText())) {
-                hasTokenUsageCaptured = true;
+                capturedPayload = event.path("payload");
                 break;
             }
         }
-        Assertions.assertTrue(hasTokenUsageCaptured, "Expected token_usage_captured event before failure handling");
+        Assertions.assertNotNull(capturedPayload, "Expected token_usage_captured event before failure handling");
+        Assertions.assertEquals("ai-start", capturedPayload.path("node_id").asText());
+        Assertions.assertEquals("codex", capturedPayload.path("coding_agent").asText());
+        Assertions.assertEquals(120L, capturedPayload.path("usage").path("input_tokens").asLong());
+        Assertions.assertEquals(45L, capturedPayload.path("usage").path("output_tokens").asLong());
+        Assertions.assertEquals(165L, capturedPayload.path("usage").path("total_tokens").asLong());
+        Assertions.assertTrue(capturedPayload.path("warnings").isArray());
     }
 
     @Test

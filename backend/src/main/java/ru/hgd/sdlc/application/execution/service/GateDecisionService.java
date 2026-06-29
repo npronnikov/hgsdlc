@@ -9,7 +9,9 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
+import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -59,6 +61,7 @@ public class GateDecisionService {
     private final GateApproveCommitService gateApproveCommitService;
     private final GateTransitionService gateTransitionService;
     private final RevisitOrchestrationService revisitOrchestrationService;
+    private final HumanTakeoverService humanTakeoverService;
 
     public GateDecisionService(
             ExecutionRunRepository runRepository,
@@ -74,7 +77,8 @@ public class GateDecisionService {
             GateDecisionPolicyService gateDecisionPolicyService,
             GateApproveCommitService gateApproveCommitService,
             GateTransitionService gateTransitionService,
-            RevisitOrchestrationService revisitOrchestrationService
+            RevisitOrchestrationService revisitOrchestrationService,
+            HumanTakeoverService humanTakeoverService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -90,6 +94,7 @@ public class GateDecisionService {
         this.gateApproveCommitService = gateApproveCommitService;
         this.gateTransitionService = gateTransitionService;
         this.revisitOrchestrationService = revisitOrchestrationService;
+        this.humanTakeoverService = humanTakeoverService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -193,6 +198,18 @@ public class GateDecisionService {
         );
         revisitOrchestrationService.revisit(ctx.run(), ctx.gate().getNodeExecutionId(), ctx.gate().getId(), decision);
         return new GateActionResult(updatedGate, getRunEntity(ctx.run().getId()));
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user) {
+        gateDecisionPolicyService.validateStartTakeoverCommand(command);
+        return humanTakeoverService.startTakeover(gateId, command, user);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
+        gateDecisionPolicyService.validateCompleteTakeoverCommand(command);
+        return humanTakeoverService.completeTakeover(gateId, command, user);
     }
 
     // --- template helpers ---

@@ -1,386 +1,455 @@
-# Унифицированный контроль команд агентов — концепция и дизайн
+# Контроль команд и тулов агентов — целевая security-модель
 
-> Задача: обеспечить соответствие требованиям кибербезопасности при запуске кодинг-агентов (Claude, Qwen, Gigacode) без отдельной настройки для каждого агента.
+> Задача: обеспечить соответствие требованиям кибербезопасности при запуске coding-agent CLI и command node без ложного ощущения безопасности и без отдельной бизнес-логики на каждого агента.
 
-## 0. Проблема
+## 0. Ключевой вывод
 
-Каждый кодинг-агент запускается в shell-среде и может выполнять произвольные команды: читать файлы вне workspace, делать сетевые запросы, удалять данные, устанавливать пакеты системно. Хуки Claude Code (`PreToolUse` в `settings.json`) решают проблему только для Claude — Qwen и Gigacode их не поддерживают.
+В HGD есть **два разных класса исполнения**, и для них нужны **разные точки enforcement**:
 
-Нужен **один механизм** контроля, работающий для всех агентов одинаково.
+1. **Coding-agent node**  
+   HGD запускает внешний CLI (`codex`, `qwen`, `claude`, `gigacode`) как отдельный процесс и передаёт ему prompt. Дальше CLI сам внутри запускает tool loop, включая shell tool.  
+   Следствие: HGD **не видит внутренние tool calls** агента и не может корректно валидировать их через `ProcessExecutionPort`.
 
-## 1. Единая точка контроля — `PolicyEnforcedProcessAdapter`
+2. **Command node**  
+   HGD сам знает точную команду до запуска и сам вызывает процесс.  
+   Следствие: здесь `ProcessExecutionPort` — корректная точка policy enforcement.
 
-Все стратегии делегируют запуск процессов в `DefaultProcessExecutionAdapter`. Это единственный чокпойнт в системе:
+Из этого следует целевая схема:
+
+- **coding-agent node**: `hooks внутри CLI + OS/container sandbox вокруг CLI`
+- **command node**: `PolicyEnforcedProcessAdapter + CommandPolicyEngine`
+
+Это не компромисс, а правильное разделение границ ответственности.
+
+## 1. Почему прежняя схема была некорректной
+
+Наивная идея: обернуть `DefaultProcessExecutionAdapter` и считать, что этим контролируются все команды всех агентов.
+
+Это неверно для coding-agent CLI по архитектурной причине:
 
 ```
-ClaudeStrategy  ─┐
-QwenStrategy    ─┼─► DefaultProcessExecutionAdapter → OS process
-GigacodeStrategy─┘
+HGD ─► ProcessBuilder("codex ... prompt")
+          │
+          ▼
+      Codex CLI process
+          │
+          ├─► internal tool call: Bash(...)
+          ├─► internal tool call: apply_patch(...)
+          └─► internal tool call: Web / MCP / ...
 ```
 
-Оборачиваем его декоратором:
+`ProcessExecutionPort` в HGD контролирует только первую стрелку: запуск самого `codex`/`qwen`/`claude` как процесса.  
+Он **не контролирует** внутренние вызовы `Bash`, `apply_patch`, `read_file` и других инструментов, которые агентский CLI исполняет уже внутри себя.
+
+Поэтому проверка вида:
+
+- запретить `curl`
+- запретить `rm -rf`
+- ограничить пути чтения/записи
+- аудировать `Bash` tool
+
+не может быть реализована корректно только на уровне Java-адаптера, если речь идёт о coding-agent node.
+
+## 2. Принцип корректной security boundary
+
+Security boundary должна находиться там, где реально происходит опасное действие.
+
+### Для coding-agent node
+
+Опасное действие происходит в двух местах:
+
+1. **На уровне tool lifecycle самого CLI**  
+   Здесь возникают `PreToolUse`, `PostToolUse`, `PermissionRequest` и аналогичные события.
+
+2. **На уровне ОС / контейнера**, где процесс CLI пытается:
+   - открыть файл
+   - выйти в сеть
+   - запустить subprocess
+   - писать вне workspace
+
+Следовательно, корректная защита для coding-agent node состоит из двух слоёв:
+
+- **семантический слой**: hooks агента
+- **жёсткий слой**: sandbox/container
+
+### Для command node
+
+Опасное действие происходит прямо в HGD: команда уже известна до запуска.
+
+Следовательно, корректная защита для command node:
+
+- **policy check в HGD до запуска**
+- при необходимости общий sandbox исполнения процесса
+
+## 3. Целевая архитектура по типам нод
+
+### 3.1 Coding-agent node
+
+Для coding-agent node HGD должен делать не “парсинг внутренних команд”, а:
+
+1. Подготовить isolated workspace для запуска агента.
+2. Сгенерировать agent-specific config и hooks:
+   - `.codex/hooks.json` / `.codex/config.toml`
+   - `.qwen/...`
+   - `.claude/...`
+   - `.gigacode/...`
+3. Запустить CLI агента внутри sandbox/container.
+4. Собрать stdout/stderr, agent logs и audit artifacts после завершения.
+
+Схема:
 
 ```
-ClaudeStrategy  ─┐
-QwenStrategy    ─┼─► PolicyEnforcedProcessAdapter ─► restricted shell ─► OS
-GigacodeStrategy─┘
-         ↑
-    один PolicyEngine, одна конфигурация, все агенты
+AiNodeExecutionService
+    │
+    ▼
+ProcessExecutionPort
+    │
+    ▼
+ProcessBuilder("codex ...")
+    │
+    ▼
+Sandbox/container runtime
+    │
+    ▼
+Codex/Qwen/Claude CLI
+    │
+    ├─► PreToolUse hook
+    ├─► PermissionRequest hook
+    ├─► PostToolUse hook
+    └─► OS restrictions (fs/network/process)
 ```
 
-Хуки Claude в этой схеме **необязательны** для безопасности — они остаются как UX-подсказка агенту, но не как security-механизм. Реальная блокировка всегда в адаптере.
+### 3.2 Command node
 
-## 2. Что такое «ограниченный shell»
+Для command node HGD должен:
 
-Обычный shell (`/bin/bash`) даёт процессу полный доступ: любые команды, любые файлы, сеть. **Ограниченный shell** — это прослойка, которая перехватывает каждый вызов и применяет политику до того, как команда попадает в ядро ОС.
+1. Получить точную команду.
+2. Прогнать её через `CommandPolicyEngine`.
+3. При нарушении политики не запускать процесс и писать audit event.
+4. При разрешении запускать процесс через `ProcessExecutionPort`.
 
-Есть три уровня ограничений, от простого к сложному:
+Схема:
 
-### Уровень A — скрипт-обёртка (достаточно для большинства случаев)
-
-Подменяем shell на свой скрипт. Агент думает, что запускает bash, а на деле — наш фильтр:
-
-```bash
-#!/bin/bash
-# /usr/local/bin/hgd-shell
-# Этот скрипт — замена /bin/bash для агентов
-
-set -euo pipefail
-
-ALLOWED_COMMANDS=(git gradle gradlew mvn npm node java cat grep find ls diff
-                  mkdir cp mv touch wc head tail sort uniq echo pwd id whoami)
-
-DENIED_PATTERNS=(
-    "rm -rf /"
-    "curl "
-    "wget "
-    "ssh "
-    "scp "
-    "nc "
-    "ncat "
-    "netcat "
-    "chmod 777"
-    "chmod a+x"
-    "sudo "
-    "su "
-    "pip install"
-    "npm install -g"
-    "apt "
-    "yum "
-    "brew "
-)
-
-WORKSPACE_ROOT="${HGD_WORKSPACE_ROOT:-/workspace}"
-
-# Получаем команду (агент передаёт её как аргументы: hgd-shell -c "команда")
-if [[ "${1:-}" == "-c" ]]; then
-    CMD_LINE="$2"
-else
-    CMD_LINE="$*"
-fi
-
-# 1. Проверка запрещённых паттернов (быстрая, до парсинга)
-for pattern in "${DENIED_PATTERNS[@]}"; do
-    if echo "$CMD_LINE" | grep -qF "$pattern"; then
-        echo "[HGD-POLICY] BLOCKED: contains forbidden pattern: '$pattern'" >&2
-        exit 126
-    fi
-done
-
-# 2. Проверка первой команды по allowlist
-FIRST_CMD=$(echo "$CMD_LINE" | awk '{print $1}' | xargs basename 2>/dev/null || echo "")
-if [[ -n "$FIRST_CMD" && ! " ${ALLOWED_COMMANDS[*]} " =~ " ${FIRST_CMD} " ]]; then
-    echo "[HGD-POLICY] BLOCKED: '$FIRST_CMD' is not in allowlist" >&2
-    exit 126
-fi
-
-# 3. Выполняем в ограниченном окружении
-exec /bin/bash -c "$CMD_LINE"
+```
+CommandNodeExecutionService
+    │
+    ▼
+PolicyEnforcedProcessAdapter
+    │
+    ├─► allow
+    └─► deny + audit
+             │
+             ▼
+      DefaultProcessExecutionAdapter
+             │
+             ▼
+           OS process
 ```
 
-Как это подключается в агентской стратегии (Java):
+## 4. Coding-agent node: почему hooks здесь обязательны
 
-```java
-// DefaultWorkspaceAdapter или AgentStrategy
-ProcessBuilder pb = new ProcessBuilder();
-if (policyEnabled) {
-    pb.command("/usr/local/bin/hgd-shell", "-c", agentCommand);
-} else {
-    pb.command("/bin/bash", "-c", agentCommand);
-}
-pb.environment().put("HGD_WORKSPACE_ROOT", workspacePath);
-```
+Hooks нужны потому, что именно они находятся в правильной точке наблюдения и управления.
 
-### Уровень B — restricted bash (rbash)
+Что должен делать hook layer:
 
-`rbash` — встроенный режим bash с ограничениями на уровне самого интерпретатора:
+- `PreToolUse`
+  - deny опасных tool invocations
+  - проверять shell-команды по allow/deny policy
+  - валидировать пути
+  - добавлять context injection с объяснением ограничений среды
+  - при поддержке конкретного CLI делать безопасный rewrite input
 
-```bash
-# Создать ограниченный bash
-ln -s /bin/bash /usr/local/bin/rbash
-# или запускать как: bash --restricted
-```
+- `PermissionRequest`
+  - централизованно решать, когда агенту запрещено просить эскалацию
+  - давать понятную причину отказа
 
-Что запрещает `rbash` нативно:
-- смену директории (`cd` не работает)
-- установку/изменение `PATH`, `SHELL`, `BASH_ENV`
-- запуск команд с `/` в пути (нельзя `/usr/bin/curl`, только `curl` из `PATH`)
-- перенаправление вывода (`>`, `>>`, `|&`)
+- `PostToolUse`
+  - аудит выполненных команд
+  - разбор результатов
+  - сбор сигналов для observability/self-improvement
 
-Ограничение: rbash легко обойти через `bash -c "..."` внутри сессии. Поэтому rbash надёжен только в связке с контролем PATH.
+Важно: hooks не заменяют sandbox. Они нужны, чтобы:
 
-Паттерн использования:
+- остановить опасное действие **до запуска tool**
+- дать агенту понятную обратную связь
+- зафиксировать событие для аудита
 
-```bash
-#!/bin/bash
-# Запуск агента с rbash + явным PATH только из разрешённых бинарей
-export PATH="/usr/local/hgd-bin"  # только наши symlink'и на разрешённые команды
-export SHELL=/bin/rbash
-exec rbash
-```
+Но если hook был пропущен, некорректно настроен или конкретный tool coverage неполон, реальную защиту должен держать слой ОС.
 
-В `/usr/local/hgd-bin/` кладём только то, что разрешено:
-```
-/usr/local/hgd-bin/
-  git -> /usr/bin/git
-  java -> /usr/bin/java
-  gradle -> /opt/gradle/bin/gradle
-  npm -> /usr/local/bin/npm
-  # curl, wget, ssh — отсутствуют
-```
+## 5. Coding-agent node: почему alias `bash` или подмена shell на хосте не годятся
 
-### Уровень C — OS-изоляция (максимальная защита, для прод)
+Подходы вида:
 
-Запускаем агента в полностью изолированной среде. Варианты:
+- `alias bash=/usr/local/bin/hgd-shell`
+- “подсунем shell wrapper через rc-файлы”
+- “достаточно изменить PATH на хосте”
 
-**Docker с ограничениями:**
+не являются корректной security boundary.
+
+Причины:
+
+1. **Alias не работает как механизм принудительного контроля**
+   - действует только в интерактивном shell
+   - не влияет на `ProcessBuilder`/`execve`
+   - легко обходится через абсолютный путь
+
+2. **PATH не гарантирует перехват**
+   - процесс может вызвать `/bin/bash` напрямую
+   - может использовать `sh`, `zsh`, `python -c`, `node -e` или другой entrypoint
+
+3. **Host-level shell substitution слишком хрупкая**
+   - ломает системные ожидания
+   - создаёт побочные эффекты для других процессов на машине
+   - плохо переносится между dev/staging/prod
+
+Следовательно, правильный способ ограничивать coding-agent CLI:
+
+- не через alias
+- не через надежду на host shell
+- а через **agent hooks + изолированное runtime-окружение**
+
+## 6. Coding-agent node: OS/container sandbox
+
+Sandbox нужен как hard boundary вокруг всего CLI-процесса.
+
+### Цель sandbox
+
+Даже если агент:
+
+- проигнорировал инструкции,
+- попытался обойти hook policy,
+- вызвал shell другим способом,
+- запустил нестандартный subprocess,
+
+он всё равно не должен физически уметь:
+
+- читать секреты вне разрешённых директорий,
+- писать вне workspace,
+- ходить в сеть,
+- эскалировать привилегии,
+- модифицировать системное окружение.
+
+### Минимальный набор ограничений
+
+- отдельный рабочий каталог под run/attempt
+- read-only root filesystem
+- writable только workspace и нужные temp directories
+- `network = none` или жёсткий egress policy
+- `no-new-privileges`
+- `cap_drop = ALL`
+- seccomp / AppArmor / SELinux / аналогичная изоляция
+- ограниченный набор environment variables
+
+### Варианты исполнения
+
+#### Уровень A — dev sandbox
+
+Для локальной разработки достаточно лёгкого process wrapper вокруг CLI:
+
+- отдельный temp/workspace
+- урезанный env
+- ограниченный `PATH`
+- при возможности firejail / bubblewrap / sandbox-exec / аналог
+
+Это удобно для быстрой обратной связи, но не является максимальной защитой.
+
+#### Уровень B — team/staging sandbox
+
+- запуск каждого coding-agent CLI в отдельном контейнере
+- bind mount только нужного workspace
+- `network_mode: none`
+- read-only rootfs
+- ограниченные tmp volumes
+
+#### Уровень C — production sandbox
+
+- отдельный container runtime policy profile
+- seccomp allowlist
+- LSM policy (AppArmor/SELinux)
+- явные writable mounts
+- запрет на доступ к host secrets и системным сокетам
+
+### Пример Docker-профиля
+
 ```yaml
-# в docker-compose или при запуске контейнера агента
 security_opt:
   - no-new-privileges:true
   - seccomp:hgd-agent-seccomp.json
 cap_drop:
   - ALL
-cap_add:
-  - CHOWN
-  - DAC_OVERRIDE
-network_mode: none          # полное отсутствие сети
-read_only: true             # root FS только для чтения
+network_mode: none
+read_only: true
 volumes:
   - type: bind
     source: /workspaces/${runId}
     target: /workspace
-    read_only: false        # только workspace — r/w
+    read_only: false
+  - type: tmpfs
+    target: /tmp
 ```
 
-**Seccomp-профиль** (`hgd-agent-seccomp.json`) — белый список системных вызовов. Блокирует `socket()`, `connect()` на уровне ядра:
-```json
-{
-  "defaultAction": "SCMP_ACT_ERRNO",
-  "syscalls": [
-    { "names": ["read", "write", "open", "close", "stat", "fstat",
-                 "lstat", "poll", "mmap", "mprotect", "munmap",
-                 "brk", "rt_sigaction", "rt_sigprocmask", "ioctl",
-                 "pread64", "pwrite64", "readv", "writev", "access",
-                 "pipe", "select", "dup", "dup2", "getpid", "fork",
-                 "vfork", "execve", "wait4", "kill", "getuid", "getgid",
-                 "getcwd", "chdir", "rename", "mkdir", "rmdir", "unlink",
-                 "chmod", "lchown", "umask", "exit", "exit_group"],
-      "action": "SCMP_ACT_ALLOW" }
-  ]
-}
-```
+Этот слой не знает про смысл команды, но гарантирует, что последствия ограничены на уровне ОС.
 
-**Firejail** (без Docker, для dev-среды):
-```bash
-firejail \
-  --whitelist=/workspaces/${runId} \
-  --net=none \
-  --read-only=/usr \
-  --read-only=/etc \
-  --noroot \
-  /usr/local/bin/hgd-shell -c "$agentCommand"
-```
+## 7. Command node: `PolicyEnforcedProcessAdapter`
 
-## 3. Архитектура Java-слоя
+Для command node предыдущая идея остаётся правильной.
 
-### `CommandPolicyEngine` — читает единый конфиг
+### `CommandPolicyEngine`
+
+Проверяет:
+
+- allowlist команд
+- deny-patterns
+- доступные path prefixes
+- запрещённые path prefixes
+- при необходимости режимы сети/эскалации
+
+Пример:
 
 ```java
-// adapters/plugin/shared/policy/CommandPolicyEngine.java
 @Component
 public class CommandPolicyEngine {
 
     private final AgentPolicyProperties props;
 
-    public PolicyVerdict check(String command, String workspacePath) {
-        // 1. Запрещённые паттерны
-        for (String pattern : props.getDeniedPatterns()) {
-            if (command.contains(pattern)) {
-                return PolicyVerdict.deny("forbidden pattern: " + pattern);
-            }
-        }
-
-        // 2. Первая команда по allowlist
+    public PolicyVerdict check(List<String> command, Path workspaceRoot) {
         String firstCmd = extractFirstCommand(command);
         if (!props.getAllowedCommands().contains(firstCmd)) {
             return PolicyVerdict.deny("command not in allowlist: " + firstCmd);
         }
-
-        // 3. Путевые ограничения (если команда содержит пути)
-        for (String path : extractPaths(command)) {
-            if (!isPathAllowed(path, workspacePath, props)) {
+        for (Path path : extractPaths(command)) {
+            if (!isPathAllowed(path, workspaceRoot, props)) {
                 return PolicyVerdict.deny("path outside workspace: " + path);
             }
         }
-
         return PolicyVerdict.allow();
     }
 }
 ```
 
-Конфигурация (`application.yaml` или `agent-policy.yaml`):
-```yaml
-hgd:
-  agent:
-    policy:
-      enabled: true
-      shellPath: /usr/local/bin/hgd-shell
-      allowedCommands:
-        - git
-        - gradle
-        - gradlew
-        - mvn
-        - npm
-        - node
-        - java
-        - cat
-        - grep
-        - find
-        - ls
-        - diff
-        - mkdir
-        - cp
-        - mv
-      deniedPatterns:
-        - "rm -rf /"
-        - "curl "
-        - "wget "
-        - "ssh "
-        - "sudo "
-        - "chmod 777"
-      allowedPathPrefixes:
-        - "${hgd.workspace.root}"
-        - "/tmp/hgd-"
-      deniedPathPrefixes:
-        - "/etc"
-        - "/usr"
-        - "/root"
-        - "/home"
-```
-
-### `PolicyEnforcedProcessAdapter` — декоратор
+### `PolicyEnforcedProcessAdapter`
 
 ```java
-// adapters/plugin/shared/PolicyEnforcedProcessAdapter.java
 public class PolicyEnforcedProcessAdapter implements ProcessExecutionPort {
 
     private final ProcessExecutionPort delegate;
     private final CommandPolicyEngine policy;
     private final AuditEventPort audit;
-    private final AgentPolicyProperties props;
 
     @Override
-    public ProcessResult execute(ProcessRequest request) {
-        if (!props.isEnabled()) {
-            return delegate.execute(request);
-        }
-
-        PolicyVerdict verdict = policy.check(request.getCommand(), request.getWorkspacePath());
-
+    public ProcessExecutionResult execute(ProcessExecutionRequest request) throws IOException {
+        PolicyVerdict verdict = policy.check(request.command(), request.workingDirectory().toPath());
         if (verdict.isDenied()) {
             audit.append(AuditEvent.of(
-                "command_blocked",
-                ActorType.SYSTEM,
-                Map.of(
-                    "command", request.getCommand(),
-                    "reason", verdict.getReason(),
-                    "nodeId", request.getNodeId()
-                )
+                    "command_blocked",
+                    ActorType.SYSTEM,
+                    Map.of("command", request.command(), "reason", verdict.getReason())
             ));
-            return ProcessResult.blocked(
-                "[HGD-POLICY] Command blocked: " + verdict.getReason()
-            );
+            return new ProcessExecutionResult(126, "", verdict.getReason(), "", "");
         }
-
-        // Подменяем shell если задан ограниченный
-        ProcessRequest restricted = props.getShellPath() != null
-            ? request.withShell(props.getShellPath())
-            : request;
-
-        return delegate.execute(restricted);
+        return delegate.execute(request);
     }
 }
 ```
 
-### Регистрация через Spring
+### Почему это корректно
 
-```java
-// bootstrap/SecurityConfig.java (или AgentPluginConfig.java)
-@Bean
-@Primary
-public ProcessExecutionPort processExecutionPort(
-    DefaultProcessExecutionAdapter defaultAdapter,
-    CommandPolicyEngine policyEngine,
-    AuditEventPort auditPort,
-    AgentPolicyProperties props
-) {
-    return new PolicyEnforcedProcessAdapter(defaultAdapter, policyEngine, auditPort, props);
-}
-```
+Потому что для command node HGD действительно владеет всей цепочкой:
 
-`@Primary` — все стратегии получают `PolicyEnforcedProcessAdapter` через DI без изменений в самих стратегиях.
+- строит команду,
+- знает аргументы,
+- выбирает рабочую директорию,
+- сам запускает процесс.
 
-## 4. Связь с аудитом и самоулучшением
+Значит именно здесь можно принимать policy decision до запуска.
 
-Каждая заблокированная команда пишется в `audit_events` с `eventType = "command_blocked"`. Это даёт:
+## 8. Что должен делать HGD на bootstrap для coding-agent CLI
 
-- **Немедленно**: лог нарушений в разрезе прогонов и нод.
-- **В Observatory** (фаза 0 self-improvement): heatmap «какие команды агенты пытаются запускать вне политики» — сигнал для корректировки `node.instruction`.
-- **Паттерн**: если нода систематически пытается запустить `curl` — значит инструкция не объясняет, что сеть запрещена. `ImprovementSignal` с `signalType = POLICY_VIOLATION` → мета-агент предложит добавить явный запрет в инструкцию.
+Перед запуском coding-agent CLI HGD должен:
 
-```
-заблокированная команда
-      │
-      ▼
-audit_events (command_blocked)
-      │
-      ▼
-SelfImprovementHarvester → ImprovementSignal(POLICY_VIOLATION)
-      │
-      ▼
-DiagnosisService: «нода не объясняет агенту ограничения среды»
-      │
-      ▼
-ImprovementProposal: добавить в node.instruction секцию «Доступные инструменты»
-```
+1. Создать isolated workspace/attempt directory.
+2. Записать agent config:
+   - hooks
+   - settings
+   - runtime-specific policy files
+3. Ограничить env:
+   - только нужные переменные
+   - без лишних токенов и host secrets
+4. Выбрать sandbox profile по среде:
+   - dev
+   - staging
+   - prod
+5. Запустить CLI внутри sandbox.
 
-## 5. Выбор уровня по контексту
+Это и есть реальная точка интеграции HGD с политикой безопасности coding-agent нод.
 
-| Контекст | Рекомендуемый уровень |
-|---|---|
-| Dev-среда, локальный запуск | A (скрипт-обёртка) |
-| Staging, team-развёртывание | A + B (обёртка + rbash + PATH) |
-| Production, org-scope flows | C (Docker + seccomp + no-network) |
-| Максимальная паранойя | C + A (OS-изоляция + политика внутри контейнера) |
+## 9. Аудит и observability
 
-## 6. Что НЕ делает этот механизм
+Нужно разделять источники событий.
 
-- Не контролирует содержимое файлов, которые агент создаёт (только пути).
-- Не блокирует агента от передачи секретов в `stdout` — для этого нужна отдельная маскировка в `AuditEventEntity`.
-- Не заменяет ревью артефактов человеком — `human_approval` gate остаётся.
-- Уровень A (скрипт) не защищает от агента, который нашёл способ запустить `bash` напрямую через системный вызов — для этого нужен уровень C.
+### Для coding-agent node
 
-## 7. Итого
+Источник аудита:
 
-Один `PolicyEnforcedProcessAdapter`, один `agent-policy.yaml`, одна запись в аудите — покрывают все агенты без изменений в стратегиях. Добавить нового агента — он автоматически получает политику через DI. Изменить allowlist — одна строка в конфиге без деплоя кода.
+- `PreToolUse denied`
+- `PermissionRequest denied`
+- `PostToolUse observed`
+- sandbox violations / process exit / blocked network/file access
+
+Рекомендуемые event types:
+
+- `agent_tool_blocked`
+- `agent_permission_denied`
+- `agent_tool_executed`
+- `agent_sandbox_violation`
+
+### Для command node
+
+Источник аудита:
+
+- `CommandPolicyEngine` verdict
+- результат выполнения процесса
+
+Рекомендуемые event types:
+
+- `command_blocked`
+- `command_executed`
+
+### Зачем это нужно
+
+- видеть реальные попытки нарушения политики
+- отличать “агент хотел сделать опасное” от “процесс физически не смог”
+- строить self-improvement сигналы для правил, prompt templates и node instructions
+
+## 10. Выбор механизма по контексту
+
+| Контекст | Coding-agent node | Command node |
+|---|---|---|
+| Dev | hooks + лёгкий sandbox | `PolicyEnforcedProcessAdapter` |
+| Staging | hooks + container sandbox | `PolicyEnforcedProcessAdapter` + optional sandbox |
+| Production | hooks + container/seccomp/LSM sandbox | `PolicyEnforcedProcessAdapter` + hardened runtime |
+
+## 11. Что эта модель НЕ делает
+
+- Не проверяет содержимое создаваемых файлов на уровне semantic policy сама по себе.
+- Не предотвращает утечку чувствительных данных в stdout/stderr без отдельной redaction/masking логики.
+- Не заменяет human approval для публикации артефактов.
+- Не гарантирует абсолютную защиту только одним слоем hooks без sandbox.
+- Не делает host-level alias или shell tricks security boundary.
+
+## 12. Итого
+
+Корректная модель для HGD не “один adapter на всё”, а **две разные точки enforcement**:
+
+- **coding-agent node**  
+  `hooks внутри CLI + OS/container sandbox вокруг CLI`
+
+- **command node**  
+  `PolicyEnforcedProcessAdapter + CommandPolicyEngine`
+
+Почему это корректно:
+
+- для coding-agent node dangerous action возникает **внутри black-box CLI**, поэтому policy должна жить либо в lifecycle hooks этого CLI, либо ниже, на уровне ОС;
+- для command node dangerous action возникает **в HGD до запуска процесса**, поэтому policy должна жить в `ProcessExecutionPort`.
+
+Именно такое разделение даёт реальную безопасность без ложного ощущения, что HGD якобы контролирует внутренние tool calls внешнего coding-agent CLI.

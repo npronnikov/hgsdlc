@@ -52,7 +52,7 @@
     "actor_type" : "system",
     "event_id" : "<uuid>",
     "event_time" : "<instant>",
-    "event_type" : "work_branch_prepared",
+    "event_type" : "work_branch_created",
     "gate_id" : null,
     "node_execution_id" : null,
     "payload" : {

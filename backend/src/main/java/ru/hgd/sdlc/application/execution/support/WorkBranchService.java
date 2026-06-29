@@ -199,7 +199,7 @@ public class WorkBranchService {
                 "create_work_branch", stdoutPath, stderrPath
         );
         auditTxService.appendAudit(
-                run.getId(), null, null, "work_branch_prepared", ActorType.SYSTEM, "runtime",
+                run.getId(), null, null, "work_branch_created", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
                         "work_branch", run.getWorkBranch(),
                         "target_branch", run.getTargetBranch(),

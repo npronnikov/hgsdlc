@@ -43,6 +43,7 @@ public class RunLifecycleService {
             RunStatus.CREATED,
             RunStatus.RUNNING,
             RunStatus.WAITING_GATE,
+            RunStatus.HUMAN_TAKEOVER,
             RunStatus.WAITING_PUBLISH,
             RunStatus.PUBLISH_FAILED
     );
@@ -303,13 +304,22 @@ public class RunLifecycleService {
                 List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
         );
         for (RunEntity run : activeRuns) {
-            auditTxService.appendAudit(run.getId(), null, null, AuditEvent.RUN_RECOVERED, ActorType.SYSTEM, "runtime", Map.of());
             if (run.getStatus() == RunStatus.RUNNING) {
-                runTickSafely(run.getId());
-            } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
-                runPublishService.dispatchPublish(run.getId());
+                runStateTxService.markRunCrashed(run.getId(), "backend_restart_reconciliation");
             }
         }
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RunEntity recoverCrashedRun(UUID runId, User user) {
+        RunEntity run = getRunEntity(runId);
+        if (run.getStatus() != RunStatus.CRASHED) {
+            throw new ConflictException("Recovery is allowed only for crashed runs");
+        }
+        String actorId = identityPort.resolveActorId(user);
+        runStateTxService.resetCrashedRunForRecovery(runId, actorId);
+        runTickSafely(runId);
+        return getRunEntity(runId);
     }
 
     private void runTickSafely(UUID runId) {

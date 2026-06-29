@@ -27,8 +27,11 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -49,6 +52,9 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private ExecutionAuditEventRepository auditEventRepository;
+
+    @Autowired
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
     private String token;
     private Project project;
@@ -121,13 +127,13 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void recoverActiveRunsProcessesRunningAndAuditsWaitingGateRuns() {
-        RunEntity recoverableRunningRun = runtimeCommandService.createRun(
+    void recoverActiveRunsCrashesRunningRunAndOpenExecution() {
+        RunEntity runningRun = runtimeCommandService.createRun(
                 new CreateRunCommand(
                         project.getId(),
                         "main",
                         terminalFlowCanonicalName,
-                        "Recover running run",
+                        "Crash running run during startup reconciliation",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -136,15 +142,39 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 ),
                 null
         );
-        runStateTxService.markRunStarted(recoverableRunningRun.getId(), Instant.now());
+        runStateTxService.markRunStarted(runningRun.getId(), Instant.now());
+        NodeExecutionEntity runningExecution = nodeExecutionRepository.save(NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runningRun.getId())
+                .nodeId(runningRun.getCurrentNodeId())
+                .nodeKind("command")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build());
 
-        Project secondProject = createProject(project.getRepoUrl());
+        runtimeCommandService.recoverActiveRuns();
+
+        RunEntity crashedRun = runRepository.findById(runningRun.getId()).orElseThrow();
+        assertEquals(RunStatus.CRASHED, crashedRun.getStatus());
+        assertEquals("RUNTIME_CRASHED", crashedRun.getErrorCode());
+        assertTrue(crashedRun.getErrorMessage().contains("backend restart"));
+        assertTrue(crashedRun.getFinishedAt() != null);
+        assertEquals(1, countRunCrashedEvents(runningRun.getId()));
+
+        NodeExecutionEntity crashedExecution = nodeExecutionRepository.findById(runningExecution.getId()).orElseThrow();
+        assertEquals(NodeExecutionStatus.CRASHED, crashedExecution.getStatus());
+        assertTrue(crashedExecution.getFinishedAt() != null);
+    }
+
+    @Test
+    void recoverActiveRunsLeavesWaitingGateAndWaitingPublishUnchanged() {
         RunEntity waitingGateRun = runtimeCommandService.createRun(
                 new CreateRunCommand(
-                        secondProject.getId(),
+                        project.getId(),
                         "main",
                         humanInputFlowCanonicalName,
-                        "Recover waiting gate run",
+                        "Leave waiting gate run unchanged",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -156,18 +186,74 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
         runtimeCommandService.startRun(waitingGateRun.getId());
         waitForRunStatus(waitingGateRun.getId(), Duration.ofSeconds(10), RunStatus.WAITING_GATE);
 
-        long runningRecoveredBefore = countRunRecoveredEvents(recoverableRunningRun.getId());
-        long waitingRecoveredBefore = countRunRecoveredEvents(waitingGateRun.getId());
+        RunEntity waitingPublishRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        createProject(project.getRepoUrl()).getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Leave waiting publish run unchanged",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+        waitingPublishRun.setStatus(RunStatus.WAITING_PUBLISH);
+        waitingPublishRun.setStartedAt(Instant.now());
+        runRepository.save(waitingPublishRun);
 
         runtimeCommandService.recoverActiveRuns();
 
-        RunEntity recovered = waitForRunStatus(recoverableRunningRun.getId(), Duration.ofSeconds(10), RunStatus.COMPLETED);
-        assertEquals(RunStatus.COMPLETED, recovered.getStatus());
-
         RunEntity waitingAfterRecovery = runRepository.findById(waitingGateRun.getId()).orElseThrow();
+        RunEntity waitingPublishAfterRecovery = runRepository.findById(waitingPublishRun.getId()).orElseThrow();
         assertEquals(RunStatus.WAITING_GATE, waitingAfterRecovery.getStatus());
-        assertEquals(runningRecoveredBefore + 1, countRunRecoveredEvents(recoverableRunningRun.getId()));
-        assertEquals(waitingRecoveredBefore + 1, countRunRecoveredEvents(waitingGateRun.getId()));
+        assertEquals(RunStatus.WAITING_PUBLISH, waitingPublishAfterRecovery.getStatus());
+        assertEquals(0, countRunCrashedEvents(waitingGateRun.getId()));
+        assertEquals(0, countRunCrashedEvents(waitingPublishRun.getId()));
+    }
+
+    @Test
+    void recoverCrashedRunCreatesFreshExecutionAttempt() {
+        RunEntity runningRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Recover crashed run manually",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+        runStateTxService.markRunStarted(runningRun.getId(), Instant.now());
+        NodeExecutionEntity runningExecution = nodeExecutionRepository.save(NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runningRun.getId())
+                .nodeId(runningRun.getCurrentNodeId())
+                .nodeKind("terminal")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build());
+        runtimeCommandService.recoverActiveRuns();
+        waitForRunStatus(runningRun.getId(), Duration.ofSeconds(10), RunStatus.CRASHED);
+
+        runtimeCommandService.recoverCrashedRun(runningRun.getId(), null);
+
+        RunEntity recoveredRun = waitForRunStatus(runningRun.getId(), Duration.ofSeconds(10), RunStatus.COMPLETED);
+        assertEquals(RunStatus.COMPLETED, recoveredRun.getStatus());
+
+        NodeExecutionEntity historicalExecution = nodeExecutionRepository.findById(runningExecution.getId()).orElseThrow();
+        assertEquals(NodeExecutionStatus.CRASHED, historicalExecution.getStatus());
+        long succeededExecutions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runningRun.getId()).stream()
+                .filter((execution) -> execution.getStatus() == NodeExecutionStatus.SUCCEEDED)
+                .count();
+        assertEquals(1, succeededExecutions);
     }
 
     @Test
@@ -358,9 +444,9 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
         assertTrue(debugRun.isDebugMode());
     }
 
-    private long countRunRecoveredEvents(UUID runId) {
+    private long countRunCrashedEvents(UUID runId) {
         return auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
-                .filter((event) -> "run_recovered".equals(event.getEventType()))
+                .filter((event) -> "run_crashed".equals(event.getEventType()))
                 .count();
     }
 

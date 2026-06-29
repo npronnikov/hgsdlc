@@ -422,7 +422,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     instruction: |
                       mkdir -p features
-                      for i in $(seq 1 1025); do echo x > features/f_${i}.req; done
+                      for i in $(seq 1 1025); do echo x > features/f_$i.req; done
                     produced_artifacts:
                       - scope: project
                         path: "features/*.req"
