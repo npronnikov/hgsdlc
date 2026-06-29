@@ -500,22 +500,6 @@ public class AgentWorkspaceQuarantineService {
         };
     }
 
-    private List<Path> resolveRuntimeOwnedPaths(String codingAgent, boolean includeMarkdownRules) {
-        List<Path> paths = new ArrayList<>();
-        paths.add(Path.of("." + codingAgent).resolve("skills"));
-        if (includeMarkdownRules) {
-            switch (codingAgent) {
-                case "qwen" -> paths.add(Path.of("QWEN.md"));
-                case "claude" -> paths.add(Path.of("CLAUDE.md"));
-                case "gigacode" -> paths.add(Path.of("GIGACODE.md"));
-                case "codex" -> paths.add(Path.of("CODEX.md"));
-                default -> {
-                }
-            }
-        }
-        return paths;
-    }
-
     private boolean shouldQuarantineMarkdownRules(String rulesPolicy, boolean flowHasRules) {
         return switch (rulesPolicy) {
             case "flow_only" -> true;

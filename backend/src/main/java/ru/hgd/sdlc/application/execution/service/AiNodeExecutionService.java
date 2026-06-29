@@ -38,6 +38,8 @@ import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -50,6 +52,8 @@ import java.util.function.Function;
 
 @Service
 public class AiNodeExecutionService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiNodeExecutionService.class);
 
     private final InstructionTemplateRenderer instructionTemplateRenderer;
     private final StepContextResolver stepContextResolver;
@@ -138,8 +142,9 @@ public class AiNodeExecutionService {
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         boolean runtimeWorkspacePrepared = false;
         try {
-            prepareRuntimeWorkspace(run, strategy.codingAgent(), projectRoot);
+            quarantineWorkspace(run, strategy.codingAgent(), projectRoot);
             runtimeWorkspacePrepared = true;
+            materializeWorkspaceSettings(run, projectRoot);
             try {
                 agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
                         run,
@@ -467,10 +472,19 @@ public class AiNodeExecutionService {
         }
     }
 
-    private void prepareRuntimeWorkspace(RunEntity run, String codingAgent, Path projectRoot) {
+    private void quarantineWorkspace(RunEntity run, String codingAgent, Path projectRoot) {
         try {
             String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(codingAgent);
             agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
+        } catch (ValidationException ex) {
+            throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+        } catch (RuntimeException ex) {
+            throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+        }
+    }
+
+    private void materializeWorkspaceSettings(RunEntity run, Path projectRoot) {
+        try {
             runWorkspaceBootstrap.materializeAgentSettingsJson(run, projectRoot);
         } catch (ValidationException ex) {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
@@ -482,10 +496,8 @@ public class AiNodeExecutionService {
     private void restoreProjectView(RunEntity run, Path projectRoot) {
         try {
             agentWorkspaceQuarantineService.restoreForPublish(run, projectRoot);
-        } catch (ValidationException ex) {
-            throw new RunStepService.NodeFailureException("AGENT_QUARANTINE_RESTORE_FAILED", ex.getMessage(), false);
-        } catch (RuntimeException ex) {
-            throw new RunStepService.NodeFailureException("AGENT_QUARANTINE_RESTORE_FAILED", ex.getMessage(), false);
+        } catch (Exception ex) {
+            log.error("Quarantine restore failed for run {}, workspace may be dirty: {}", run.getId(), ex.getMessage(), ex);
         }
     }
 
