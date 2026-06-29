@@ -233,7 +233,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 ConflictException.class,
                 () -> gateDecisionService.completeTakeover(
                         gate.getId(),
-                        new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null),
+                        new CompleteTakeoverCommand(takeoverGate.getResourceVersion(), "Continue flow", null, false),
                         flowConfigurator
                 )
         );

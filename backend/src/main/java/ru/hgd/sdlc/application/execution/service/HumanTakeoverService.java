@@ -159,6 +159,7 @@ public class HumanTakeoverService {
                         "takeover_branch", metadata.branch(),
                         "takeover_base_head_sha", metadata.baseHeadSha(),
                         "expected_remote_head_sha", TextUtil.trimToNull(command.expectedRemoteHeadSha()),
+                        "allow_unchanged_takeover", command.allowUnchangedTakeover(),
                         "comment", TextUtil.trimToNull(command.comment())
                 )
         );
@@ -188,7 +189,7 @@ public class HumanTakeoverService {
                     && !command.expectedRemoteHeadSha().equalsIgnoreCase(remoteHeadSha)) {
                 throw new ConflictException("expected_remote_head_sha mismatch");
             }
-            if (metadata.baseHeadSha().equalsIgnoreCase(remoteHeadSha)) {
+            if (metadata.baseHeadSha().equalsIgnoreCase(remoteHeadSha) && !command.allowUnchangedTakeover()) {
                 throw new ConflictException("Takeover branch has no new commits to continue");
             }
             if (!runBranchSyncService.isAncestor(ctx.run(), metadata.baseHeadSha(), remoteHeadSha)) {
@@ -207,6 +208,7 @@ public class HumanTakeoverService {
                             "takeover_branch", metadata.branch(),
                             "takeover_base_head_sha", metadata.baseHeadSha(),
                             "takeover_remote_head_sha", remoteHeadSha,
+                            "allow_unchanged_takeover", command.allowUnchangedTakeover(),
                             "error_message", ex.getMessage()
                     )
             );
@@ -264,6 +266,7 @@ public class HumanTakeoverService {
                         "takeover_branch", metadata.branch(),
                         "takeover_base_head_sha", metadata.baseHeadSha(),
                         "takeover_remote_head_sha", remoteHeadSha,
+                        "allow_unchanged_takeover", command.allowUnchangedTakeover(),
                         "comment", TextUtil.trimToNull(command.comment())
                 )
         );

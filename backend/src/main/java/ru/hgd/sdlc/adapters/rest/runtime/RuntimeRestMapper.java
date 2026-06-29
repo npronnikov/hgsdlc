@@ -151,7 +151,8 @@ public class RuntimeRestMapper {
         return new CompleteTakeoverCommand(
                 request.expectedGateVersion(),
                 request.comment(),
-                request.expectedRemoteHeadSha()
+                request.expectedRemoteHeadSha(),
+                Boolean.TRUE.equals(request.allowUnchangedTakeover())
         );
     }
 

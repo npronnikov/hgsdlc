@@ -7,6 +7,7 @@ import {
   ConfigProvider,
   Descriptions,
   Drawer,
+  Empty,
   Grid,
   Input,
   Modal,
@@ -40,10 +41,32 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../HumanFormViewer.jsx';
 import { apiRequest } from '../../api/request.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
-import { getTakeoverPanelConfig } from '../../utils/humanGateTakeoverDrawer.js';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 
 const { Title, Text } = Typography;
+const TAKEOVER_NO_NEW_COMMITS_CONFLICT = 'conflict: Takeover branch has no new commits to continue';
+const TAKEOVER_PANEL_CONFIG = {
+  start: {
+    drawerTitle: 'Human Takeover',
+    kicker: 'Current action',
+    title: 'You are starting human takeover for this gate.',
+    description: 'Runtime will freeze this gate, snapshot and push the current work branch, then hand control to you so you can continue in the remote repository.',
+    followUp: 'Next: make changes in the remote repository, commit and push them, then come back here and click Pull Diff.',
+    submitText: 'Start takeover',
+    submitAction: 'takeover-start',
+    showExpectedRemoteHeadSha: false,
+  },
+  continue: {
+    drawerTitle: 'End Human Takeover',
+    kicker: 'Current action',
+    title: 'You are ending human takeover for this gate.',
+    description: 'After you pull the latest remote changes into this gate and verify the diff, press End Takeover to resume the flow.',
+    followUp: null,
+    submitText: 'End Takeover',
+    submitAction: 'takeover-continue',
+    showExpectedRemoteHeadSha: true,
+  },
+};
 
 function encodeBase64(value) {
   const bytes = new TextEncoder().encode(value);
@@ -101,6 +124,12 @@ function shortSha(value) {
     return '—';
   }
   return String(value).slice(0, 10);
+}
+
+function isNoNewTakeoverCommitsConflict(error) {
+  const messageText = String(error?.message || '');
+  return messageText.includes(TAKEOVER_NO_NEW_COMMITS_CONFLICT)
+    || messageText.includes('Takeover branch has no new commits to continue');
 }
 
 function buildTree(changesList) {
@@ -345,7 +374,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const isTakeoverInProgress = gate?.status === 'takeover_in_progress' || run?.status === 'human_takeover';
   const canStartTakeover = isApproval && gate?.status === 'awaiting_decision' && run?.status === 'waiting_gate';
   const canContinueTakeover = isApproval && isTakeoverInProgress;
-  const takeoverPanelConfig = useMemo(() => getTakeoverPanelConfig(takeoverPanelMode), [takeoverPanelMode]);
+  const takeoverPanelConfig = useMemo(() => (
+    takeoverPanelMode ? TAKEOVER_PANEL_CONFIG[takeoverPanelMode] || null : null
+  ), [takeoverPanelMode]);
   const editableArtifacts = Array.isArray(gate?.payload?.human_input_artifacts) ? gate.payload.human_input_artifacts : [];
   const editablePaths = useMemo(
     () => editableArtifacts.map((artifact) => artifactEditablePath(artifact)).filter(Boolean),
@@ -359,6 +390,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
     return list.filter((item) => matchesAnyEditablePath(item.path, editablePaths));
   }, [changes, editablePaths, isInput]);
+  const showTakeoverEmptyDiffState = isTakeoverInProgress && filteredChanges.length === 0;
   const viewFiles = useMemo(() => filteredChanges.map((item) => item.path), [filteredChanges]);
   const treeData = useMemo(() => buildTree(filteredChanges), [filteredChanges]);
 
@@ -935,7 +967,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
   };
 
-  const continueTakeover = async () => {
+  const continueTakeover = async (allowUnchangedTakeover = false) => {
     if (!gate) {
       return false;
     }
@@ -947,6 +979,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
           expected_gate_version: gate.resource_version,
           comment: takeoverComment || null,
           expected_remote_head_sha: takeoverExpectedRemoteHeadSha.trim() || null,
+          allow_unchanged_takeover: allowUnchangedTakeover,
         }),
       });
       message.success('Takeover changes accepted, resuming flow');
@@ -958,6 +991,16 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       }
       return true;
     } catch (err) {
+      if (!allowUnchangedTakeover && isNoNewTakeoverCommitsConflict(err)) {
+        Modal.confirm({
+          title: 'No new remote commits found',
+          content: 'The takeover branch has no new remote commits since takeover started. Continue anyway?',
+          okText: 'Continue anyway',
+          cancelText: 'Cancel',
+          onOk: () => continueTakeover(true),
+        });
+        return false;
+      }
       message.error(err.message || 'Failed to continue flow');
       await refresh();
       return false;
@@ -1080,46 +1123,53 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
               </pre>
             </Card>
             <Card title="Changed Files" loading={loading} className="human-approval-file-list">
-              <Tree
-                showLine={{ showLeafIcon: false }}
-                blockNode
-                treeData={treeData}
-                defaultExpandAll
-                switcherIcon={({ isLeaf, expanded }) => (isLeaf ? null : (expanded ? '-' : '+'))}
-                selectedKeys={selectedPath ? [selectedPath] : []}
-                onSelect={(keys, info) => {
-                  if (!info?.node?.isLeaf) {
-                    return;
-                  }
-                  setSelectedPath(String(info?.node?.path || keys[0] || ''));
-                }}
-                titleRender={(node) => {
-                  const editable = node.isLeaf && matchesAnyEditablePath(node.path, editablePaths);
-                  const ch = node.change;
-                  const statusKey = String(ch?.status || '').toLowerCase();
-                  const statusLabel = STATUS_LABELS[statusKey];
-                  const isViewed = node.isLeaf && viewedFiles.has(node.path);
-                  return (
-                    <span className={`hg-tree-node${isViewed ? ' hg-tree-node--viewed' : ''}`}>
-                      <span className="hg-tree-node-name">{node.title}</span>
-                      {editable && <EditOutlined style={{ marginLeft: 4, opacity: 0.6, fontSize: 12 }} />}
-                      {ch && (
-                        <span className="hg-tree-node-meta">
-                          {statusLabel && <span className={`hg-tree-badge hg-tree-badge--${statusKey}`}>{statusLabel}</span>}
-                          {ch.is_binary ? (
-                            <span className="hg-tree-binary">binary</span>
-                          ) : (
-                            <>
-                              {ch.added > 0 && <span className="hg-tree-added">+{ch.added}</span>}
-                              {ch.removed > 0 && <span className="hg-tree-removed">-{ch.removed}</span>}
-                            </>
-                          )}
-                        </span>
-                      )}
-                    </span>
-                  );
-                }}
-              />
+              {treeData.length === 0 ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={<Text strong>No changes yet</Text>}
+                />
+              ) : (
+                <Tree
+                  showLine={{ showLeafIcon: false }}
+                  blockNode
+                  treeData={treeData}
+                  defaultExpandAll
+                  switcherIcon={({ isLeaf, expanded }) => (isLeaf ? null : (expanded ? '-' : '+'))}
+                  selectedKeys={selectedPath ? [selectedPath] : []}
+                  onSelect={(keys, info) => {
+                    if (!info?.node?.isLeaf) {
+                      return;
+                    }
+                    setSelectedPath(String(info?.node?.path || keys[0] || ''));
+                  }}
+                  titleRender={(node) => {
+                    const editable = node.isLeaf && matchesAnyEditablePath(node.path, editablePaths);
+                    const ch = node.change;
+                    const statusKey = String(ch?.status || '').toLowerCase();
+                    const statusLabel = STATUS_LABELS[statusKey];
+                    const isViewed = node.isLeaf && viewedFiles.has(node.path);
+                    return (
+                      <span className={`hg-tree-node${isViewed ? ' hg-tree-node--viewed' : ''}`}>
+                        <span className="hg-tree-node-name">{node.title}</span>
+                        {editable && <EditOutlined style={{ marginLeft: 4, opacity: 0.6, fontSize: 12 }} />}
+                        {ch && (
+                          <span className="hg-tree-node-meta">
+                            {statusLabel && <span className={`hg-tree-badge hg-tree-badge--${statusKey}`}>{statusLabel}</span>}
+                            {ch.is_binary ? (
+                              <span className="hg-tree-binary">binary</span>
+                            ) : (
+                              <>
+                                {ch.added > 0 && <span className="hg-tree-added">+{ch.added}</span>}
+                                {ch.removed > 0 && <span className="hg-tree-removed">-{ch.removed}</span>}
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  }}
+                />
+              )}
             </Card>
           </div>
         </Col>
@@ -1387,6 +1437,20 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                       </Button>
                     </div>
                   )}
+                </div>
+              ) : showTakeoverEmptyDiffState ? (
+                <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={(
+                      <Space direction="vertical" size={6} style={{ maxWidth: 520 }}>
+                        <Text strong>Diff is empty for now</Text>
+                        <Text type="secondary">
+                          Make changes in the remote repository, commit and push them, then click Pull Diff here to load the latest changes.
+                        </Text>
+                      </Space>
+                    )}
+                  />
                 </div>
               ) : diffMode === 'patch' && patchContent ? (
                 <div className="human-gate-fill-pane hg-patch-view">

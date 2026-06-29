@@ -581,7 +581,8 @@ public class RuntimeController {
     public record GateTakeoverContinueRequest(
             @JsonProperty("expected_gate_version") Long expectedGateVersion,
             @JsonProperty("comment") String comment,
-            @JsonProperty("expected_remote_head_sha") String expectedRemoteHeadSha
+            @JsonProperty("expected_remote_head_sha") String expectedRemoteHeadSha,
+            @JsonProperty("allow_unchanged_takeover") Boolean allowUnchangedTakeover
     ) {}
 
     public record ArtifactContentResponse(
