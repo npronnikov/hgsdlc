@@ -13,6 +13,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.transaction.annotation.Transactional;
+
+@Transactional
 public class WebhookRepositoryImpl implements WebhookRepository {
     private final OutboundHookJpaRepository outboundHooks;
     private final InboundHookJpaRepository inboundHooks;
