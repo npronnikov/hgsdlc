@@ -3,6 +3,9 @@
 
 export const ACTIVE_NODE_EXEC_STATUSES = ['running', 'waiting_gate'];
 
+// Статусы Run, при которых прогон считается «активным» (идёт поллинг).
+export const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
+
 export function formatDate(value) {
   if (!value) {
     return '—';
