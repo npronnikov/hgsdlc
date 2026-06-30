@@ -1,38 +1,52 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import {
   HashRouter, Navigate, Route, Routes, useLocation, useParams,
 } from 'react-router-dom';
 import { Spin } from 'antd';
 import AppShell from './components/AppShell.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Login from './pages/Login.jsx';
-import Overview from './pages/Overview.jsx';
-import Projects from './pages/Projects.jsx';
-import Flows from './pages/Flows.jsx';
-import FlowEditor from './pages/FlowEditor.jsx';
-import Rules from './pages/Rules.jsx';
-import RuleEditor from './pages/RuleEditor.jsx';
-import Skills from './pages/Skills.jsx';
-import SkillEditor from './pages/SkillEditor.jsx';
-import Requests from './pages/Requests.jsx';
-import RunLaunch from './pages/RunLaunch.jsx';
-import RunConsole from './pages/RunConsole.jsx';
-import GatesInbox from './pages/GatesInbox.jsx';
-import HumanGate from './pages/HumanGate.jsx';
-import Settings from './pages/Settings.jsx';
-import AuditRuntime from './pages/AuditRuntime.jsx';
-import AuditAgent from './pages/AuditAgent.jsx';
-import AuditReview from './pages/AuditReview.jsx';
-import Autonomy from './pages/Autonomy.jsx';
-import PromptPackage from './pages/PromptPackage.jsx';
-import Artifacts from './pages/Artifacts.jsx';
-import DeltaSummary from './pages/DeltaSummary.jsx';
-import Users from './pages/Users.jsx';
-import ProductPipelineMvp from './pages/ProductPipelineMvp.jsx';
-import Benchmark from './pages/Benchmark.jsx';
-import BenchmarkLab from './pages/BenchmarkLab.jsx';
-import FlowDebugger from './pages/FlowDebugger.jsx';
-import Schedule from './pages/Schedule.jsx';
+// Code-splitting (H5): страницы грузятся лениво, чтобы не тянуть весь UI
+// (monaco/mermaid/reactflow + 2200-строчные страницы) в стартовый бандл.
+// Login оставлен eager — он нужен на первом рендере.
+const Overview = lazy(() => import('./pages/Overview.jsx'));
+const Projects = lazy(() => import('./pages/Projects.jsx'));
+const Flows = lazy(() => import('./pages/Flows.jsx'));
+const FlowEditor = lazy(() => import('./pages/FlowEditor.jsx'));
+const Rules = lazy(() => import('./pages/Rules.jsx'));
+const RuleEditor = lazy(() => import('./pages/RuleEditor.jsx'));
+const Skills = lazy(() => import('./pages/Skills.jsx'));
+const SkillEditor = lazy(() => import('./pages/SkillEditor.jsx'));
+const Requests = lazy(() => import('./pages/Requests.jsx'));
+const RunLaunch = lazy(() => import('./pages/RunLaunch.jsx'));
+const RunConsole = lazy(() => import('./pages/RunConsole.jsx'));
+const GatesInbox = lazy(() => import('./pages/GatesInbox.jsx'));
+const HumanGate = lazy(() => import('./pages/HumanGate.jsx'));
+const Settings = lazy(() => import('./pages/Settings.jsx'));
+const AuditRuntime = lazy(() => import('./pages/AuditRuntime.jsx'));
+const AuditAgent = lazy(() => import('./pages/AuditAgent.jsx'));
+const AuditReview = lazy(() => import('./pages/AuditReview.jsx'));
+const Autonomy = lazy(() => import('./pages/Autonomy.jsx'));
+const PromptPackage = lazy(() => import('./pages/PromptPackage.jsx'));
+const Artifacts = lazy(() => import('./pages/Artifacts.jsx'));
+const DeltaSummary = lazy(() => import('./pages/DeltaSummary.jsx'));
+const Users = lazy(() => import('./pages/Users.jsx'));
+const ProductPipelineMvp = lazy(() => import('./pages/ProductPipelineMvp.jsx'));
+const Benchmark = lazy(() => import('./pages/Benchmark.jsx'));
+const BenchmarkLab = lazy(() => import('./pages/BenchmarkLab.jsx'));
+const FlowDebugger = lazy(() => import('./pages/FlowDebugger.jsx'));
+const Schedule = lazy(() => import('./pages/Schedule.jsx'));
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
+
+const CATALOG_EDITOR_ROLES = ['ADMIN', 'FLOW_CONFIGURATOR'];
+
+function PageFallback() {
+  return (
+    <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
+      <Spin size="large" />
+    </div>
+  );
+}
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
@@ -74,9 +88,11 @@ function LegacyBenchmarkLabRedirect() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <HashRouter>
-        <Routes>
+    <ErrorBoundary>
+      <AuthProvider>
+        <HashRouter>
+          <Suspense fallback={<PageFallback />}>
+            <Routes>
           <Route path="/login" element={<Login />} />
           <Route
             path="/"
@@ -98,8 +114,22 @@ export default function App() {
                 </RequireAnyRole>
               )}
             />
-            <Route path="flows/:flowId" element={<FlowEditor />} />
-            <Route path="flow-editor" element={<FlowEditor />} />
+            <Route
+              path="flows/:flowId"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <FlowEditor />
+                </RequireAnyRole>
+              )}
+            />
+            <Route
+              path="flow-editor"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <FlowEditor />
+                </RequireAnyRole>
+              )}
+            />
             <Route path="rules" element={<Rules />} />
             <Route
               path="rules/create"
@@ -109,8 +139,22 @@ export default function App() {
                 </RequireAnyRole>
               )}
             />
-            <Route path="rules/:ruleId" element={<RuleEditor />} />
-            <Route path="rule-editor" element={<RuleEditor />} />
+            <Route
+              path="rules/:ruleId"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <RuleEditor />
+                </RequireAnyRole>
+              )}
+            />
+            <Route
+              path="rule-editor"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <RuleEditor />
+                </RequireAnyRole>
+              )}
+            />
             <Route path="skills" element={<Skills />} />
             <Route
               path="skills/create"
@@ -120,8 +164,22 @@ export default function App() {
                 </RequireAnyRole>
               )}
             />
-            <Route path="skills/:skillId" element={<SkillEditor />} />
-            <Route path="skill-editor" element={<SkillEditor />} />
+            <Route
+              path="skills/:skillId"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <SkillEditor />
+                </RequireAnyRole>
+              )}
+            />
+            <Route
+              path="skill-editor"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <SkillEditor />
+                </RequireAnyRole>
+              )}
+            />
             <Route path="requests" element={<Requests />} />
             <Route path="run-launch" element={<RunLaunch />} />
             <Route path="run-console" element={<RunConsole />} />
@@ -155,8 +213,10 @@ export default function App() {
             <Route path="publication-queue" element={<Navigate to="/requests" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/overview" replace />} />
-        </Routes>
-      </HashRouter>
-    </AuthProvider>
+            </Routes>
+          </Suspense>
+        </HashRouter>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

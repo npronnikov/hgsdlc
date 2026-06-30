@@ -67,17 +67,21 @@ function LiveGraphCanvas({ flowSnapshot, nodeExecutions, activeNodeId, isActive,
       prevActiveRef.current = activeNodeId;
       const node = nodes.find((n) => n.id === activeNodeId);
       if (node) {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           setCenter(node.position.x + 110, node.position.y + 45, { zoom: 1.2, duration: 400 });
         }, 50);
+        return () => clearTimeout(timer);
       }
     }
+    return undefined;
   }, [activeNodeId, nodes, setCenter]);
 
   useEffect(() => {
     if (!isActive && nodes.length > 0) {
-      setTimeout(() => fitView({ duration: 400, padding: 0.15 }), 100);
+      const timer = setTimeout(() => fitView({ duration: 400, padding: 0.15 }), 100);
+      return () => clearTimeout(timer);
     }
+    return undefined;
   }, [isActive, fitView, nodes.length]);
 
   const handleNodeClick = useCallback(

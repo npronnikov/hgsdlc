@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { apiRequest } from '../api/request.js';
+import { apiRequest, UNAUTHORIZED_EVENT } from '../api/request.js';
 
 const AuthContext = createContext(null);
 
@@ -46,6 +46,18 @@ export function AuthProvider({ children }) {
       isMounted = false;
     };
   }, [token, user]);
+
+  // M2: глобальный разлогин при 401 от любого запроса (протух токен).
+  // apiRequest уже очистил localStorage и не шлёт событие для /auth/* —
+  // здесь только сбрасываем состояние, дальше RequireAuth уводит на /login.
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setToken(null);
+      setUser(null);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, []);
 
   const login = async (username, password) => {
     const response = await apiRequest('/auth/login', {

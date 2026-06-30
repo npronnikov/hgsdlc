@@ -1,5 +1,17 @@
 const API_PREFIX = '/api';
 
+// Имя глобального события, на которое подписывается AuthProvider, чтобы
+// разлогинить пользователя при протухшем токене (M2). Исключаем сам /auth/*,
+// иначе неверный логин/логаут вызывал бы ложный разлогин-цикл.
+export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
+
+function notifyUnauthorized(path) {
+  if (typeof window === 'undefined') return;
+  if (typeof path === 'string' && path.startsWith('/auth/')) return;
+  localStorage.removeItem('authToken');
+  window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+}
+
 export async function apiRequest(path, options = {}) {
   const token = localStorage.getItem('authToken');
   const headers = {
@@ -17,6 +29,9 @@ export async function apiRequest(path, options = {}) {
   });
 
   if (!response.ok) {
+    if (response.status === 401) {
+      notifyUnauthorized(path);
+    }
     const contentType = response.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
       const payload = await response.json();

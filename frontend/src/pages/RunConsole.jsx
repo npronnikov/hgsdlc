@@ -49,6 +49,14 @@ import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import { apiRequest } from '../api/request.js';
 import { shouldShowRunConsoleGate } from '../utils/runConsoleGatePolicy.js';
+import {
+  INFO_PANEL_DEFAULT_HEIGHT_RATIO,
+  INFO_PANEL_MIN_HEIGHT_PX,
+  GRAPH_PANEL_MIN_HEIGHT_PX,
+  PANEL_RESIZER_HEIGHT_PX,
+  readStoredInfoPanelHeight,
+  storeInfoPanelHeight,
+} from '../utils/infoPanelHeight.js';
 
 const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
@@ -62,10 +70,6 @@ const RUN_CONSOLE_VIEW_PANELS = [
 const MAX_NOTIFIED_GATES = 20;
 const NOTIFIED_GATES_STORAGE_KEY = 'runConsole.notifiedGates';
 const INFO_PANEL_HEIGHT_STORAGE_KEY = 'runConsole.infoPanelHeightPx';
-const INFO_PANEL_DEFAULT_HEIGHT_RATIO = 0.34;
-const INFO_PANEL_MIN_HEIGHT_PX = 220;
-const GRAPH_PANEL_MIN_HEIGHT_PX = 260;
-const PANEL_RESIZER_HEIGHT_PX = 10;
 const RUN_LIST_PAGE_SIZE = 10;
 const RUN_LIST_SCROLL_Y_FULL_HEIGHT = 'calc(100dvh - 330px)';
 
@@ -108,33 +112,6 @@ function markGateNotified(key) {
   current.push(key);
   const trimmed = current.slice(-MAX_NOTIFIED_GATES);
   writeNotifiedGatesToSession(trimmed);
-}
-
-function readStoredInfoPanelHeight() {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(INFO_PANEL_HEIGHT_STORAGE_KEY);
-    const parsed = Number.parseFloat(raw || '');
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return null;
-    }
-    return parsed;
-  } catch (_) {
-    return null;
-  }
-}
-
-function storeInfoPanelHeight(height) {
-  if (typeof window === 'undefined' || !window.localStorage || !Number.isFinite(height) || height <= 0) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(INFO_PANEL_HEIGHT_STORAGE_KEY, String(Math.round(height)));
-  } catch (_) {
-    // ignore localStorage errors
-  }
 }
 
 function formatDate(value) {
@@ -1061,7 +1038,7 @@ function RunDetailView({ runId }) {
   const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
   const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
   const [isTimelineFullscreen, setIsTimelineFullscreen] = useState(false);
-  const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
+  const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY));
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
   const notificationPermissionRequestedRef = useRef(false);
@@ -1445,7 +1422,7 @@ function RunDetailView({ runId }) {
     if (!Number.isFinite(infoPanelHeightPx) || infoPanelHeightPx <= 0) {
       return;
     }
-    storeInfoPanelHeight(infoPanelHeightPx);
+    storeInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY, infoPanelHeightPx);
   }, [infoPanelHeightPx]);
 
   const startInfoPanelResize = useCallback((event) => {
