@@ -1,4 +1,4 @@
-import { Suspense, lazy } from 'react';
+import { lazy } from 'react';
 import {
   HashRouter, Navigate, Route, Routes, useLocation, useParams,
 } from 'react-router-dom';
@@ -39,14 +39,6 @@ const Schedule = lazy(() => import('./pages/Schedule.jsx'));
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
 
 const CATALOG_EDITOR_ROLES = ['ADMIN', 'FLOW_CONFIGURATOR'];
-
-function PageFallback() {
-  return (
-    <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
-      <Spin size="large" />
-    </div>
-  );
-}
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
@@ -90,9 +82,8 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <HashRouter>
-          <Suspense fallback={<PageFallback />}>
-            <Routes>
+        <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <Routes>
           <Route path="/login" element={<Login />} />
           <Route
             path="/"
@@ -213,8 +204,7 @@ export default function App() {
             <Route path="publication-queue" element={<Navigate to="/requests" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/overview" replace />} />
-            </Routes>
-          </Suspense>
+          </Routes>
         </HashRouter>
       </AuthProvider>
     </ErrorBoundary>

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Layout, Menu, Space, Avatar, Typography, Dropdown } from 'antd';
+import { Suspense, useEffect, useState } from 'react';
+import { Layout, Menu, Space, Avatar, Typography, Dropdown, Spin } from 'antd';
 import {
   ApartmentOutlined,
   AuditOutlined,
@@ -477,7 +477,19 @@ export default function AppShell() {
           </div>
         </Header>
         <Content className="hg-content">
-          <Outlet />
+          {/* Suspense ограничен областью контента: при ленивой загрузке страницы
+              сам каркас (Sider/Header) остаётся смонтированным, поэтому страницы
+              монтируются один раз (иначе boundary над AppShell перемонтировал
+              весь каркас и эффекты страниц срабатывали дважды). */}
+          <Suspense
+            fallback={(
+              <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}>
+                <Spin size="large" />
+              </div>
+            )}
+          >
+            <Outlet />
+          </Suspense>
         </Content>
       </Layout>
     </Layout>
