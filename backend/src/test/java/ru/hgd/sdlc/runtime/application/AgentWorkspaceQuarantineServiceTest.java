@@ -358,6 +358,40 @@ class AgentWorkspaceQuarantineServiceTest {
     }
 
     @Test
+    void quarantineRollbackRestoresTrackedFilesIntoGitIndexWhenManifestWriteFails() throws Exception {
+        Path projectRoot = initGitRepo("manifest-write-fails-tracked");
+        Files.createDirectories(projectRoot.resolve(".qwen"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve("QWEN.md"), "tracked QWEN.md\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        WorkspacePort failingManifestWrite = Mockito.spy(new DefaultWorkspaceAdapter());
+        Mockito.doThrow(new IOException("disk full"))
+                .when(failingManifestWrite)
+                .writeString(
+                        Mockito.argThat(p -> p != null && p.toString().endsWith("quarantine.json")),
+                        Mockito.anyString(),
+                        Mockito.any(Charset.class)
+                );
+
+        AgentWorkspaceQuarantineService service =
+                serviceWithRuntimeAgent("qwen", "flow_only", failingManifestWrite);
+
+        Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.quarantineCurrentAgentWorkspace(runForAgent("qwen"), projectRoot, "flow_only")
+        );
+
+        Assertions.assertTrue(Files.exists(projectRoot.resolve(".qwen/settings.json")));
+        Assertions.assertEquals(
+                "{\"mode\":\"project\"}\n",
+                Files.readString(projectRoot.resolve(".qwen/settings.json"), StandardCharsets.UTF_8)
+        );
+        Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain"));
+    }
+
+    @Test
     void bestEffortRestoreContinuesAfterMissingQuarantineSource() throws Exception {
         Path projectRoot = initGitRepo("best-effort-missing-source");
         Files.createDirectories(projectRoot.resolve(".qwen"));

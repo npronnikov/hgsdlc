@@ -79,7 +79,7 @@ public class AgentWorkspaceQuarantineService {
                 // Files were already physically moved into quarantine, but the manifest — the only
                 // record restore relies on — failed to persist. Roll the moves back so the project
                 // files are not orphaned, then propagate the original failure.
-                rollbackQuarantineMoves(moves);
+                rollbackQuarantineMoves(projectRoot, moves);
                 throw ex;
             }
         }
@@ -182,7 +182,7 @@ public class AgentWorkspaceQuarantineService {
 
         deleteRecursively(quarantineTarget);
         movePath(sourcePath, quarantineTarget);
-        moves.add(new QuarantineMove(quarantineTarget, sourcePath));
+        moves.add(new QuarantineMove(quarantineTarget, sourcePath, relativePath, tracked));
         if (tracked) {
             cleanGitIndexBestEffort(projectRoot, relativePath);
         }
@@ -200,11 +200,14 @@ public class AgentWorkspaceQuarantineService {
         return true;
     }
 
-    private void rollbackQuarantineMoves(List<QuarantineMove> moves) {
+    private void rollbackQuarantineMoves(Path projectRoot, List<QuarantineMove> moves) {
         for (int i = moves.size() - 1; i >= 0; i--) {
             QuarantineMove move = moves.get(i);
             try {
                 movePath(move.quarantineTarget(), move.originalPath());
+                if (move.tracked()) {
+                    restoreGitIndexBestEffort(projectRoot, move.relativePath().toString());
+                }
             } catch (RuntimeException ex) {
                 // Best-effort rollback: keep undoing the rest and never mask the original failure.
                 log.error(
@@ -723,7 +726,7 @@ public class AgentWorkspaceQuarantineService {
     private record PathSpec(Path relativePath, boolean quarantineOriginal) {
     }
 
-    private record QuarantineMove(Path quarantineTarget, Path originalPath) {
+    private record QuarantineMove(Path quarantineTarget, Path originalPath, Path relativePath, boolean tracked) {
     }
 
     public static final class Manifest {
