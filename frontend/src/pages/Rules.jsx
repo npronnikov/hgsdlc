@@ -115,7 +115,7 @@ export default function Rules() {
     setFilters((prev) => (prev.codingAgent ? prev : { ...prev, codingAgent: runtimeCodingAgent }));
   }, [runtimeCodingAgent, runtimeLoaded]);
 
-  const loadRules = async ({ cursor = null, append = false } = {}) => {
+  const loadRules = async ({ cursor = null, append = false, signal = null } = {}) => {
     if (append) {
       setLoadingMore(true);
     } else {
@@ -130,7 +130,7 @@ export default function Rules() {
       if (filters.status) params.set('status', filters.status);
       params.set('lifecycleStatus', 'active');
 
-      const data = await apiRequest(`/rules/query?${params.toString()}`);
+      const data = await apiRequest(`/rules/query?${params.toString()}`, signal ? { signal } : undefined);
       const mapped = (data.items || []).map((rule) => ({
         key: rule.rule_id,
         name: rule.title || rule.rule_id,
@@ -155,21 +155,30 @@ export default function Rules() {
       setNextCursor(data.next_cursor || null);
       setHasMore(Boolean(data.has_more));
     } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted) {
+        return;
+      }
       message.error(err.message || 'Failed to load Rules');
     } finally {
-      if (append) {
-        setLoadingMore(false);
-      } else {
-        setLoading(false);
+      if (!signal?.aborted) {
+        if (append) {
+          setLoadingMore(false);
+        } else {
+          setLoading(false);
+        }
       }
     }
   };
 
   useEffect(() => {
+    const controller = new AbortController();
     const handle = setTimeout(() => {
-      loadRules({ cursor: null, append: false });
+      loadRules({ cursor: null, append: false, signal: controller.signal });
     }, 250);
-    return () => clearTimeout(handle);
+    return () => {
+      clearTimeout(handle);
+      controller.abort();
+    };
   }, [
     filters.search,
     filters.codingAgent,

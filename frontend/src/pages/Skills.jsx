@@ -115,7 +115,7 @@ export default function Skills() {
     setFilters((prev) => (prev.codingAgent ? prev : { ...prev, codingAgent: runtimeCodingAgent }));
   }, [runtimeCodingAgent, runtimeLoaded]);
 
-  const loadSkills = async ({ cursor = null, append = false } = {}) => {
+  const loadSkills = async ({ cursor = null, append = false, signal = null } = {}) => {
     if (append) {
       setLoadingMore(true);
     } else {
@@ -130,7 +130,7 @@ export default function Skills() {
       if (filters.status) params.set('status', filters.status);
       params.set('lifecycleStatus', 'active');
 
-      const data = await apiRequest(`/skills/query?${params.toString()}`);
+      const data = await apiRequest(`/skills/query?${params.toString()}`, signal ? { signal } : undefined);
       const mapped = (data.items || []).map((skill) => ({
         key: skill.skill_id,
         name: skill.name || skill.skill_id,
@@ -155,21 +155,30 @@ export default function Skills() {
       setNextCursor(data.next_cursor || null);
       setHasMore(Boolean(data.has_more));
     } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted) {
+        return;
+      }
       message.error(err.message || 'Failed to load Skills');
     } finally {
-      if (append) {
-        setLoadingMore(false);
-      } else {
-        setLoading(false);
+      if (!signal?.aborted) {
+        if (append) {
+          setLoadingMore(false);
+        } else {
+          setLoading(false);
+        }
       }
     }
   };
 
   useEffect(() => {
+    const controller = new AbortController();
     const handle = setTimeout(() => {
-      loadSkills({ cursor: null, append: false });
+      loadSkills({ cursor: null, append: false, signal: controller.signal });
     }, 250);
-    return () => clearTimeout(handle);
+    return () => {
+      clearTimeout(handle);
+      controller.abort();
+    };
   }, [
     filters.search,
     filters.codingAgent,
