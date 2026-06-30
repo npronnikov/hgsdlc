@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.webhook.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -67,7 +68,7 @@ public class HookDispatchService {
         }
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void dispatch(UUID runId, WebhookEvent event) {
         if (runId == null || event == null || !hookManagementService.isOutboundEnabled()) {
             return;

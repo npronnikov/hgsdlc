@@ -10,10 +10,12 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -301,11 +303,105 @@ class AgentWorkspaceQuarantineServiceTest {
         Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain", "--", ".qwen"));
     }
 
+    @Test
+    void prepareGitCleanViewIgnoresDirtyMarkdownRulesUnderProjectOnlyPolicy() throws Exception {
+        Path projectRoot = initGitRepo("project-only-md");
+        Files.createDirectories(projectRoot.resolve(".claude"));
+        Files.writeString(projectRoot.resolve(".claude/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve("CLAUDE.md"), "project rules\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("claude", "project_only");
+        RunEntity run = runForAgent("claude");
+        // project_only leaves CLAUDE.md in place — it is not quarantined.
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        // The agent legitimately edits the project-owned markdown rules in place.
+        Files.writeString(projectRoot.resolve("CLAUDE.md"), "project rules edited by agent\n", StandardCharsets.UTF_8);
+
+        // Must not throw: the dirty markdown was intentionally left untouched by the policy.
+        Assertions.assertDoesNotThrow(() -> service.prepareGitCleanView(run, projectRoot));
+    }
+
+    @Test
+    void quarantineRollsBackMovedFilesWhenManifestWriteFails() throws Exception {
+        Path projectRoot = tempDir.resolve("manifest-write-fails");
+        Files.createDirectories(projectRoot);
+        Files.writeString(projectRoot.resolve("QWEN.md"), "original QWEN.md", StandardCharsets.UTF_8);
+
+        WorkspacePort failingManifestWrite = Mockito.spy(new DefaultWorkspaceAdapter());
+        Mockito.doThrow(new IOException("disk full"))
+                .when(failingManifestWrite)
+                .writeString(
+                        Mockito.argThat(p -> p != null && p.toString().endsWith("quarantine.json")),
+                        Mockito.anyString(),
+                        Mockito.any(Charset.class)
+                );
+
+        AgentWorkspaceQuarantineService service =
+                serviceWithRuntimeAgent("qwen", "flow_only", failingManifestWrite);
+
+        Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.quarantineCurrentAgentWorkspace(runForAgent("qwen"), projectRoot, "flow_only")
+        );
+
+        // The file was physically moved into quarantine, but the manifest write failed.
+        // Rollback must return it to the project so it is not orphaned (restore relies on the manifest).
+        Assertions.assertTrue(Files.exists(projectRoot.resolve("QWEN.md")));
+        Assertions.assertEquals(
+                "original QWEN.md",
+                Files.readString(projectRoot.resolve("QWEN.md"), StandardCharsets.UTF_8)
+        );
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".hgsdlc/quarantine/original/QWEN.md")));
+    }
+
+    @Test
+    void bestEffortRestoreContinuesAfterMissingQuarantineSource() throws Exception {
+        Path projectRoot = initGitRepo("best-effort-missing-source");
+        Files.createDirectories(projectRoot.resolve(".qwen"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve("QWEN.md"), "original-qwen-md\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        RunEntity run = runForAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "flow_only");
+
+        // Simulate a lost quarantine source for .qwen while a runtime .qwen exists at the project path.
+        // Processed first (insertion order), this entry hits the "runtime path exists but source missing" branch.
+        deleteRecursively(projectRoot.resolve(".hgsdlc/quarantine/original/.qwen"));
+        Files.createDirectories(projectRoot.resolve(".qwen"));
+        Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
+
+        // Best-effort restore must not abort on the first error: the later QWEN.md entry has to be restored.
+        service.restoreBestEffort(run, projectRoot);
+
+        Assertions.assertEquals(
+                "original-qwen-md\n",
+                Files.readString(projectRoot.resolve("QWEN.md"), StandardCharsets.UTF_8)
+        );
+    }
+
     private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(String runtimeAgent) {
+        return serviceWithRuntimeAgent(runtimeAgent, "flow_only");
+    }
+
+    private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(String runtimeAgent, String rulesPolicy) {
+        return serviceWithRuntimeAgent(runtimeAgent, rulesPolicy, new DefaultWorkspaceAdapter());
+    }
+
+    private AgentWorkspaceQuarantineService serviceWithRuntimeAgent(
+            String runtimeAgent,
+            String rulesPolicy,
+            WorkspacePort workspacePort
+    ) {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn(runtimeAgent);
-        Mockito.when(settingsService.getRuntimeAgentRulesPolicy(Mockito.anyString())).thenReturn("flow_only");
-        return new AgentWorkspaceQuarantineService(new DefaultWorkspaceAdapter(), new ObjectMapper(), settingsService);
+        Mockito.when(settingsService.getRuntimeAgentRulesPolicy(Mockito.anyString())).thenReturn(rulesPolicy);
+        return new AgentWorkspaceQuarantineService(workspacePort, new ObjectMapper(), settingsService);
     }
 
     private RunEntity runForAgent(String codingAgent) {

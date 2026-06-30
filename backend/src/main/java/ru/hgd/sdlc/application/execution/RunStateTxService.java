@@ -606,7 +606,16 @@ public class RunStateTxService {
         AuditEventEntity saved = auditEventRepository.save(event);
         logAuditEvent(saved);
         WebhookEvent.fromAuditEvent(eventType)
-                .ifPresent(webhookEvent -> hookDispatchService.dispatch(runId, webhookEvent));
+                .ifPresent(webhookEvent -> {
+                    try {
+                        hookDispatchService.dispatch(runId, webhookEvent);
+                    } catch (RuntimeException ex) {
+                        // Hook dispatch runs in its own REQUIRES_NEW transaction and is
+                        // best-effort: its failure must never abort the run-state transition.
+                        log.error("Webhook dispatch failed for run {} event {}: {}",
+                                runId, webhookEvent, ex.getMessage(), ex);
+                    }
+                });
         return saved;
     }
 
