@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,10 @@ class RunRepositoryTest extends RuntimeIntegrationTestBase {
     @Test
     void runEntityPersistsEnvironmentJson() {
         UUID scheduleId = UUID.randomUUID();
-        Instant scheduledFor = Instant.now();
+        // H2 хранит TIMESTAMP с микросекундной точностью; на Linux Instant.now()
+        // даёт наносекунды, и round-trip терял бы хвост (нано → микро). Усекаем до
+        // микросекунд, чтобы сравнение было детерминированным на любой платформе.
+        Instant scheduledFor = Instant.now().truncatedTo(ChronoUnit.MICROS);
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(UUID.randomUUID())
