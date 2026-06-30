@@ -152,6 +152,11 @@ public class AgentWorkspaceQuarantineService {
         boolean changed = false;
         changed |= restoreOriginals(projectRoot, manifest, agent, KIND_TRACKED_ORIGINAL, strict);
         changed |= restoreOriginals(projectRoot, manifest, agent, KIND_UNTRACKED_ORIGINAL, strict);
+        // Paths the runtime materialized where the project had no original (e.g. a
+        // freshly created .gigacode with injected skills) must be rolled back to
+        // their initial — absent — state, independent of rules_policy. Otherwise the
+        // flow would leave its own changes in the agent config dir at commit time.
+        changed |= deleteRuntimeOwnedPaths(projectRoot, manifest, agent);
         if (changed) {
             writeManifest(projectRoot, manifest);
         }
@@ -174,7 +179,10 @@ public class AgentWorkspaceQuarantineService {
 
         Path sourcePath = projectRoot.resolve(relativePath).normalize();
         if (!workspacePort.exists(sourcePath)) {
-            return false;
+            // No project original to preserve. Record the path as runtime-owned so the
+            // matching restore removes whatever the runtime materializes there and the
+            // path returns to its initial (absent) state — independent of rules_policy.
+            return upsertRuntimeOwnedEntry(manifest, agent, relativePath);
         }
 
         Path quarantineOriginalRoot = quarantineOriginalRoot(projectRoot);

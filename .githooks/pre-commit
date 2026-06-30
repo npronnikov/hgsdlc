@@ -1,0 +1,25 @@
+#!/usr/bin/env sh
+# Pre-commit gate: фронтовый ESLint должен проходить.
+# Запускается только когда в индекс попали .js/.jsx из frontend/ — бэкенд-only
+# коммиты не тормозим. Если eslint вернул ошибку (exit != 0) — коммит отклоняется.
+#
+# Включается автоматически через `npm ci`/`npm install` в frontend (prepare-скрипт
+# ставит core.hooksPath=.githooks). Вручную: git config core.hooksPath .githooks
+
+set -e
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- frontend/ | grep -E '\.(js|jsx)$' || true)
+if [ -z "$staged" ]; then
+  exit 0
+fi
+
+echo "[pre-commit] ESLint (frontend)…"
+if ! npm --prefix frontend run lint --silent; then
+  echo ""
+  echo "[pre-commit] ✖ ESLint нашёл ошибки — коммит отклонён."
+  echo "             Исправьте проблемы и повторите (или: npm --prefix frontend run lint)."
+  echo "             Обойти в исключительном случае: git commit --no-verify"
+  exit 1
+fi
+
+echo "[pre-commit] ✓ ESLint passed."

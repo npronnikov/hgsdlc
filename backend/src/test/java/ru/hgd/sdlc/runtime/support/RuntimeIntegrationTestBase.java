@@ -320,6 +320,11 @@ public abstract class RuntimeIntegrationTestBase {
             runCommand(tempDir, "git", "init", "--bare", remoteRepo.toAbsolutePath().toString());
             runCommand(seedRepo, "git", "remote", "add", "origin", remoteRepo.toAbsolutePath().toString());
             runCommand(seedRepo, "git", "push", "-u", "origin", "main");
+            // Bare-репозиторий создаётся с HEAD → init.defaultBranch (на CI это часто
+            // master). Без явного указания клон (например в commitFileToRemote) чекаутил
+            // бы master и пушил фикстуры в неверную ветку, а run работает с main. Жёстко
+            // выставляем HEAD удалёнки на main, чтобы клоны были детерминированы на любой ОС.
+            runCommand(remoteRepo, "git", "symbolic-ref", "HEAD", "refs/heads/main");
             return remoteRepo;
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to initialize git fixture repository", ex);

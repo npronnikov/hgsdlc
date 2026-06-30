@@ -11,6 +11,7 @@ import HumanGatePanel from "./HumanGatePanel.jsx";
 import RunCodeEditor from "./RunCodeEditor.jsx";
 import LiveGraph from "./LiveGraph.jsx";
 import NodeDetailPanel from "./NodeDetailPanel.jsx";
+import NodeExecDuration from "./NodeExecDuration.jsx";
 import { apiRequest } from "../../api/request.js";
 import { shouldShowRunConsoleGate } from "../../utils/runConsoleGatePolicy.js";
 import {
@@ -18,8 +19,8 @@ import {
   PANEL_RESIZER_HEIGHT_PX, readStoredInfoPanelHeight, storeInfoPanelHeight,
 } from "../../utils/infoPanelHeight.js";
 import {
-  ACTIVE_RUN_STATUSES, ACTIVE_NODE_EXEC_STATUSES, formatTokenCount, resolveRunType,
-  resolveWorkflowConfigAgent, nodeTimelineColor, formatNodeExecutionDuration,
+  ACTIVE_RUN_STATUSES, formatTokenCount, resolveRunType,
+  resolveWorkflowConfigAgent, nodeTimelineColor, isSamePollPayload,
 } from "../../utils/runConsoleFormat.js";
 import { hasGateBeenNotified, markGateNotified } from "../../utils/notifiedGates.js";
 import { useFullscreen } from "../../hooks/useFullscreen.js";
@@ -63,7 +64,6 @@ export default function RunDetailView({ runId }) {
   const [visiblePanels, setVisiblePanels] = useState(['run', 'graph', 'timeline', 'info']);
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY));
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
-  const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
   const notificationPermissionRequestedRef = useRef(false);
   const centerColumnRef = useRef(null);
   const graphPanelRef = useRef(null);
@@ -91,7 +91,11 @@ export default function RunDetailView({ runId }) {
     if (!runId) {
       return;
     }
-    setLoading(true);
+    // На фоновом (silent) поллинге не трогаем loading — флаг нужен только для
+    // первичного скелетона <Card loading>. Иначе каждые 2с было бы 2 ре-рендера.
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const settingsRequest = includeRuntimeSettings
         ? apiRequest('/settings/runtime')
@@ -105,13 +109,16 @@ export default function RunDetailView({ runId }) {
 
       const errors = [];
       if (runResult.status === 'fulfilled') {
-        setRun(runResult.value);
+        // Сохраняем прежнюю ссылку, если payload не изменился — React тогда
+        // не ре-рендерит дерево (LiveGraph/NodeDetailPanel мемоизированы).
+        setRun((prev) => (isSamePollPayload(prev, runResult.value) ? prev : runResult.value));
       } else {
         errors.push(runResult.reason);
       }
 
       if (nodeResult.status === 'fulfilled') {
-        setNodes(nodeResult.value || []);
+        const nextNodes = nodeResult.value || [];
+        setNodes((prev) => (isSamePollPayload(prev, nextNodes) ? prev : nextNodes));
       } else {
         errors.push(nodeResult.reason);
       }
@@ -125,6 +132,7 @@ export default function RunDetailView({ runId }) {
       }
 
       if (auditResult.status === 'fulfilled') {
+        // Примитив — React сам отсекает ре-рендер при равном значении.
         setAuditEventsCount(Number(auditResult.value?.count) || 0);
       } else {
         errors.push(auditResult.reason);
@@ -135,9 +143,29 @@ export default function RunDetailView({ runId }) {
         message.error(errors[0]?.message || 'Failed to load run');
       }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
+
+  // Стабильная ссылка на актуальный load для мемоизированных колбэков ниже —
+  // чтобы handleRunUpdated не пересоздавался каждый рендер и не ломал memo.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  // Стабильные колбэки тяжёлых детей (LiveGraph/NodeDetailPanel обёрнуты в memo):
+  // без этого новая ссылка на каждый рендер сводила бы memo на нет.
+  const handleNodeClick = useCallback((node) => {
+    setSelectedNodeId(node?.id || null);
+    setSelectedNodeExecutionId(null);
+    setInfoScope('node');
+    setDetailTabKey('info');
+  }, []);
+
+  const handleRunUpdated = useCallback(async () => {
+    await loadRef.current({ silent: true });
+  }, []);
 
   useEffect(() => {
     if (runId) {
@@ -212,16 +240,6 @@ export default function RunDetailView({ runId }) {
     return () => window.clearInterval(timerId);
   }, [runId, run?.status]);
 
-  useEffect(() => {
-    const hasActiveExecution = nodes.some((exec) => ACTIVE_NODE_EXEC_STATUSES.includes(exec.status));
-    if (!hasActiveExecution) {
-      return undefined;
-    }
-    const timerId = window.setInterval(() => {
-      setNowTimestamp(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timerId);
-  }, [nodes]);
 
 
   const prevGateIdRef = useRef(null);
@@ -709,12 +727,7 @@ export default function RunDetailView({ runId }) {
                           nodeExecutions={nodes}
                           activeNodeId={run.current_node_id}
                           isActive={ACTIVE_RUN_STATUSES.includes(run.status)}
-                          onNodeClick={(node) => {
-                            setSelectedNodeId(node?.id || null);
-                            setSelectedNodeExecutionId(null);
-                            setInfoScope('node');
-                            setDetailTabKey('info');
-                          }}
+                          onNodeClick={handleNodeClick}
                         />
                       ) : (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
@@ -808,9 +821,7 @@ export default function RunDetailView({ runId }) {
                     nodeExecutions={nodes}
                     activeTabKey={detailTabKey}
                     onTabChange={setDetailTabKey}
-                    onRunUpdated={async () => {
-                      await load({ silent: true });
-                    }}
+                    onRunUpdated={handleRunUpdated}
                   />
                 </Card>
               </div>
@@ -878,7 +889,7 @@ export default function RunDetailView({ runId }) {
                             <span className="mono">#{exec.attempt_no}</span>
                             <span className="run-console-debug-exec-right">
                               <span>{formatStatusLabel(exec.status)}</span>
-                              <span className="mono run-console-debug-exec-duration">{formatNodeExecutionDuration(exec, nowTimestamp)}</span>
+                              <NodeExecDuration exec={exec} />
                             </span>
                           </span>
                         </span>

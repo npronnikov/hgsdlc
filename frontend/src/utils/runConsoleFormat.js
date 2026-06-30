@@ -63,6 +63,22 @@ export function normalizeSearch(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+// Дешёвое сравнение двух payload'ов фонового поллинга по JSON-сигнатуре.
+// Возвращает true, если значения структурно идентичны — тогда поллинг не дёргает
+// setState и не вызывает лишний ре-рендер тяжёлого дерева (ReactFlow + Monaco).
+// Порядок ключей стабилен (один и тот же сериализатор на бэке), так что
+// строкового сравнения достаточно. JSON.stringify дешевле полного ре-рендера.
+export function isSamePollPayload(a, b) {
+  if (a === b) {
+    return true;
+  }
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch (_) {
+    return false;
+  }
+}
+
 export function nodeTimelineColor(status) {
   if (status === 'succeeded') return '#16a34a';
   if (status === 'failed') return '#dc2626';

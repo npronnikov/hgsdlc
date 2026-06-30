@@ -10,6 +10,7 @@ import {
   nodeTimelineColor,
   formatDuration,
   formatNodeExecutionDuration,
+  isSamePollPayload,
 } from './runConsoleFormat.js';
 
 test('runConsoleFormat helpers', async (t) => {
@@ -64,5 +65,22 @@ test('runConsoleFormat helpers', async (t) => {
     const exec = { started_at: '2024-01-01T00:00:00Z', finished_at: '2024-01-01T00:01:05Z' };
     assert.equal(formatNodeExecutionDuration(exec, Date.now()), '1:05');
     assert.equal(formatNodeExecutionDuration({}, Date.now()), '—');
+  });
+
+  await t.test('isSamePollPayload', () => {
+    // Идентичная ссылка.
+    const ref = { a: 1 };
+    assert.equal(isSamePollPayload(ref, ref), true);
+    // Структурно равные, но разные ссылки → true (поллинг пропустит setState).
+    assert.equal(isSamePollPayload({ a: 1, b: [1, 2] }, { a: 1, b: [1, 2] }), true);
+    // Различающиеся значения → false (нужно обновить).
+    assert.equal(isSamePollPayload({ status: 'running' }, { status: 'succeeded' }), false);
+    // Массивы нод.
+    assert.equal(isSamePollPayload([{ id: 1 }], [{ id: 1 }]), true);
+    assert.equal(isSamePollPayload([{ id: 1 }], [{ id: 1 }, { id: 2 }]), false);
+    // null/undefined и пустые значения.
+    assert.equal(isSamePollPayload(null, null), true);
+    assert.equal(isSamePollPayload([], []), true);
+    assert.equal(isSamePollPayload(null, []), false);
   });
 });

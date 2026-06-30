@@ -66,6 +66,13 @@ public final class RuntimeSnapshotAssertions {
         if (source == null || source.isNull()) {
             return source;
         }
+        if ("size_bytes".equals(fieldName)) {
+            // Размер рантайм-сгенерированных файлов (напр. step-summary) зависит от
+            // окружения: в содержимое попадают абсолютные пути, длина которых разная
+            // на macOS/Linux (видно как 350 vs 353 байта). Размер не является
+            // стабильным контрактом snapshot'а — маскируем, как uuid/checksum/path.
+            return objectMapper.getNodeFactory().textNode("<size>");
+        }
         if (source.isObject()) {
             ObjectNode objectNode = objectMapper.createObjectNode();
             TreeSet<String> fieldNames = new TreeSet<>();

@@ -1,6 +1,6 @@
 ---
 version: "1.0"
-last_updated: 2026-06-26
+last_updated: 2026-06-30
 ---
 
 # Дизайн: Agent Quarantine (Карантин agent-файлов)
@@ -14,7 +14,7 @@ last_updated: 2026-06-26
 
 Command-ноды этот механизм не используют.
 
-Несмотря на то, что класс `AgentWorkspaceQuarantineService` всё ещё содержит manifest-структуры со старыми `kind/state` полями, после redesign runtime фактически использует только карантин project-owned originals и их последующее восстановление. Регистрация runtime-owned paths оставлена как no-op для совместимости вызовов.
+Класс `AgentWorkspaceQuarantineService` хранит manifest с записями `kind/state`. Основу составляет карантин project-owned originals и их последующее восстановление. Дополнительно, если для quarantine-target пути в проекте **не было** оригинала (а runtime создаёт по нему свой agent state, например injected skills), quarantine помечает путь `RUNTIME_OWNED`, а restore удаляет созданный runtime-артефакт — так путь возвращается в исходное (отсутствующее) состояние независимо от `rules_policy`. Публичные методы `registerRuntimeOwnedPath(...)` / `registerRuntimeOwnedPaths(...)` остаются no-op: запись `RUNTIME_OWNED` делает сам шаг quarantine.
 
 ---
 
@@ -72,7 +72,7 @@ runWorkspaceBootstrap.materializeAgentSettingsJson(run, projectRoot);
 agentWorkspaceQuarantineService.restoreForPublish(run, projectRoot);
 ```
 
-Если restore невозможен, выбрасывается `NodeFailureException("AGENT_QUARANTINE_RESTORE_FAILED", ...)`.
+Пост-AI restore (`restoreProjectView`) ловит исключение restore и логирует его (`Quarantine restore failed ... workspace may be dirty`), **не** прерывая flow отдельной ошибкой. Строгий контракт (`ValidationException` из `restoreInternal(strict=true)`) применяется уже в publish-пути `RunPublishService`.
 
 ### 3. Checkpoint
 
@@ -211,14 +211,14 @@ Project-owned files переносятся из project root в `original/...` �
 - `RESTORED`
 - `REGISTERED`
 
-Но фактическое runtime-поведение после redesign такое:
+Фактическое runtime-поведение:
 
-1. `TRACKED_ORIGINAL` / `UNTRACKED_ORIGINAL` реально используются для restore
-2. `RUNTIME_OWNED` больше не используется как рабочее состояние
-3. `registerRuntimeOwnedPath(...)` и `registerRuntimeOwnedPaths(...)` являются no-op
-4. runtime agent files удаляются/замещаются через restore original paths, а не через отдельную manifest-регистрацию runtime state
+1. `TRACKED_ORIGINAL` / `UNTRACKED_ORIGINAL` используются для восстановления project-owned originals.
+2. `RUNTIME_OWNED` задействован для quarantine-target путей, которых **не было** в проекте: quarantine помечает такой путь `RUNTIME_OWNED` (`upsertRuntimeOwnedEntry(...)`), а restore удаляет то, что материализовал runtime (`deleteRuntimeOwnedPaths(...)`) — путь откатывается к отсутствию.
+3. Публичные `registerRuntimeOwnedPath(...)` / `registerRuntimeOwnedPaths(...)` остаются no-op; `RUNTIME_OWNED` пишет сам `quarantineCurrentAgentWorkspace(...)`.
+4. runtime agent files убираются двумя путями: (а) для путей **с** оригиналом — восстановлением original поверх runtime; (б) для путей **без** оригинала — удалением `RUNTIME_OWNED` записи. `deleteRuntimeOwnedPaths(...)` защищён guard'ом `hasRestoredOriginal(...)`, чтобы не удалить только что восстановленный оригинал.
 
-Это промежуточный дизайн: внешний контракт уже соответствует новой модели ownership switching, а внутренний формат manifest пока сохраняет совместимость со старой структурой.
+Формат manifest сохраняет поля `kind/state`; `RUNTIME_OWNED` снова активен — именно он гарантирует, что флоу не оставляет своих изменений в agent-config директории при коммите, для любой `rules_policy`.
 
 ---
 
@@ -230,11 +230,14 @@ Project-owned files переносятся из project root в `original/...` �
 1. Определить coding agent из run.flowSnapshotJson или runtime settings
 2. Нормализовать rules_policy
 3. Определить, должны ли markdown rules карантиниться
-4. Для каждого agent path:
+4. Для каждого quarantine-target path:
    - если path существует в project root:
      - определить, tracked он в git или нет
      - перенести path в .hgsdlc/quarantine/original/<same-path>
-     - записать manifest entry
+     - записать TRACKED_ORIGINAL / UNTRACKED_ORIGINAL manifest entry
+   - если path НЕ существует в project root:
+     - записать RUNTIME_OWNED manifest entry, чтобы restore удалил то,
+       что runtime материализует по этому пути
 ```
 
 Определение tracked/untracked выполняется через:
@@ -257,7 +260,7 @@ restoreForPublish(run, projectRoot)
 
 ### Текущий restore flow
 
-Для каждого quarantined original path:
+**Фаза 1 — восстановление originals.** Для каждого quarantined original path (`TRACKED_ORIGINAL`, затем `UNTRACKED_ORIGINAL`):
 
 1. вычислить:
    - `source = .hgsdlc/quarantine/original/...`
@@ -273,7 +276,13 @@ restoreForPublish(run, projectRoot)
 5. если strict-mode и restore невозможен:
    - бросить `ValidationException`
 
-Эта логика и даёт фактический эффект “удали runtime tree и восстанови repo tree”.
+**Фаза 2 — удаление runtime-owned путей** (`deleteRuntimeOwnedPaths(...)`). Для каждой `RUNTIME_OWNED` записи (путь, которого не было в проекте на момент quarantine):
+
+1. если путь покрыт восстановленным оригиналом (`hasRestoredOriginal(...)`) — пропустить (не удалять восстановленное);
+2. иначе, если путь существует в project root — удалить его рекурсивно;
+3. отметить запись `RESTORED`.
+
+Совокупный эффект: для путей **с** оригиналом — «удали runtime tree и восстанови repo tree»; для путей **без** оригинала — «удали runtime tree, оставь путь отсутствующим». Итог одинаков для любой `rules_policy`: agent-config путь возвращается в исходное состояние, и флоу не оставляет своих изменений в коммите. Обе фазы идемпотентны (повторный restore не воскрешает и не падает).
 
 ---
 
@@ -319,11 +328,11 @@ restoreForPublish(run, projectRoot)
 
 ## Известные проектные решения
 
-### Решение: Оставить manifest-файл, но убрать runtime-owned регистрацию из поведения
+### Решение: Публичные runtime-registration API — no-op, но `RUNTIME_OWNED` пишется самим quarantine
 
-**Выбор:** Сохранить существующий формат `quarantine.json`, но превратить runtime registration APIs в no-op.  
-**Обоснование:** Это позволяет быстро перейти на корректный ownership model без большого разрушительного рефакторинга формата данных.  
-**Следствие:** Внутренний дизайн ещё содержит legacy-поля, но внешний runtime lifecycle уже соответствует новой модели.
+**Выбор:** Сохранить формат `quarantine.json`; публичные `registerRuntimeOwnedPath(...)` / `registerRuntimeOwnedPaths(...)` оставить no-op, но запись `RUNTIME_OWNED` для путей без оригинала выполнять прямо в `quarantineCurrentAgentWorkspace(...)`, а удаление — в `restoreInternal(...)`.  
+**Обоснование:** Раннер всегда владеет agent-config директорией (пишет туда skills), но если в проекте этого пути не было, восстанавливать нечего — манифест без `RUNTIME_OWNED` записи оставлял бы runtime-созданную директорию в рабочем дереве, и она попадала бы в коммит. Привязка регистрации к шагу quarantine закрывает эту дыру детерминированно, не возвращая громоздкий register-API.  
+**Следствие:** `RUNTIME_OWNED` снова активен; инвариант «runtime state не переживает AI-ноду» выполняется и когда в проекте не было agent-файлов.
 
 ### Решение: Перенести quarantine lifecycle из bootstrap в AI execution
 
