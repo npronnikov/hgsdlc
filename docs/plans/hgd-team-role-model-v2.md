@@ -77,7 +77,7 @@
 | `ADMIN` | global | Полный системный доступ | No | Управление пользователями, настройками, каталогом, любыми проектами и run |
 | `FLOW_CONFIGURATOR` | global | Управление каталогом и настройками | No | Почти как admin, но без user management |
 | `PRODUCT_OWNER` | team | Продуктовая работа в проектах своей команды | Yes | Запуск только из продуктового UI |
-| `TEAM_MEMBER` | team | Операционная и инженерная работа в проектах своей команды | Yes | Запуск через `#/run-console`; каталог только read-only |
+| `TEAM_MEMBER` | team | Операционная работа и gate approval в проектах своей команды | Yes | Переименованный `TECH_APPROVER`; запуск через `#/run-console`; каталог только read-only |
 
 ## Target Data Model
 
@@ -117,6 +117,22 @@
 | `projects.team_id` is mandatory | Любой проект имеет owning team |
 | `users.team_id` without `team_role` is invalid in V1 | Не храним "пустое членство" |
 
+### Service Principals / API Keys
+
+Эта role model относится только к **human users**:
+
+- интерактивным пользователям UI;
+- token-based пользовательским аккаунтам.
+
+`API keys`, webhook callers и другие machine/service principals:
+
+- не входят в модель `global_role/team_role`;
+- не участвуют в `team membership`;
+- не участвуют в migration mapping текущих human roles;
+- используют отдельную authz-ветку.
+
+Если позже понадобится project-scoped machine access, его лучше вводить как отдельную модель service principals, а не смешивать с human roles в V1.
+
 ## Authorization Rules
 
 ### Decision Order
@@ -128,8 +144,11 @@
 2. Если действие системное и требует `FLOW_CONFIGURATOR`:
    - разрешить только `FLOW_CONFIGURATOR` или `ADMIN`.
 3. Если действие командное:
-   - загрузить `project.team_id`;
-   - проверить `user.team_id == project.team_id`;
+   - определить owning `project_id` и `team_id` для целевой сущности;
+   - если запрос идёт по `projectId`, использовать `projects.team_id`;
+   - если запрос идёт по `runId`, резолвить `run -> project_id -> team_id`;
+   - если запрос идёт по `gateId`, резолвить `gate -> run/project -> team_id`;
+   - проверить `user.team_id == team_id`;
    - затем проверить `team_role` на минимально допустимую роль для действия.
 
 ### Centralized Authz API
@@ -148,6 +167,24 @@
 - `@PreAuthorize("hasRole(...)")`
 - frontend-условиям
 - ad hoc проверкам в runtime и publication сервисах.
+
+### Scope Resolution and Query Filtering
+
+Team isolation должна обеспечиваться не только в контроллерах и application-сервисах, но и в query/repository layer.
+
+Обязательное правило:
+
+- любая filterable project-scoped сущность должна читаться уже в рамках authz scope;
+- для team roles запросы к `projects`, `runs`, `gates`, inbox, overview, history, search, counts и aggregates должны включать team predicate;
+- доступ по `runId` и `gateId` не должен сначала загружать "чужой" объект и только потом запрещать доступ;
+- repository/query методы должны уметь работать в scoped-виде, например:
+  - `findProjectByIdAndTeamId(...)`
+  - `findRunByIdAndTeamId(...)`
+  - `findGateByIdAndTeamId(...)`
+  - `listRunsByTeamId(...)`
+  - `countGatesByTeamId(...)`
+
+Практический смысл: если объект вне scope команды пользователя, backend должен получать `not found` или пустой результат уже на уровне query/repository layer.
 
 ## Role Matrix
 
@@ -170,6 +207,62 @@
 | View team runs | Yes | Yes | Yes, own team only | Yes, own team only |
 | Cancel/retry/recover team runs | Yes | Yes | Yes, own team only | Yes, own team only |
 | View gate inbox / answer gates | Yes | Yes | Yes, own team only | Yes, own team only |
+
+### Menu Visibility Matrix
+
+Это целевая матрица для frontend navigation. Она описывает, какие основные меню должны быть видимы пользователю. Конкретные route names могут отличаться, но policy должна соответствовать этой таблице.
+
+| Menu / Navigation Entry | ADMIN | FLOW_CONFIGURATOR | PRODUCT_OWNER | TEAM_MEMBER |
+|---|---|---|---|---|
+| `Overview` | Visible | Visible | Visible | Visible |
+| `Projects` | Visible | Visible | Visible, own team scope | Visible, own team scope |
+| `Flows` | Visible | Visible | Visible | Visible |
+| `Rules` | Visible | Visible | Visible | Visible |
+| `Skills` | Visible | Visible | Visible | Visible |
+| `Catalog Requests` | Visible | Visible | Hidden | Hidden |
+| `Benchmark` | Visible | Visible | Hidden | Hidden |
+| `Product Launch / Idea to Dev` | Visible | Visible | Visible | Hidden |
+| `Schedule Run` | Visible | Visible | Hidden | Visible, own team scope |
+| `Runs / Run Console` | Visible | Visible | Hidden | Visible, own team scope |
+| `Gates Inbox` | Visible | Visible | Optional direct menu, but capability visible | Optional direct menu, but capability visible |
+| `Settings` | Visible | Visible | Visible, read-only | Visible, read-only |
+| `Users` | Visible | Hidden | Hidden | Hidden |
+
+Дополнительные правила:
+
+- `PRODUCT_OWNER` не должен видеть navigation entry, ведущий в `#/run-console`.
+- `TEAM_MEMBER` не должен видеть navigation entry, ведущий в product launch path.
+- `ADMIN` и `FLOW_CONFIGURATOR` могут видеть оба launch path.
+- `Flows`, `Rules`, `Skills` видимы всем, но для team roles это browse/read-only navigation.
+- `Catalog Requests` и `Benchmark` относятся к системному/платформенному контуру и в V1 скрыты от team roles.
+
+### Read / Edit Matrix by Section
+
+Эта матрица нужна для UI и backend policy одновременно: какие разделы и функции доступны на чтение, а какие на изменение.
+
+| Section / Function | ADMIN | FLOW_CONFIGURATOR | PRODUCT_OWNER | TEAM_MEMBER |
+|---|---|---|---|---|
+| Users | Read/Write | No access | No access | No access |
+| Settings | Read/Write | Read/Write | Read-only | Read-only |
+| Catalog: Flows | Read/Write | Read/Write | Read-only | Read-only |
+| Catalog: Rules | Read/Write | Read/Write | Read-only | Read-only |
+| Catalog: Skills | Read/Write | Read/Write | Read-only | Read-only |
+| Catalog Requests / Publication Queue | Read/Write | Read/Write | No access | No access |
+| Projects list/details | Read/Write, all projects | Read/Write, all projects | Read/Write, own team only | Read-only, own team only |
+| Change `projects.team_id` | Write, all projects | No access | No access | No access |
+| Product launch flow | Read/Write, all projects | Read/Write, all projects | Read/Write, own team only | No access |
+| Run Console | Read/Write, all projects | Read/Write, all projects | No access | Read/Write, own team only |
+| Runs history/details | Read/Write, all projects | Read/Write, all projects | Read/Write, own team only | Read/Write, own team only |
+| Gates inbox / gate response | Read/Write, all projects | Read/Write, all projects | Read/Write, own team only | Read/Write, own team only |
+| Schedule Run | Read/Write, all projects | Read/Write, all projects | No access | Read/Write, own team only |
+| Benchmark | Read/Write | Read/Write | No access | No access |
+
+Принципы чтения этой таблицы:
+
+- `Read-only` означает: пользователь может открыть список, карточку, детали, историю и связанные readonly screens, но не может создавать, публиковать, архивировать, переназначать или менять конфигурацию.
+- `Read/Write` означает: пользователь может выполнять допустимые mutation actions в рамках своего scope.
+- `No access` означает: и меню, и route-level access, и backend actions должны быть закрыты.
+- Для team roles любой `Read`, `Write` или `Read/Write` всегда ограничен owning team scope.
 
 ### Action Matrix
 
@@ -269,9 +362,16 @@
   - создают и меняют любые проекты.
 - `PRODUCT_OWNER`:
   - создаёт и меняет проекты только своей команды.
+  - не может менять `projects.team_id`.
 - `TEAM_MEMBER`:
   - видит проекты своей команды;
   - не создаёт и не архивирует их.
+
+Отдельное правило:
+
+- менять `projects.team_id` может только `ADMIN`;
+- перенос проекта между командами считается административной операцией;
+- `FLOW_CONFIGURATOR` и `PRODUCT_OWNER` не могут переназначать проект другой команде.
 
 ### Runs
 
@@ -293,6 +393,12 @@
 - gate-решения внутри проекта разрешены всем ролям, имеющим право `runs.operate` в рамках своей команды;
 - если позже понадобится более тонкая сегментация, её лучше добавлять через отдельные gate policies или node-level restrictions, а не сразу через пятую верхнеуровневую роль.
 
+Практически это означает:
+
+- текущий `TECH_APPROVER` переименовывается в `TEAM_MEMBER`;
+- после переименования на него накладываются целевые ограничения новой модели;
+- `TEAM_MEMBER` сохраняет семантику gate approver внутри своей команды, но не получает прав на редактирование каталога, изменение настроек или user management.
+
 ## Migration from Current Roles
 
 ### Current Roles
@@ -311,7 +417,7 @@
 | `ADMIN` | `global_role = ADMIN` |
 | `FLOW_CONFIGURATOR` | `global_role = FLOW_CONFIGURATOR` |
 | `PRODUCT_OWNER` | `team_role = PRODUCT_OWNER`, `team_id = required` |
-| `TECH_APPROVER` | `team_role = TEAM_MEMBER`, `team_id = required`, unless a specific user should become `FLOW_CONFIGURATOR` |
+| `TECH_APPROVER` | rename to `TEAM_MEMBER`, assign `team_role = TEAM_MEMBER`, `team_id = required` |
 
 ### Transitional Note
 
@@ -323,6 +429,11 @@
 4. после cutover удалить старые ветки логики.
 
 Не рекомендуется пытаться "переключить всё за раз" в одном большом PR.
+
+Отдельно важно:
+
+- сначала переименовать текущую семантику `TECH_APPROVER` в `TEAM_MEMBER`;
+- затем уже накладывать ограничения целевой V2-модели на новую роль `TEAM_MEMBER`.
 
 ## Implementation Plan
 
@@ -336,9 +447,11 @@
 2. Добавить `projects.team_id`.
 3. Добавить `users.global_role`, `users.team_role`, `users.team_id`.
 4. Заполнить миграцию начальными данными:
-   - создать команды;
-   - привязать проекты;
-   - перенести пользователей.
+   - создать default team;
+   - перенести всех текущих пользователей в default team;
+   - привязать все текущие проекты к default team;
+   - выполнить rename/mapping `TECH_APPROVER -> TEAM_MEMBER`;
+   - обновить seed users под новую модель.
 5. Оставить current `users.role` и `user_roles` временно как legacy compatibility layer.
 
 ### Phase 2: Centralize Authorization
@@ -368,6 +481,17 @@
 4. publication и связанные команды, если они используют project context
 
 Правило: backend не должен возвращать run/gate/project вне команды пользователя.
+
+Дополнение:
+
+1. Перевести фильтрацию в repository/query layer для всех filterable project-scoped сущностей.
+2. Для запросов по `runId` и `gateId` всегда резолвить owning `team_id`.
+3. Проверить не только detail endpoints, но и:
+   - списки;
+   - поиск;
+   - inbox;
+   - overview/dashboard;
+   - counts и aggregates.
 
 ### Phase 4: Split Settings and Catalog Access by Intent
 
