@@ -33,6 +33,9 @@ export default [
       import: importPlugin,
     },
     rules: {
+      // Компоненты, используемые только внутри JSX, не считаем «unused»
+      'react/jsx-uses-vars': 'error',
+      'react/jsx-uses-react': 'off',
       // --- реальные баги: ошибки ---
       'react-hooks/rules-of-hooks': 'error',
       'import/no-cycle': ['error', { maxDepth: 6 }],
