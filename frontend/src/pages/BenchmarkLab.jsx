@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Badge, Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
+  Badge, Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Space, Spin, Tag, Tabs, Tree, Typography, message,
 } from 'antd';
 import {
   CompressOutlined,
@@ -44,6 +44,7 @@ import {
   formatBytes,
   isFileDifferent,
 } from '../utils/benchmarkLabFormat.js';
+import BenchmarkRunConfigDialog from '../components/benchmark/BenchmarkRunConfigDialog.jsx';
 
 const { Text } = Typography;
 const BENCHMARK_LAB_PANELS = [
@@ -525,13 +526,6 @@ export default function BenchmarkLab() {
       setSaving(false);
     }
   };
-
-  const versionOptions = (versions) => (
-    (versions || []).map((v) => ({
-      value: v.version_id || '',
-      label: `${resolveReadableVersion(v) || 'Unknown version'} (${String(v.status || 'unknown')})`,
-    })).filter((option) => option.value)
-  );
 
   const versionEntries = useCallback((versions) => ([
     ...(versions || []).map((v) => ({
@@ -1907,87 +1901,24 @@ export default function BenchmarkLab() {
         )}
       </Drawer>
 
-      <Modal
-        title="Run Benchmark"
+      <BenchmarkRunConfigDialog
         open={configDialogOpen}
-        onCancel={() => setConfigDialogOpen(false)}
-        width={560}
-        footer={(
-          <Space>
-            <Button onClick={() => setConfigDialogOpen(false)}>Cancel</Button>
-            <Button
-              type="primary"
-              icon={<PlayCircleOutlined />}
-              loading={starting}
-              disabled={starting || !projectId}
-              onClick={async () => {
-                const started = await handleStartRun();
-                if (started) {
-                  setConfigDialogOpen(false);
-                }
-              }}
-            >
-              Run Comparison
-            </Button>
-          </Space>
-        )}
-      >
-        <div className="bench-lab-form">
-          <div className="bench-lab-form-row">
-            <Text type="secondary" className="bench-lab-form-label">Project</Text>
-            <Select
-              placeholder="Select project"
-              value={projectId || undefined}
-              options={projects.map((project) => ({
-                value: project.id,
-                label: `${project.name}${project.default_branch ? ` (${project.default_branch})` : ''}`,
-              }))}
-              onChange={setProjectId}
-              className="dialog-input"
-            />
-          </div>
-          <div className="bench-lab-form-row">
-            <Text type="secondary" className="bench-lab-form-label">Instruction</Text>
-            <Input.TextArea
-              className="bench-lab-instruction"
-              value={instruction}
-              onChange={(e) => setInstruction(e.target.value)}
-              autoSize={{ minRows: 4, maxRows: 10 }}
-              placeholder="Task for the coding agent…"
-            />
-          </div>
-          {benchCase?.artifact_type && benchCase?.artifact_id && (
-            <div className="bench-lab-form-row">
-              <Text type="secondary" className="bench-lab-form-label">
-                Version A
-                {' '}
-                <span className="bench-lab-artifact-badge">{benchCase.artifact_id}</span>
-              </Text>
-              <Select
-                value={resolveEffectiveVersionId(versionAId, versionsA) || undefined}
-                onChange={(v) => setVersionAId(v || null)}
-                options={versionOptions(versionsA)}
-                className="dialog-input"
-              />
-            </div>
-          )}
-          {benchCase?.artifact_type && benchCase?.artifact_id_b && (
-            <div className="bench-lab-form-row">
-              <Text type="secondary" className="bench-lab-form-label">
-                Version B
-                {' '}
-                <span className="bench-lab-artifact-badge">{benchCase.artifact_id_b}</span>
-              </Text>
-              <Select
-                value={resolveEffectiveVersionId(versionBId, versionsB) || undefined}
-                onChange={(v) => setVersionBId(v || null)}
-                options={versionOptions(versionsB)}
-                className="dialog-input"
-              />
-            </div>
-          )}
-        </div>
-      </Modal>
+        onClose={() => setConfigDialogOpen(false)}
+        starting={starting}
+        projects={projects}
+        projectId={projectId}
+        onProjectChange={setProjectId}
+        instruction={instruction}
+        onInstructionChange={setInstruction}
+        benchCase={benchCase}
+        versionsA={versionsA}
+        versionAId={versionAId}
+        onVersionAChange={setVersionAId}
+        versionsB={versionsB}
+        versionBId={versionBId}
+        onVersionBChange={setVersionBId}
+        onStart={handleStartRun}
+      />
     </div>
   );
 }
