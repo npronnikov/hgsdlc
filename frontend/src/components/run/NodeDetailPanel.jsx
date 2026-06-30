@@ -473,7 +473,10 @@ export default function NodeDetailPanel({
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
-  const producedArtifacts = nodeModel?.data?.producedArtifacts || nodeModel?.producedArtifacts || [];
+  const producedArtifacts = useMemo(
+    () => nodeModel?.data?.producedArtifacts || nodeModel?.producedArtifacts || [],
+    [nodeModel?.data?.producedArtifacts, nodeModel?.producedArtifacts],
+  );
   const configuredSkillRefs = nodeModel?.data?.skillRefs || nodeModel?.skillRefs || [];
   const selectedNodeId = String(nodeModel?.id || '').trim();
 
