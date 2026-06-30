@@ -30,6 +30,10 @@ public class AuditEventRepositoryImpl implements ExecutionAuditEventRepository {
         return repository.findByRunIdOrderBySequenceNoAsc(runId);
     }
     @Override
+    public long countByRunId(UUID runId) {
+        return repository.countByRunId(runId);
+    }
+    @Override
     public long countByEventTimeGreaterThanEqual(Instant eventTime) {
         return repository.countByEventTimeGreaterThanEqual(eventTime);
     }

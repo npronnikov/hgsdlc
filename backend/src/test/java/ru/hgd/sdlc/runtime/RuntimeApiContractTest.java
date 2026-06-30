@@ -196,6 +196,13 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data[0].actor_type").isString())
                 .andExpect(jsonPath("$.data[0].payload").exists());
 
+        // status().isOk() здесь же подтверждает, что /audit/count матчится на
+        // литеральный эндпоинт, а не на /audit/{eventId} (count — не UUID).
+        mockMvc.perform(get("/api/runs/{runId}/audit/count", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").isNumber());
+
         mockMvc.perform(get("/api/runs/{runId}/audit/query", runId)
                         .param("limit", "20")
                         .header("Authorization", "Bearer " + token))

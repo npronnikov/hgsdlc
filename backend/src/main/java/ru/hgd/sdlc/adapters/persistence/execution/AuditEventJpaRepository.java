@@ -16,6 +16,8 @@ import java.util.UUID;
 public interface AuditEventJpaRepository extends JpaRepository<AuditEventEntity, UUID> {
     List<AuditEventEntity> findByRunIdOrderBySequenceNoAsc(UUID runId);
 
+    long countByRunId(UUID runId);
+
     long countByEventTimeGreaterThanEqual(Instant eventTime);
 
     Optional<AuditEventEntity> findByIdAndRunId(UUID id, UUID runId);

@@ -11,6 +11,8 @@ public interface ExecutionAuditUseCase {
 
     List<AuditEventEntity> findAuditEvents(UUID runId);
 
+    long countAuditEvents(UUID runId);
+
     AuditQueryResult findAuditEvents(
             UUID runId,
             UUID nodeExecutionId,
