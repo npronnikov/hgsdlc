@@ -115,7 +115,7 @@ export default function Flows() {
     setFilters((prev) => (prev.codingAgent ? prev : { ...prev, codingAgent: runtimeCodingAgent }));
   }, [runtimeCodingAgent, runtimeLoaded]);
 
-  const loadFlows = async ({ cursor = null, append = false } = {}) => {
+  const loadFlows = async ({ cursor = null, append = false, signal = null } = {}) => {
     if (append) {
       setLoadingMore(true);
     } else {
@@ -130,7 +130,7 @@ export default function Flows() {
       if (filters.status) params.set('status', filters.status);
       params.set('lifecycleStatus', 'active');
 
-      const data = await apiRequest(`/flows/query?${params.toString()}`);
+      const data = await apiRequest(`/flows/query?${params.toString()}`, signal ? { signal } : undefined);
       const mapped = (data.items || []).map((flow) => ({
         key: flow.flow_id,
         name: flow.title || flow.flow_id,
@@ -157,21 +157,30 @@ export default function Flows() {
       setNextCursor(data.next_cursor || null);
       setHasMore(Boolean(data.has_more));
     } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted) {
+        return;
+      }
       message.error(err.message || 'Failed to load Flows');
     } finally {
-      if (append) {
-        setLoadingMore(false);
-      } else {
-        setLoading(false);
+      if (!signal?.aborted) {
+        if (append) {
+          setLoadingMore(false);
+        } else {
+          setLoading(false);
+        }
       }
     }
   };
 
   useEffect(() => {
+    const controller = new AbortController();
     const handle = setTimeout(() => {
-      loadFlows({ cursor: null, append: false });
+      loadFlows({ cursor: null, append: false, signal: controller.signal });
     }, 250);
-    return () => clearTimeout(handle);
+    return () => {
+      clearTimeout(handle);
+      controller.abort();
+    };
   }, [
     filters.search,
     filters.codingAgent,
