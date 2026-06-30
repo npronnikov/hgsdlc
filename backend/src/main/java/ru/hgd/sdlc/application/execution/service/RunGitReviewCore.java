@@ -1,0 +1,469 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Reusable, gate-agnostic git review operations for a run workspace.
+ *
+ * <p>Extracted from {@code GitReviewService} so both the human gate review and the run-level
+ * code editor share one implementation of change listing, diffing and file content reading.
+ * Behavior is intentionally identical to the original gate logic; the only generalization is the
+ * {@link DiffBase}, which selects the comparison baseline:
+ * <ul>
+ *   <li>{@link WorkingTreeBase} — compares a ref (e.g. {@code HEAD} or a run base SHA) against the
+ *       current working tree, including untracked files. Used by gate review (HEAD) and the run
+ *       code editor (run base SHA).</li>
+ *   <li>{@link RangeBase} — compares two commits ({@code base..head}); no untracked files. Used by
+ *       gate takeover review.</li>
+ * </ul>
+ */
+@Component
+public class RunGitReviewCore {
+
+    private final SettingsService settingsService;
+    private final RunWorkspacePaths runWorkspacePaths;
+    private final ProcessExecutionPort processExecutionPort;
+    private final WorkspacePort workspacePort;
+    private final ObjectMapper objectMapper;
+
+    public RunGitReviewCore(
+            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
+            ProcessExecutionPort processExecutionPort,
+            WorkspacePort workspacePort,
+            ObjectMapper objectMapper
+    ) {
+        this.settingsService = settingsService;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.processExecutionPort = processExecutionPort;
+        this.workspacePort = workspacePort;
+        this.objectMapper = objectMapper;
+    }
+
+    /** Comparison baseline for change listing and diffing. */
+    public sealed interface DiffBase permits WorkingTreeBase, RangeBase {}
+
+    /** Compare {@code ref} (e.g. {@code HEAD} or a base SHA) against the working tree, with untracked. */
+    public record WorkingTreeBase(String ref) implements DiffBase {}
+
+    /** Compare two commits {@code baseRef..headRef}; untracked files are not included. */
+    public record RangeBase(String baseRef, String headRef) implements DiffBase {}
+
+    /** Diff of a single file: sanitized path, unified patch, and both sides' content. */
+    public record FileDiff(String path, String patch, String originalContent, String modifiedContent) {}
+
+    public List<GitChangeEntry> listChanges(RunEntity run, DiffBase base) {
+        if (base instanceof RangeBase range) {
+            return listRangeChanges(run, range.baseRef(), range.headRef());
+        }
+        return listWorkingTreeChanges(run, ((WorkingTreeBase) base).ref());
+    }
+
+    public FileDiff buildFileDiff(RunEntity run, DiffBase base, String path) {
+        String sanitizedPath = sanitizePath(path);
+        if (base instanceof RangeBase range) {
+            CommandResult diffResult = runGitQuery(
+                    run,
+                    List.of(
+                            "git", "diff", "--no-color", "--find-renames",
+                            range.baseRef() + ".." + range.headRef(),
+                            "--", sanitizedPath
+                    )
+            );
+            if (diffResult.exitCode() != 0) {
+                throw new ValidationException("Failed to read git diff for path: " + sanitizedPath);
+            }
+            return new FileDiff(
+                    sanitizedPath,
+                    diffResult.stdout() == null ? "" : diffResult.stdout(),
+                    readRevisionFileContent(run, range.baseRef(), sanitizedPath),
+                    readRevisionFileContent(run, range.headRef(), sanitizedPath)
+            );
+        }
+
+        String ref = ((WorkingTreeBase) base).ref();
+        CommandResult diffResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--no-color", "--find-renames", ref, "--", sanitizedPath)
+        );
+        if (diffResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read git diff for path: " + sanitizedPath);
+        }
+        String patch = diffResult.stdout();
+        if (patch == null || patch.isBlank()) {
+            if (isUntrackedPath(run, sanitizedPath)) {
+                CommandResult untrackedDiff = runGitQuery(
+                        run,
+                        List.of("git", "diff", "--no-color", "--no-index", "--", "/dev/null", sanitizedPath)
+                );
+                if (untrackedDiff.exitCode() == 0 || untrackedDiff.exitCode() == 1) {
+                    patch = untrackedDiff.stdout();
+                } else {
+                    throw new ValidationException("Failed to read git diff for path: " + sanitizedPath);
+                }
+            }
+        }
+        return new FileDiff(
+                sanitizedPath,
+                patch == null ? "" : patch,
+                readRevisionFileContent(run, ref, sanitizedPath),
+                readCurrentFileContent(run, sanitizedPath)
+        );
+    }
+
+    private List<GitChangeEntry> listWorkingTreeChanges(RunEntity run, String ref) {
+        CommandResult trackedResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--name-status", "--find-renames", ref, "--")
+        );
+        if (trackedResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read tracked git changes for run: " + run.getId());
+        }
+        List<TrackedChange> trackedChanges = parseTrackedChanges(trackedResult.stdout());
+
+        String excludedAgentPrefix = resolveExcludedAgentPrefix(run);
+        if (excludedAgentPrefix != null && !trackedChanges.isEmpty()) {
+            trackedChanges = trackedChanges.stream()
+                    .filter((item) -> !isAgentWorkspacePath(item.path(), excludedAgentPrefix))
+                    .toList();
+        }
+        CommandResult numstatResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--numstat", "--find-renames", ref, "--")
+        );
+        if (numstatResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read git numstat for run: " + run.getId());
+        }
+        Map<String, GitNumstat> numstatByPath = parseGitNumstat(numstatResult.stdout());
+
+        List<GitChangeEntry> result = new ArrayList<>();
+        for (TrackedChange trackedChange : trackedChanges) {
+            GitNumstat stat = numstatByPath.get(trackedChange.path());
+            int added = stat == null ? 0 : stat.added();
+            int removed = stat == null ? 0 : stat.removed();
+            boolean binary = stat != null && stat.binary();
+            result.add(new GitChangeEntry(trackedChange.path(), trackedChange.status(), added, removed, binary));
+        }
+
+        CommandResult untrackedResult = runGitQuery(run, List.of("git", "ls-files", "--others", "--exclude-standard"));
+        if (untrackedResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read untracked git changes for run: " + run.getId());
+        }
+        List<String> untrackedPaths = parseUntrackedPaths(untrackedResult.stdout());
+        if (excludedAgentPrefix != null) {
+            untrackedPaths = untrackedPaths.stream()
+                    .filter((path) -> !isAgentWorkspacePath(path, excludedAgentPrefix))
+                    .toList();
+        }
+        for (String path : untrackedPaths) {
+            if (result.stream().anyMatch((entry) -> path.equals(entry.path()))) {
+                continue;
+            }
+            GitNumstat stat = readUntrackedNumstat(run, path);
+            int added = stat == null ? 0 : stat.added();
+            int removed = stat == null ? 0 : stat.removed();
+            boolean binary = stat != null && stat.binary();
+            result.add(new GitChangeEntry(path, "untracked", added, removed, binary));
+        }
+
+        return result;
+    }
+
+    private List<GitChangeEntry> listRangeChanges(RunEntity run, String baseRevision, String headRevision) {
+        String revisionRange = baseRevision + ".." + headRevision;
+        CommandResult trackedResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--name-status", "--find-renames", revisionRange, "--")
+        );
+        if (trackedResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read range git changes for run: " + run.getId());
+        }
+        List<TrackedChange> trackedChanges = parseTrackedChanges(trackedResult.stdout());
+        CommandResult numstatResult = runGitQuery(
+                run,
+                List.of("git", "diff", "--numstat", "--find-renames", revisionRange, "--")
+        );
+        if (numstatResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read range git numstat for run: " + run.getId());
+        }
+        Map<String, GitNumstat> numstatByPath = parseGitNumstat(numstatResult.stdout());
+
+        List<GitChangeEntry> result = new ArrayList<>();
+        for (TrackedChange trackedChange : trackedChanges) {
+            GitNumstat stat = numstatByPath.get(trackedChange.path());
+            int added = stat == null ? 0 : stat.added();
+            int removed = stat == null ? 0 : stat.removed();
+            boolean binary = stat != null && stat.binary();
+            result.add(new GitChangeEntry(trackedChange.path(), trackedChange.status(), added, removed, binary));
+        }
+        return result;
+    }
+
+    public boolean isUntrackedPath(RunEntity run, String path) {
+        CommandResult result = runGitQuery(run, List.of("git", "ls-files", "--others", "--exclude-standard", "--", path));
+        if (result.exitCode() != 0) {
+            return false;
+        }
+        return parseUntrackedPaths(result.stdout()).contains(path);
+    }
+
+    /**
+     * Directory name of the current coding agent's private workspace (e.g. {@code .gigacode}),
+     * or {@code null} when no agent is configured. Used to hide agent scaffolding from views.
+     */
+    public String excludedAgentDir(RunEntity run) {
+        String prefix = resolveExcludedAgentPrefix(run);
+        if (prefix == null) {
+            return null;
+        }
+        return prefix.endsWith("/") ? prefix.substring(0, prefix.length() - 1) : prefix;
+    }
+
+    private String resolveExcludedAgentPrefix(RunEntity run) {
+        if (run == null) {
+            return null;
+        }
+        String flowSnapshotJson = TextUtil.trimToNull(run.getFlowSnapshotJson());
+        if (flowSnapshotJson == null) {
+            return null;
+        }
+        try {
+            FlowModel flowModel = objectMapper.readValue(flowSnapshotJson, FlowModel.class);
+            String codingAgent = TextUtil.normalize(TextUtil.trimToNull(flowModel.getCodingAgent()));
+            if (codingAgent == null || !codingAgent.matches("[a-z0-9_-]+")) {
+                return null;
+            }
+            return "." + codingAgent + "/";
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private boolean isAgentWorkspacePath(String path, String excludedAgentPrefix) {
+        String normalizedPath = path == null ? "" : path.replace('\\', '/');
+        if (normalizedPath.startsWith(excludedAgentPrefix)) {
+            return true;
+        }
+        String prefixWithoutTrailingSlash = excludedAgentPrefix.endsWith("/")
+                ? excludedAgentPrefix.substring(0, excludedAgentPrefix.length() - 1)
+                : excludedAgentPrefix;
+        return normalizedPath.equals(prefixWithoutTrailingSlash);
+    }
+
+    private GitNumstat readUntrackedNumstat(RunEntity run, String path) {
+        CommandResult result = runGitQuery(run, List.of(
+                "git", "diff", "--numstat", "--no-index", "--", "/dev/null", path
+        ));
+        if (result.exitCode() != 0 && result.exitCode() != 1) {
+            return null;
+        }
+        Map<String, GitNumstat> parsed = parseGitNumstat(result.stdout());
+        if (parsed.containsKey(path)) {
+            return parsed.get(path);
+        }
+        if (!parsed.isEmpty()) {
+            return parsed.values().iterator().next();
+        }
+        return null;
+    }
+
+    private CommandResult runGitQuery(RunEntity run, List<String> command) {
+        Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("gate-review");
+        String suffix = String.valueOf(System.nanoTime());
+        Path stdoutPath = operationRoot.resolve("git-" + suffix + ".stdout.log");
+        Path stderrPath = operationRoot.resolve("git-" + suffix + ".stderr.log");
+        try {
+            ProcessExecutionPort.ProcessExecutionResult result = processExecutionPort.execute(
+                    new ProcessExecutionPort.ProcessExecutionRequest(
+                            run.getId(),
+                            command,
+                            resolveProjectRoot(run),
+                            Math.max(10, settingsService.getAiTimeoutSeconds()),
+                            stdoutPath,
+                            stderrPath,
+                            true
+                    )
+            );
+            return new CommandResult(result.exitCode(), result.stdout(), result.stderr(), result.stdoutPath(), result.stderrPath());
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to execute git command for run: " + run.getId());
+        }
+    }
+
+    private String readRevisionFileContent(RunEntity run, String revision, String path) {
+        CommandResult existsResult = runGitQuery(run, List.of("git", "cat-file", "-e", revision + ":" + path));
+        if (existsResult.exitCode() != 0) {
+            return "";
+        }
+        CommandResult showResult = runGitQuery(run, List.of("git", "show", revision + ":" + path));
+        if (showResult.exitCode() != 0) {
+            throw new ValidationException("Failed to read file content for path: " + path);
+        }
+        return showResult.stdout() == null ? "" : showResult.stdout();
+    }
+
+    private String readCurrentFileContent(RunEntity run, String path) {
+        Path projectRoot = resolveProjectRoot(run);
+        Path resolved = projectRoot.resolve(path).normalize();
+        if (!resolved.startsWith(projectRoot) || !workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+            return "";
+        }
+        try {
+            return workspacePort.readString(resolved, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to read current file content for path: " + path);
+        }
+    }
+
+    public String sanitizePath(String path) {
+        String value = TextUtil.trimToNull(path);
+        if (value == null) {
+            throw new ValidationException("path is required");
+        }
+        if (Path.of(value).isAbsolute()) {
+            throw new ValidationException("absolute path is forbidden");
+        }
+        Path normalized = Path.of(value).normalize();
+        if (normalized.startsWith("..")) {
+            throw new ValidationException("path escapes repository root");
+        }
+        return normalized.toString().replace('\\', '/');
+    }
+
+    private List<TrackedChange> parseTrackedChanges(String rawStatus) {
+        if (rawStatus == null || rawStatus.isBlank()) {
+            return List.of();
+        }
+        List<TrackedChange> changes = new ArrayList<>();
+        for (String line : rawStatus.split("\n")) {
+            String value = TextUtil.trimToNull(line);
+            if (value == null) {
+                continue;
+            }
+            String[] parts = value.split("\t");
+            if (parts.length < 2) {
+                continue;
+            }
+            String statusCode = parts[0].trim();
+            String path;
+            if (statusCode.startsWith("R") && parts.length >= 3) {
+                path = parts[2].trim();
+            } else {
+                path = parts[1].trim();
+            }
+            if (path.isBlank()) {
+                continue;
+            }
+            changes.add(new TrackedChange(path.replace('\\', '/'), mapTrackedStatus(statusCode)));
+        }
+        return changes;
+    }
+
+    private String mapTrackedStatus(String statusCode) {
+        if (statusCode == null || statusCode.isBlank()) {
+            return "modified";
+        }
+        String normalized = statusCode.toUpperCase(java.util.Locale.ROOT);
+        if (normalized.startsWith("R")) {
+            return "renamed";
+        }
+        if (normalized.startsWith("A")) {
+            return "added";
+        }
+        if (normalized.startsWith("D")) {
+            return "deleted";
+        }
+        if (normalized.startsWith("M")) {
+            return "modified";
+        }
+        return normalized.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private List<String> parseUntrackedPaths(String rawPaths) {
+        if (rawPaths == null || rawPaths.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(rawPaths.split("\n"))
+                .map(TextUtil::trimToNull)
+                .filter(Objects::nonNull)
+                .map((value) -> value.replace('\\', '/'))
+                .distinct()
+                .toList();
+    }
+
+    private Map<String, GitNumstat> parseGitNumstat(String rawNumstat) {
+        Map<String, GitNumstat> stats = new LinkedHashMap<>();
+        if (rawNumstat == null || rawNumstat.isBlank()) {
+            return stats;
+        }
+        for (String line : rawNumstat.split("\n")) {
+            if (line == null || line.isBlank()) {
+                continue;
+            }
+            String[] parts = line.split("\t");
+            if (parts.length < 3) {
+                continue;
+            }
+            String addedRaw = parts[0].trim();
+            String removedRaw = parts[1].trim();
+            String path = normalizeNumstatPath(parts[2].trim());
+            boolean binary = "-".equals(addedRaw) || "-".equals(removedRaw);
+            int added = binary ? 0 : parseIntSafe(addedRaw);
+            int removed = binary ? 0 : parseIntSafe(removedRaw);
+            stats.put(path, new GitNumstat(added, removed, binary));
+        }
+        return stats;
+    }
+
+    private String normalizeNumstatPath(String rawPath) {
+        String path = rawPath == null ? "" : rawPath.trim();
+        if (path.contains(" => ")) {
+            String[] parts = path.split(" => ");
+            path = parts[parts.length - 1].trim();
+        }
+        if (path.startsWith("b/")) {
+            path = path.substring(2);
+        }
+        return path;
+    }
+
+    private int parseIntSafe(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private Path resolveProjectRoot(RunEntity run) {
+        return runWorkspacePaths.resolveProjectRoot(run);
+    }
+
+    private record GitNumstat(int added, int removed, boolean binary) {}
+
+    private record TrackedChange(String path, String status) {}
+}

@@ -4,6 +4,10 @@ import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
+import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
+import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
+import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -23,4 +27,12 @@ public interface ExecutionFindUseCase {
     ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId);
 
     NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset);
+
+    RunCodeTreeResult findRunCodeTree(UUID runId, String path);
+
+    RunCodeChangesResult findRunCodeChanges(UUID runId);
+
+    RunFileDiffResult findRunFileDiff(UUID runId, String path);
+
+    RunFileContentResult findRunFileContent(UUID runId, String path);
 }

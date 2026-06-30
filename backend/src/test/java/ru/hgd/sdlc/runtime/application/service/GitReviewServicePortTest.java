@@ -46,16 +46,21 @@ class GitReviewServicePortTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
+        RunGitReviewCore gitReviewCore = new RunGitReviewCore(
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                objectMapper
+        );
         GitReviewService service = new GitReviewService(
                 runRepository,
                 gateInstanceRepository,
                 objectMapper,
-                settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
-                processExecutionPort,
-                workspacePort,
-                artifactVersionRepository
+                artifactVersionRepository,
+                gitReviewCore
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -153,16 +158,21 @@ class GitReviewServicePortTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
+        RunGitReviewCore gitReviewCore = new RunGitReviewCore(
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                objectMapper
+        );
         GitReviewService service = new GitReviewService(
                 runRepository,
                 gateInstanceRepository,
                 objectMapper,
-                settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
-                processExecutionPort,
-                workspacePort,
-                artifactVersionRepository
+                artifactVersionRepository,
+                gitReviewCore
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -241,16 +251,21 @@ class GitReviewServicePortTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
+        RunGitReviewCore gitReviewCore = new RunGitReviewCore(
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                objectMapper
+        );
         GitReviewService service = new GitReviewService(
                 runRepository,
                 gateInstanceRepository,
                 objectMapper,
-                settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
-                processExecutionPort,
-                workspacePort,
-                artifactVersionRepository
+                artifactVersionRepository,
+                gitReviewCore
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -345,16 +360,21 @@ class GitReviewServicePortTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         ObjectMapper objectMapper = new ObjectMapper();
+        RunGitReviewCore gitReviewCore = new RunGitReviewCore(
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                objectMapper
+        );
         GitReviewService service = new GitReviewService(
                 runRepository,
                 gateInstanceRepository,
                 objectMapper,
-                settingsService,
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
-                processExecutionPort,
-                workspacePort,
-                artifactVersionRepository
+                artifactVersionRepository,
+                gitReviewCore
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(

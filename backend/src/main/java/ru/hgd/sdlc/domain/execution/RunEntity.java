@@ -72,6 +72,9 @@ public class RunEntity {
     @Column(name = "publish_commit_sha", length = 64)
     private String publishCommitSha;
 
+    @Column(name = "base_head_sha", length = 64)
+    private String baseHeadSha;
+
     @Column(name = "pr_url", length = 1024)
     private String prUrl;
 

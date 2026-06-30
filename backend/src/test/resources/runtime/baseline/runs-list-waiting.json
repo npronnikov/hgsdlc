@@ -65,7 +65,7 @@
     "publish_mode" : "local",
     "publish_status" : "pending",
     "push_status" : "skipped",
-    "resource_version" : 3,
+    "resource_version" : 4,
     "run_id" : "<uuid>",
     "run_session_id" : null,
     "started_at" : "<instant>",

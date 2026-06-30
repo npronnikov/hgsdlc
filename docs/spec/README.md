@@ -43,6 +43,7 @@ last_updated: YYYY-MM-DD
 | [Run Schedule](execution/run_schedule/spec.md) | [spec](execution/run_schedule/spec.md) | [design](execution/run_schedule/design.md) | Автоматический запуск по cron-расписанию со стратегиями перекрытия (SKIP / QUEUE_ONE / START_ANYWAY). |
 | [Runtime Variables](execution/runtime_variables/spec.md) | [spec](execution/runtime_variables/spec.md) | [design](execution/runtime_variables/design.md) | Шаблонные переменные в инструкциях AI-ноды: `run.*`, `step[nodeId].*`, `env.*`. |
 | [Workspace Initialization](execution/workspace_initialization/spec.md) | [spec](execution/workspace_initialization/spec.md) | [design](execution/workspace_initialization/design.md) | Подготовка рабочего пространства проекта; материализация правил и навыков перед каждой AI-нодой. |
+| [Run Code Editor](execution/run_code_editor/spec.md) | [spec](execution/run_code_editor/spec.md) | [design](execution/run_code_editor/design.md) | Веб-редактор уровня прогона: дерево файлов, изменения и пофайловый diff относительно базы ветки прогона. MVP — только чтение. UX-эталон — Bitbucket online editor. |
 
 ### Домен интеграции (Integration)
 
@@ -63,6 +64,7 @@ Run Lifecycle
   ├── Node Validation     ← контракты нод проверяются после каждой попытки
   ├── Runtime Variables   ← инструкции шаблонизируются с резюме шагов
   ├── Workspace Init      ← рабочее пространство подготавливается перед первой нодой
+  │     └── Run Code Editor  ← фиксирует base SHA при bootstrap; читает дерево/diff прогона
   └── Run Schedule        ← автоматически создаёт запуски по cron
 
 Webhooks                  ← срабатывает на события Run Lifecycle

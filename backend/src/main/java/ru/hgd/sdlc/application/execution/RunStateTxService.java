@@ -284,6 +284,25 @@ public class RunStateTxService {
         return run;
     }
 
+    /**
+     * Records the base HEAD SHA captured at workspace bootstrap (state of the work branch
+     * before the first node runs). Idempotent: only set once, never overwritten, so re-entry
+     * of {@code ensureWorkspacePrepared} keeps the original run baseline used for run-level diff.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordBaseHeadSha(UUID runId, String baseHeadSha) {
+        String value = baseHeadSha == null ? null : baseHeadSha.trim();
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        RunEntity run = getRun(runId);
+        if (run.getBaseHeadSha() != null) {
+            return;
+        }
+        run.setBaseHeadSha(value);
+        runRepository.save(run);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity cancelRun(UUID runId, String actorId) {
         RunEntity run = getRun(runId);

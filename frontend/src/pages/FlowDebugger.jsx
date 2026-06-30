@@ -19,6 +19,7 @@ import { parse as parseYaml } from 'yaml';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import LiveGraph from '../components/run/LiveGraph.jsx';
+import RunCodeEditor from '../components/run/RunCodeEditor.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
@@ -955,6 +956,7 @@ export default function FlowDebugger() {
 
   const tabs = [
     { key: 'graph', label: 'Graph' },
+    ...(selectedRunId ? [{ key: 'code', label: 'Code' }] : []),
     ...(gateTab ? [gateTab] : []),
     { key: 'edit', label: 'Edit Draft' },
   ];
@@ -1278,6 +1280,12 @@ export default function FlowDebugger() {
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
                     <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
                       {centerTab === 'graph' && graphContent}
+
+                      {centerTab === 'code' && selectedRunId && (
+                        <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                          <RunCodeEditor runId={selectedRunId} runStatus={run?.status} />
+                        </div>
+                      )}
 
                       {centerTab === 'gate' && run?.current_gate && (
                         <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>

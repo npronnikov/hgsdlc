@@ -30,6 +30,9 @@ public interface WorkspacePort {
 
     List<Path> listRegularFilesRecursively(Path root) throws IOException;
 
+    /** Immediate children (files and directories) of a directory, non-recursive. */
+    List<Path> listDirectChildren(Path dir) throws IOException;
+
     List<Path> listDescendantsReverse(Path root) throws IOException;
 
     List<Path> glob(Path base, String pattern) throws IOException;

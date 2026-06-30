@@ -387,11 +387,29 @@ public abstract class CodingAgentPort {
     }
 
     private String applyCommandTemplate(String template, String prompt, Path promptPath, Path projectRoot, String model) {
-        return template
+        String resolved = template
             .replace("{{PROMPT_FILE}}", shellQuote(promptPath == null ? "" : promptPath.toString()))
             .replace("{{PROMPT}}", shellQuote(prompt))
-            .replace("{{PROJECT_ROOT}}", shellQuote(projectRoot == null ? "" : projectRoot.toString()))
-            .replace("{{MODEL}}", model == null ? "" : model);
+            .replace("{{PROJECT_ROOT}}", shellQuote(projectRoot == null ? "" : projectRoot.toString()));
+        return applyModelPlaceholder(resolved, model);
+    }
+
+    /**
+     * Substitutes the {@code {{MODEL}}} placeholder. When no model is configured the entire
+     * {@code --model {{MODEL}}} flag is dropped so the agent CLI falls back to its default model;
+     * leaving a bare {@code --model} would make the CLI swallow the next flag as the model value.
+     */
+    static String applyModelPlaceholder(String template, String model) {
+        String trimmedModel = model == null ? "" : model.trim();
+        if (!trimmedModel.isEmpty()) {
+            return template.replace("{{MODEL}}", trimmedModel);
+        }
+        return template
+            .replace("--model {{MODEL}} ", "")
+            .replace("--model={{MODEL}} ", "")
+            .replace("--model {{MODEL}}", "")
+            .replace("--model={{MODEL}}", "")
+            .replace("{{MODEL}}", "");
     }
 
     private List<String> toShellCommand(String script) {

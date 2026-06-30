@@ -39,6 +39,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final GitReviewService gitReviewService;
     private final NodeLogService nodeLogService;
     private final WorkspacePort workspacePort;
+    private final RunCodeViewService runCodeViewService;
 
     public RuntimeQueryService(
             ExecutionRunRepository runRepository,
@@ -48,7 +49,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             ExecutionAuditEventRepository auditEventRepository,
             GitReviewService gitReviewService,
             NodeLogService nodeLogService,
-            WorkspacePort workspacePort
+            WorkspacePort workspacePort,
+            RunCodeViewService runCodeViewService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -58,6 +60,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         this.gitReviewService = gitReviewService;
         this.nodeLogService = nodeLogService;
         this.workspacePort = workspacePort;
+        this.runCodeViewService = runCodeViewService;
     }
 
     @Transactional(readOnly = true)
@@ -209,6 +212,30 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     @Transactional(readOnly = true)
     public NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset) {
         return nodeLogService.readNodeLog(runId, nodeExecutionId, offset);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RunCodeTreeResult findRunCodeTree(UUID runId, String path) {
+        return runCodeViewService.listTree(runId, path);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RunCodeChangesResult findRunCodeChanges(UUID runId) {
+        return runCodeViewService.listChanges(runId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RunFileDiffResult findRunFileDiff(UUID runId, String path) {
+        return runCodeViewService.buildFileDiff(runId, path);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RunFileContentResult findRunFileContent(UUID runId, String path) {
+        return runCodeViewService.readFile(runId, path);
     }
 
     private RunEntity getRunEntity(UUID runId) {

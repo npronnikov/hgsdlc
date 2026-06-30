@@ -95,19 +95,23 @@ public class RunWorkspaceBootstrap {
             );
             try {
                 CommandResult checkoutResult = workBranchService.runGitCheckout(run, projectRoot);
+                String baseHeadSha = workBranchService.readGitHead(run, projectRoot);
                 auditTxService.appendAudit(
                         run.getId(), null, null, "checkout_finished", ActorType.SYSTEM, "runtime",
                         jsonPayloads.mapOf(
                                 "project_root", projectRoot.toString(),
                                 "target_branch", run.getTargetBranch(),
                                 "work_branch", run.getWorkBranch(),
-                                "head", workBranchService.readGitHead(run, projectRoot),
+                                "head", baseHeadSha,
                                 "stdout_path", checkoutResult.stdoutPath(),
                                 "stderr_path", checkoutResult.stderrPath(),
                                 "stdout", TextUtil.truncate(checkoutResult.stdout(), 12000),
                                 "stderr", TextUtil.truncate(checkoutResult.stderr(), 12000)
                         )
                 );
+                // Capture the run diff baseline: HEAD right after the work branch is prepared,
+                // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
+                runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());
