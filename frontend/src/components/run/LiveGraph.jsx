@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo, useCallback, useEffect, useMemo, useRef, useState,
+} from 'react';
 import ReactFlow, { Background, Controls, ReactFlowProvider, useReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { Button, Space } from 'antd';
@@ -109,7 +111,7 @@ function LiveGraphCanvas({ flowSnapshot, nodeExecutions, activeNodeId, isActive,
   );
 }
 
-export default function LiveGraph({
+function LiveGraph({
   flowSnapshot,
   nodeExecutions,
   activeNodeId,
@@ -159,3 +161,9 @@ export default function LiveGraph({
     </div>
   );
 }
+
+// memo: при ре-рендере RunDetailView по другим причинам (resize info-панели,
+// выбор ноды, fullscreen) тяжёлый ReactFlow-граф не перерисовывается, если
+// пропсы (flowSnapshot/nodeExecutions — стабильны после skip-unchanged поллинга,
+// onNodeClick — useCallback) не изменились.
+export default memo(LiveGraph);
