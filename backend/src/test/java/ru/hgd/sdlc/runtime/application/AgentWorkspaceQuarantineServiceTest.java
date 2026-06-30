@@ -187,6 +187,36 @@ class AgentWorkspaceQuarantineServiceTest {
         Assertions.assertFalse(Files.exists(quarantineRoot.resolve("AGENT.md")));
     }
 
+    @ParameterizedTest
+    @CsvSource({"flow_only", "project_only", "smart"})
+    void restoreRollsBackRuntimeCreatedAgentDirWhenProjectHadNone(String rulesPolicy) throws Exception {
+        Path projectRoot = tempDir.resolve("project-no-gigacode-" + rulesPolicy);
+        Files.createDirectories(projectRoot);
+        // The project ships its own markdown rules but no .gigacode directory.
+        Files.writeString(projectRoot.resolve("GIGACODE.md"), "project rules\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve("AGENT.md"), "project agent\n", StandardCharsets.UTF_8);
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", rulesPolicy);
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
+
+        // The runtime materializes its own .gigacode (injected skills) during the node run.
+        Files.createDirectories(projectRoot.resolve(".gigacode/skills/aidlc-reverse-engineering"));
+        Files.writeString(
+                projectRoot.resolve(".gigacode/skills/aidlc-reverse-engineering/SKILL.md"),
+                "runtime skill\n",
+                StandardCharsets.UTF_8
+        );
+
+        service.restoreForPublish(run, projectRoot);
+        // Idempotent: a second restore must not resurrect or fail.
+        service.restoreForPublish(run, projectRoot);
+
+        // .gigacode must be rolled back to its initial (absent) state regardless of rules_policy —
+        // the flow must not leave its own changes in the agent config dir at commit time.
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode")));
+    }
+
     @Test
     void smartPolicyQuarantinesMarkdownWhenFlowHasRules() throws Exception {
         Path projectRoot = tempDir.resolve("project-smart-with-rules");
