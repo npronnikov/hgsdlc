@@ -42,6 +42,19 @@ import {
   readStoredInfoPanelHeight,
   storeInfoPanelHeight,
 } from '../utils/infoPanelHeight.js';
+import {
+  ACTIVE_NODE_EXEC_STATUSES,
+  formatDate,
+  formatTokenCount,
+  resolveRunType,
+  formatRunIdLabel,
+  resolveRunProjectName,
+  resolveWorkflowConfigAgent,
+  normalizeSearch,
+  nodeTimelineColor,
+  formatNodeExecutionDuration,
+} from '../utils/runConsoleFormat.js';
+import { hasGateBeenNotified, markGateNotified } from '../utils/notifiedGates.js';
 
 const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
@@ -52,70 +65,9 @@ const RUN_CONSOLE_VIEW_PANELS = [
   { key: 'timeline', label: 'Execution Timeline' },
   { key: 'info', label: 'Information' },
 ];
-const MAX_NOTIFIED_GATES = 20;
-const NOTIFIED_GATES_STORAGE_KEY = 'runConsole.notifiedGates';
 const INFO_PANEL_HEIGHT_STORAGE_KEY = 'runConsole.infoPanelHeightPx';
 const RUN_LIST_PAGE_SIZE = 10;
 const RUN_LIST_SCROLL_Y_FULL_HEIGHT = 'calc(100dvh - 330px)';
-
-function readNotifiedGatesFromSession() {
-  if (typeof window === 'undefined' || !window.sessionStorage) {
-    return [];
-  }
-  try {
-    const raw = window.sessionStorage.getItem(NOTIFIED_GATES_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.filter((value) => typeof value === 'string' && value.length > 0);
-  } catch (_) {
-    return [];
-  }
-}
-
-function writeNotifiedGatesToSession(keys) {
-  if (typeof window === 'undefined' || !window.sessionStorage) {
-    return;
-  }
-  try {
-    window.sessionStorage.setItem(NOTIFIED_GATES_STORAGE_KEY, JSON.stringify(keys));
-  } catch (_) {
-    // ignore session storage errors
-  }
-}
-
-function hasGateBeenNotified(key) {
-  return readNotifiedGatesFromSession().includes(key);
-}
-
-function markGateNotified(key) {
-  const current = readNotifiedGatesFromSession().filter((item) => item !== key);
-  current.push(key);
-  const trimmed = current.slice(-MAX_NOTIFIED_GATES);
-  writeNotifiedGatesToSession(trimmed);
-}
-
-function formatDate(value) {
-  if (!value) {
-    return '—';
-  }
-  return new Intl.DateTimeFormat('ru-RU', {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-  }).format(new Date(value));
-}
-
-function formatTokenCount(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) {
-    return '—';
-  }
-  return new Intl.NumberFormat('en-US').format(numeric);
-}
 
 function renderTokenUsageSummary(tokenUsage) {
   if (!tokenUsage) {
@@ -129,45 +81,6 @@ function renderTokenUsageSummary(tokenUsage) {
       {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">partial</Tag> : null}
     </Space>
   );
-}
-
-function resolveRunType(run) {
-  if (String(run?.flow_canonical_name || '').startsWith('benchmark:')) {
-    return 'benchmark';
-  }
-  if (run?.debug_mode) {
-    return 'debug';
-  }
-  return 'production';
-}
-
-function formatRunIdLabel(run) {
-  const runId = run?.run_id || '—';
-  return `[${resolveRunType(run)}]: ${runId}`;
-}
-
-function resolveRunProjectName(run, projectName) {
-  return projectName || run?.project_name || run?.project_id || '—';
-}
-
-function resolveWorkflowConfigAgent(run) {
-  const snapshot = run?.flow_snapshot;
-  if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
-    return snapshot.coding_agent || snapshot.codingAgent || '—';
-  }
-  if (typeof snapshot === 'string' && snapshot.trim()) {
-    try {
-      const parsed = JSON.parse(snapshot);
-      return parsed?.coding_agent || parsed?.codingAgent || '—';
-    } catch (_) {
-      return '—';
-    }
-  }
-  return run?.coding_agent || '—';
-}
-
-function normalizeSearch(value) {
-  return String(value || '').trim().toLowerCase();
 }
 
 function RunListView({ navigate, initialStatusFilter, initialProjectFilter, initialSearchText }) {
@@ -429,39 +342,6 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
   );
 }
 
-const ACTIVE_STATUSES = ['running', 'waiting_gate'];
-
-function nodeTimelineColor(status) {
-  if (status === 'succeeded') return '#16a34a';
-  if (status === 'failed') return '#dc2626';
-  if (ACTIVE_STATUSES.includes(status)) return '#2563eb';
-  if (status === 'created') return '#94a3b8';
-  if (status === 'cancelled') return '#64748b';
-  return '#d4d4d8';
-}
-
-function formatDuration(totalSeconds) {
-  const safeSeconds = Math.max(0, Number.isFinite(totalSeconds) ? Math.floor(totalSeconds) : 0);
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const seconds = safeSeconds % 60;
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-  }
-  return `${minutes}:${String(seconds).padStart(2, '0')}`;
-}
-
-function formatNodeExecutionDuration(exec, nowTimestamp) {
-  const startedAt = exec?.started_at ? new Date(exec.started_at).getTime() : NaN;
-  if (!Number.isFinite(startedAt)) {
-    return '—';
-  }
-  const finishedAt = exec?.finished_at ? new Date(exec.finished_at).getTime() : NaN;
-  const effectiveEnd = Number.isFinite(finishedAt) ? finishedAt : nowTimestamp;
-  const diffMs = Math.max(0, effectiveEnd - startedAt);
-  return formatDuration(diffMs / 1000);
-}
-
 function RunDetailView({ runId }) {
   const [run, setRun] = useState(null);
   const [nodes, setNodes] = useState([]);
@@ -627,7 +507,7 @@ function RunDetailView({ runId }) {
   }, [runId, run?.status]);
 
   useEffect(() => {
-    const hasActiveExecution = nodes.some((exec) => ACTIVE_STATUSES.includes(exec.status));
+    const hasActiveExecution = nodes.some((exec) => ACTIVE_NODE_EXEC_STATUSES.includes(exec.status));
     if (!hasActiveExecution) {
       return undefined;
     }
