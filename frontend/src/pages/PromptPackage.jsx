@@ -1,4 +1,3 @@
-import React from 'react';
 import { Card, Typography } from 'antd';
 import StatusTag from '../components/StatusTag.jsx';
 

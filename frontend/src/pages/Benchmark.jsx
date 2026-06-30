@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Button, Card, Col, Empty, Form, Grid, Input, Modal, Popconfirm,
   Popover, Row, Select, Space, Table, Tag, Typography, message,
@@ -244,7 +244,7 @@ export default function Benchmark() {
     setStartingRun(true);
     try {
       const selectedAgent = normalizeCodingAgent(values.coding_agent);
-      const run = await apiRequest('/benchmark/runs', {
+      await apiRequest('/benchmark/runs', {
         method: 'POST',
         body: JSON.stringify({
           case_id: runModalCase.id,

@@ -129,9 +129,6 @@ export function toNodeData(node, isStart) {
   const routingType = rawRoutingType === 'dynamic'
     ? 'dynamic'
     : (kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined);
-  const defaultCheckpointBeforeRun = kind === 'ai'
-    ? routingType !== 'dynamic'
-    : kind === 'command';
   const customHandlers = extractCustomHandlers(node);
   return {
     id: node.id || '',
@@ -217,7 +214,7 @@ export function parseFlowYaml(flowYaml, startNodeId) {
     const parsed = parseYaml(flowYaml);
     const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
     return layoutNodes(rawNodes, startNodeId);
-  } catch (err) {
+  } catch {
     return [];
   }
 }

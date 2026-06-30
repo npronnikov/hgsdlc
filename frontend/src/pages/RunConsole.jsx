@@ -1,44 +1,29 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
   Card,
-  Col,
-  Collapse,
-  Descriptions,
   Dropdown,
   Empty,
   Input,
-  List,
   Modal,
-  Row,
   Select,
   Space,
   Switch,
   Table,
-  Tabs,
   Tag,
-  Timeline,
   Typography,
   message,
 } from 'antd';
 import {
-  BranchesOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
   CompressOutlined,
-  CloudUploadOutlined,
-  CloseCircleOutlined,
   DownOutlined,
   ExpandOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
-  LinkOutlined,
-  LoadingOutlined,
   MinusCircleOutlined,
   ReloadOutlined,
   SearchOutlined,
-  SyncOutlined,
 } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
@@ -183,476 +168,6 @@ function resolveWorkflowConfigAgent(run) {
 
 function normalizeSearch(value) {
   return String(value || '').trim().toLowerCase();
-}
-
-function shortSha(value) {
-  if (!value) {
-    return '—';
-  }
-  return String(value).slice(0, 10);
-}
-
-function publishStageClass(status) {
-  if (status === 'succeeded') return 'is-success';
-  if (status === 'failed') return 'is-failed';
-  if (status === 'running' || status === 'pending') return 'is-active';
-  if (status === 'skipped') return 'is-muted';
-  return 'is-default';
-}
-
-function publishStageIcon(stageKey, status) {
-  if (status === 'running') return <LoadingOutlined />;
-  if (status === 'pending') return <SyncOutlined />;
-  if (status === 'succeeded') return <CheckCircleOutlined />;
-  if (status === 'failed') return <CloseCircleOutlined />;
-  if (status === 'skipped') return <MinusCircleOutlined />;
-  if (stageKey === 'push') return <CloudUploadOutlined />;
-  if (stageKey === 'pr') return <BranchesOutlined />;
-  return <SyncOutlined />;
-}
-
-function isPublishPhaseVisible(run) {
-  return ['waiting_publish', 'publish_failed', 'completed'].includes(run?.status);
-}
-
-function publishHeadline(run) {
-  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
-    return 'Publish not started yet';
-  }
-  if (['failed', 'cancelled', 'crashed'].includes(run.status)) {
-    return 'Publish skipped';
-  }
-  if (run.publish_status === 'failed') {
-    return 'Publish failed';
-  }
-  if (run.publish_status === 'succeeded' && run.publish_mode === 'pr') {
-    return 'Published with Pull Request';
-  }
-  if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
-    return 'Published to branch';
-  }
-  if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
-    return 'Published directly to target branch';
-  }
-  if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
-    return 'Published locally (legacy mode)';
-  }
-  if (run.publish_status === 'running') {
-    return 'Publishing in progress';
-  }
-  if (run.publish_status === 'pending') {
-    return 'Awaiting publish execution';
-  }
-  return 'Publish pipeline';
-}
-
-function publishSubtitle(run) {
-  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
-    return 'Workflow is still in progress. Publish starts after terminal node.';
-  }
-  if (['failed', 'cancelled', 'crashed'].includes(run.status)) {
-    return 'Run ended before publish phase, so publish pipeline was skipped.';
-  }
-  if (run.publish_mode === 'branch') {
-    return 'Runtime prepares final commit and pushes work branch without creating pull request.';
-  }
-  if (run.publish_mode === 'direct_push') {
-    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
-  }
-  if (run.publish_mode === 'local') {
-    return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
-  }
-  if (run.publish_mode === 'pr') {
-    return 'Runtime prepares final commit, pushes work branch and opens pull request.';
-  }
-  return 'Publish mode is not set for this run.';
-}
-
-function formatAuditValue(value) {
-  if (value === null || value === undefined) {
-    return '—';
-  }
-  if (typeof value === 'boolean') {
-    return value ? 'true' : 'false';
-  }
-  if (typeof value === 'number') {
-    return String(value);
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  return JSON.stringify(value, null, 2);
-}
-
-function prettifyKey(key) {
-  return String(key || '')
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (match) => match.toUpperCase());
-}
-
-function isPlainObject(value) {
-  return value && typeof value === 'object' && !Array.isArray(value);
-}
-
-function renderAuditData(value, path = 'root') {
-  if (value === null || value === undefined) {
-    return <Text type="secondary">—</Text>;
-  }
-
-  if (typeof value === 'string') {
-    const multiline = value.includes('\n') || value.length > 160;
-    return multiline ? <pre className="code-block">{value}</pre> : <span>{value}</span>;
-  }
-
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return <span>{String(value)}</span>;
-  }
-
-  if (Array.isArray(value)) {
-    if (value.length === 0) {
-      return <Text type="secondary">—</Text>;
-    }
-    const allPrimitive = value.every((item) => item === null || ['string', 'number', 'boolean'].includes(typeof item));
-    if (allPrimitive) {
-      return (
-        <List
-          size="small"
-          dataSource={value}
-          renderItem={(item, index) => (
-            <List.Item key={`${path}-${index}`}>
-              <span>{formatAuditValue(item)}</span>
-            </List.Item>
-          )}
-        />
-      );
-    }
-    return <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>;
-  }
-
-  if (isPlainObject(value)) {
-    return (
-      <Descriptions bordered size="small" column={1}>
-        {Object.entries(value).map(([key, nestedValue]) => (
-          <Descriptions.Item key={`${path}-${key}`} label={prettifyKey(key)}>
-            {renderAuditData(nestedValue, `${path}-${key}`)}
-          </Descriptions.Item>
-        ))}
-      </Descriptions>
-    );
-  }
-
-  return <pre className="code-block">{JSON.stringify(value, null, 2)}</pre>;
-}
-
-function renderAgentInputSection(agentInput) {
-  if (!isPlainObject(agentInput)) {
-    return null;
-  }
-
-  return (
-    <Card size="small" title="Agent Input">
-      <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Start Node">
-          {agentInput.startNode ? 'true' : 'false'}
-        </Descriptions.Item>
-        <Descriptions.Item label="Task">
-          {agentInput.task ? <pre className="code-block">{agentInput.task}</pre> : <Text type="secondary">—</Text>}
-        </Descriptions.Item>
-        <Descriptions.Item label="Request clarification">
-          {agentInput.requestClarification
-            ? <pre className="code-block">{agentInput.requestClarification}</pre>
-            : <Text type="secondary">—</Text>}
-        </Descriptions.Item>
-        <Descriptions.Item label="Node Instruction">
-          {agentInput.nodeInstruction
-            ? <pre className="code-block">{agentInput.nodeInstruction}</pre>
-            : <Text type="secondary">—</Text>}
-        </Descriptions.Item>
-        <Descriptions.Item label="Inputs">
-          {renderAuditData(agentInput.inputs, 'agent-inputs')}
-        </Descriptions.Item>
-        <Descriptions.Item label="Expected Results">
-          {renderAuditData(agentInput.expectedResults, 'agent-expected')}
-        </Descriptions.Item>
-      </Descriptions>
-    </Card>
-  );
-}
-
-function renderResolvedContextSection(resolvedContext) {
-  if (!Array.isArray(resolvedContext) || resolvedContext.length === 0) {
-    return <Text type="secondary">—</Text>;
-  }
-  return (
-    <Space direction="vertical" size={8} style={{ width: '100%' }}>
-      {resolvedContext.map((entry, index) => {
-        if (!isPlainObject(entry)) {
-          return (
-            <Card key={`context-${index}`} size="small">
-              {renderAuditData(entry, `resolved-context-${index}`)}
-            </Card>
-          );
-        }
-        const transferMode = entry.transfer_mode || 'by_ref';
-        const inlineTokensApprox = typeof entry.size_tokens_approx === 'number'
-          ? entry.size_tokens_approx
-          : (typeof entry.size_bytes === 'number' && entry.size_bytes > 0
-            ? Math.max(1, Math.round(entry.size_bytes / 4))
-            : null);
-        return (
-          <Card key={`context-${index}`} size="small">
-            <Space direction="vertical" size={6} style={{ width: '100%', paddingInline: 6 }}>
-              <Space size={8} wrap>
-                <Text className="mono">{entry.type || 'unknown'}</Text>
-                {'artifact_ref' === entry.type && (
-                  <Tag color={transferMode === 'by_value' ? 'gold' : 'blue'}>
-                    transfer: {transferMode}
-                  </Tag>
-                )}
-                {entry.artifact_key && <Text className="mono">{entry.artifact_key}</Text>}
-              </Space>
-              {entry.path && (
-                <Text type="secondary" style={{ wordBreak: 'break-all' }}>
-                  Path: <span className="mono">{entry.path}</span>
-                </Text>
-              )}
-              {entry.source_node_id && <Text type="secondary">Source node: <span className="mono">{entry.source_node_id}</span></Text>}
-              {transferMode === 'by_value' && inlineTokensApprox !== null && (
-                <Text type="secondary">
-                  Inline size: ~{inlineTokensApprox} tokens
-                  {typeof entry.size_bytes === 'number' ? ` (${entry.size_bytes} B)` : ''}
-                </Text>
-              )}
-            </Space>
-          </Card>
-        );
-      })}
-    </Space>
-  );
-}
-
-function renderAuditSections(item) {
-  const payload = item.payload || {};
-  const sections = [];
-
-  sections.push(
-    <Card key="meta" size="small" title="Event">
-      <Descriptions bordered size="small" column={1}>
-        <Descriptions.Item label="Sequence No">{item.sequence_no}</Descriptions.Item>
-        <Descriptions.Item label="Event Type">{item.event_type}</Descriptions.Item>
-        <Descriptions.Item label="Time">{formatDate(item.event_time)}</Descriptions.Item>
-        <Descriptions.Item label="Actor">{item.actor_id || item.actor_type}</Descriptions.Item>
-        <Descriptions.Item label="Node Execution Id">{item.node_execution_id || '—'}</Descriptions.Item>
-        <Descriptions.Item label="Gate Id">{item.gate_id || '—'}</Descriptions.Item>
-      </Descriptions>
-    </Card>,
-  );
-
-  if (payload.agent_input) {
-    sections.push(<div key="agent-input">{renderAgentInputSection(payload.agent_input)}</div>);
-  }
-
-  if (payload.rendered_prompt) {
-    sections.push(
-      <Card key="prompt" size="small" title="Prompt Package">
-        <pre className="code-block">{payload.rendered_prompt}</pre>
-      </Card>,
-    );
-  }
-
-  if (payload.resolved_context) {
-    sections.push(
-      <Card key="context" size="small" title="Resolved Context">
-        {renderResolvedContextSection(payload.resolved_context)}
-      </Card>,
-    );
-  }
-
-  if (payload.runtime_files) {
-    sections.push(
-      <Card key="runtime-files" size="small" title="Runtime Files">
-        {renderAuditData(payload.runtime_files, 'runtime-files')}
-      </Card>,
-    );
-  }
-
-  const remainingPayload = Object.fromEntries(
-    Object.entries(payload).filter(([key]) => !['agent_input', 'rendered_prompt', 'resolved_context', 'runtime_files'].includes(key)),
-  );
-
-  if (Object.keys(remainingPayload).length > 0) {
-    sections.push(
-      <Card key="details" size="small" title="Details">
-        {renderAuditData(remainingPayload, 'remaining-payload')}
-      </Card>,
-    );
-  }
-
-  return <Space direction="vertical" size={12} style={{ width: '100%' }}>{sections}</Space>;
-}
-
-function AuditTab({ runId, nodes, preFilterNodeId }) {
-  const [events, setEvents] = useState([]);
-  const [filterNodeId, setFilterNodeId] = useState(undefined);
-  const [filterEventType, setFilterEventType] = useState(undefined);
-  const [filterActorType, setFilterActorType] = useState(undefined);
-  const [expandedEventKeys, setExpandedEventKeys] = useState([]);
-  const [nextCursor, setNextCursor] = useState(null);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  const nodeOptions = useMemo(() => {
-    const seen = new Map();
-    for (const n of nodes) {
-      if (n.node_execution_id && !seen.has(n.node_execution_id)) {
-        seen.set(n.node_execution_id, { value: n.node_execution_id, label: `${n.node_id} #${n.attempt_no}` });
-      }
-    }
-    return Array.from(seen.values());
-  }, [nodes]);
-
-  useEffect(() => {
-    setFilterNodeId(preFilterNodeId || undefined);
-  }, [preFilterNodeId]);
-
-  const fetchEvents = async (cursor) => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (filterNodeId) params.set('nodeExecutionId', filterNodeId);
-      if (filterEventType) params.set('eventType', filterEventType);
-      if (filterActorType) params.set('actorType', filterActorType);
-      if (cursor) params.set('cursor', String(cursor));
-      params.set('limit', '50');
-      const data = await apiRequest(`/runs/${runId}/audit/query?${params.toString()}`);
-      if (cursor) {
-        setEvents((prev) => [...prev, ...(data.events || [])]);
-      } else {
-        setEvents(data.events || []);
-      }
-      setNextCursor(data.next_cursor || null);
-      setHasMore(data.has_more || false);
-    } catch (err) {
-      message.error(err.message || 'Failed to load audit');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchEvents(null);
-  }, [runId, filterNodeId, filterEventType, filterActorType]);
-
-  useEffect(() => {
-    setExpandedEventKeys([]);
-  }, [runId, filterNodeId, filterEventType, filterActorType]);
-
-  const columns = [
-    {
-      title: 'Event',
-      dataIndex: 'event_type',
-      key: 'event_type',
-      render: (value) => <Text strong>{value || '—'}</Text>,
-    },
-    {
-      title: 'Status',
-      dataIndex: 'actor_type',
-      key: 'actor_type',
-      width: 130,
-      render: (value) => <StatusTag value={value || '—'} />,
-    },
-    {
-      title: 'Sequence',
-      dataIndex: 'sequence_no',
-      key: 'sequence_no',
-      width: 120,
-      align: 'left',
-      render: (value) => <span className="mono">{value ?? '—'}</span>,
-    },
-    {
-      title: 'Time',
-      dataIndex: 'event_time',
-      key: 'event_time',
-      width: 180,
-      render: (value) => <span className="mono">{formatDate(value)}</span>,
-    },
-  ];
-
-  return (
-    <div>
-      <Space wrap style={{ marginBottom: 12 }}>
-        <Select
-          allowClear
-          placeholder="Node execution"
-          value={filterNodeId}
-          onChange={setFilterNodeId}
-          options={nodeOptions}
-          style={{ minWidth: 180 }}
-        />
-        <Select
-          allowClear
-          placeholder="Event type"
-          value={filterEventType}
-          onChange={setFilterEventType}
-          style={{ minWidth: 180 }}
-          options={[
-            { value: 'prompt_package_built', label: 'prompt_package_built' },
-            { value: 'agent_invocation_started', label: 'agent_invocation_started' },
-            { value: 'agent_invocation_finished', label: 'agent_invocation_finished' },
-            { value: 'command_invocation_started', label: 'command_invocation_started' },
-            { value: 'command_invocation_finished', label: 'command_invocation_finished' },
-            { value: 'gate_opened', label: 'gate_opened' },
-            { value: 'gate_approved', label: 'gate_approved' },
-            { value: 'gate_rework_requested', label: 'gate_rework_requested' },
-            { value: 'gate_input_submitted', label: 'gate_input_submitted' },
-            { value: 'node_execution_started', label: 'node_execution_started' },
-            { value: 'node_execution_succeeded', label: 'node_execution_succeeded' },
-            { value: 'node_execution_failed', label: 'node_execution_failed' },
-          ]}
-        />
-        <Select
-          allowClear
-          placeholder="Actor type"
-          value={filterActorType}
-          onChange={setFilterActorType}
-          style={{ minWidth: 120 }}
-          options={[
-            { value: 'system', label: 'System' },
-            { value: 'human', label: 'Human' },
-            { value: 'agent', label: 'Agent' },
-          ]}
-        />
-      </Space>
-      {events.length === 0 && !loading ? (
-        <Empty description="No audit events" />
-      ) : (
-        <Table
-          size="small"
-          rowKey="event_id"
-          loading={loading}
-          columns={columns}
-          dataSource={events}
-          pagination={false}
-          expandable={{
-            expandedRowRender: (record) => renderAuditSections(record),
-            expandedRowKeys: expandedEventKeys,
-            onExpand: (expanded, record) => {
-              setExpandedEventKeys(expanded ? [record.event_id] : []);
-            },
-          }}
-        />
-      )}
-      {hasMore && (
-        <Button
-          style={{ marginTop: 12 }}
-          onClick={() => fetchEvents(nextCursor)}
-          loading={loading}
-        >
-          Load more
-        </Button>
-      )}
-    </div>
-  );
 }
 
 function RunListView({ navigate, initialStatusFilter, initialProjectFilter, initialSearchText }) {
@@ -914,7 +429,6 @@ function RunListView({ navigate, initialStatusFilter, initialProjectFilter, init
   );
 }
 
-const FINISHED_STATUSES = ['succeeded', 'failed', 'cancelled'];
 const ACTIVE_STATUSES = ['running', 'waiting_gate'];
 
 function nodeTimelineColor(status) {
@@ -924,15 +438,6 @@ function nodeTimelineColor(status) {
   if (status === 'created') return '#94a3b8';
   if (status === 'cancelled') return '#64748b';
   return '#d4d4d8';
-}
-
-function nodeTimelineIcon(status) {
-  if (status === 'succeeded') return <CheckCircleOutlined style={{ fontSize: 12 }} />;
-  if (status === 'failed') return <CloseCircleOutlined style={{ fontSize: 12 }} />;
-  if (status === 'running') return <LoadingOutlined style={{ fontSize: 12 }} />;
-  if (status === 'waiting_gate') return <SyncOutlined style={{ fontSize: 12 }} />;
-  if (status === 'cancelled') return <MinusCircleOutlined style={{ fontSize: 12 }} />;
-  return <ClockCircleOutlined style={{ fontSize: 12 }} />;
 }
 
 function formatDuration(totalSeconds) {
@@ -957,74 +462,9 @@ function formatNodeExecutionDuration(exec, nowTimestamp) {
   return formatDuration(diffMs / 1000);
 }
 
-function NodeLogTab({ runId, nodeExecutionId }) {
-  const [logContent, setLogContent] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [running, setRunning] = useState(true);
-  const preRef = useRef(null);
-  const autoScroll = useRef(true);
-
-  const handleScroll = () => {
-    const el = preRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-    autoScroll.current = atBottom;
-  };
-
-  useEffect(() => {
-    setLogContent('');
-    setOffset(0);
-    setRunning(true);
-    autoScroll.current = true;
-  }, [nodeExecutionId]);
-
-  useEffect(() => {
-    if (!nodeExecutionId) return undefined;
-    let cancelled = false;
-    const poll = async () => {
-      if (cancelled) return;
-      try {
-        const data = await apiRequest(
-          `/runs/${runId}/nodes/${nodeExecutionId}/log?offset=${offset}`
-        );
-        if (cancelled) return;
-        if (data.content) {
-          setLogContent((prev) => prev + data.content);
-        }
-        setOffset(data.offset);
-        setRunning(data.running);
-      } catch (_) { /* ignore polling errors */ }
-    };
-    poll();
-    const timerId = window.setInterval(poll, running ? 1500 : 5000);
-    return () => { cancelled = true; window.clearInterval(timerId); };
-  }, [runId, nodeExecutionId, offset, running]);
-
-  useEffect(() => {
-    if (autoScroll.current && preRef.current) {
-      preRef.current.scrollTop = preRef.current.scrollHeight;
-    }
-  }, [logContent]);
-
-  if (!nodeExecutionId) {
-    return <Empty description="Select a node in the timeline" />;
-  }
-
-  return (
-    <pre
-      ref={preRef}
-      onScroll={handleScroll}
-      className="node-log-pre"
-    >
-      {logContent || (running ? 'Waiting for output...' : 'Log is empty.')}
-    </pre>
-  );
-}
-
 function RunDetailView({ runId }) {
   const [run, setRun] = useState(null);
   const [nodes, setNodes] = useState([]);
-  const [projects, setProjects] = useState([]);
   const [runtimeSettings, setRuntimeSettings] = useState(null);
   const [auditEventsCount, setAuditEventsCount] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -1128,20 +568,6 @@ function RunDetailView({ runId }) {
   }, [runId]);
 
   useEffect(() => {
-    let cancelled = false;
-    apiRequest('/projects')
-      .then((data) => {
-        if (!cancelled) {
-          setProjects(data || []);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
     const gate = run?.current_gate;
     const gateId = gate?.gate_id;
     if (!runId || !gateId) {
@@ -1234,19 +660,6 @@ function RunDetailView({ runId }) {
     }
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
-
-  const projectNamesById = useMemo(() => {
-    const next = new Map();
-    for (const project of projects) {
-      next.set(project.id, project.name);
-    }
-    return next;
-  }, [projects]);
-
-  const runProjectName = resolveRunProjectName(
-    run,
-    run?.project_id ? projectNamesById.get(run.project_id) : null,
-  );
 
   const latestNodeExecByNodeId = useMemo(() => {
     const latest = {};

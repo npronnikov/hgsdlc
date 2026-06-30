@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Input, Modal, Select, Space, Typography, message } from 'antd';
 import Editor from '@monaco-editor/react';
 import ReactMarkdown from 'react-markdown';
@@ -71,18 +71,6 @@ const compareVersions = (a, b) => {
   if (a.major !== b.major) return a.major - b.major;
   return a.minor - b.minor;
 };
-const nextMajorVersion = (version) => {
-  const parsed = parseMajorMinor(version);
-  const major = parsed.valid ? parsed.major : 0;
-  return `${major + 1}.0`;
-};
-const nextMinorVersion = (version) => {
-  const parsed = parseMajorMinor(version);
-  if (!parsed.valid) {
-    return DEFAULT_VERSION;
-  }
-  return `${parsed.major}.${parsed.minor + 1}`;
-};
 const getLatestVersion = (versions, status) => {
   const candidates = versions.filter((item) => !status || item.status === status);
   let best = null;
@@ -144,7 +132,7 @@ export default function RuleEditor() {
   const [ruleVersion, setRuleVersion] = useState('');
   const [baseVersion, setBaseVersion] = useState('');
   const [versionOptions, setVersionOptions] = useState([]);
-  const [hasDraft, setHasDraft] = useState(false);
+  const [, setHasDraft] = useState(false);
   const [currentStatus, setCurrentStatus] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -160,7 +148,7 @@ export default function RuleEditor() {
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishVariant, setPublishVariant] = useState('minor');
   const [forkedFrom, setForkedFrom] = useState('');
-  const [frontmatterSummary, setFrontmatterSummary] = useState([]);
+  const [, setFrontmatterSummary] = useState([]);
   const [isNewRule, setIsNewRule] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const editorRef = useRef(null);
@@ -374,7 +362,7 @@ export default function RuleEditor() {
         if (matchingDraft) {
           effectiveVersion = matchingDraft.resource_version ?? 0;
         }
-      } catch (err) {
+      } catch {
         // If rule does not exist yet, we keep resource_version = 0 for first save.
       }
     }
@@ -530,7 +518,7 @@ export default function RuleEditor() {
           message.success('Draft deleted');
           try {
             await loadRule(currentRuleId);
-          } catch (reloadErr) {
+          } catch {
             startNewRule();
             setRuleId(currentRuleId);
           }

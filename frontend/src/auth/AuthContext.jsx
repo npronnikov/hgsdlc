@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { apiRequest, UNAUTHORIZED_EVENT } from '../api/request.js';
 
 const AuthContext = createContext(null);
@@ -27,7 +27,7 @@ export function AuthProvider({ children }) {
         if (isMounted) {
           setUser(me);
         }
-      } catch (error) {
+      } catch {
         localStorage.removeItem('authToken');
         if (isMounted) {
           setToken(null);
@@ -72,7 +72,7 @@ export function AuthProvider({ children }) {
   const logout = async () => {
     try {
       await apiRequest('/auth/logout', { method: 'POST' });
-    } catch (error) {
+    } catch {
       // ignore logout errors
     } finally {
       localStorage.removeItem('authToken');

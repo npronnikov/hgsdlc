@@ -1,4 +1,3 @@
-import React from 'react';
 import { Checkbox, Form, Input, InputNumber, Radio, Select, Typography } from 'antd';
 
 const { Text, Title } = Typography;

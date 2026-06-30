@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Modal, Select, Space, Typography, message } from 'antd';
 import { ApartmentOutlined, AppstoreOutlined, CaretRightOutlined, CloseCircleFilled } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
@@ -30,9 +30,7 @@ const STAGE_ROTATING_MESSAGES = [
   'Packaging a dev-ready result...',
 ];
 
-const HEADLINE_FADE_MS = 460;
 const COMPOSER_MOVE_MS = 360;
-const STAGE_PAUSE_MS = 320;
 const STAGE_BOTTOM_GAP_PX = 28;
 
 function formatRunStatusLabel(status) {

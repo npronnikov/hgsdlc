@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import { Suspense, lazy } from 'react';
 import {
   HashRouter, Navigate, Route, Routes, useLocation, useParams,
 } from 'react-router-dom';

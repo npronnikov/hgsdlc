@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Button, Card, Col, Input, Row, Select, Space, Typography, message, Divider } from 'antd';
+import { useEffect, useState } from 'react';
+import { Button, Card, Col, Input, Row, Select, Typography, message, Divider } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
@@ -34,7 +34,7 @@ export default function GateInput() {
   const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId');
   const gateIdFromQuery = searchParams.get('gateId');
-  const [run, setRun] = useState(null);
+  const [, setRun] = useState(null);
   const [gate, setGate] = useState(null);
   const [answers, setAnswers] = useState('');
   const [artifactKey, setArtifactKey] = useState('');

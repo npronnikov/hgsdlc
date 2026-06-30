@@ -946,7 +946,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         if (matchingDraft) {
           effectiveVersion = matchingDraft.resource_version ?? 0;
         }
-      } catch (err) {
+      } catch {
         // If flow does not exist yet, keep resource_version = 0 for first save.
       }
     }

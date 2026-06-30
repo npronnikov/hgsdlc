@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Badge, Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Select, Space, Spin, Tag, Tabs, Tree, Typography, message,
@@ -57,10 +57,6 @@ function formatDate(value) {
   } catch (_) {
     return String(value);
   }
-}
-
-function formatStatus(s) {
-  return (s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function verdictColor(verdict) {

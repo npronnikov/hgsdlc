@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Space, Typography, message } from 'antd';
 import Editor from '@monaco-editor/react';
 import { apiRequest } from '../api/request.js';
@@ -48,7 +48,7 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
   const monacoTheme = getMonacoThemeName(isDark);
   const [content, setContent] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (artifact?.humanInputEditable && !artifact?.artifact_version_id) {

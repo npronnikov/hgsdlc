@@ -546,11 +546,6 @@ export default function FlowDebugger() {
     }
   };
 
-  const prModeEnabled = useMemo(
-    () => (publishModeOptions || []).some((item) => item.value === 'pr'),
-    [publishModeOptions]
-  );
-
   useEffect(() => {
     const availableValues = new Set((publishModeOptions || []).map((item) => item.value));
     if (runDraftPublishMode && !availableValues.has(runDraftPublishMode)) {

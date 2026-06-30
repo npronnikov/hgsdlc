@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Card,
@@ -105,7 +105,7 @@ export default function Schedule() {
   const [statusFilter, setStatusFilter] = useState(null);
   const [projectFilter, setProjectFilter] = useState(null);
   const [searchText, setSearchText] = useState('');
-  const [runtimeCodingAgent, setRuntimeCodingAgent] = useState(null);
+  const [, setRuntimeCodingAgent] = useState(null);
   const publishModeValue = Form.useWatch('publish_mode', form);
 
   const flowById = useMemo(

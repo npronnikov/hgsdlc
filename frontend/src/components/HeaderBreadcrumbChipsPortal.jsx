@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 const HEADER_BREADCRUMB_CHIPS_ROOT_ID = 'hg-header-breadcrumb-chips-root';

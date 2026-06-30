@@ -101,7 +101,7 @@ export default function FlowEditor() {
       if (!document.fullscreenElement && canvasCardRef.current?.requestFullscreen) {
         await canvasCardRef.current.requestFullscreen();
       }
-    } catch (error) {
+    } catch {
       // Ignore fullscreen API failures (browser policy or user cancellation).
     }
   };

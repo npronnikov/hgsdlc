@@ -42,7 +42,13 @@ export default [
       'no-undef': 'error',
       // --- качество: предупреждения (легаси-долг) ---
       'react-hooks/exhaustive-deps': 'warn',
-      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      'no-unused-vars': ['warn', {
+        args: 'after-used',
+        argsIgnorePattern: '^_',
+        varsIgnorePattern: '^_',
+        caughtErrors: 'all',
+        caughtErrorsIgnorePattern: '^_',
+      }],
       'no-empty': ['warn', { allowEmptyCatch: true }],
       // JSX-runtime: import React не обязателен, отключаем устаревшие правила
       'react/react-in-jsx-scope': 'off',
