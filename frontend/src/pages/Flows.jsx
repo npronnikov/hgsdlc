@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Dropdown, Input, Modal, Select, Space, Typography, message } from 'antd';
+import { Button, Card, Dropdown, Input, Modal, Select, Space, Tooltip, Typography, message } from 'antd';
 import {
   MoreOutlined,
   PlusOutlined,
@@ -15,6 +15,7 @@ const { Text } = Typography;
 const PAGE_LIMIT_DEFAULT = 12;
 const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex'];
 const STATUS_OPTIONS = ['published', 'draft'];
+const TEAM_SCOPE_TOOLTIP = 'This flow has team scope.';
 
 const truncateCardName = (value, max = 26) => {
   if (!value) return '';
@@ -204,6 +205,39 @@ export default function Flows() {
     && flow?.status === 'published'
     && (flow?.lifecycleStatus == null || flow?.lifecycleStatus === 'active')
   );
+  const canRemoveDraft = (flow) => canManageCatalog && flow?.status === 'draft';
+
+  const removeDraft = async (flow) => {
+    try {
+      await apiRequest(`/flows/${flow.flowId}/versions/${flow.version}/draft`, { method: 'DELETE' });
+      message.success('Draft deleted');
+      await loadFlows({ cursor: null, append: false });
+    } catch (err) {
+      message.error(err.message || 'Failed to delete Flow draft');
+    }
+  };
+
+  const openRemoveDraftConfirm = (flow) => {
+    Modal.confirm({
+      title: 'Remove draft flow?',
+      content: `Flow ${flow.flowId}@${flow.version} will be removed.`,
+      okText: 'Remove',
+      okButtonProps: { danger: true },
+      cancelText: 'Cancel',
+      onOk: () => removeDraft(flow),
+    });
+  };
+
+  const buildCardMenu = (flow) => {
+    const items = [];
+    if (canDeprecate(flow)) {
+      items.push({ key: 'deprecate', label: 'Deprecate' });
+    }
+    if (canRemoveDraft(flow)) {
+      items.push({ key: 'remove', label: 'Remove', danger: true });
+    }
+    return items;
+  };
 
   const requestDeprecation = async () => {
     if (!deprecateTarget) return;
@@ -271,13 +305,14 @@ export default function Flows() {
           </div>
         ) : (
           <div className="cards-grid">
-            {flows.map((flow) => (
-              <Card
-                key={flow.key}
-                className={`resource-card flow-card status-${(flow.status || 'unknown').toLowerCase()}`}
-                hoverable
-                onClick={() => navigate(`/flows/${flow.flowId}`)}
-              >
+            {flows.map((flow) => {
+              const card = (
+                <Card
+                  key={flow.key}
+                  className={`resource-card flow-card status-${(flow.status || 'unknown').toLowerCase()}${flow.scope === 'team' ? ' team-scope-corner' : ''}`}
+                  hoverable
+                  onClick={() => navigate(`/flows/${flow.flowId}`)}
+                >
                 <div className="resource-card-header minimal-card-header">
                   <div className="resource-card-title minimal-card-title">
                     <span className="resource-card-name" title={flow.name}>{truncateCardName(flow.name)}</span>
@@ -285,15 +320,18 @@ export default function Flows() {
                   </div>
                   <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
                     <span className="minimal-card-status">{formatStatusLabel(flow.status || 'unknown')}</span>
-                    {canDeprecate(flow) ? (
+                    {buildCardMenu(flow).length > 0 ? (
                       <Dropdown
                         trigger={['click']}
                         menu={{
-                          items: [{ key: 'deprecate', label: 'Deprecate' }],
+                          items: buildCardMenu(flow),
                           onClick: ({ key, domEvent }) => {
                             domEvent?.stopPropagation?.();
                             if (key === 'deprecate') {
                               setDeprecateTarget(flow);
+                            }
+                            if (key === 'remove') {
+                              openRemoveDraftConfirm(flow);
                             }
                           },
                         }}
@@ -328,8 +366,14 @@ export default function Flows() {
                   <span className="resource-chip minimal-card-chip">{flow.codingAgent || 'no agent'}</span>
                   <span className="minimal-card-footer-item">TEAM: {flow.teamCode || 'no team'}</span>
                 </div>
-              </Card>
-            ))}
+                </Card>
+              );
+              return flow.scope === 'team' ? (
+                <Tooltip key={flow.key} title={TEAM_SCOPE_TOOLTIP}>
+                  {card}
+                </Tooltip>
+              ) : card;
+            })}
           </div>
         )}
         {!loading && flows.length > 0 && (

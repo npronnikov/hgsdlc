@@ -11,6 +11,8 @@ import { formatStatusLabel } from '../components/StatusTag.jsx';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
+import { applyCatalogIdInput, applyCatalogScopeChange } from '../utils/catalogIdScope.js';
+import { confirmOrganizationReplacement, hasPublishedOrganizationConflict } from '../utils/catalogPublishGuard.js';
 import { v4 as uuidv4 } from 'uuid';
 
 const { Title, Text } = Typography;
@@ -142,7 +144,7 @@ export default function RuleEditor() {
   const [platformCode, setPlatformCode] = useState('FRONT');
   const [tags, setTags] = useState([]);
   const [ruleKind, setRuleKind] = useState('');
-  const [scope, setScope] = useState('organization');
+  const [scope, setScope] = useState('team');
   const [lifecycleStatus, setLifecycleStatus] = useState('active');
   const [publicationStatus, setPublicationStatus] = useState('');
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
@@ -202,6 +204,7 @@ export default function RuleEditor() {
         canonical: item.canonical_name,
         ruleId: item.rule_id,
         status: item.status,
+        scope: item.scope || 'organization',
         resourceVersion: item.resource_version,
       }));
       setVersionOptions(mapped);
@@ -296,31 +299,16 @@ export default function RuleEditor() {
   };
 
   const handleRuleIdChange = (value) => {
-    if (scope === 'team') {
-      const trimmed = value.trim();
-      if (trimmed && !trimmed.startsWith('team-')) {
-        setRuleId(`team-${trimmed}`);
-        return;
-      }
-    }
-    setRuleId(value);
+    setRuleId(applyCatalogIdInput(value, scope));
   };
 
   const handleScopeChange = (value) => {
-    setScope(value);
-    if (!isEditing) {
-      return;
-    }
-    if (value === 'team' && ruleId && !ruleId.startsWith('team-')) {
-      setRuleId(`team-${ruleId.trim()}`);
-      return;
-    }
-    if (value === 'organization' && ruleId && ruleId.startsWith('team-')) {
-      setRuleId(ruleId.replace(/^team-/, ''));
-    }
+    const next = applyCatalogScopeChange(value, ruleId);
+    setScope(next.scope);
+    setRuleId(next.id);
   };
 
-  const saveRule = async ({ publish, release = false }) => {
+  const saveRule = async ({ publish, release = false, replacementConfirmed = false }) => {
     if (!canManageCatalog) {
       message.error('Only ADMIN and FLOW_CONFIGURATOR can edit rules');
       return false;
@@ -348,6 +336,20 @@ export default function RuleEditor() {
       return;
     }
     const normalizedRuleId = ruleId.trim();
+    if (publish && scope === 'team' && !replacementConfirmed) {
+      try {
+        const versions = await apiRequest(`/rules/${normalizedRuleId}/versions`);
+        if (hasPublishedOrganizationConflict(versions)) {
+          const confirmed = await confirmOrganizationReplacement('rule', normalizedRuleId);
+          if (!confirmed) {
+            return false;
+          }
+          return saveRule({ publish, release, replacementConfirmed: true });
+        }
+      } catch {
+        // Save path below handles creation when no versions exist yet.
+      }
+    }
     const normalizedSelectedRuleId = (selectedRuleId || '').trim();
     let effectiveVersion = normalizedRuleId === normalizedSelectedRuleId ? (resourceVersion ?? 0) : 0;
     if (effectiveVersion === 0 && normalizedRuleId) {
@@ -404,7 +406,9 @@ export default function RuleEditor() {
       setIsNewRule(false);
       setIsEditing(false);
       await loadVersions(response.rule_id || normalizedRuleId, response.version || ruleVersion);
-      message.success(publish ? 'Publication requested' : 'Draft saved');
+      message.success(publish
+        ? (response.scope === 'team' ? 'Published' : 'Publication requested')
+        : 'Draft saved');
       return true;
     } catch (err) {
       message.error(toRussianError(err?.message, 'Failed to save Rule'));
@@ -422,7 +426,7 @@ export default function RuleEditor() {
     setPlatformCode('FRONT');
     setTags([]);
     setRuleKind('');
-    setScope('organization');
+    setScope('team');
     setLifecycleStatus('active');
     setPublicationStatus('draft');
     setForkedFrom('');
@@ -553,7 +557,21 @@ export default function RuleEditor() {
               currentStatus === 'draft' ? (
                 <>
                   <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>Edit</Button>
-                  <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
+                  {scope === 'team' ? (
+                    <Button
+                      color="primary"
+                      variant="outlined"
+                      onClick={async () => {
+                        const ok = await saveRule({ publish: true });
+                        if (ok) setIsEditing(false);
+                      }}
+                      disabled={!canEditCurrentDraft}
+                    >
+                      Publish
+                    </Button>
+                  ) : (
+                    <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
+                  )}
                   {canDeleteDraft && (
                     <Button danger type="default" onClick={deleteCurrentDraft}>Delete draft</Button>
                   )}
@@ -567,14 +585,13 @@ export default function RuleEditor() {
             {canManageCatalog && isEditing && (
               <>
                 <Button type="primary" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={() => saveRule({ publish: false })}>Save</Button>
-                <Button color="primary" variant="outlined" disabled={!canEditCurrentDraft && currentStatus === 'draft'} onClick={openPublishDialog}>Request publication</Button>
               </>
             )}
           </Space>
         </div>
       </HeaderActionsPortal>
       <div className="split-layout rule-editor-layout">
-        <Card className="editor-panel">
+          <Card className="editor-panel">
           {isEditing ? (
             <div className="editor-split">
               <div className="editor-pane">
@@ -669,7 +686,7 @@ export default function RuleEditor() {
               </div>
             </div>
           )}
-        </Card>
+          </Card>
         <Card>
           <div className="rule-fields-header">
             <Title level={5} style={{ margin: 0 }}>Rule fields</Title>

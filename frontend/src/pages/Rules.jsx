@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Dropdown, Input, Modal, Select, Space, Typography, message } from 'antd';
+import { Button, Card, Dropdown, Input, Modal, Select, Space, Tooltip, Typography, message } from 'antd';
 import {
   MoreOutlined,
   PlusOutlined,
@@ -15,6 +15,7 @@ const { Text } = Typography;
 const PAGE_LIMIT_DEFAULT = 12;
 const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex'];
 const STATUS_OPTIONS = ['published', 'draft'];
+const TEAM_SCOPE_TOOLTIP = 'This rule has team scope.';
 
 const truncateCardName = (value, max = 25) => {
   if (!value) return '';
@@ -202,6 +203,39 @@ export default function Rules() {
     && rule?.status === 'published'
     && (rule?.lifecycleStatus == null || rule?.lifecycleStatus === 'active')
   );
+  const canRemoveDraft = (rule) => canManageCatalog && rule?.status === 'draft';
+
+  const removeDraft = async (rule) => {
+    try {
+      await apiRequest(`/rules/${rule.ruleId}/versions/${rule.version}/draft`, { method: 'DELETE' });
+      message.success('Draft deleted');
+      await loadRules({ cursor: null, append: false });
+    } catch (err) {
+      message.error(err.message || 'Failed to delete Rule draft');
+    }
+  };
+
+  const openRemoveDraftConfirm = (rule) => {
+    Modal.confirm({
+      title: 'Remove draft rule?',
+      content: `Rule ${rule.ruleId}@${rule.version} will be removed.`,
+      okText: 'Remove',
+      okButtonProps: { danger: true },
+      cancelText: 'Cancel',
+      onOk: () => removeDraft(rule),
+    });
+  };
+
+  const buildCardMenu = (rule) => {
+    const items = [];
+    if (canDeprecate(rule)) {
+      items.push({ key: 'deprecate', label: 'Deprecate' });
+    }
+    if (canRemoveDraft(rule)) {
+      items.push({ key: 'remove', label: 'Remove', danger: true });
+    }
+    return items;
+  };
 
   const requestDeprecation = async () => {
     if (!deprecateTarget) return;
@@ -269,13 +303,14 @@ export default function Rules() {
           </div>
         ) : (
           <div className="cards-grid">
-            {rules.map((rule) => (
-              <Card
-                key={rule.key}
-                className={`resource-card rule-card status-${(rule.status || 'unknown').toLowerCase()}`}
-                hoverable
-                onClick={() => navigate(`/rules/${rule.ruleId}`)}
-              >
+            {rules.map((rule) => {
+              const card = (
+                <Card
+                  key={rule.key}
+                  className={`resource-card rule-card status-${(rule.status || 'unknown').toLowerCase()}${rule.scope === 'team' ? ' team-scope-corner' : ''}`}
+                  hoverable
+                  onClick={() => navigate(`/rules/${rule.ruleId}`)}
+                >
                 <div className="resource-card-header minimal-card-header">
                   <div className="resource-card-title minimal-card-title">
                     <span className="resource-card-name" title={rule.name}>{truncateCardName(rule.name)}</span>
@@ -283,15 +318,18 @@ export default function Rules() {
                   </div>
                   <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
                     <span className="minimal-card-status">{formatStatusLabel(rule.status || 'unknown')}</span>
-                    {canDeprecate(rule) ? (
+                    {buildCardMenu(rule).length > 0 ? (
                       <Dropdown
                         trigger={['click']}
                         menu={{
-                          items: [{ key: 'deprecate', label: 'Deprecate' }],
+                          items: buildCardMenu(rule),
                           onClick: ({ key, domEvent }) => {
                             domEvent?.stopPropagation?.();
                             if (key === 'deprecate') {
                               setDeprecateTarget(rule);
+                            }
+                            if (key === 'remove') {
+                              openRemoveDraftConfirm(rule);
                             }
                           },
                         }}
@@ -324,8 +362,14 @@ export default function Rules() {
                   <span className="resource-chip minimal-card-chip">{rule.codingAgent || 'no agent'}</span>
                   <span className="minimal-card-footer-item">TEAM: {rule.teamCode || 'no team'}</span>
                 </div>
-              </Card>
-            ))}
+                </Card>
+              );
+              return rule.scope === 'team' ? (
+                <Tooltip key={rule.key} title={TEAM_SCOPE_TOOLTIP}>
+                  {card}
+                </Tooltip>
+              ) : card;
+            })}
           </div>
         )}
         {!loading && rules.length > 0 && (

@@ -57,6 +57,131 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         this.publicationPipeline = publicationPipeline;
     }
 
+    // ── Direct publish (team scope, privileged user) ──────────────────────────
+
+    @Transactional
+    public FlowVersion directPublishFlow(FlowVersion flow, String actorId) {
+        Instant now = Instant.now();
+        PublicationJob job = buildDirectJob(PublicationEntityType.FLOW, flow.getFlowId(), flow.getVersion(), now);
+        publicationRepository.saveJob(job);
+        try {
+            PublicationPipeline.PublishResult result = publicationPipeline.publishFlow(flow, job);
+            job.setStatus(PublicationJobStatus.COMPLETED);
+            job.setStep("completed");
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            flow.setPublishedCommitSha(result.commitSha());
+            flow.setPublishedPrUrl(result.prUrl());
+            flow.setLastPublishError(null);
+            flow.setSourceRef(result.sourceRef());
+            flow.setSourcePath("flows/" + flow.getFlowId() + "/" + flow.getVersion());
+            if (!result.awaitingMerge()) {
+                flow.setPublicationStatus(PublicationStatus.PUBLISHED);
+                flow.setStatus(FlowStatus.PUBLISHED);
+                flow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
+                if (flow.getApprovedBy() == null) flow.setApprovedBy(actorId);
+                if (flow.getApprovedAt() == null) flow.setApprovedAt(Instant.now());
+                if (flow.getPublishedAt() == null) flow.setPublishedAt(Instant.now());
+            }
+            flow.setSavedAt(Instant.now());
+            flow.setSavedBy(actorId);
+            return workflowRepository.save(flow);
+        } catch (Exception ex) {
+            String error = errorMessage(ex);
+            job.setStatus(PublicationJobStatus.FAILED);
+            job.setStep("failed");
+            job.setError(error);
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            flow.setPublicationStatus(PublicationStatus.FAILED);
+            flow.setLastPublishError(error);
+            workflowRepository.save(flow);
+            throw new ValidationException("Publish failed: " + error);
+        }
+    }
+
+    @Transactional
+    public SkillVersion directPublishSkill(SkillVersion skill, String actorId) {
+        Instant now = Instant.now();
+        PublicationJob job = buildDirectJob(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion(), now);
+        publicationRepository.saveJob(job);
+        try {
+            PublicationPipeline.PublishResult result = publicationPipeline.publishSkill(skill, job);
+            job.setStatus(PublicationJobStatus.COMPLETED);
+            job.setStep("completed");
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            skill.setPublishedCommitSha(result.commitSha());
+            skill.setPublishedPrUrl(result.prUrl());
+            skill.setLastPublishError(null);
+            skill.setSourceRef(result.sourceRef());
+            skill.setSourcePath("skills/" + skill.getSkillId() + "/" + skill.getVersion());
+            if (!result.awaitingMerge()) {
+                skill.setPublicationStatus(PublicationStatus.PUBLISHED);
+                skill.setStatus(SkillStatus.PUBLISHED);
+                skill.setApprovalStatus(SkillApprovalStatus.PUBLISHED);
+                if (skill.getApprovedBy() == null) skill.setApprovedBy(actorId);
+                if (skill.getApprovedAt() == null) skill.setApprovedAt(Instant.now());
+                if (skill.getPublishedAt() == null) skill.setPublishedAt(Instant.now());
+            }
+            skill.setSavedAt(Instant.now());
+            skill.setSavedBy(actorId);
+            return skillRepository.save(skill);
+        } catch (Exception ex) {
+            String error = errorMessage(ex);
+            job.setStatus(PublicationJobStatus.FAILED);
+            job.setStep("failed");
+            job.setError(error);
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            skill.setPublicationStatus(PublicationStatus.FAILED);
+            skill.setLastPublishError(error);
+            skillRepository.save(skill);
+            throw new ValidationException("Publish failed: " + error);
+        }
+    }
+
+    @Transactional
+    public RuleVersion directPublishRule(RuleVersion rule, String actorId) {
+        Instant now = Instant.now();
+        PublicationJob job = buildDirectJob(PublicationEntityType.RULE, rule.getRuleId(), rule.getVersion(), now);
+        publicationRepository.saveJob(job);
+        try {
+            PublicationPipeline.PublishResult result = publicationPipeline.publishRule(rule, job);
+            job.setStatus(PublicationJobStatus.COMPLETED);
+            job.setStep("completed");
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            rule.setPublishedCommitSha(result.commitSha());
+            rule.setPublishedPrUrl(result.prUrl());
+            rule.setLastPublishError(null);
+            rule.setSourceRef(result.sourceRef());
+            rule.setSourcePath("rules/" + rule.getRuleId() + "/" + rule.getVersion());
+            if (!result.awaitingMerge()) {
+                rule.setPublicationStatus(PublicationStatus.PUBLISHED);
+                rule.setStatus(RuleStatus.PUBLISHED);
+                rule.setApprovalStatus(RuleApprovalStatus.PUBLISHED);
+                if (rule.getApprovedBy() == null) rule.setApprovedBy(actorId);
+                if (rule.getApprovedAt() == null) rule.setApprovedAt(Instant.now());
+                if (rule.getPublishedAt() == null) rule.setPublishedAt(Instant.now());
+            }
+            rule.setSavedAt(Instant.now());
+            rule.setSavedBy(actorId);
+            return ruleRepository.save(rule);
+        } catch (Exception ex) {
+            String error = errorMessage(ex);
+            job.setStatus(PublicationJobStatus.FAILED);
+            job.setStep("failed");
+            job.setError(error);
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            rule.setPublicationStatus(PublicationStatus.FAILED);
+            rule.setLastPublishError(error);
+            ruleRepository.save(rule);
+            throw new ValidationException("Publish failed: " + error);
+        }
+    }
+
     // ── Upsert requests ──────────────────────────────────────────────────────
 
     @Transactional
@@ -424,6 +549,21 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         request.setUpdatedAt(Instant.now());
         request.setLastError(null);
         publicationRepository.saveRequest(request);
+    }
+
+    private PublicationJob buildDirectJob(PublicationEntityType type, String entityId, String version, Instant now) {
+        return PublicationJob.builder()
+                .id(UUID.randomUUID())
+                .requestId(null)
+                .entityType(type)
+                .entityId(entityId)
+                .version(version)
+                .status(PublicationJobStatus.RUNNING)
+                .step("prepare")
+                .attemptNo(1)
+                .startedAt(now)
+                .createdAt(now)
+                .build();
     }
 
     private PublicationJob startJob(PublicationEntityType type, String entityId, String version, UUID requestId) {

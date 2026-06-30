@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.catalog.workflow.query.FlowCatalogQuery;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowCatalogPage;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.catalog.rule.RuleLifecycleStatus;
@@ -241,7 +242,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             throw new ValidationException("Path flowId does not match request flow_id");
         }
         String scope = parseScope(command.scope());
-        validateIdForScope(command.flowId(), scope, "flow_id");
 
         FlowModel model = flowYamlParser.parse(command.flowYaml());
         if (model.getId() == null || model.getId().isBlank()) {
@@ -268,6 +268,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         boolean publish = Boolean.TRUE.equals(command.publish());
         boolean release = Boolean.TRUE.equals(command.release());
         boolean requestPublish = publish;
+        boolean isPrivilegedTeamPublish = requestPublish && TEAM_SCOPE.equals(scope) && isPrivilegedUser(command.user());
         String flowKind = parseFlowKind(command.flowKind());
         FlowLifecycleStatus lifecycleStatus = parseLifecycleStatus(command.lifecycleStatus());
 
@@ -321,7 +322,10 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         FlowStatus persistedStatus;
         FlowApprovalStatus approvalStatus;
         Instant now = clockPort.now();
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            persistedStatus = FlowStatus.DRAFT;
+            approvalStatus = FlowApprovalStatus.DRAFT;
+        } else if (requestPublish) {
             persistedStatus = FlowStatus.DRAFT;
             approvalStatus = FlowApprovalStatus.PENDING_APPROVAL;
         } else {
@@ -356,7 +360,12 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         entity.setSourceRef(normalizeOptional(command.sourceRef()));
         entity.setSourcePath(normalizeOptional(command.sourcePath()));
         entity.setLifecycleStatus(lifecycleStatus);
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            entity.setPublicationStatus(PublicationStatus.DRAFT);
+            entity.setLastPublishError(null);
+            entity.setPublishedPrUrl(null);
+            entity.setPublishedCommitSha(null);
+        } else if (requestPublish) {
             entity.setPublicationStatus(PublicationStatus.PENDING_APPROVAL);
             entity.setLastPublishError(null);
             entity.setPublishedPrUrl(null);
@@ -368,7 +377,9 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         entity.setSavedAt(now);
 
         FlowVersion saved = repository.save(entity);
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            return publicationService.directPublishFlow(saved, resolveSavedBy(command.user()));
+        } else if (requestPublish) {
             publicationService.upsertFlowRequest(saved, resolveSavedBy(command.user()));
         }
 
@@ -409,13 +420,9 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         return value;
     }
 
-    private void validateIdForScope(String id, String scope, String fieldName) {
-        if (TEAM_SCOPE.equals(scope) && !id.startsWith(TEAM_ID_PREFIX)) {
-            throw new ValidationException(fieldName + " for team scope must start with '" + TEAM_ID_PREFIX + "'");
-        }
-        if (ORGANIZATION_SCOPE.equals(scope) && id.startsWith(TEAM_ID_PREFIX)) {
-            throw new ValidationException(fieldName + " for organization scope must not start with '" + TEAM_ID_PREFIX + "'");
-        }
+
+    private boolean isPrivilegedUser(User user) {
+        return user != null && user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR);
     }
 
     private String resolveForkedBy(User user, String requestedForkedBy) {

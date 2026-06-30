@@ -119,3 +119,5 @@ databaseChangeLog:
       file: db/changelog/064-runtime-token-usage.sql
   - include:
       file: db/changelog/065-run-base-head-sha.sql
+  - include:
+      file: db/changelog/066-publication-jobs-nullable-request-id.sql

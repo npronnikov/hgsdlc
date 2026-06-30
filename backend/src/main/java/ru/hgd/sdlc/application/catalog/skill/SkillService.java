@@ -319,11 +319,11 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
             throw new ValidationException("Path skillId does not match request skill_id");
         }
         String scope = parseScope(command.scope());
-        validateIdForScope(command.skillId(), scope, "skill_id");
         SkillProvider codingAgent = parseCodingAgent(command.codingAgent());
         boolean publish = Boolean.TRUE.equals(command.publish());
         boolean release = Boolean.TRUE.equals(command.release());
         boolean requestPublish = publish;
+        boolean isPrivilegedTeamPublish = requestPublish && TEAM_SCOPE.equals(scope) && isPrivilegedUser(command.user());
         SkillLifecycleStatus lifecycleStatus = parseLifecycleStatus(command.lifecycleStatus());
         List<String> normalizedTags = normalizeTags(command.tags());
         String skillKind = parseSkillKind(command.skillKind());
@@ -379,7 +379,10 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         SkillStatus persistedStatus;
         SkillApprovalStatus approvalStatus;
         Instant now = clockPort.now();
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            persistedStatus = SkillStatus.DRAFT;
+            approvalStatus = SkillApprovalStatus.DRAFT;
+        } else if (requestPublish) {
             persistedStatus = SkillStatus.DRAFT;
             approvalStatus = SkillApprovalStatus.PENDING_APPROVAL;
         } else {
@@ -410,7 +413,12 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         entity.setChecksum(preparedPackage.packageChecksum());
         entity.setSavedBy(resolveSavedBy(command.user()));
         entity.setSavedAt(now);
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            entity.setPublicationStatus(PublicationStatus.DRAFT);
+            entity.setLastPublishError(null);
+            entity.setPublishedPrUrl(null);
+            entity.setPublishedCommitSha(null);
+        } else if (requestPublish) {
             entity.setPublicationStatus(PublicationStatus.PENDING_APPROVAL);
             entity.setLastPublishError(null);
             entity.setPublishedPrUrl(null);
@@ -425,11 +433,17 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         SkillVersion saved = repository.save(entity);
         replaceSkillFiles(saved, preparedPackage.files());
         ensureTagsExist(normalizedTags);
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            return new SkillResult(publicationService.directPublishSkill(saved, resolveSavedBy(command.user())));
+        } else if (requestPublish) {
             publicationService.upsertSkillRequest(saved, resolveSavedBy(command.user()));
         }
 
         return new SkillResult(saved);
+    }
+
+    private boolean isPrivilegedUser(User user) {
+        return user != null && user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR);
     }
 
     private String extractSkillMarkdown(List<SkillPackageService.PreparedSkillFile> files) {
@@ -689,14 +703,6 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         return value;
     }
 
-    private void validateIdForScope(String id, String scope, String fieldName) {
-        if (TEAM_SCOPE.equals(scope) && !id.startsWith(TEAM_ID_PREFIX)) {
-            throw new ValidationException(fieldName + " for team scope must start with '" + TEAM_ID_PREFIX + "'");
-        }
-        if (ORGANIZATION_SCOPE.equals(scope) && id.startsWith(TEAM_ID_PREFIX)) {
-            throw new ValidationException(fieldName + " for organization scope must not start with '" + TEAM_ID_PREFIX + "'");
-        }
-    }
 
     private String resolveForkedBy(User user, String requestedForkedBy) {
         String normalized = normalizeOptional(requestedForkedBy);

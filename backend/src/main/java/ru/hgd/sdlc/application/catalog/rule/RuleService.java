@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.catalog.rule.result.RuleSummaryResult;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.content.MarkdownFrontmatterParser;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.rule.*;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
@@ -230,11 +231,11 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
             throw new ValidationException("Path ruleId does not match request rule_id");
         }
         String scope = parseScope(command.scope());
-        validateIdForScope(command.ruleId(), scope, "rule_id");
         RuleProvider codingAgent = parseCodingAgent(command.codingAgent());
         boolean publish = Boolean.TRUE.equals(command.publish());
         boolean release = Boolean.TRUE.equals(command.release());
         boolean requestPublish = publish;
+        boolean isPrivilegedTeamPublish = requestPublish && TEAM_SCOPE.equals(scope) && isPrivilegedUser(command.user());
         String ruleKind = parseRuleKind(command.ruleKind());
         if (codingAgent == null) {
             throw new ValidationException("coding_agent is required");
@@ -287,7 +288,10 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         RuleStatus persistedStatus;
         RuleApprovalStatus approvalStatus;
         Instant now = clockPort.now();
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            persistedStatus = RuleStatus.DRAFT;
+            approvalStatus = RuleApprovalStatus.DRAFT;
+        } else if (requestPublish) {
             persistedStatus = RuleStatus.DRAFT;
             approvalStatus = RuleApprovalStatus.PENDING_APPROVAL;
         } else {
@@ -319,7 +323,12 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         entity.setSourceRef(normalizeOptional(command.sourceRef()));
         entity.setSourcePath(normalizeOptional(command.sourcePath()));
         entity.setLifecycleStatus(parseLifecycleStatus(command.lifecycleStatus()));
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            entity.setPublicationStatus(PublicationStatus.DRAFT);
+            entity.setLastPublishError(null);
+            entity.setPublishedPrUrl(null);
+            entity.setPublishedCommitSha(null);
+        } else if (requestPublish) {
             entity.setPublicationStatus(PublicationStatus.PENDING_APPROVAL);
             entity.setLastPublishError(null);
             entity.setPublishedPrUrl(null);
@@ -331,11 +340,17 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         entity.setSavedAt(now);
 
         RuleVersion saved = repository.save(entity);
-        if (requestPublish) {
+        if (isPrivilegedTeamPublish) {
+            return new RuleResult(publicationService.directPublishRule(saved, resolveSavedBy(command.user())));
+        } else if (requestPublish) {
             publicationService.upsertRuleRequest(saved, resolveSavedBy(command.user()));
         }
 
         return new RuleResult(saved);
+    }
+
+    private boolean isPrivilegedUser(User user) {
+        return user != null && user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR);
     }
 
     private String resolveDraftVersion(
@@ -524,14 +539,6 @@ public class RuleService implements RuleQueryUseCase, RuleCommandUseCase {
         return value;
     }
 
-    private void validateIdForScope(String id, String scope, String fieldName) {
-        if (TEAM_SCOPE.equals(scope) && !id.startsWith(TEAM_ID_PREFIX)) {
-            throw new ValidationException(fieldName + " for team scope must start with '" + TEAM_ID_PREFIX + "'");
-        }
-        if (ORGANIZATION_SCOPE.equals(scope) && id.startsWith(TEAM_ID_PREFIX)) {
-            throw new ValidationException(fieldName + " for organization scope must not start with '" + TEAM_ID_PREFIX + "'");
-        }
-    }
 
     private String resolveForkedBy(User user, String requestedForkedBy) {
         String normalized = normalizeOptional(requestedForkedBy);

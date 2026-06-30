@@ -18,7 +18,7 @@ public class PublicationJob {
     @Column(nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "request_id", nullable = false)
+    @Column(name = "request_id")
     private UUID requestId;
 
     @Enumerated(EnumType.STRING)

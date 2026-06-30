@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Dropdown, Input, Modal, Select, Space, Typography, message } from 'antd';
+import { Button, Card, Dropdown, Input, Modal, Select, Space, Tooltip, Typography, message } from 'antd';
 import {
   MoreOutlined,
   PlusOutlined,
@@ -15,6 +15,7 @@ const { Text } = Typography;
 const PAGE_LIMIT_DEFAULT = 12;
 const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex'];
 const STATUS_OPTIONS = ['published', 'draft'];
+const TEAM_SCOPE_TOOLTIP = 'This skill has team scope.';
 
 const truncateCardName = (value, max = 25) => {
   if (!value) return '';
@@ -201,6 +202,39 @@ export default function Skills() {
     && skill?.status === 'published'
     && (skill?.lifecycleStatus == null || skill?.lifecycleStatus === 'active')
   );
+  const canRemoveDraft = (skill) => canManageCatalog && skill?.status === 'draft';
+
+  const removeDraft = async (skill) => {
+    try {
+      await apiRequest(`/skills/${skill.skillId}/versions/${skill.version}/draft`, { method: 'DELETE' });
+      message.success('Draft deleted');
+      await loadSkills({ cursor: null, append: false });
+    } catch (err) {
+      message.error(err.message || 'Failed to delete Skill draft');
+    }
+  };
+
+  const openRemoveDraftConfirm = (skill) => {
+    Modal.confirm({
+      title: 'Remove draft skill?',
+      content: `Skill ${skill.skillId}@${skill.version} will be removed.`,
+      okText: 'Remove',
+      okButtonProps: { danger: true },
+      cancelText: 'Cancel',
+      onOk: () => removeDraft(skill),
+    });
+  };
+
+  const buildCardMenu = (skill) => {
+    const items = [];
+    if (canDeprecate(skill)) {
+      items.push({ key: 'deprecate', label: 'Deprecate' });
+    }
+    if (canRemoveDraft(skill)) {
+      items.push({ key: 'remove', label: 'Remove', danger: true });
+    }
+    return items;
+  };
 
   const requestDeprecation = async () => {
     if (!deprecateTarget) return;
@@ -268,13 +302,14 @@ export default function Skills() {
           </div>
         ) : (
           <div className="cards-grid">
-            {skills.map((skill) => (
-              <Card
-                key={skill.key}
-                className={`resource-card skill-card status-${(skill.status || 'unknown').toLowerCase()}`}
-                hoverable
-                onClick={() => navigate(`/skills/${skill.skillId}`)}
-              >
+            {skills.map((skill) => {
+              const card = (
+                <Card
+                  key={skill.key}
+                  className={`resource-card skill-card status-${(skill.status || 'unknown').toLowerCase()}${skill.scope === 'team' ? ' team-scope-corner' : ''}`}
+                  hoverable
+                  onClick={() => navigate(`/skills/${skill.skillId}`)}
+                >
                 <div className="resource-card-header skill-card-header">
                   <div className="resource-card-title skill-card-title">
                     <span className="resource-card-name" title={skill.name}>{truncateCardName(skill.name)}</span>
@@ -282,15 +317,18 @@ export default function Skills() {
                   </div>
                   <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
                     <span className="skill-card-status">{formatStatusLabel(skill.status || 'unknown')}</span>
-                    {canDeprecate(skill) ? (
+                    {buildCardMenu(skill).length > 0 ? (
                       <Dropdown
                         trigger={['click']}
                         menu={{
-                          items: [{ key: 'deprecate', label: 'Deprecate' }],
+                          items: buildCardMenu(skill),
                           onClick: ({ key, domEvent }) => {
                             domEvent?.stopPropagation?.();
                             if (key === 'deprecate') {
                               setDeprecateTarget(skill);
+                            }
+                            if (key === 'remove') {
+                              openRemoveDraftConfirm(skill);
                             }
                           },
                         }}
@@ -323,8 +361,14 @@ export default function Skills() {
                   <span className="resource-chip skill-card-chip">{skill.codingAgent || 'no agent'}</span>
                   <span className="skill-card-footer-item">TEAM: {skill.teamCode || 'no team'}</span>
                 </div>
-              </Card>
-            ))}
+                </Card>
+              );
+              return skill.scope === 'team' ? (
+                <Tooltip key={skill.key} title={TEAM_SCOPE_TOOLTIP}>
+                  {card}
+                </Tooltip>
+              ) : card;
+            })}
           </div>
         )}
         {!loading && skills.length > 0 && (

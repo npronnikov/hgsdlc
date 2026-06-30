@@ -34,7 +34,6 @@ const YAML_VIEW_OPTIONS = {
   tabSize: 2,
   insertSpaces: true,
 };
-
 export default function FlowEditor() {
   const { flowId } = useParams();
   const location = useLocation();
@@ -85,7 +84,7 @@ export default function FlowEditor() {
 
 
   return (
-    <div className="flow-editor-page">
+    <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
@@ -95,9 +94,23 @@ export default function FlowEditor() {
                   <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>
                     Edit
                   </Button>
-                  <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
-                    Request publication
-                  </Button>
+                  {flowMeta.scope === 'team' ? (
+                    <Button
+                      color="primary"
+                      variant="outlined"
+                      disabled={!canEditCurrentDraft}
+                      onClick={async () => {
+                        const ok = await saveFlow({ publish: true });
+                        if (ok) setIsEditing(false);
+                      }}
+                    >
+                      Publish
+                    </Button>
+                  ) : (
+                    <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
+                      Request publication
+                    </Button>
+                  )}
                   {canDeleteDraft && (
                     <Button danger type="default" onClick={deleteCurrentDraft}>
                       Delete draft
@@ -124,9 +137,6 @@ export default function FlowEditor() {
                 >
                   Save
                 </Button>
-                <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={currentStatus === 'draft' && !canEditCurrentDraft}>
-                  Request publication
-                </Button>
               </>
             )}
             {debugFlowTarget && !isCreateMode && currentStatus !== 'published' && (
@@ -148,7 +158,7 @@ export default function FlowEditor() {
           ref={canvasCardRef}
           className={`flow-canvas-card-shell${isCanvasFullscreen ? ' is-fullscreen' : ''}`}
         >
-          <Card className="flow-canvas-card">
+            <Card className="flow-canvas-card">
             <div className="flow-canvas-header">
             <div>
               <Text className="muted">Canvas</Text>
@@ -336,17 +346,19 @@ export default function FlowEditor() {
                 </div>
               )}
             </div>
-          </Card>
+            </Card>
         </div>
 
         <div className="flow-right-panel">
-          {!selectedNode ? (
-            <FlowMetaPanel editor={editor} />
-          ) : (
-            <NodeEditPanel editor={editor} />
-          )}
+          <div>
+            {!selectedNode ? (
+              <FlowMetaPanel editor={editor} />
+            ) : (
+              <NodeEditPanel editor={editor} />
+            )}
+          </div>
 
-          <Card className="flow-panel-card" style={{ marginTop: 16 }}>
+            <Card className="flow-panel-card" style={{ marginTop: 16 }}>
             <Title level={5}>Validation</Title>
             {validationErrors.length === 0 ? (
               <div className="card-muted">No validation errors found.</div>
@@ -356,7 +368,7 @@ export default function FlowEditor() {
                 renderItem={(item) => <List.Item className="card-muted">{item}</List.Item>}
               />
             )}
-          </Card>
+            </Card>
         </div>
       </div>
 

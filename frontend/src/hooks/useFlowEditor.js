@@ -31,6 +31,8 @@ import {
   normalizeNodeKind,
 } from '../utils/humanInputArtifacts.js';
 import { NODE_KIND_META } from '../components/flow/FlowNode.jsx';
+import { applyCatalogIdInput, applyCatalogScopeChange } from '../utils/catalogIdScope.js';
+import { confirmOrganizationReplacement, hasPublishedOrganizationConflict } from '../utils/catalogPublishGuard.js';
 import { v4 as uuidv4 } from 'uuid';
 
 const LOCKED_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing', 'published']);
@@ -84,7 +86,7 @@ const emptyFlow = {
   tags: [],
   flowKind: '',
   riskLevel: '',
-  scope: 'organization',
+  scope: 'team',
   forkedFrom: '',
   lifecycleStatus: 'active',
   publicationStatus: 'draft',
@@ -274,29 +276,13 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   };
 
   const handleFlowIdChange = (value) => {
-    if (flowMeta.scope === 'team') {
-      const trimmed = value.trim();
-      if (trimmed && !trimmed.startsWith('team-')) {
-        updateFlowMeta({ flowId: `team-${trimmed}` });
-        return;
-      }
-    }
-    updateFlowMeta({ flowId: value });
+    updateFlowMeta({ flowId: applyCatalogIdInput(value, flowMeta.scope) });
   };
 
   const handleScopeChange = (value) => {
     setFlowMeta((prev) => {
-      const next = { ...prev, scope: value };
-      if (isReadOnly) {
-        return next;
-      }
-      if (value === 'team' && next.flowId && !next.flowId.startsWith('team-')) {
-        next.flowId = `team-${next.flowId.trim()}`;
-      }
-      if (value === 'organization' && next.flowId && next.flowId.startsWith('team-')) {
-        next.flowId = next.flowId.replace(/^team-/, '');
-      }
-      return next;
+      const next = applyCatalogScopeChange(value, prev.flowId);
+      return { ...prev, scope: next.scope, flowId: next.id };
     });
   };
 
@@ -565,6 +551,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         label: `v${item.version} · ${formatStatusLabel(item.status)}`,
         value: item.version,
         status: item.status,
+        scope: item.scope || 'organization',
         flowId: item.flow_id,
         resourceVersion: item.resource_version,
       }));
@@ -900,7 +887,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     return lines.join('\n');
   };
 
-  const saveFlow = async ({ publish, release = false }) => {
+  const saveFlow = async ({ publish, release = false, replacementConfirmed = false }) => {
     if (!canManageCatalog) {
       message.error('Only ADMIN and FLOW_CONFIGURATOR can edit flows');
       return false;
@@ -932,6 +919,20 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       return false;
     }
     const normalizedFlowId = flowMeta.flowId.trim();
+    if (publish && flowMeta.scope === 'team' && !replacementConfirmed) {
+      try {
+        const versions = await apiRequest(`/flows/${normalizedFlowId}/versions`);
+        if (hasPublishedOrganizationConflict(versions)) {
+          const confirmed = await confirmOrganizationReplacement('flow', normalizedFlowId);
+          if (!confirmed) {
+            return false;
+          }
+          return saveFlow({ publish, release, replacementConfirmed: true });
+        }
+      } catch {
+        // Save path below handles creation when no versions exist yet.
+      }
+    }
     const normalizedRouteFlowId = (flowId || '').trim();
     let effectiveVersion = normalizedFlowId === normalizedRouteFlowId ? (resourceVersion ?? 0) : 0;
     if (effectiveVersion === 0 && normalizedFlowId) {
@@ -1006,7 +1007,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setBaseVersion(response.version || baseVersion);
       setResourceVersion(response.resource_version ?? effectiveVersion);
       setRawFlowYaml(flowYaml);
-      message.success(publish ? 'Publication requested' : 'Draft saved');
+      message.success(publish
+        ? (response.scope === 'team' ? 'Published' : 'Publication requested')
+        : 'Draft saved');
       const savedFlowId = response.flow_id || normalizedFlowId;
       if (savedFlowId) {
         loadFlowVersions(savedFlowId);
@@ -1124,6 +1127,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     setBaseVersion(sourceVersion);
     setCurrentStatus('draft');
     updateFlowMeta({ publicationStatus: 'draft' });
+    setSelectedNodeId(null);
     setIsEditing(true);
     if (draftForMajor) {
       setResourceVersion(draftForMajor.resourceVersion ?? 0);

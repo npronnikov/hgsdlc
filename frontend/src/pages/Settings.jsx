@@ -107,7 +107,7 @@ function RepairCatalogModal({ open, onClose, onRepair, loading }) {
   const [mode, setMode] = useState('pull_remote');
   const descriptions = {
     pull_remote: 'Pulls latest versions from the remote git repository and merges them into the local catalog index.',
-    full_repair: 'Deletes all local catalog items (team/non-remote), then rebuilds the index from the remote git mirror. This is a destructive operation.',
+    full_repair: 'Deletes all local catalog items, then rebuilds the index from the remote git mirror. All catalog items with scope = team will be deleted permanently. This is a destructive operation.',
   };
   return (
     <Modal
@@ -1062,7 +1062,7 @@ export default function Settings() {
           <div className="page-header page-header-controls">
             <Space>
               {activeSection === 'Catalog Settings' && (
-                <Button onClick={() => setRepairModalOpen(true)} loading={saving}>Repair catalog</Button>
+                <Button onClick={() => setRepairModalOpen(true)} loading={saving}>Repair Catalog</Button>
               )}
               <Button type="primary" onClick={handleSave} loading={saving}>Save</Button>
             </Space>

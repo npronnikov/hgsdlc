@@ -11,32 +11,44 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.command.SaveFlowCommand;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 class FlowServiceTest {
 
     private WorkflowRepository repository;
+    private FlowYamlParser mockFlowYamlParser;
+    private FlowValidator mockFlowValidator;
+    private PublicationService mockPublicationService;
+    private ClockPort mockClock;
     private FlowService service;
 
     @BeforeEach
     void setUp() {
         repository = Mockito.mock(WorkflowRepository.class);
+        mockFlowYamlParser = Mockito.mock(FlowYamlParser.class);
+        mockFlowValidator = Mockito.mock(FlowValidator.class);
+        mockPublicationService = Mockito.mock(PublicationService.class);
+        mockClock = Mockito.mock(ClockPort.class);
         service = new FlowService(
                 repository,
                 Mockito.mock(RuleRepository.class),
                 Mockito.mock(SkillRepository.class),
-                Mockito.mock(FlowYamlParser.class),
-                Mockito.mock(FlowValidator.class),
-                Mockito.mock(PublicationService.class),
-                Mockito.mock(ClockPort.class)
+                mockFlowYamlParser,
+                mockFlowValidator,
+                mockPublicationService,
+                mockClock
         );
     }
 
@@ -82,5 +94,116 @@ class FlowServiceTest {
         Assertions.assertEquals(1, result.size());
         Assertions.assertEquals(publishedId, result.get(0).getId());
         Assertions.assertEquals(FlowStatus.PUBLISHED, result.get(0).getStatus());
+    }
+
+    // ── Task 1: prefix validation removed ────────────────────────────────────
+
+    @Test
+    void teamScopeAcceptsFlowIdWithoutTeamPrefix() {
+        String flowId = "my-flow";
+        setupValidFlowMocks(flowId);
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveFlowCommand command = new SaveFlowCommand(
+                flowId, flowId, "claude", null, "BACK",
+                null, null, null, "team", null,
+                null, null, null, null, "some-yaml",
+                false, false, null, 0L, user
+        );
+
+        Assertions.assertDoesNotThrow(() -> service.save(command));
+    }
+
+    @Test
+    void orgScopeAcceptsFlowIdWithTeamPrefix() {
+        String flowId = "team-my-flow";
+        setupValidFlowMocks(flowId);
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveFlowCommand command = new SaveFlowCommand(
+                flowId, flowId, "claude", null, "BACK",
+                null, null, null, "organization", null,
+                null, null, null, null, "some-yaml",
+                false, false, null, 0L, user
+        );
+
+        Assertions.assertDoesNotThrow(() -> service.save(command));
+    }
+
+    // ── Task 3b: directPublish routing ───────────────────────────────────────
+
+    @Test
+    void publishWithTeamScopeAndFlowConfiguratorCallsDirectPublish() {
+        String flowId = "my-flow";
+        setupValidFlowMocks(flowId);
+
+        FlowVersion published = FlowVersion.builder()
+                .id(UUID.randomUUID()).flowId(flowId).version("0.1")
+                .status(FlowStatus.PUBLISHED).savedAt(Instant.now()).savedBy("fc-user")
+                .build();
+        Mockito.when(mockPublicationService.directPublishFlow(Mockito.any(), Mockito.any()))
+                .thenReturn(published);
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveFlowCommand command = new SaveFlowCommand(
+                flowId, flowId, "claude", null, "BACK",
+                null, null, null, "team", null,
+                null, null, null, null, "some-yaml",
+                true, false, null, 0L, user
+        );
+
+        service.save(command);
+
+        Mockito.verify(mockPublicationService).directPublishFlow(Mockito.any(), Mockito.eq("fc-user"));
+        Mockito.verify(mockPublicationService, Mockito.never()).upsertFlowRequest(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void publishWithOrgScopeCallsUpsertRequest() {
+        String flowId = "org-flow";
+        setupValidFlowMocks(flowId);
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveFlowCommand command = new SaveFlowCommand(
+                flowId, flowId, "claude", null, "BACK",
+                null, null, null, "organization", null,
+                null, null, null, null, "some-yaml",
+                true, false, null, 0L, user
+        );
+
+        service.save(command);
+
+        Mockito.verify(mockPublicationService).upsertFlowRequest(Mockito.any(), Mockito.eq("fc-user"));
+        Mockito.verify(mockPublicationService, Mockito.never()).directPublishFlow(Mockito.any(), Mockito.any());
+    }
+
+    // ── helpers ──────────────────────────────────────────────────────────────
+
+    private void setupValidFlowMocks(String flowId) {
+        FlowModel model = FlowModel.builder()
+                .id(flowId)
+                .title("My Flow")
+                .startNodeId("start")
+                .failureNodeId("fail")
+                .ruleRefs(List.of())
+                .nodes(List.of())
+                .build();
+        Mockito.when(mockFlowYamlParser.parse(Mockito.any())).thenReturn(model);
+        Mockito.when(mockFlowValidator.validate(Mockito.any())).thenReturn(List.of());
+        Mockito.when(repository.findByFlowIdOrderBySavedAtDesc(flowId)).thenReturn(List.of());
+        Mockito.when(mockClock.now()).thenReturn(Instant.now());
+        FlowVersion saved = FlowVersion.builder()
+                .id(UUID.randomUUID()).flowId(flowId).version("0.1")
+                .status(FlowStatus.DRAFT).savedAt(Instant.now()).savedBy("fc-user")
+                .build();
+        Mockito.when(repository.save(Mockito.any())).thenReturn(saved);
+    }
+
+    private User buildUser(Role role) {
+        return User.builder()
+                .id(UUID.randomUUID())
+                .username("fc-user")
+                .roles(Set.of(role))
+                .build();
     }
 }

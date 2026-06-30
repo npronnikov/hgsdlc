@@ -7,10 +7,13 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.SkillService;
 import ru.hgd.sdlc.application.catalog.skill.SkillTemplateService;
-import ru.hgd.sdlc.application.catalog.skill.command.RequestSkillDeprecationCommand;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.skill.command.RequestSkillDeprecationCommand;
+import ru.hgd.sdlc.application.catalog.skill.command.SaveSkillCommand;
+import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -18,22 +21,26 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 class SkillServiceTest {
 
     private SkillRepository repository;
+    private SkillPackageService mockSkillPackageService;
     private SkillService service;
 
     @BeforeEach
     void setUp() {
         repository = Mockito.mock(SkillRepository.class);
+        mockSkillPackageService = Mockito.mock(SkillPackageService.class);
         service = new SkillService(
                 repository,
                 Mockito.mock(SkillTemplateService.class),
                 Mockito.mock(PublicationService.class),
-                Mockito.mock(SkillPackageService.class),
+                mockSkillPackageService,
                 Mockito.mock(ClockPort.class)
         );
     }
@@ -60,5 +67,52 @@ class SkillServiceTest {
         RequestSkillDeprecationCommand command = new RequestSkillDeprecationCommand("test-skill", user);
 
         Assertions.assertThrows(ValidationException.class, () -> service.requestDeprecation(command));
+    }
+
+    // ── Task 1: prefix validation removed ────────────────────────────────────
+    // Strategy: mock SkillPackageService to throw IllegalStateException (sentinel).
+    // BEFORE fix: save() throws ValidationException about prefix before reaching prepareForSave.
+    // AFTER fix: save() reaches prepareForSave and throws IllegalStateException (sentinel).
+
+    @Test
+    void teamScopeAcceptsSkillIdWithoutTeamPrefix() {
+        Mockito.when(mockSkillPackageService.prepareForSave(Mockito.any()))
+                .thenThrow(new IllegalStateException("sentinel-reached-package-service"));
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveSkillCommand command = buildSkillCommand("my-skill", "team", user);
+
+        Assertions.assertThrows(IllegalStateException.class, () -> service.save(command));
+    }
+
+    @Test
+    void orgScopeAcceptsSkillIdWithTeamPrefix() {
+        Mockito.when(mockSkillPackageService.prepareForSave(Mockito.any()))
+                .thenThrow(new IllegalStateException("sentinel-reached-package-service"));
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveSkillCommand command = buildSkillCommand("team-my-skill", "organization", user);
+
+        Assertions.assertThrows(IllegalStateException.class, () -> service.save(command));
+    }
+
+    // ── helpers ──────────────────────────────────────────────────────────────
+
+    private SaveSkillCommand buildSkillCommand(String skillId, String scope, User user) {
+        return new SaveSkillCommand(
+                skillId, "Test Skill", "A description", skillId,
+                "claude", "TEAM01", "BACK", null, null, scope,
+                null, null, null, null, null,
+                List.of(new SkillFilePayload("SKILL.md", "# Skill\n\ncoding_agent: claude\n", null)),
+                false, false, null, 0L, user
+        );
+    }
+
+    private User buildUser(Role role) {
+        return User.builder()
+                .id(UUID.randomUUID())
+                .username("fc-user")
+                .roles(Set.of(role))
+                .build();
     }
 }
