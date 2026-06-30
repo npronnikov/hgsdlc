@@ -1,0 +1,326 @@
+package ru.hgd.sdlc.runtime;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class RunCodeEditorEndpointTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private ExecutionRunRepository runRepository;
+
+    @TempDir
+    Path tempDir;
+
+    private String authToken;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        String loginPayload = objectMapper.writeValueAsString(Map.of("username", "test", "password", "test"));
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginPayload))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        authToken = objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
+    @Test
+    void treeListsWorkspaceFilesAndExcludesInternalDirs() throws Exception {
+        String baseSha = initRepoWithChanges(repo("tree"));
+        RunEntity run = createRun(repo("tree"), baseSha);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_ready").value(true))
+                .andReturn();
+
+        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+
+        Assertions.assertTrue(byName.containsKey("README.md"), "README.md present");
+        Assertions.assertTrue(byName.containsKey("src"), "src dir present");
+        Assertions.assertTrue(byName.containsKey("newfile.txt"), "untracked file present");
+        Assertions.assertFalse(byName.containsKey(".git"), ".git hidden");
+        Assertions.assertFalse(byName.containsKey(".hgsdlc"), ".hgsdlc hidden");
+        Assertions.assertEquals("dir", byName.get("src").path("kind").asText());
+        Assertions.assertEquals("file", byName.get("README.md").path("kind").asText());
+        Assertions.assertEquals("modified", byName.get("README.md").path("change_status").asText());
+        Assertions.assertEquals("untracked", byName.get("newfile.txt").path("change_status").asText());
+    }
+
+    @Test
+    void treeCollapsesSingleChildDirectoryChains() throws Exception {
+        Path repo = repo("collapse");
+        initRepoWithChanges(repo);
+        // Single-child chain pkg/one/two/Leaf.java -> collapses to "pkg/one/two".
+        Files.createDirectories(repo.resolve("pkg/one/two"));
+        Files.writeString(repo.resolve("pkg/one/two/Leaf.java"), "class Leaf {}\n", StandardCharsets.UTF_8);
+        // Directory with two entries must NOT collapse.
+        Files.createDirectories(repo.resolve("multi/sub"));
+        Files.writeString(repo.resolve("multi/A.java"), "class A {}\n", StandardCharsets.UTF_8);
+        Files.writeString(repo.resolve("multi/sub/B.java"), "class B {}\n", StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, null);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+
+        Assertions.assertTrue(byName.containsKey("pkg/one/two"), "single-child chain collapsed");
+        Assertions.assertEquals("pkg/one/two", byName.get("pkg/one/two").path("path").asText());
+        Assertions.assertTrue(byName.containsKey("multi"), "multi-entry dir not collapsed");
+    }
+
+    @Test
+    void changesAgainstRunBaseSha() throws Exception {
+        String baseSha = initRepoWithChanges(repo("changes"));
+        RunEntity run = createRun(repo("changes"), baseSha);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.diff_base").value("run_base"))
+                .andExpect(jsonPath("$.data.workspace_ready").value(true))
+                .andExpect(jsonPath("$.data.files_changed").value(2))
+                .andReturn();
+
+        JsonNode changes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("changes");
+        Map<String, String> statusByPath = new HashMap<>();
+        changes.forEach((c) -> statusByPath.put(c.path("path").asText(), c.path("status").asText()));
+        Assertions.assertEquals("modified", statusByPath.get("README.md"));
+        Assertions.assertEquals("untracked", statusByPath.get("newfile.txt"));
+    }
+
+    @Test
+    void hidesQuarantinedRuntimeManagedFiles() throws Exception {
+        Path repo = repo("quarantine");
+        String baseSha = initRepoWithChanges(repo);
+        // Runtime swapped the project's CLAUDE.md for injected rules; quarantine manifest tracks it.
+        Files.writeString(repo.resolve("CLAUDE.md"), "# HGSDLC Runtime Rules\n", StandardCharsets.UTF_8);
+        Path quarantineDir = repo.resolve(".hgsdlc/quarantine");
+        Files.createDirectories(quarantineDir);
+        Files.writeString(quarantineDir.resolve("quarantine.json"), """
+                {"version":"1","entries":[
+                  {"agent":"claude","kind":"TRACKED_ORIGINAL","path":"CLAUDE.md",
+                   "quarantinePath":".hgsdlc/quarantine/original/CLAUDE.md","state":"QUARANTINED","tracked":true}
+                ]}""", StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, baseSha);
+
+        MvcResult changes = mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode changeNodes = objectMapper.readTree(changes.getResponse().getContentAsString())
+                .path("data").path("changes");
+        boolean claudeInChanges = false;
+        for (JsonNode c : changeNodes) {
+            if ("CLAUDE.md".equals(c.path("path").asText())) claudeInChanges = true;
+        }
+        Assertions.assertFalse(claudeInChanges, "quarantined CLAUDE.md hidden from changes");
+
+        MvcResult tree = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode treeNodes = objectMapper.readTree(tree.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        boolean claudeInTree = false;
+        for (JsonNode n : treeNodes) {
+            if ("CLAUDE.md".equals(n.path("name").asText())) claudeInTree = true;
+        }
+        Assertions.assertFalse(claudeInTree, "quarantined CLAUDE.md hidden from tree");
+    }
+
+    @Test
+    void fileDiffAgainstRunBaseSha() throws Exception {
+        String baseSha = initRepoWithChanges(repo("diff"));
+        RunEntity run = createRun(repo("diff"), baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/diff", run.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.diff_base").value("run_base"))
+                .andExpect(jsonPath("$.data.is_binary").value(false))
+                .andExpect(jsonPath("$.data.too_large").value(false))
+                .andExpect(jsonPath("$.data.original_content").value("line1\n"))
+                .andExpect(jsonPath("$.data.modified_content").value("line1\nline2\n"))
+                .andExpect(jsonPath("$.data.patch").value(org.hamcrest.Matchers.containsString("line2")));
+    }
+
+    @Test
+    void fileContentWithDetectedLanguage() throws Exception {
+        String baseSha = initRepoWithChanges(repo("file"));
+        RunEntity run = createRun(repo("file"), baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("line1\nline2\n"))
+                .andExpect(jsonPath("$.data.language").value("markdown"))
+                .andExpect(jsonPath("$.data.is_binary").value(false))
+                .andExpect(jsonPath("$.data.too_large").value(false));
+    }
+
+    @Test
+    void pathTraversalIsRejected() throws Exception {
+        String baseSha = initRepoWithChanges(repo("safety"));
+        RunEntity run = createRun(repo("safety"), baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
+                        .param("path", "../outside.txt")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void workspaceNotReadyReturnsEmptyChangesAndTree() throws Exception {
+        Path emptyDir = repo("not-ready");
+        Files.createDirectories(emptyDir);
+        RunEntity run = createRun(emptyDir, null);
+
+        mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_ready").value(false))
+                .andExpect(jsonPath("$.data.files_changed").value(0));
+
+        mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_ready").value(false));
+    }
+
+    @Test
+    void fallsBackToHeadWhenBaseShaMissing() throws Exception {
+        initRepoWithChanges(repo("fallback"));
+        RunEntity run = createRun(repo("fallback"), null);
+
+        mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.diff_base").value("head"))
+                .andExpect(jsonPath("$.data.workspace_ready").value(true));
+    }
+
+    // --- helpers ---
+
+    private Path repo(String name) {
+        return tempDir.resolve(name);
+    }
+
+    /** Initializes a git repo with a committed baseline, then applies working-tree changes. */
+    private String initRepoWithChanges(Path repo) throws Exception {
+        Files.createDirectories(repo);
+        runGit(repo, "init");
+        runGit(repo, "config", "user.email", "code-editor-test@example.com");
+        runGit(repo, "config", "user.name", "Code Editor Test");
+        // Keep runtime metadata out of git, mirroring production bootstrap.
+        Files.writeString(
+                repo.resolve(".git/info/exclude"), "\n.hgsdlc/\n",
+                StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND
+        );
+        Files.writeString(repo.resolve("README.md"), "line1\n", StandardCharsets.UTF_8);
+        Files.createDirectories(repo.resolve("src"));
+        Files.writeString(repo.resolve("src/App.java"), "class App {}\n", StandardCharsets.UTF_8);
+        runGit(repo, "add", ".");
+        runGit(repo, "commit", "-m", "baseline");
+        String baseSha = runGit(repo, "rev-parse", "HEAD").trim();
+
+        // Working-tree changes after the baseline commit.
+        Files.writeString(repo.resolve("README.md"), "line1\nline2\n", StandardCharsets.UTF_8);
+        Files.writeString(repo.resolve("newfile.txt"), "hello\n", StandardCharsets.UTF_8);
+        return baseSha;
+    }
+
+    private RunEntity createRun(Path workspaceRoot, String baseHeadSha) {
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .workBranch("codex/test")
+                .flowCanonicalName("test-flow@1.0")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.RUNNING)
+                .currentNodeId("node-1")
+                .featureRequest("editor test")
+                .workspaceRoot(workspaceRoot.toAbsolutePath().toString())
+                .baseHeadSha(baseHeadSha)
+                .createdBy("test")
+                .createdAt(Instant.now())
+                .build();
+        return runRepository.save(run);
+    }
+
+    private String runGit(Path workDir, String... args) throws IOException {
+        String[] command = new String[args.length + 1];
+        command[0] = "git";
+        System.arraycopy(args, 0, command, 1, args.length);
+        Process process = new ProcessBuilder(command)
+                .directory(workDir.toFile())
+                .redirectErrorStream(true)
+                .start();
+        String output;
+        try (var input = process.getInputStream()) {
+            output = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        try {
+            int exit = process.waitFor();
+            if (exit != 0) {
+                throw new IllegalStateException("git " + String.join(" ", args) + " failed:\n" + output);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("git interrupted", ex);
+        }
+        return output;
+    }
+}

@@ -8,6 +8,7 @@ import HeaderActionsPortal from "../HeaderActionsPortal.jsx";
 import HeaderBreadcrumbChipsPortal from "../HeaderBreadcrumbChipsPortal.jsx";
 import StatusTag, { formatStatusLabel } from "../StatusTag.jsx";
 import HumanGatePanel from "./HumanGatePanel.jsx";
+import RunCodeEditor from "./RunCodeEditor.jsx";
 import LiveGraph from "./LiveGraph.jsx";
 import NodeDetailPanel from "./NodeDetailPanel.jsx";
 import NodeExecDuration from "./NodeExecDuration.jsx";
@@ -554,6 +555,7 @@ export default function RunDetailView({ runId }) {
 
   const centerTabs = [
     { key: 'graph', label: 'Graph' },
+    { key: 'code', label: 'Code' },
     ...(gateTab ? [gateTab] : []),
   ];
 
@@ -732,6 +734,11 @@ export default function RunDetailView({ runId }) {
                           <Text type="secondary">Flow snapshot is unavailable for this run</Text>
                         </div>
                       )
+                    )}
+                    {centerTab === 'code' && (
+                      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                        <RunCodeEditor runId={runId} runStatus={run.status} />
+                      </div>
                     )}
                     {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && (
                       <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>

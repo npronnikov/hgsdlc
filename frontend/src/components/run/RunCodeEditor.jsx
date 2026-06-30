@@ -1,0 +1,29 @@
+import { useEffect, useMemo, useState } from 'react';
+import CodeChangesWorkbench from '../code/CodeChangesWorkbench.jsx';
+import { createRunCodeDataSource } from '../code/runCodeDataSource.js';
+
+const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'];
+const POLL_INTERVAL_MS = 4000;
+
+/**
+ * Run-level, read-only code editor tab. Shows the lazy workspace tree, changed-file list and
+ * per-file diff against the run base SHA, live-refreshed via polling while the run is active.
+ */
+export default function RunCodeEditor({ runId, runStatus }) {
+  const dataSource = useMemo(() => createRunCodeDataSource(runId), [runId]);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (TERMINAL_STATUSES.includes(runStatus)) {
+      return undefined;
+    }
+    const timer = setInterval(() => setRefreshKey((key) => key + 1), POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [runStatus]);
+
+  return (
+    <div style={{ height: '100%', minHeight: 0 }}>
+      <CodeChangesWorkbench dataSource={dataSource} refreshKey={refreshKey} showFullTree />
+    </div>
+  );
+}

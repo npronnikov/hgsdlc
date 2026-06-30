@@ -117,3 +117,5 @@ databaseChangeLog:
       file: db/changelog/063-outbound-hook-header-name.sql
   - include:
       file: db/changelog/064-runtime-token-usage.sql
+  - include:
+      file: db/changelog/065-run-base-head-sha.sql

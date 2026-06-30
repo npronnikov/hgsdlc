@@ -151,7 +151,7 @@
     "publish_mode" : "local",
     "publish_status" : "succeeded",
     "push_status" : "skipped",
-    "resource_version" : 8,
+    "resource_version" : 9,
     "run_id" : "<uuid>",
     "run_session_id" : null,
     "started_at" : "<instant>",

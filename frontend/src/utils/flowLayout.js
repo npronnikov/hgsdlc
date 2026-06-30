@@ -2,8 +2,10 @@ import { MarkerType } from 'reactflow';
 import dagre from 'dagre';
 import { toNodeData } from './flowSerializer.js';
 
-const NODE_WIDTH = 220;
-const NODE_HEIGHT = 90;
+// Must match the rendered `.flow-node` box (fixed width + clamped 2-line title) so dagre reserves
+// exactly the space a node occupies — otherwise wide nodes overlap their neighbours in LR layout.
+const NODE_WIDTH = 300;
+const NODE_HEIGHT = 104;
 
 function buildEdgesFromSnapshot(nodes) {
   const edges = [];
@@ -44,7 +46,7 @@ function buildEdgesFromSnapshot(nodes) {
 function layoutWithDagre(nodes, edges, direction = 'LR') {
   const graph = new dagre.graphlib.Graph();
   graph.setDefaultEdgeLabel(() => ({}));
-  graph.setGraph({ rankdir: direction, nodesep: 80, ranksep: 140 });
+  graph.setGraph({ rankdir: direction, nodesep: 70, ranksep: 170 });
 
   nodes.forEach((node) => {
     graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });

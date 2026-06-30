@@ -328,6 +328,66 @@ public class RuntimeController {
         NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset);
         return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
+
+    @GetMapping("/runs/{runId}/tree")
+    public RunTreeResponse runCodeTree(
+            @PathVariable UUID runId,
+            @RequestParam(name = "path", required = false) String path
+    ) {
+        RunCodeTreeResult result = executionQueryUseCase.findRunCodeTree(runId, path);
+        return new RunTreeResponse(
+                result.workspaceReady(),
+                result.path(),
+                result.nodes().stream()
+                        .map((node) -> new RunTreeNodeResponse(
+                                node.name(), node.path(), node.kind(), node.expandable(),
+                                node.sizeBytes(), node.binary(), node.changeStatus()
+                        ))
+                        .toList()
+        );
+    }
+
+    @GetMapping("/runs/{runId}/changes")
+    public RunChangesResponse runCodeChanges(@PathVariable UUID runId) {
+        RunCodeChangesResult result = executionQueryUseCase.findRunCodeChanges(runId);
+        return new RunChangesResponse(
+                result.runId(),
+                result.diffBase(),
+                result.workspaceReady(),
+                result.changes().stream()
+                        .map((c) -> new GitChangeResponse(c.path(), c.status(), c.added(), c.removed(), c.binary()))
+                        .toList(),
+                result.filesChanged(),
+                result.added(),
+                result.removed(),
+                result.truncated()
+        );
+    }
+
+    @GetMapping("/runs/{runId}/diff")
+    public RunFileDiffResponse runCodeDiff(
+            @PathVariable UUID runId,
+            @RequestParam("path") String path
+    ) {
+        RunFileDiffResult result = executionQueryUseCase.findRunFileDiff(runId, path);
+        return new RunFileDiffResponse(
+                result.runId(), result.path(), result.diffBase(), result.patch(),
+                result.originalContent(), result.modifiedContent(), result.binary(), result.tooLarge()
+        );
+    }
+
+    @GetMapping("/runs/{runId}/file")
+    public RunFileContentResponse runCodeFile(
+            @PathVariable UUID runId,
+            @RequestParam("path") String path
+    ) {
+        RunFileContentResult result = executionQueryUseCase.findRunFileContent(runId, path);
+        return new RunFileContentResponse(
+                result.runId(), result.path(), result.content(), result.sizeBytes(),
+                result.binary(), result.tooLarge(), result.language()
+        );
+    }
+
     public record RunCreateRequest(
             @JsonProperty("project_id") UUID projectId,
             @JsonProperty("target_branch") String targetBranch,
@@ -661,6 +721,54 @@ public class RuntimeController {
             @JsonProperty("patch") String patch,
             @JsonProperty("original_content") String originalContent,
             @JsonProperty("modified_content") String modifiedContent
+    ) {}
+
+    public record RunTreeResponse(
+            @JsonProperty("workspace_ready") boolean workspaceReady,
+            @JsonProperty("path") String path,
+            @JsonProperty("nodes") List<RunTreeNodeResponse> nodes
+    ) {}
+
+    public record RunTreeNodeResponse(
+            @JsonProperty("name") String name,
+            @JsonProperty("path") String path,
+            @JsonProperty("kind") String kind,
+            @JsonProperty("expandable") boolean expandable,
+            @JsonProperty("size_bytes") Long sizeBytes,
+            @JsonProperty("is_binary") Boolean binary,
+            @JsonProperty("change_status") String changeStatus
+    ) {}
+
+    public record RunChangesResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("diff_base") String diffBase,
+            @JsonProperty("workspace_ready") boolean workspaceReady,
+            @JsonProperty("changes") List<GitChangeResponse> changes,
+            @JsonProperty("files_changed") int filesChanged,
+            @JsonProperty("added") int added,
+            @JsonProperty("removed") int removed,
+            @JsonProperty("truncated") boolean truncated
+    ) {}
+
+    public record RunFileDiffResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("path") String path,
+            @JsonProperty("diff_base") String diffBase,
+            @JsonProperty("patch") String patch,
+            @JsonProperty("original_content") String originalContent,
+            @JsonProperty("modified_content") String modifiedContent,
+            @JsonProperty("is_binary") boolean binary,
+            @JsonProperty("too_large") boolean tooLarge
+    ) {}
+
+    public record RunFileContentResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("path") String path,
+            @JsonProperty("content") String content,
+            @JsonProperty("size_bytes") long sizeBytes,
+            @JsonProperty("is_binary") boolean binary,
+            @JsonProperty("too_large") boolean tooLarge,
+            @JsonProperty("language") String language
     ) {}
 
     public record ChatMessageResponse(

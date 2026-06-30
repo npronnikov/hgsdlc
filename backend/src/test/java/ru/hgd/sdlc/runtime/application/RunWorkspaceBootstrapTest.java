@@ -88,13 +88,14 @@ class RunWorkspaceBootstrapTest {
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
         AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 workBranchService,
                 settingsService,
                 workspaceFs,
                 workspacePort,
                 projectRepository,
-                Mockito.mock(RunStateTxService.class),
+                runStateTxService,
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
@@ -137,5 +138,7 @@ class RunWorkspaceBootstrapTest {
 
         Mockito.verifyNoInteractions(quarantineService);
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
+        // Run diff baseline is captured from HEAD right after checkout, before any node runs.
+        Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "abc123");
     }
 }

@@ -320,6 +320,32 @@ class AgentWorkspaceQuarantineServiceTest {
     }
 
     @Test
+    void trackedOriginalReturnsToIndexEvenWhenAgentAddsItToGitignoreDuringRun() throws Exception {
+        Path projectRoot = initGitRepo("git-gitignore-during-run");
+        Files.createDirectories(projectRoot.resolve(".gigacode"));
+        Files.writeString(projectRoot.resolve(".gigacode/config.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", "project_only");
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        // The agent ignores its own config dir during the run; a plain `git add` on restore would
+        // skip it and leave the tracked original staged as deleted.
+        Files.writeString(projectRoot.resolve(".gitignore"), ".gigacode/\n", StandardCharsets.UTF_8);
+
+        service.restoreForPublish(run, projectRoot);
+
+        // Force-add must bring the tracked original back to the index: no spurious deletion remains.
+        Assertions.assertEquals(
+                "{\"mode\":\"project\"}\n",
+                Files.readString(projectRoot.resolve(".gigacode/config.json"), StandardCharsets.UTF_8)
+        );
+        Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain", "--", ".gigacode"));
+    }
+
+    @Test
     void reworkLoopKeepsAbsentAgentDirAbsentAcrossMultipleCycles() throws Exception {
         Path projectRoot = tempDir.resolve("rework-loop");
         Files.createDirectories(projectRoot);

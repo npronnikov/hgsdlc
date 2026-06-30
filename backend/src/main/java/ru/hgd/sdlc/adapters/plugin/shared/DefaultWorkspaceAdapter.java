@@ -58,6 +58,15 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         }
     }
     @Override
+    public List<Path> listDirectChildren(Path dir) throws IOException {
+        if (!Files.isDirectory(dir)) {
+            return List.of();
+        }
+        try (var stream = Files.list(dir)) {
+            return stream.toList();
+        }
+    }
+    @Override
     public List<Path> listDescendantsReverse(Path root) throws IOException {
         try (var stream = Files.walk(root)) {
             return stream.sorted(Comparator.reverseOrder()).filter((path) -> !path.equals(root)).toList();
