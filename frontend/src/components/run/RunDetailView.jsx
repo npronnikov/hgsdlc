@@ -98,7 +98,7 @@ export default function RunDetailView({ runId }) {
         apiRequest(`/runs/${runId}`),
         apiRequest(`/runs/${runId}/nodes`),
         settingsRequest,
-        apiRequest(`/runs/${runId}/audit`),
+        apiRequest(`/runs/${runId}/audit/count`),
       ]);
 
       const errors = [];
@@ -123,7 +123,7 @@ export default function RunDetailView({ runId }) {
       }
 
       if (auditResult.status === 'fulfilled') {
-        setAuditEventsCount(Array.isArray(auditResult.value) ? auditResult.value.length : 0);
+        setAuditEventsCount(Number(auditResult.value?.count) || 0);
       } else {
         errors.push(auditResult.reason);
       }

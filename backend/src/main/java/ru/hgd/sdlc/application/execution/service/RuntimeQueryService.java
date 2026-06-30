@@ -175,6 +175,12 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Transactional(readOnly = true)
+    public long countAuditEvents(UUID runId) {
+        getRunEntity(runId);
+        return auditEventRepository.countByRunId(runId);
+    }
+
+    @Transactional(readOnly = true)
     public AuditQueryResult findAuditEvents(
             UUID runId,
             UUID nodeExecutionId,

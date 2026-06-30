@@ -294,6 +294,11 @@ public class RuntimeController {
         return executionQueryUseCase.findAuditEvents(runId).stream().map(mapper::toAuditEventResponse).toList();
     }
 
+    @GetMapping("/runs/{runId}/audit/count")
+    public AuditCountResponse countAudit(@PathVariable UUID runId) {
+        return new AuditCountResponse(executionQueryUseCase.countAuditEvents(runId));
+    }
+
     @GetMapping("/runs/{runId}/audit/{eventId}")
     public AuditEventResponse getAuditEvent(@PathVariable UUID runId, @PathVariable UUID eventId) {
         return mapper.toAuditEventResponse(executionQueryUseCase.findAuditEvent(runId, eventId));
@@ -530,6 +535,10 @@ public class RuntimeController {
             @JsonProperty("events") List<AuditEventResponse> events,
             @JsonProperty("next_cursor") Long nextCursor,
             @JsonProperty("has_more") boolean hasMore
+    ) {}
+
+    public record AuditCountResponse(
+            @JsonProperty("count") long count
     ) {}
 
     public record AuditEventResponse(
