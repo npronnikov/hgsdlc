@@ -310,6 +310,8 @@ public class RunLifecycleService {
         for (RunEntity run : activeRuns) {
             if (run.getStatus() == RunStatus.RUNNING) {
                 runStateTxService.markRunCrashed(run.getId(), "backend_restart_reconciliation");
+            } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
+                runPublishService.markInterruptedPublishFailed(run.getId());
             }
         }
     }

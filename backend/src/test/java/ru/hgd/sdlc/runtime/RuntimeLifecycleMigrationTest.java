@@ -168,7 +168,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void recoverActiveRunsLeavesWaitingGateAndWaitingPublishUnchanged() {
+    void recoverActiveRunsLeavesWaitingGateAndMarksWaitingPublishFailed() {
         RunEntity waitingGateRun = runtimeCommandService.createRun(
                 new CreateRunCommand(
                         project.getId(),
@@ -209,7 +209,9 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
         RunEntity waitingAfterRecovery = runRepository.findById(waitingGateRun.getId()).orElseThrow();
         RunEntity waitingPublishAfterRecovery = runRepository.findById(waitingPublishRun.getId()).orElseThrow();
         assertEquals(RunStatus.WAITING_GATE, waitingAfterRecovery.getStatus());
-        assertEquals(RunStatus.WAITING_PUBLISH, waitingPublishAfterRecovery.getStatus());
+        assertEquals(RunStatus.PUBLISH_FAILED, waitingPublishAfterRecovery.getStatus());
+        assertEquals("PUBLISH_INTERRUPTED", waitingPublishAfterRecovery.getErrorCode());
+        assertTrue(waitingPublishAfterRecovery.getErrorMessage().contains("backend restart"));
         assertEquals(0, countRunCrashedEvents(waitingGateRun.getId()));
         assertEquals(0, countRunCrashedEvents(waitingPublishRun.getId()));
     }

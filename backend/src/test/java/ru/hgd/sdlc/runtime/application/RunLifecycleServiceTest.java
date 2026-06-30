@@ -566,7 +566,7 @@ class RunLifecycleServiceTest {
     }
 
     @Test
-    void recoverActiveRunsLeavesWaitingGateAndWaitingPublishUnchanged() {
+    void recoverActiveRunsLeavesWaitingGateAndMarksWaitingPublishFailed() {
         UUID waitingGateRunId = UUID.randomUUID();
         UUID waitingPublishRunId = UUID.randomUUID();
         RunEntity waitingGateRun = RunEntity.builder()
@@ -586,8 +586,8 @@ class RunLifecycleServiceTest {
 
         Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(waitingGateRunId, "backend_restart_reconciliation");
         Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(waitingPublishRunId, "backend_restart_reconciliation");
+        Mockito.verify(runPublishService).markInterruptedPublishFailed(waitingPublishRunId);
         Mockito.verifyNoInteractions(runStepService);
-        Mockito.verifyNoInteractions(runPublishService);
     }
 
     @Test

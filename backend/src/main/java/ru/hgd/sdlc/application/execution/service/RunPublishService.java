@@ -111,6 +111,21 @@ public class RunPublishService {
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RunEntity markInterruptedPublishFailed(UUID runId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.WAITING_PUBLISH) {
+            return run;
+        }
+        publishPipelineTxService.markPublishFailed(
+                runId,
+                "publish",
+                "PUBLISH_INTERRUPTED",
+                "Publish interrupted by backend restart reconciliation; retry publish manually"
+        );
+        return getRun(runId);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void publishRun(UUID runId) {
         Object lock = publishLocks.computeIfAbsent(runId, (ignored) -> new Object());
         synchronized (lock) {
