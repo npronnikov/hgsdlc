@@ -388,13 +388,142 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void retryRunForCommandExecutionFailureRollsBackWorkspaceAndResetsSameCommandNode() {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.FAILED)
+                .currentNodeId("check")
+                .errorCode("COMMAND_EXECUTION_FAILED")
+                .flowSnapshotJson("{\"id\":\"flow\",\"nodes\":[{\"id\":\"check\",\"node_kind\":\"command\"}]}")
+                .build();
+        NodeExecutionEntity failedExecution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("check")
+                .nodeKind("command")
+                .attemptNo(2)
+                .status(NodeExecutionStatus.FAILED)
+                .errorCode("COMMAND_EXECUTION_FAILED")
+                .preAttemptSha("def456")
+                .checkpointRef("refs/hgdlc/checkpoints/" + runId + "/check/base")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failedExecution));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("user-1");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, executionId))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "def456",
+                        "refs/hgdlc/checkpoints/" + runId + "/check/base",
+                        List.of(),
+                        List.of()
+                ));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, failedExecution.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(
+                runId, "check", "user-1", 2, "COMMAND_EXECUTION_FAILED"
+        );
+    }
+
+    @Test
+    void retryRunForNodeSummaryValidationFailureRollsBackWorkspaceAndResetsSameCommandNode() {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.FAILED)
+                .currentNodeId("review")
+                .errorCode("NODE_SUMMARY_VALIDATION_FAILED")
+                .flowSnapshotJson("{\"id\":\"flow\",\"nodes\":[{\"id\":\"review\",\"node_kind\":\"command\"}]}")
+                .build();
+        NodeExecutionEntity failedExecution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("review")
+                .nodeKind("command")
+                .attemptNo(4)
+                .status(NodeExecutionStatus.FAILED)
+                .errorCode("NODE_SUMMARY_VALIDATION_FAILED")
+                .preAttemptSha("ghi789")
+                .checkpointRef("refs/hgdlc/checkpoints/" + runId + "/review/base")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failedExecution));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("user-1");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, executionId))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "ghi789",
+                        "refs/hgdlc/checkpoints/" + runId + "/review/base",
+                        List.of(),
+                        List.of()
+                ));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, failedExecution.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(
+                runId, "review", "user-1", 4, "NODE_SUMMARY_VALIDATION_FAILED"
+        );
+    }
+
+    @Test
+    void retryRunForMaxLoopCountExceededRollsBackWorkspaceAndResetsSameNode() {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.FAILED)
+                .currentNodeId("draft")
+                .errorCode("MAX_LOOP_COUNT_EXCEEDED")
+                .flowSnapshotJson("{\"id\":\"flow\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .build();
+        NodeExecutionEntity failedExecution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(5)
+                .status(NodeExecutionStatus.FAILED)
+                .errorCode("MAX_LOOP_COUNT_EXCEEDED")
+                .preAttemptSha("jkl012")
+                .checkpointRef("refs/hgdlc/checkpoints/" + runId + "/draft/base")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failedExecution));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("user-1");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, executionId))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "jkl012",
+                        "refs/hgdlc/checkpoints/" + runId + "/draft/base",
+                        List.of(),
+                        List.of()
+                ));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, failedExecution.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(
+                runId, "draft", "user-1", 5, "MAX_LOOP_COUNT_EXCEEDED"
+        );
+    }
+
+    @Test
     void retryRunRejectsNonRetryableFailedRuns() {
         UUID runId = UUID.randomUUID();
         User user = User.builder().id(UUID.randomUUID()).username("dev").build();
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .status(RunStatus.FAILED)
-                .errorCode("COMMAND_EXECUTION_FAILED")
+                .errorCode("CHECKOUT_FAILED")
                 .build();
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));

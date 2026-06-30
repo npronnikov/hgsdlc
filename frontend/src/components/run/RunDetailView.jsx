@@ -320,27 +320,29 @@ export default function RunDetailView({ runId }) {
     }
   };
 
-  const RETRYABLE_AI_ERROR_CODES = [
+  const RETRYABLE_NODE_ERROR_CODES = [
     'NODE_VALIDATION_FAILED',
     'AGENT_EXECUTION_FAILED',
     'AGENT_SESSION_RESUME_FAILED',
+    'NODE_SUMMARY_VALIDATION_FAILED',
+    'MAX_LOOP_COUNT_EXCEEDED',
+    'COMMAND_EXECUTION_FAILED',
   ];
 
-  const latestRetryableFailedAiNode = nodes
+  const latestRetryableFailedNode = nodes
     .filter((n) => n.status === 'failed'
-      && n.node_kind === 'ai'
-      && RETRYABLE_AI_ERROR_CODES.includes(n.error_code))
+      && RETRYABLE_NODE_ERROR_CODES.includes(n.error_code))
     .sort((a, b) => b.attempt_no - a.attempt_no)[0] || null;
 
-  const canRetryAiNode = run != null
+  const canRetryNode = run != null
     && run.status === 'failed'
-    && RETRYABLE_AI_ERROR_CODES.includes(run.error_code)
-    && latestRetryableFailedAiNode !== null;
+    && RETRYABLE_NODE_ERROR_CODES.includes(run.error_code)
+    && latestRetryableFailedNode !== null;
 
-  const retryAiNode = () => {
+  const retryNode = () => {
     Modal.confirm({
-      title: 'Retry AI node from checkpoint?',
-      content: 'Runtime will reset workspace to the node pre-attempt checkpoint and start a new attempt on the same AI node.',
+      title: 'Retry failed node from checkpoint?',
+      content: 'Runtime will reset workspace to the node pre-attempt checkpoint and start a new attempt on the same failed node.',
       okText: 'Retry',
       cancelText: 'Cancel',
       onOk: async () => {
@@ -589,9 +591,9 @@ export default function RunDetailView({ runId }) {
                 Recover run
               </Button>
             )}
-            {canRetryAiNode && (
-              <Button type="primary" onClick={retryAiNode} icon={<ReloadOutlined />}>
-                Retry AI node
+            {canRetryNode && (
+              <Button type="primary" onClick={retryNode} icon={<ReloadOutlined />}>
+                Retry node
               </Button>
             )}
             <Button
@@ -885,4 +887,3 @@ export default function RunDetailView({ runId }) {
     </div>
   );
 }
-

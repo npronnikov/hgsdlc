@@ -53,6 +53,14 @@ const DEBUG_VIEW_PANELS = [
   { key: 'timeline', label: 'Execution Timeline' },
   { key: 'info', label: 'Information' },
 ];
+const RETRYABLE_NODE_ERROR_CODES = [
+  'NODE_VALIDATION_FAILED',
+  'AGENT_EXECUTION_FAILED',
+  'AGENT_SESSION_RESUME_FAILED',
+  'NODE_SUMMARY_VALIDATION_FAILED',
+  'MAX_LOOP_COUNT_EXCEEDED',
+  'COMMAND_EXECUTION_FAILED',
+];
 const NODE_EXEC_STATUS_COLORS = {
   succeeded: 'success',
   failed: 'error',
@@ -681,7 +689,7 @@ export default function FlowDebugger() {
   const hasPublicationRequest = ['pending_approval', 'approved', 'publishing', 'published'].includes(draftPublicationStatus);
   const runIsActive = run && ACTIVE_RUN_STATUSES.includes(run.status);
   const runCompleted = run?.status === 'completed';
-  const runFailed = run?.status === 'failed' && run?.error_code === 'NODE_VALIDATION_FAILED';
+  const runFailed = run?.status === 'failed' && RETRYABLE_NODE_ERROR_CODES.includes(run?.error_code);
   const isGraphPanelVisible = visiblePanels.includes('graph');
   const isInfoPanelVisible = visiblePanels.includes('info');
   const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
@@ -1085,7 +1093,7 @@ export default function FlowDebugger() {
             )}
             {runFailed && (
               <Button danger onClick={retryRun}>
-                Retry AI node
+                Retry node
               </Button>
             )}
             {run?.status === 'crashed' && (

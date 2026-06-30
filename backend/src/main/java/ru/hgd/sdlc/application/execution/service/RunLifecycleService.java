@@ -29,7 +29,6 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
-import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -250,8 +249,13 @@ public class RunLifecycleService {
         return runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
     }
 
-    private static final Set<String> RETRYABLE_AI_ERROR_CODES = Set.of(
-            "NODE_VALIDATION_FAILED", "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED"
+    private static final Set<String> RETRYABLE_NODE_ERROR_CODES = Set.of(
+            "NODE_VALIDATION_FAILED",
+            "AGENT_EXECUTION_FAILED",
+            "AGENT_SESSION_RESUME_FAILED",
+            "NODE_SUMMARY_VALIDATION_FAILED",
+            "MAX_LOOP_COUNT_EXCEEDED",
+            "COMMAND_EXECUTION_FAILED"
     );
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -260,12 +264,12 @@ public class RunLifecycleService {
         if (run.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
-        if (!RETRYABLE_AI_ERROR_CODES.contains(run.getErrorCode())) {
+        if (!RETRYABLE_NODE_ERROR_CODES.contains(run.getErrorCode())) {
             throw new ConflictException("Retry is not supported for error code: " + run.getErrorCode());
         }
         String actorId = identityPort.resolveActorId(user);
-        NodeExecutionEntity failedExecution = findLatestRetryableFailedAiExecution(run.getId(), run.getErrorCode())
-                .orElseThrow(() -> new ConflictException("No failed AI execution found for retry"));
+        NodeExecutionEntity failedExecution = findLatestRetryableFailedExecution(run.getId(), run.getErrorCode())
+                .orElseThrow(() -> new ConflictException("No failed node execution found for retry"));
         RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.rollbackFailedExecution(
                 run,
                 failedExecution.getId()
@@ -280,7 +284,7 @@ public class RunLifecycleService {
                     "runtime",
                     jsonPayloads.mapOf(
                             "target_node_id", failedExecution.getNodeId(),
-                            "target_node_kind", NodeKind.AI,
+                            "target_node_kind", failedExecution.getNodeKind(),
                             "pre_attempt_sha", workspaceResult.preAttemptSha(),
                             "checkpoint_ref", workspaceResult.checkpointRef(),
                             "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
@@ -350,14 +354,11 @@ public class RunLifecycleService {
         return provided;
     }
 
-    private Optional<NodeExecutionEntity> findLatestRetryableFailedAiExecution(UUID runId, String errorCode) {
+    private Optional<NodeExecutionEntity> findLatestRetryableFailedExecution(UUID runId, String errorCode) {
         List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
         for (int i = executions.size() - 1; i >= 0; i--) {
             NodeExecutionEntity execution = executions.get(i);
             if (execution.getStatus() != NodeExecutionStatus.FAILED) {
-                continue;
-            }
-            if (!NodeKind.AI.equals(execution.getNodeKind())) {
                 continue;
             }
             if (errorCode != null && !errorCode.equals(execution.getErrorCode())) {
