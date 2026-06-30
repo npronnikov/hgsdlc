@@ -51,7 +51,14 @@ export default function ChangedFilesList({ changes, selectedPath, onSelect }) {
             </Tooltip>
             <span
               className="mono"
-              style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              style={{
+                flex: 1,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                color: meta?.color,
+                textDecoration: change.status === 'deleted' ? 'line-through' : 'none',
+              }}
             >
               {change.path}
             </span>

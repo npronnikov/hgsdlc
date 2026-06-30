@@ -39,7 +39,7 @@ function FlowNodeComponent({ data, selected }) {
       <Handle type="target" position={Position.Left} />
       <div className="flow-node-header">
         <div>
-          <div className="flow-node-title">{data.title}</div>
+          <div className="flow-node-title" title={typeof data.title === 'string' ? data.title : undefined}>{data.title}</div>
           <div className="flow-node-meta">{visuals.label || data.typeLabel}</div>
         </div>
         {data.isStart && <span className="flow-node-start">Start</span>}

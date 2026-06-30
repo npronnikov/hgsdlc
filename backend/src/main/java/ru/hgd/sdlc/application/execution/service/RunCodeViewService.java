@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -21,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -59,17 +62,20 @@ public class RunCodeViewService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
     private final RunGitReviewCore gitReviewCore;
+    private final ObjectMapper objectMapper;
 
     public RunCodeViewService(
             ExecutionRunRepository runRepository,
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
-            RunGitReviewCore gitReviewCore
+            RunGitReviewCore gitReviewCore,
+            ObjectMapper objectMapper
     ) {
         this.runRepository = runRepository;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspacePort = workspacePort;
         this.gitReviewCore = gitReviewCore;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional(readOnly = true)
@@ -80,6 +86,10 @@ public class RunCodeViewService {
             return new RunCodeChangesResult(runId, selection.label(), false, List.of(), 0, 0, 0, false);
         }
         List<GitChangeEntry> all = gitReviewCore.listChanges(run, selection.base());
+        Set<String> managed = runtimeManagedPaths(run);
+        if (!managed.isEmpty()) {
+            all = all.stream().filter((c) -> !isRuntimeManaged(c.path(), managed)).toList();
+        }
         boolean truncated = all.size() > MAX_CHANGES;
         List<GitChangeEntry> changes = truncated ? all.subList(0, MAX_CHANGES) : all;
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
@@ -110,6 +120,7 @@ public class RunCodeViewService {
             changeByPath.put(change.path(), change);
         }
         String agentDir = gitReviewCore.excludedAgentDir(run);
+        Set<String> managed = runtimeManagedPaths(run);
 
         List<Path> children;
         try {
@@ -124,10 +135,14 @@ public class RunCodeViewService {
             if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
                 continue;
             }
+            String childRel = projectRoot.relativize(child).toString().replace('\\', '/');
+            if (isRuntimeManaged(childRel, managed)) {
+                continue;
+            }
             String relPath = projectRoot.relativize(child).toString().replace('\\', '/');
             boolean directory = workspacePort.isDirectory(child);
             if (directory) {
-                nodes.add(new RunCodeTreeNode(name, relPath, "dir", true, null, null, null));
+                nodes.add(collapseDirectory(child, projectRoot, agentDir));
                 continue;
             }
             Long size = safeSize(child);
@@ -195,6 +210,95 @@ public class RunCodeViewService {
         } catch (IOException ex) {
             throw new ValidationException("Failed to read file content for path: " + sanitized);
         }
+    }
+
+    /**
+     * IDE-style package collapsing: a directory whose only child is another directory is merged
+     * into a single node (e.g. {@code ru/sber/loans4b/osiris}). Files are never hidden — collapsing
+     * stops as soon as a level has anything other than exactly one sub-directory. The node's path
+     * points at the deepest directory, so expanding it lists that directory's children.
+     */
+    private RunCodeTreeNode collapseDirectory(Path startDir, Path projectRoot, String agentDir) {
+        Path current = startDir;
+        StringBuilder name = new StringBuilder(current.getFileName().toString());
+        for (int depth = 0; depth < 64; depth++) {
+            List<Path> visible = visibleChildren(current, agentDir);
+            if (visible.size() != 1 || !workspacePort.isDirectory(visible.get(0))) {
+                break;
+            }
+            current = visible.get(0);
+            name.append('/').append(current.getFileName().toString());
+        }
+        String relPath = projectRoot.relativize(current).toString().replace('\\', '/');
+        return new RunCodeTreeNode(name.toString(), relPath, "dir", true, null, null, null);
+    }
+
+    private List<Path> visibleChildren(Path dir, String agentDir) {
+        try {
+            List<Path> result = new ArrayList<>();
+            for (Path child : workspacePort.listDirectChildren(dir)) {
+                String name = child.getFileName().toString();
+                if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
+                    continue;
+                }
+                result.add(child);
+            }
+            return result;
+        } catch (IOException ex) {
+            return List.of();
+        }
+    }
+
+    /**
+     * Paths the agent workspace quarantine is currently managing (project files swapped out for
+     * runtime-materialized agent config, e.g. {@code CLAUDE.md}, {@code .claude}, {@code AGENT.md}).
+     * These are transient runtime state that the quarantine restores after the node, so the live
+     * code editor hides them — otherwise the run would appear to "delete" the project's CLAUDE.md
+     * and "add" the injected runtime rules. Only entries not yet RESTORED are hidden.
+     */
+    private Set<String> runtimeManagedPaths(RunEntity run) {
+        Path manifest = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve("quarantine")
+                .resolve("quarantine.json");
+        if (!workspacePort.exists(manifest)) {
+            return Set.of();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(workspacePort.readString(manifest, StandardCharsets.UTF_8));
+            JsonNode entries = root.path("entries");
+            if (!entries.isArray()) {
+                return Set.of();
+            }
+            Set<String> managed = new HashSet<>();
+            for (JsonNode entry : entries) {
+                String state = entry.path("state").asText("");
+                if ("RESTORED".equals(state)) {
+                    continue;
+                }
+                String path = TextUtil.trimToNull(entry.path("path").asText(null));
+                if (path != null) {
+                    managed.add(path.replace('\\', '/'));
+                }
+            }
+            return managed;
+        } catch (IOException ex) {
+            return Set.of();
+        }
+    }
+
+    private boolean isRuntimeManaged(String path, Set<String> managed) {
+        if (managed.isEmpty() || path == null) {
+            return false;
+        }
+        if (managed.contains(path)) {
+            return true;
+        }
+        for (String prefix : managed) {
+            if (path.startsWith(prefix + "/")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private DiffBaseSelection resolveDiffBase(RunEntity run) {

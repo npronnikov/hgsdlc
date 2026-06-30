@@ -90,6 +90,34 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
+    void treeCollapsesSingleChildDirectoryChains() throws Exception {
+        Path repo = repo("collapse");
+        initRepoWithChanges(repo);
+        // Single-child chain pkg/one/two/Leaf.java -> collapses to "pkg/one/two".
+        Files.createDirectories(repo.resolve("pkg/one/two"));
+        Files.writeString(repo.resolve("pkg/one/two/Leaf.java"), "class Leaf {}\n", StandardCharsets.UTF_8);
+        // Directory with two entries must NOT collapse.
+        Files.createDirectories(repo.resolve("multi/sub"));
+        Files.writeString(repo.resolve("multi/A.java"), "class A {}\n", StandardCharsets.UTF_8);
+        Files.writeString(repo.resolve("multi/sub/B.java"), "class B {}\n", StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, null);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+
+        Assertions.assertTrue(byName.containsKey("pkg/one/two"), "single-child chain collapsed");
+        Assertions.assertEquals("pkg/one/two", byName.get("pkg/one/two").path("path").asText());
+        Assertions.assertTrue(byName.containsKey("multi"), "multi-entry dir not collapsed");
+    }
+
+    @Test
     void changesAgainstRunBaseSha() throws Exception {
         String baseSha = initRepoWithChanges(repo("changes"));
         RunEntity run = createRun(repo("changes"), baseSha);
@@ -108,6 +136,46 @@ class RunCodeEditorEndpointTest {
         changes.forEach((c) -> statusByPath.put(c.path("path").asText(), c.path("status").asText()));
         Assertions.assertEquals("modified", statusByPath.get("README.md"));
         Assertions.assertEquals("untracked", statusByPath.get("newfile.txt"));
+    }
+
+    @Test
+    void hidesQuarantinedRuntimeManagedFiles() throws Exception {
+        Path repo = repo("quarantine");
+        String baseSha = initRepoWithChanges(repo);
+        // Runtime swapped the project's CLAUDE.md for injected rules; quarantine manifest tracks it.
+        Files.writeString(repo.resolve("CLAUDE.md"), "# HGSDLC Runtime Rules\n", StandardCharsets.UTF_8);
+        Path quarantineDir = repo.resolve(".hgsdlc/quarantine");
+        Files.createDirectories(quarantineDir);
+        Files.writeString(quarantineDir.resolve("quarantine.json"), """
+                {"version":"1","entries":[
+                  {"agent":"claude","kind":"TRACKED_ORIGINAL","path":"CLAUDE.md",
+                   "quarantinePath":".hgsdlc/quarantine/original/CLAUDE.md","state":"QUARANTINED","tracked":true}
+                ]}""", StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, baseSha);
+
+        MvcResult changes = mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode changeNodes = objectMapper.readTree(changes.getResponse().getContentAsString())
+                .path("data").path("changes");
+        boolean claudeInChanges = false;
+        for (JsonNode c : changeNodes) {
+            if ("CLAUDE.md".equals(c.path("path").asText())) claudeInChanges = true;
+        }
+        Assertions.assertFalse(claudeInChanges, "quarantined CLAUDE.md hidden from changes");
+
+        MvcResult tree = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode treeNodes = objectMapper.readTree(tree.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        boolean claudeInTree = false;
+        for (JsonNode n : treeNodes) {
+            if ("CLAUDE.md".equals(n.path("name").asText())) claudeInTree = true;
+        }
+        Assertions.assertFalse(claudeInTree, "quarantined CLAUDE.md hidden from tree");
     }
 
     @Test

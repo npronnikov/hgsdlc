@@ -270,9 +270,13 @@ public class AgentWorkspaceQuarantineService {
             return;
         }
         try {
+            // Force-add: the restored path was tracked at HEAD and must return to the index even
+            // if the coding agent appended it to .gitignore during the run. A plain `git add`
+            // silently skips ignored files, leaving the original staged as deleted (and a publish
+            // commit would then drop it).
             runCommand(List.of(
                     "git", "-C", projectRoot.toAbsolutePath().normalize().toString(),
-                    "add",
+                    "add", "-f",
                     relativePathStr.replace('\\', '/')
             ));
         } catch (Exception ex) {

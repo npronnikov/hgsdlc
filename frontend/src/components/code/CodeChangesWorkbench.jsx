@@ -20,7 +20,28 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
   const [viewMode, setViewMode] = useState('diff'); // 'diff' | 'file'
   const [diffMode, setDiffMode] = useState('side-by-side');
   const [viewData, setViewData] = useState(null);
+  const [leftWidth, setLeftWidth] = useState(320);
   const requestRef = useRef(0);
+
+  const startResize = useCallback((event) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = leftWidth;
+    const onMove = (moveEvent) => {
+      const next = startWidth + (moveEvent.clientX - startX);
+      setLeftWidth(Math.min(640, Math.max(180, next)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [leftWidth]);
 
   // Load the changed-file list on mount and whenever the parent bumps refreshKey.
   useEffect(() => {
@@ -93,7 +114,7 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
 
   return (
     <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
-      <div style={{ width: 320, flexShrink: 0, borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ width: leftWidth, flexShrink: 0, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <div style={{ padding: 8, borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <Segmented size="small" options={panelOptions} value={panel} onChange={setPanel} block />
           <Space size={6} wrap>
@@ -108,10 +129,18 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
           {panel === 'changes' ? (
             <ChangedFilesList changes={changes} selectedPath={selectedPath} onSelect={openDiff} />
           ) : (
-            <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} refreshKey={refreshKey} />
+            <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
           )}
         </div>
       </div>
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onMouseDown={startResize}
+        title="Drag to resize"
+        style={{ width: 5, flexShrink: 0, cursor: 'col-resize', background: 'var(--border)' }}
+      />
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>

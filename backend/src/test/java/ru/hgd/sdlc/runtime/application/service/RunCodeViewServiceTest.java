@@ -32,8 +32,8 @@ class RunCodeViewServiceTest {
     private final WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
     private final RunGitReviewCore core = Mockito.mock(RunGitReviewCore.class);
 
-    private final RunCodeViewService service =
-            new RunCodeViewService(runRepository, runWorkspacePaths, workspacePort, core);
+    private final RunCodeViewService service = new RunCodeViewService(
+            runRepository, runWorkspacePaths, workspacePort, core, new com.fasterxml.jackson.databind.ObjectMapper());
 
     private final Path projectRoot = Path.of("/ws").toAbsolutePath();
 
@@ -42,6 +42,8 @@ class RunCodeViewServiceTest {
         RunEntity run = RunEntity.builder().id(runId).baseHeadSha(baseSha).build();
         when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(projectRoot);
+        when(runWorkspacePaths.resolveRunScopeRoot(projectRoot)).thenReturn(projectRoot.resolve(".hgsdlc"));
         when(workspacePort.exists(projectRoot)).thenReturn(true);
         when(workspacePort.exists(projectRoot.resolve(".git"))).thenReturn(true);
         return run;
