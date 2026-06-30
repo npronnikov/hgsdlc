@@ -376,7 +376,10 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const takeoverPanelConfig = useMemo(() => (
     takeoverPanelMode ? TAKEOVER_PANEL_CONFIG[takeoverPanelMode] || null : null
   ), [takeoverPanelMode]);
-  const editableArtifacts = Array.isArray(gate?.payload?.human_input_artifacts) ? gate.payload.human_input_artifacts : [];
+  const editableArtifacts = useMemo(
+    () => (Array.isArray(gate?.payload?.human_input_artifacts) ? gate.payload.human_input_artifacts : []),
+    [gate?.payload?.human_input_artifacts],
+  );
   const editablePaths = useMemo(
     () => editableArtifacts.map((artifact) => artifactEditablePath(artifact)).filter(Boolean),
     [editableArtifacts],
