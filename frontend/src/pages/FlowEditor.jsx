@@ -10,6 +10,7 @@ import { nodeTypes } from '../components/flow/FlowNode.jsx';
 import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
 import { NodeEditPanel } from '../components/flow/NodeEditPanel.jsx';
 import { useFlowEditor } from '../hooks/useFlowEditor.js';
+import { useFullscreen } from '../hooks/useFullscreen.js';
 import { configureMonacoThemes } from '../utils/monacoTheme.js';
 
 const { Title, Text } = Typography;
@@ -68,20 +69,10 @@ export default function FlowEditor() {
     importFlowYaml,
   } = editor;
 
-  const [isCanvasFullscreen, setIsCanvasFullscreen] = useState(false);
   const [yamlEditorValue, setYamlEditorValue] = useState('');
   const canvasCardRef = useRef(null);
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsCanvasFullscreen(document.fullscreenElement === canvasCardRef.current);
-    };
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    };
-  }, []);
+  const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
 
   useEffect(() => {
     if (showYaml) {
@@ -92,19 +83,6 @@ export default function FlowEditor() {
     }
   }, [showYaml, isEditing, rawFlowYaml]);
 
-  const toggleCanvasFullscreen = async () => {
-    try {
-      if (document.fullscreenElement === canvasCardRef.current) {
-        await document.exitFullscreen();
-        return;
-      }
-      if (!document.fullscreenElement && canvasCardRef.current?.requestFullscreen) {
-        await canvasCardRef.current.requestFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen API failures (browser policy or user cancellation).
-    }
-  };
 
   return (
     <div className="flow-editor-page">

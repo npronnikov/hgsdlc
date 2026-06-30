@@ -22,6 +22,7 @@ import LiveGraph from '../components/run/LiveGraph.jsx';
 import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
+import { useFullscreen } from '../hooks/useFullscreen.js';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
@@ -298,8 +299,6 @@ export default function FlowDebugger() {
   const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
-  const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
-  const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY));
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const [runDraftForm] = Form.useForm();
@@ -307,6 +306,8 @@ export default function FlowDebugger() {
   const centerColumnRef = useRef(null);
   const graphPanelRef = useRef(null);
   const infoPanelRef = useRef(null);
+  const [isGraphFullscreen, toggleGraphFullscreen] = useFullscreen(graphPanelRef);
+  const [isInfoFullscreen, toggleInfoFullscreen] = useFullscreen(infoPanelRef);
 
   const clampInfoPanelHeight = useCallback((height) => {
     const containerHeight = centerColumnRef.current?.clientHeight || 0;
@@ -401,16 +402,6 @@ export default function FlowDebugger() {
     loadFlow();
   }, [loadFlow]);
 
-  useEffect(() => {
-    const onFullscreenChange = () => {
-      setIsGraphFullscreen(document.fullscreenElement === graphPanelRef.current);
-      setIsInfoFullscreen(document.fullscreenElement === infoPanelRef.current);
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-    };
-  }, []);
 
   useEffect(() => {
     setSelectedNodeId(null);
@@ -965,38 +956,6 @@ export default function FlowDebugger() {
     setSelectedNodeExecutionId(exec?.node_execution_id || null);
     if (exec?.node_id) {
       setInfoScope('node');
-    }
-  };
-  const toggleGraphFullscreen = async () => {
-    try {
-      if (!graphPanelRef.current) {
-        return;
-      }
-      if (document.fullscreenElement === graphPanelRef.current) {
-        await document.exitFullscreen();
-        return;
-      }
-      if (!document.fullscreenElement) {
-        await graphPanelRef.current.requestFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen API failures (browser policy or user cancellation).
-    }
-  };
-  const toggleInfoFullscreen = async () => {
-    try {
-      if (!infoPanelRef.current) {
-        return;
-      }
-      if (document.fullscreenElement === infoPanelRef.current) {
-        await document.exitFullscreen();
-        return;
-      }
-      if (!document.fullscreenElement) {
-        await infoPanelRef.current.requestFullscreen();
-      }
-    } catch {
-      // Ignore fullscreen API failures (browser policy or user cancellation).
     }
   };
   const viewsMenu = {

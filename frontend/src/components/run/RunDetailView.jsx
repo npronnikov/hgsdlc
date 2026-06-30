@@ -21,6 +21,7 @@ import {
   resolveWorkflowConfigAgent, nodeTimelineColor, formatNodeExecutionDuration,
 } from "../../utils/runConsoleFormat.js";
 import { hasGateBeenNotified, markGateNotified } from "../../utils/notifiedGates.js";
+import { useFullscreen } from "../../hooks/useFullscreen.js";
 
 const { Text } = Typography;
 
@@ -59,9 +60,6 @@ export default function RunDetailView({ runId }) {
   const [detailTabKey, setDetailTabKey] = useState('run-info');
   const [centerTab, setCenterTab] = useState('graph');
   const [visiblePanels, setVisiblePanels] = useState(['run', 'graph', 'timeline', 'info']);
-  const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
-  const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
-  const [isTimelineFullscreen, setIsTimelineFullscreen] = useState(false);
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight(INFO_PANEL_HEIGHT_STORAGE_KEY));
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const [nowTimestamp, setNowTimestamp] = useState(() => Date.now());
@@ -70,6 +68,9 @@ export default function RunDetailView({ runId }) {
   const graphPanelRef = useRef(null);
   const infoPanelRef = useRef(null);
   const timelinePanelRef = useRef(null);
+  const [isGraphFullscreen, toggleGraphFullscreen] = useFullscreen(graphPanelRef);
+  const [isInfoFullscreen, toggleInfoFullscreen] = useFullscreen(infoPanelRef);
+  const [isTimelineFullscreen, toggleTimelineFullscreen] = useFullscreen(timelinePanelRef);
 
   const clampInfoPanelHeight = useCallback((height) => {
     const containerHeight = centerColumnRef.current?.clientHeight || 0;
@@ -221,17 +222,6 @@ export default function RunDetailView({ runId }) {
     return () => window.clearInterval(timerId);
   }, [nodes]);
 
-  useEffect(() => {
-    const onFullscreenChange = () => {
-      setIsGraphFullscreen(document.fullscreenElement === graphPanelRef.current);
-      setIsInfoFullscreen(document.fullscreenElement === infoPanelRef.current);
-      setIsTimelineFullscreen(document.fullscreenElement === timelinePanelRef.current);
-    };
-    document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', onFullscreenChange);
-    };
-  }, []);
 
   const prevGateIdRef = useRef(null);
   useEffect(() => {
@@ -371,23 +361,6 @@ export default function RunDetailView({ runId }) {
 
   const showPanel = useCallback((panelKey) => {
     setVisiblePanels((prev) => (prev.includes(panelKey) ? prev : [...prev, panelKey]));
-  }, []);
-
-  const toggleFullscreen = useCallback(async (ref) => {
-    try {
-      if (!ref.current) {
-        return;
-      }
-      if (document.fullscreenElement === ref.current) {
-        await document.exitFullscreen();
-        return;
-      }
-      if (!document.fullscreenElement) {
-        await ref.current.requestFullscreen();
-      }
-    } catch {
-      // ignore fullscreen API failures
-    }
   }, []);
 
   const isRunPanelVisible = visiblePanels.includes('run');
@@ -691,7 +664,7 @@ export default function RunDetailView({ runId }) {
                         type="text"
                         size="small"
                         icon={isGraphFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                        onClick={() => toggleFullscreen(graphPanelRef)}
+                        onClick={toggleGraphFullscreen}
                         title={isGraphFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                         aria-label={isGraphFullscreen ? 'Exit fullscreen for graph panel' : 'Fullscreen graph panel'}
                       />
@@ -801,7 +774,7 @@ export default function RunDetailView({ runId }) {
                           type="text"
                           size="small"
                           icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                          onClick={() => toggleFullscreen(infoPanelRef)}
+                          onClick={toggleInfoFullscreen}
                           title={isInfoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                           aria-label={isInfoFullscreen ? 'Exit fullscreen for information panel' : 'Fullscreen information panel'}
                         />
@@ -850,7 +823,7 @@ export default function RunDetailView({ runId }) {
                       type="text"
                       size="small"
                       icon={isTimelineFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                      onClick={() => toggleFullscreen(timelinePanelRef)}
+                      onClick={toggleTimelineFullscreen}
                       title={isTimelineFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                       aria-label={isTimelineFullscreen ? 'Exit fullscreen for timeline panel' : 'Fullscreen timeline panel'}
                     />
