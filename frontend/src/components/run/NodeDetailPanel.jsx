@@ -28,6 +28,7 @@ import Editor from '@monaco-editor/react';
 import AuditTab from './AuditTab.jsx';
 import StatusTag from '../StatusTag.jsx';
 import { apiRequest } from '../../api/request.js';
+import { useRunHooksPolling } from '../../hooks/useRunHooksPolling.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 import { formatRunConsoleUserRequest } from '../../utils/runConsoleUserRequest.js';
@@ -467,9 +468,13 @@ export default function NodeDetailPanel({
   const [selectedArtifactContent, setSelectedArtifactContent] = useState('');
   const [artifactContentLoading, setArtifactContentLoading] = useState(false);
   const [artifactContentError, setArtifactContentError] = useState('');
-  const [inboundHooks, setInboundHooks] = useState([]);
-  const [outboundRecords, setOutboundRecords] = useState([]);
-  const [hooksLoading, setHooksLoading] = useState(false);
+  // Cycle 1 (perf): опрос hooks/records только когда открыта вкладка Hooks
+  // и прогон ещё активен. Раньше поллилось каждые 5с всегда, даже на
+  // завершённых прогонах и вне вкладки.
+  const { inboundHooks, outboundRecords, loading: hooksLoading } = useRunHooksPolling(runId, {
+    enabled: activeTabKey === 'hooks',
+    poll: ACTIVE_RUN_STATUSES.includes(run?.status),
+  });
 
   const instruction = nodeModel?.data?.instruction || nodeModel?.instruction || '';
   const executionContext = nodeModel?.data?.executionContext || nodeModel?.executionContext || [];
@@ -477,34 +482,6 @@ export default function NodeDetailPanel({
   const configuredSkillRefs = nodeModel?.data?.skillRefs || nodeModel?.skillRefs || [];
   const selectedNodeId = String(nodeModel?.id || '').trim();
 
-  useEffect(() => {
-    if (!runId) {
-      setInboundHooks([]);
-      setOutboundRecords([]);
-      return;
-    }
-    let active = true;
-    const loadHooks = async () => {
-      setHooksLoading(true);
-      try {
-        const [inboundData, outboundData] = await Promise.all([
-          apiRequest(`/runs/${runId}/inbound-hooks`).catch(() => []),
-          apiRequest(`/runs/${runId}/outbound-records`).catch(() => []),
-        ]);
-        if (!active) return;
-        setInboundHooks(Array.isArray(inboundData) ? inboundData : []);
-        setOutboundRecords(Array.isArray(outboundData) ? outboundData : []);
-      } finally {
-        if (active) setHooksLoading(false);
-      }
-    };
-    loadHooks();
-    const timer = setInterval(loadHooks, 5000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [runId]);
   const executionContextRows = Array.isArray(executionContext)
     ? executionContext.map((entry, index) => {
       const normalized = (entry && typeof entry === 'object' && !Array.isArray(entry)) ? entry : { value: entry };
