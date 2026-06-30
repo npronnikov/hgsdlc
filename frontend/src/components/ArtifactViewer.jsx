@@ -70,12 +70,8 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
       .finally(() => setLoading(false));
   }, [runId, artifact?.artifact_version_id]);
 
-  if (!artifact) {
-    return null;
-  }
-
-  const language = detectLanguage(artifact.path || artifact.artifact_key);
-  const editable = artifact.humanInputEditable === true;
+  const language = detectLanguage(artifact?.path || artifact?.artifact_key);
+  const editable = artifact?.humanInputEditable === true;
 
   const submitHumanInput = useCallback(async () => {
     if (!editable) {
@@ -139,6 +135,11 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
     onSubmitReady(editable ? submitHumanInput : null);
     return () => onSubmitReady(null);
   }, [onSubmitReady, editable, submitHumanInput]);
+
+  // Все хуки вызваны выше — ранний выход безопасен (rules-of-hooks).
+  if (!artifact) {
+    return null;
+  }
 
   return (
     <Card
