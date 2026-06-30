@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-06-26
+last_updated: 2026-06-30
 ---
 
 # Спецификация: Agent Quarantine (Карантин agent-файлов)
@@ -170,6 +170,13 @@ Runtime agent state ДОЛЖЕН создаваться заново для ка
 - **ТОГДА** runtime agent files удаляются или перезаписываются восстановлением project-owned paths
 - **И** workspace возвращается в `project view`
 
+#### Сценарий: В проекте не было agent-файлов (rollback к отсутствию)
+- **КОГДА** для quarantine-target пути (например `.gigacode`) в проекте **не было** оригинала
+- **И** runtime материализовал по этому пути свой agent state (например injected skills)
+- **ТОГДА** restore удаляет runtime-созданный путь
+- **И** путь возвращается в исходное (отсутствующее) состояние независимо от `rules_policy`
+- **И** флоу не оставляет своих изменений в agent-config директории в финальном коммите
+
 #### Сценарий: Ошибка во время AI-ноды
 - **КОГДА** materialization, execution или cleanup AI-ноды падают с ошибкой
 - **ТОГДА** runtime делает best-effort восстановление `project view`
@@ -235,6 +242,6 @@ Runtime agent state ДОЛЖЕН создаваться заново для ка
 ## Ограничения и примечания
 
 1. **Quarantine касается только agent paths** — `.hgsdlc`, node logs и прочие runtime metadata живут по своим правилам.
-2. **Текущая реализация хранит manifest quarantine** — он используется для восстановления original paths, но runtime-owned paths больше не регистрируются как активное runtime state.
+2. **Текущая реализация хранит manifest quarantine** — он используется и для восстановления project-owned originals (`TRACKED_ORIGINAL` / `UNTRACKED_ORIGINAL`), и для отката quarantine-target путей, которых не было в проекте: такие пути помечаются `RUNTIME_OWNED` на шаге quarantine и удаляются при restore. Публичные `registerRuntimeOwned*` API при этом остаются no-op.
 3. **`prepareRuntimeView(...)` в текущей реализации является no-op** — потому что project-owned files уже физически перемещены в quarantine на шаге `quarantineCurrentAgentWorkspace(...)`.
 4. **`restoreForPublish(...)` и post-AI restore используют один и тот же контракт** — восстановить `project view` и не допустить hybrid state.

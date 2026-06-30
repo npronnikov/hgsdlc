@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo, useCallback, useEffect, useMemo, useRef, useState,
+} from 'react';
 import {
   Button,
   Card,
@@ -440,7 +442,7 @@ function RunElapsed({ startedAt, finishedAt, active }) {
   return <span className="mono">{formatRunElapsed(startedAt, finishedAt, nowTimestamp)}</span>;
 }
 
-export default function NodeDetailPanel({
+function NodeDetailPanel({
   nodeModel,
   nodeExecution,
   runId,
@@ -1473,3 +1475,9 @@ export default function NodeDetailPanel({
     </div>
   );
 }
+
+// memo: панель с Monaco-редактором тяжёлая. Пропсы стабильны (nodeModel/
+// nodeExecution — useMemo в RunDetailView, run/nodeExecutions — после
+// skip-unchanged поллинга, onRunUpdated/onTabChange — стабильные ссылки), так
+// что ре-рендеры родителя по другим причинам её не задевают.
+export default memo(NodeDetailPanel);

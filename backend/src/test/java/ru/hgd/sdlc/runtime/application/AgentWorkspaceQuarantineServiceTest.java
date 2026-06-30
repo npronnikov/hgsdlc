@@ -187,6 +187,200 @@ class AgentWorkspaceQuarantineServiceTest {
         Assertions.assertFalse(Files.exists(quarantineRoot.resolve("AGENT.md")));
     }
 
+    @ParameterizedTest
+    @CsvSource({"flow_only", "project_only", "smart"})
+    void restoreRollsBackRuntimeCreatedAgentDirWhenProjectHadNone(String rulesPolicy) throws Exception {
+        Path projectRoot = tempDir.resolve("project-no-gigacode-" + rulesPolicy);
+        Files.createDirectories(projectRoot);
+        // The project ships its own markdown rules but no .gigacode directory.
+        Files.writeString(projectRoot.resolve("GIGACODE.md"), "project rules\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve("AGENT.md"), "project agent\n", StandardCharsets.UTF_8);
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", rulesPolicy);
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
+
+        // The runtime materializes its own .gigacode (injected skills) during the node run.
+        Files.createDirectories(projectRoot.resolve(".gigacode/skills/aidlc-reverse-engineering"));
+        Files.writeString(
+                projectRoot.resolve(".gigacode/skills/aidlc-reverse-engineering/SKILL.md"),
+                "runtime skill\n",
+                StandardCharsets.UTF_8
+        );
+
+        service.restoreForPublish(run, projectRoot);
+        // Idempotent: a second restore must not resurrect or fail.
+        service.restoreForPublish(run, projectRoot);
+
+        // .gigacode must be rolled back to its initial (absent) state regardless of rules_policy —
+        // the flow must not leave its own changes in the agent config dir at commit time.
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "qwen,QWEN.md",
+            "claude,CLAUDE.md",
+            "gigacode,GIGACODE.md",
+            "codex,CODEX.md"
+    })
+    void restoreRollsBackRuntimeCreatedAgentDirForEverySupportedAgent(
+            String agent,
+            String markdownName
+    ) throws Exception {
+        Path projectRoot = tempDir.resolve("no-agent-dir-" + agent);
+        Files.createDirectories(projectRoot);
+        // Project owns its rules markdown but has no agent config directory.
+        Files.writeString(projectRoot.resolve(markdownName), "project rules\n", StandardCharsets.UTF_8);
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent(agent, "project_only");
+        RunEntity run = runForAgent(agent);
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        Path agentDir = projectRoot.resolve("." + agent);
+        Files.createDirectories(agentDir.resolve("skills/some-skill"));
+        Files.writeString(agentDir.resolve("skills/some-skill/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
+
+        service.restoreForPublish(run, projectRoot);
+
+        Assertions.assertFalse(Files.exists(agentDir), "runtime-created ." + agent + " must be removed");
+        // project_only keeps the project-owned markdown rules untouched.
+        Assertions.assertEquals("project rules\n", Files.readString(projectRoot.resolve(markdownName), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void restoreRemovesRuntimeWrittenMarkdownWhenProjectHadNoneUnderFlowOnly() throws Exception {
+        Path projectRoot = tempDir.resolve("flow-only-no-md");
+        Files.createDirectories(projectRoot);
+        // Project has neither the agent rules file nor the config dir.
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", "flow_only");
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "flow_only");
+
+        // Under flow_only the runtime injects its own rules file and config dir.
+        Files.writeString(projectRoot.resolve("GIGACODE.md"), "flow rules\n", StandardCharsets.UTF_8);
+        Files.createDirectories(projectRoot.resolve(".gigacode/skills"));
+        Files.writeString(projectRoot.resolve(".gigacode/skills/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
+
+        service.restoreForPublish(run, projectRoot);
+
+        // All quarantine targets the runtime created must be gone — flow rules must not leak into the commit.
+        Assertions.assertFalse(Files.exists(projectRoot.resolve("GIGACODE.md")));
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode")));
+    }
+
+    @Test
+    void gitTrackedProjectStaysCleanAfterRuntimeCreatedAgentDirRollback() throws Exception {
+        Path projectRoot = initGitRepo("git-no-gigacode");
+        Files.writeString(projectRoot.resolve("README.md"), "baseline\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", "project_only");
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        Files.createDirectories(projectRoot.resolve(".gigacode/skills"));
+        Files.writeString(projectRoot.resolve(".gigacode/skills/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
+
+        service.restoreForPublish(run, projectRoot);
+
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode")));
+        // Nothing about .gigacode may remain in the working tree or index — it must never reach a commit.
+        Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain", "--", ".gigacode"));
+    }
+
+    @Test
+    void projectOwnedTrackedAgentDirIsRestoredUnchangedAfterAgentEdits() throws Exception {
+        Path projectRoot = initGitRepo("git-project-owned-gigacode");
+        Files.createDirectories(projectRoot.resolve(".gigacode"));
+        Files.writeString(projectRoot.resolve(".gigacode/config.json"), "{\"mode\":\"project\"}\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", "project_only");
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        // The agent edits the project-owned config and drops its own skills into the dir.
+        Files.createDirectories(projectRoot.resolve(".gigacode/skills"));
+        Files.writeString(projectRoot.resolve(".gigacode/config.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
+        Files.writeString(projectRoot.resolve(".gigacode/skills/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
+
+        service.restoreForPublish(run, projectRoot);
+
+        // The project's own tracked .gigacode must come back byte-for-byte, runtime additions gone, index clean.
+        Assertions.assertEquals(
+                "{\"mode\":\"project\"}\n",
+                Files.readString(projectRoot.resolve(".gigacode/config.json"), StandardCharsets.UTF_8)
+        );
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode/skills")));
+        Assertions.assertEquals("", gitOutput(projectRoot, "status", "--porcelain", "--", ".gigacode"));
+    }
+
+    @Test
+    void reworkLoopKeepsAbsentAgentDirAbsentAcrossMultipleCycles() throws Exception {
+        Path projectRoot = tempDir.resolve("rework-loop");
+        Files.createDirectories(projectRoot);
+        Files.writeString(projectRoot.resolve("GIGACODE.md"), "project rules\n", StandardCharsets.UTF_8);
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", "project_only");
+        RunEntity run = runForAgent("gigacode");
+
+        for (int cycle = 0; cycle < 3; cycle++) {
+            service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+            Files.createDirectories(projectRoot.resolve(".gigacode/skills"));
+            Files.writeString(projectRoot.resolve(".gigacode/skills/SKILL.md"), "runtime-" + cycle + "\n", StandardCharsets.UTF_8);
+            service.restoreForPublish(run, projectRoot);
+            Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode")), "dir must be absent after cycle " + cycle);
+        }
+        Assertions.assertEquals("project rules\n", Files.readString(projectRoot.resolve("GIGACODE.md"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void restoreDoesNotTouchOtherAgentsDirs() throws Exception {
+        Path projectRoot = tempDir.resolve("multi-agent-dirs");
+        Files.createDirectories(projectRoot);
+        // Unrelated agents' dirs that already exist in the project.
+        Files.createDirectories(projectRoot.resolve(".qwen"));
+        Files.writeString(projectRoot.resolve(".qwen/keep.txt"), "qwen\n", StandardCharsets.UTF_8);
+        Files.createDirectories(projectRoot.resolve(".claude"));
+        Files.writeString(projectRoot.resolve(".claude/keep.txt"), "claude\n", StandardCharsets.UTF_8);
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", "project_only");
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        Files.createDirectories(projectRoot.resolve(".gigacode/skills"));
+        Files.writeString(projectRoot.resolve(".gigacode/skills/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
+
+        service.restoreForPublish(run, projectRoot);
+
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode")));
+        // Only the run's own agent paths may be touched; other agents' dirs stay intact.
+        Assertions.assertEquals("qwen\n", Files.readString(projectRoot.resolve(".qwen/keep.txt"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("claude\n", Files.readString(projectRoot.resolve(".claude/keep.txt"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void bestEffortRestoreRemovesRuntimeCreatedAgentDir() throws Exception {
+        Path projectRoot = tempDir.resolve("best-effort-runtime-owned");
+        Files.createDirectories(projectRoot);
+        Files.writeString(projectRoot.resolve("GIGACODE.md"), "project rules\n", StandardCharsets.UTF_8);
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("gigacode", "project_only");
+        RunEntity run = runForAgent("gigacode");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+
+        Files.createDirectories(projectRoot.resolve(".gigacode/skills"));
+        Files.writeString(projectRoot.resolve(".gigacode/skills/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
+
+        // The crash/cancel cleanup path must roll the dir back too, without throwing.
+        Assertions.assertDoesNotThrow(() -> service.restoreBestEffort(run, projectRoot));
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".gigacode")));
+    }
+
     @Test
     void smartPolicyQuarantinesMarkdownWhenFlowHasRules() throws Exception {
         Path projectRoot = tempDir.resolve("project-smart-with-rules");

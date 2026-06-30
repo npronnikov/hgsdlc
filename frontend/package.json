@@ -12,7 +12,8 @@
     "test:components": "vitest run",
     "test:watch": "vitest",
     "test:build": "vite build",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "dependencies": {
     "@ant-design/icons": "^5.3.0",
