@@ -34,6 +34,14 @@ import {
   getDraftForMajor,
 } from '../utils/flowVersionUtils.js';
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
+import {
+  INFO_PANEL_DEFAULT_HEIGHT_RATIO,
+  INFO_PANEL_MIN_HEIGHT_PX,
+  GRAPH_PANEL_MIN_HEIGHT_PX,
+  PANEL_RESIZER_HEIGHT_PX,
+  readStoredInfoPanelHeight,
+  storeInfoPanelHeight,
+} from '../utils/infoPanelHeight.js';
 
 const { Text } = Typography;
 const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
@@ -52,37 +60,6 @@ const NODE_EXEC_STATUS_COLORS = {
   skipped: 'default',
 };
 const FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY = 'flowDebugger.infoPanelHeightPx';
-const INFO_PANEL_DEFAULT_HEIGHT_RATIO = 0.34;
-const INFO_PANEL_MIN_HEIGHT_PX = 220;
-const GRAPH_PANEL_MIN_HEIGHT_PX = 260;
-const PANEL_RESIZER_HEIGHT_PX = 10;
-
-function readStoredInfoPanelHeight() {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY);
-    const parsed = Number.parseFloat(raw || '');
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return null;
-    }
-    return parsed;
-  } catch (_) {
-    return null;
-  }
-}
-
-function storeInfoPanelHeight(height) {
-  if (typeof window === 'undefined' || !window.localStorage || !Number.isFinite(height) || height <= 0) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY, String(Math.round(height)));
-  } catch (_) {
-    // ignore localStorage errors
-  }
-}
 
 function runStatusColor(status) {
   if (status === 'completed') return 'success';
@@ -323,7 +300,7 @@ export default function FlowDebugger() {
   const [visiblePanels, setVisiblePanels] = useState(['versions', 'runs', 'graph', 'timeline', 'info']);
   const [isGraphFullscreen, setIsGraphFullscreen] = useState(false);
   const [isInfoFullscreen, setIsInfoFullscreen] = useState(false);
-  const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight());
+  const [infoPanelHeightPx, setInfoPanelHeightPx] = useState(() => readStoredInfoPanelHeight(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY));
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const [runDraftForm] = Form.useForm();
   const runDraftPublishMode = Form.useWatch('publish_mode', runDraftForm);
@@ -569,11 +546,6 @@ export default function FlowDebugger() {
     }
   };
 
-  const prModeEnabled = useMemo(
-    () => (publishModeOptions || []).some((item) => item.value === 'pr'),
-    [publishModeOptions]
-  );
-
   useEffect(() => {
     const availableValues = new Set((publishModeOptions || []).map((item) => item.value));
     if (runDraftPublishMode && !availableValues.has(runDraftPublishMode)) {
@@ -746,7 +718,7 @@ export default function FlowDebugger() {
     if (!Number.isFinite(infoPanelHeightPx) || infoPanelHeightPx <= 0) {
       return;
     }
-    storeInfoPanelHeight(infoPanelHeightPx);
+    storeInfoPanelHeight(FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY, infoPanelHeightPx);
   }, [infoPanelHeightPx]);
 
   const startInfoPanelResize = useCallback((event) => {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Card, Input, Modal, Select, Space, Tree, Typography, message } from 'antd';
 import Editor from '@monaco-editor/react';
 import ReactMarkdown from 'react-markdown';
@@ -74,18 +74,6 @@ const parseMajorMinor = (version) => {
 const compareVersions = (a, b) => {
   if (a.major !== b.major) return a.major - b.major;
   return a.minor - b.minor;
-};
-const nextMajorVersion = (version) => {
-  const parsed = parseMajorMinor(version);
-  const major = parsed.valid ? parsed.major : 0;
-  return `${major + 1}.0`;
-};
-const nextMinorVersion = (version) => {
-  const parsed = parseMajorMinor(version);
-  if (!parsed.valid) {
-    return DEFAULT_VERSION;
-  }
-  return `${parsed.major}.${parsed.minor + 1}`;
 };
 const getLatestVersion = (versions, status) => {
   const candidates = versions.filter((item) => !status || item.status === status);
@@ -193,13 +181,13 @@ export default function SkillEditor() {
   const [skillVersion, setSkillVersion] = useState('');
   const [baseVersion, setBaseVersion] = useState('');
   const [versionOptions, setVersionOptions] = useState([]);
-  const [hasDraft, setHasDraft] = useState(false);
+  const [, setHasDraft] = useState(false);
   const [currentStatus, setCurrentStatus] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [skillId, setSkillId] = useState('');
   const [codingAgent, setCodingAgent] = useState('');
-  const [frontmatterSummary, setFrontmatterSummary] = useState([]);
+  const [, setFrontmatterSummary] = useState([]);
   const [teamCode, setTeamCode] = useState('');
   const [scope, setScope] = useState('organization');
   const [platformCode, setPlatformCode] = useState('FRONT');
@@ -258,7 +246,7 @@ export default function SkillEditor() {
         syncEditorWithSelectedFile(files);
         return;
       }
-    } catch (err) {
+    } catch {
       // fallback below
     }
     setFolderPaths([]);
@@ -312,7 +300,7 @@ export default function SkillEditor() {
     try {
       const data = await apiRequest('/skills/tags');
       setTagOptions((data || []).map((tag) => ({ value: tag, label: tag })));
-    } catch (err) {
+    } catch {
       // ignore tags dictionary loading errors
     }
   };
@@ -631,7 +619,7 @@ export default function SkillEditor() {
         if (matchingDraft) {
           effectiveVersion = matchingDraft.resource_version ?? 0;
         }
-      } catch (err) {
+      } catch {
         // If skill does not exist yet, we keep resource_version = 0 for first save.
       }
     }
@@ -866,7 +854,7 @@ export default function SkillEditor() {
           if (selectedSkillId) {
             try {
               await loadSkill(selectedSkillId);
-            } catch (reloadErr) {
+            } catch {
               startNewSkill();
               setSkillId(selectedSkillId);
             }

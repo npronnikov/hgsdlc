@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Layout, Menu, Space, Avatar, Typography, Dropdown } from 'antd';
 import {
   ApartmentOutlined,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Card, Col, Empty, List, Row, Typography, message } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../api/request.js';

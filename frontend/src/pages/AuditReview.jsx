@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Card, Empty, List, Typography, message } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import StatusTag from '../components/StatusTag.jsx';

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, Card, Space, Typography, message } from 'antd';
 import Editor from '@monaco-editor/react';
 import { apiRequest } from '../api/request.js';
@@ -48,7 +48,7 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
   const monacoTheme = getMonacoThemeName(isDark);
   const [content, setContent] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (artifact?.humanInputEditable && !artifact?.artifact_version_id) {
@@ -70,12 +70,8 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
       .finally(() => setLoading(false));
   }, [runId, artifact?.artifact_version_id]);
 
-  if (!artifact) {
-    return null;
-  }
-
-  const language = detectLanguage(artifact.path || artifact.artifact_key);
-  const editable = artifact.humanInputEditable === true;
+  const language = detectLanguage(artifact?.path || artifact?.artifact_key);
+  const editable = artifact?.humanInputEditable === true;
 
   const submitHumanInput = useCallback(async () => {
     if (!editable) {
@@ -139,6 +135,11 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
     onSubmitReady(editable ? submitHumanInput : null);
     return () => onSubmitReady(null);
   }, [onSubmitReady, editable, submitHumanInput]);
+
+  // Все хуки вызваны выше — ранний выход безопасен (rules-of-hooks).
+  if (!artifact) {
+    return null;
+  }
 
   return (
     <Card
