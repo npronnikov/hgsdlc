@@ -6,6 +6,7 @@ import { BugOutlined, CompressOutlined, ExpandOutlined } from '@ant-design/icons
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
+import { edgeTypes } from '../components/flow/FlowEdge.jsx';
 import { nodeTypes } from '../components/flow/FlowNode.jsx';
 import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
 import { NodeEditPanel } from '../components/flow/NodeEditPanel.jsx';
@@ -209,6 +210,7 @@ export default function FlowEditor() {
                 <ReactFlow
                   nodes={nodes}
                   edges={edges}
+                  edgeTypes={edgeTypes}
                   onNodesChange={onNodesChange}
                   onEdgesChange={(changes) => {
                     if (isReadOnly) {

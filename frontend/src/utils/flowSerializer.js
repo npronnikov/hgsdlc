@@ -9,6 +9,8 @@ export const DEFAULT_REWORK = {
   sessionPolicy: '',
 };
 export const DEFAULT_AI_ROUTING_TYPE = 'static';
+const EDITOR_NODE_WIDTH = 220;
+const EDITOR_NODE_HEIGHT = 90;
 
 function extractHandlerTransition(raw) {
   if (!raw) return '';
@@ -57,10 +59,10 @@ export function buildEdges(nodes) {
       source,
       target,
       label,
-      type: 'smoothstep',
+      type: 'flowEdge',
       markerEnd: { type: MarkerType.ArrowClosed },
       className: `edge-${routeType}`,
-      data: { routeType },
+      data: { label, routeType },
     });
   };
 
@@ -176,19 +178,20 @@ function layoutNodes(rawNodes, startNodeId) {
     id: node.id || `node-${index + 1}`,
     type: 'flowNode',
     position: { x: index * 220, y: 0 },
-    data: toNodeData(node, node.id === startNodeId),
+    data: {
+      ...toNodeData(node, node.id === startNodeId),
+      edgeDirection: 'TB',
+    },
   }));
   if (nodes.length === 0) {
     return nodes;
   }
   const edges = buildEdges(nodes);
-  const NODE_WIDTH = 220;
-  const NODE_HEIGHT = 90;
   const graph = new dagre.graphlib.Graph();
   graph.setDefaultEdgeLabel(() => ({}));
   graph.setGraph({ rankdir: 'TB', nodesep: 80, ranksep: 140 });
   nodes.forEach((node) => {
-    graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
+    graph.setNode(node.id, { width: EDITOR_NODE_WIDTH, height: EDITOR_NODE_HEIGHT });
   });
   edges.forEach((edge) => {
     graph.setEdge(edge.source, edge.target);
@@ -199,8 +202,8 @@ function layoutNodes(rawNodes, startNodeId) {
     return {
       ...node,
       position: {
-        x: layout.x - NODE_WIDTH / 2,
-        y: layout.y - NODE_HEIGHT / 2,
+        x: layout.x - EDITOR_NODE_WIDTH / 2,
+        y: layout.y - EDITOR_NODE_HEIGHT / 2,
       },
     };
   });

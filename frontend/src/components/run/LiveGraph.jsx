@@ -4,6 +4,7 @@ import {
 import ReactFlow, { Background, Controls, ReactFlowProvider, useReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { Button, Space } from 'antd';
+import { edgeTypes } from '../flow/FlowEdge.jsx';
 import { nodeTypes } from '../flow/FlowNode.jsx';
 import { buildFlowLayout } from '../../utils/flowLayout.js';
 
@@ -97,6 +98,7 @@ function LiveGraphCanvas({ flowSnapshot, nodeExecutions, activeNodeId, isActive,
     <ReactFlow
       nodes={nodes}
       edges={edges}
+      edgeTypes={edgeTypes}
       nodeTypes={nodeTypes}
       onNodeClick={handleNodeClick}
       fitView

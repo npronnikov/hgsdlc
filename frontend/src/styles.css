@@ -3061,6 +3061,21 @@ body {
   white-space: nowrap;
 }
 
+.flow-edge-label {
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 3px 8px;
+  box-shadow: var(--shadow-1);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 2;
+}
+
 @media (max-width: 992px) {
   .launch-modal-grid {
     grid-template-columns: 1fr;
@@ -4893,6 +4908,12 @@ body {
 }
 
 :root[data-theme="dark"] .flow-preview-edge-label {
+  background: color-mix(in srgb, var(--surface-2) 90%, transparent);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+:root[data-theme="dark"] .flow-edge-label {
   background: color-mix(in srgb, var(--surface-2) 90%, transparent);
   border-color: var(--border);
   color: var(--text-secondary);

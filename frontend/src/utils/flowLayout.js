@@ -18,10 +18,10 @@ function buildEdgesFromSnapshot(nodes) {
       source,
       target,
       label,
-      type: 'smoothstep',
+      type: 'flowEdge',
       markerEnd: { type: MarkerType.ArrowClosed },
       className: `edge-${routeType}`,
-      data: { routeType },
+      data: { label, routeType },
     });
   };
 
@@ -80,7 +80,10 @@ export function buildFlowLayout(flowSnapshot, direction = 'LR') {
     id: node.id || `node-${index}`,
     type: 'flowNode',
     position: { x: index * 240, y: 0 },
-    data: toNodeData(node, node.id === startNodeId),
+    data: {
+      ...toNodeData(node, node.id === startNodeId),
+      edgeDirection: direction,
+    },
   }));
 
   const edges = buildEdgesFromSnapshot(rfNodes);
