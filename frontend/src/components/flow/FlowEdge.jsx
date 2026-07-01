@@ -9,6 +9,7 @@ const LOOP_SPAN_MIN = 88;
 const LOOP_SPAN_MAX = 164;
 const LOOP_DISTANCE_FACTOR = 0.18;
 const LOOP_APPROACH_OFFSET = 28;
+const VERTICAL_LOOP_EXTRA_OUTSET = 72;
 
 function buildLoopBackPath({
   sourceX,
@@ -22,7 +23,7 @@ function buildLoopBackPath({
       LOOP_SPAN_MAX,
       Math.max(LOOP_SPAN_MIN, Math.abs(sourceY - targetY) * LOOP_DISTANCE_FACTOR)
     );
-    const outerX = Math.max(sourceX, targetX) + loopSpan;
+    const outerX = Math.max(sourceX, targetX) + loopSpan + VERTICAL_LOOP_EXTRA_OUTSET;
     const approachY = targetY - LOOP_APPROACH_OFFSET;
     return {
       path: `M ${sourceX},${sourceY} L ${outerX},${sourceY} L ${outerX},${approachY} L ${targetX},${approachY} L ${targetX},${targetY}`,
