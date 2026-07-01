@@ -37,6 +37,12 @@ public class AuditEventRepositoryImpl implements ExecutionAuditEventRepository {
     public long countByEventTimeGreaterThanEqual(Instant eventTime) {
         return repository.countByEventTimeGreaterThanEqual(eventTime);
     }
+
+    @Override
+    public long countByEventTimeGreaterThanEqualAndProjectTeamId(Instant eventTime, UUID teamId) {
+        return repository.countByEventTimeGreaterThanEqualAndProjectTeamId(eventTime, teamId);
+    }
+
     @Override
     public Optional<AuditEventEntity> findByIdAndRunId(UUID id, UUID runId) {
         return repository.findByIdAndRunId(id, runId);

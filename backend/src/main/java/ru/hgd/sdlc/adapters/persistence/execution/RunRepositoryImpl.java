@@ -21,6 +21,11 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     public Optional<RunEntity> findById(UUID id) {
         return repository.findById(id);
     }
+
+    @Override
+    public Optional<RunEntity> findByIdAndProjectTeamId(UUID id, UUID teamId) {
+        return repository.findByIdAndProjectTeamId(id, teamId);
+    }
     @Override
     public RunEntity save(RunEntity run) {
         return repository.save(run);
@@ -37,13 +42,38 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     public List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable) {
         return repository.findAllByOrderByCreatedAtDesc(pageable);
     }
+
+    @Override
+    public List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(UUID teamId) {
+        return repository.findByProjectTeamIdOrderByCreatedAtDesc(teamId);
+    }
+
+    @Override
+    public List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(UUID teamId, Pageable pageable) {
+        return repository.findByProjectTeamIdOrderByCreatedAtDesc(teamId, pageable);
+    }
     @Override
     public long countByStatusIn(Collection<RunStatus> statuses) {
         return repository.countByStatusIn(statuses);
     }
+
+    @Override
+    public long countByStatusInAndProjectTeamId(Collection<RunStatus> statuses, UUID teamId) {
+        return repository.countByStatusInAndProjectTeamId(statuses, teamId);
+    }
+
     @Override
     public long countByStatusInAndCreatedAtGreaterThanEqual(Collection<RunStatus> statuses, Instant createdAt) {
         return repository.countByStatusInAndCreatedAtGreaterThanEqual(statuses, createdAt);
+    }
+
+    @Override
+    public long countByStatusInAndCreatedAtGreaterThanEqualAndProjectTeamId(
+            Collection<RunStatus> statuses,
+            Instant createdAt,
+            UUID teamId
+    ) {
+        return repository.countByStatusInAndCreatedAtGreaterThanEqualAndProjectTeamId(statuses, createdAt, teamId);
     }
     @Override
     public boolean existsByProjectIdAndTargetBranchAndStatusIn(
@@ -75,6 +105,11 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
 
     @Override
+    public List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId) {
+        return repository.findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(projectId, teamId);
+    }
+
+    @Override
     public List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
             UUID projectId,
             Instant finishedFromInclusive,
@@ -94,6 +129,21 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
             Pageable pageable
     ) {
         return repository.findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(flowCanonicalName, debugMode, pageable);
+    }
+
+    @Override
+    public List<RunEntity> findByFlowCanonicalNameAndDebugModeAndProjectTeamIdOrderByCreatedAtDesc(
+            String flowCanonicalName,
+            boolean debugMode,
+            UUID teamId,
+            Pageable pageable
+    ) {
+        return repository.findByFlowCanonicalNameAndDebugModeAndProjectTeamIdOrderByCreatedAtDesc(
+                flowCanonicalName,
+                debugMode,
+                teamId,
+                pageable
+        );
     }
 
     @Override

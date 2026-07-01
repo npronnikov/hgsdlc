@@ -1,14 +1,12 @@
 package ru.hgd.sdlc.application.dashboard;
 
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.dashboard.port.in.OverviewQueryUseCase;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -40,21 +38,18 @@ public class OverviewService implements OverviewQueryUseCase {
     );
     private static final long BLOCKED_GATE_WAIT_THRESHOLD_MINUTES = 120;
 
-    private final ExecutionRunRepository runRepository;
-    private final ExecutionAuditEventRepository auditEventRepository;
+    private final AuthorizationService authorizationService;
     private final ProjectRepository projectRepository;
     private final FlowQueryUseCase flowQueryUseCase;
     private final ExecutionListUseCase executionListUseCase;
 
     public OverviewService(
-            ExecutionRunRepository runRepository,
-            ExecutionAuditEventRepository auditEventRepository,
+            AuthorizationService authorizationService,
             ProjectRepository projectRepository,
             FlowQueryUseCase flowQueryUseCase,
             ExecutionListUseCase executionListUseCase
     ) {
-        this.runRepository = runRepository;
-        this.auditEventRepository = auditEventRepository;
+        this.authorizationService = authorizationService;
         this.projectRepository = projectRepository;
         this.flowQueryUseCase = flowQueryUseCase;
         this.executionListUseCase = executionListUseCase;
@@ -67,15 +62,16 @@ public class OverviewService implements OverviewQueryUseCase {
         List<FlowVersion> latestFlows = flowQueryUseCase.listLatest();
         List<GateInstanceEntity> scopedGateInbox = executionListUseCase.findGateInbox(user);
 
-        long activeRuns = runRepository.countByStatusIn(ACTIVE_RUN_STATUSES);
+        long activeRuns = authorizationService.countAccessibleRunsByStatuses(user, ACTIVE_RUN_STATUSES);
         long waitingGates = scopedGateInbox.size();
         long awaitingDecisionGates = scopedGateInbox.stream()
                 .filter((gate) -> gate.getStatus() == GateStatus.AWAITING_DECISION)
                 .count();
         long publishedFlows = latestFlows.stream().filter((flow) -> flow.getStatus() == FlowStatus.PUBLISHED).count();
         long draftFlows = latestFlows.stream().filter((flow) -> flow.getStatus() == FlowStatus.DRAFT).count();
-        long auditEvents24h = auditEventRepository.countByEventTimeGreaterThanEqual(now.minus(24, ChronoUnit.HOURS));
-        long failedRuns24h = runRepository.countByStatusInAndCreatedAtGreaterThanEqual(
+        long auditEvents24h = authorizationService.countAccessibleAuditEventsSince(user, now.minus(24, ChronoUnit.HOURS));
+        long failedRuns24h = authorizationService.countAccessibleRunsByStatusesSince(
+                user,
                 FAILED_RUN_STATUSES,
                 now.minus(24, ChronoUnit.HOURS)
         );
@@ -86,7 +82,7 @@ public class OverviewService implements OverviewQueryUseCase {
                 .max()
                 .orElse(0L);
 
-        List<RunEntity> latestRuns = runRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, OVERVIEW_LIST_LIMIT));
+        List<RunEntity> latestRuns = authorizationService.listAccessibleRuns(user, OVERVIEW_LIST_LIMIT);
         Map<UUID, Project> projectsById = projectRepository.findAllById(extractProjectIds(latestRuns)).stream()
                 .collect(Collectors.toMap(Project::getId, Function.identity()));
 

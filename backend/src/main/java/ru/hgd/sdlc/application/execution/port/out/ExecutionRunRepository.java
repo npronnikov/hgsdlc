@@ -13,6 +13,8 @@ import java.util.UUID;
 public interface ExecutionRunRepository {
     Optional<RunEntity> findById(UUID id);
 
+    Optional<RunEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
+
     RunEntity save(RunEntity run);
 
     List<RunEntity> saveAll(List<RunEntity> runs);
@@ -21,9 +23,21 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
+    List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(UUID teamId);
+
+    List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(UUID teamId, Pageable pageable);
+
     long countByStatusIn(Collection<RunStatus> statuses);
 
+    long countByStatusInAndProjectTeamId(Collection<RunStatus> statuses, UUID teamId);
+
     long countByStatusInAndCreatedAtGreaterThanEqual(Collection<RunStatus> statuses, Instant createdAt);
+
+    long countByStatusInAndCreatedAtGreaterThanEqualAndProjectTeamId(
+            Collection<RunStatus> statuses,
+            Instant createdAt,
+            UUID teamId
+    );
 
     boolean existsByProjectIdAndTargetBranchAndStatusIn(
             UUID projectId,
@@ -43,6 +57,8 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
+    List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId);
+
     List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
             UUID projectId,
             Instant finishedFromInclusive,
@@ -52,6 +68,13 @@ public interface ExecutionRunRepository {
     List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
             String flowCanonicalName,
             boolean debugMode,
+            Pageable pageable
+    );
+
+    List<RunEntity> findByFlowCanonicalNameAndDebugModeAndProjectTeamIdOrderByCreatedAtDesc(
+            String flowCanonicalName,
+            boolean debugMode,
+            UUID teamId,
             Pageable pageable
     );
 

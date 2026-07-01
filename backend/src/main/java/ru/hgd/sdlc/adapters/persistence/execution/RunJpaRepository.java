@@ -18,9 +18,82 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
+    @Query("""
+            select r
+            from RunEntity r
+            where exists (
+                select 1
+                from Project p
+                where p.id = r.projectId
+                  and p.teamId = :teamId
+            )
+            order by r.createdAt desc
+            """)
+    List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(@Param("teamId") UUID teamId);
+
+    @Query("""
+            select r
+            from RunEntity r
+            where exists (
+                select 1
+                from Project p
+                where p.id = r.projectId
+                  and p.teamId = :teamId
+            )
+            order by r.createdAt desc
+            """)
+    List<RunEntity> findByProjectTeamIdOrderByCreatedAtDesc(@Param("teamId") UUID teamId, Pageable pageable);
+
+    @Query("""
+            select r
+            from RunEntity r
+            where r.id = :runId
+              and exists (
+                  select 1
+                  from Project p
+                  where p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            """)
+    Optional<RunEntity> findByIdAndProjectTeamId(@Param("runId") UUID runId, @Param("teamId") UUID teamId);
+
     long countByStatusIn(Collection<RunStatus> statuses);
 
+    @Query("""
+            select count(r)
+            from RunEntity r
+            where r.status in :statuses
+              and exists (
+                  select 1
+                  from Project p
+                  where p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            """)
+    long countByStatusInAndProjectTeamId(
+            @Param("statuses") Collection<RunStatus> statuses,
+            @Param("teamId") UUID teamId
+    );
+
     long countByStatusInAndCreatedAtGreaterThanEqual(Collection<RunStatus> statuses, Instant createdAt);
+
+    @Query("""
+            select count(r)
+            from RunEntity r
+            where r.status in :statuses
+              and r.createdAt >= :createdAt
+              and exists (
+                  select 1
+                  from Project p
+                  where p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            """)
+    long countByStatusInAndCreatedAtGreaterThanEqualAndProjectTeamId(
+            @Param("statuses") Collection<RunStatus> statuses,
+            @Param("createdAt") Instant createdAt,
+            @Param("teamId") UUID teamId
+    );
 
     boolean existsByProjectIdAndTargetBranchAndStatusIn(
             UUID projectId,
@@ -53,6 +126,23 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             select r
             from RunEntity r
             where r.projectId = :projectId
+              and exists (
+                  select 1
+                  from Project p
+                  where p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            order by r.createdAt desc
+            """)
+    List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(
+            @Param("projectId") UUID projectId,
+            @Param("teamId") UUID teamId
+    );
+
+    @Query("""
+            select r
+            from RunEntity r
+            where r.projectId = :projectId
               and r.status = ru.hgd.sdlc.domain.execution.RunStatus.COMPLETED
               and r.debugMode = false
               and r.flowCanonicalName not like 'benchmark:%'
@@ -70,6 +160,26 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     List<RunEntity> findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
             String flowCanonicalName,
             boolean debugMode,
+            Pageable pageable
+    );
+
+    @Query("""
+            select r
+            from RunEntity r
+            where r.flowCanonicalName = :flowCanonicalName
+              and r.debugMode = :debugMode
+              and exists (
+                  select 1
+                  from Project p
+                  where p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            order by r.createdAt desc
+            """)
+    List<RunEntity> findByFlowCanonicalNameAndDebugModeAndProjectTeamIdOrderByCreatedAtDesc(
+            @Param("flowCanonicalName") String flowCanonicalName,
+            @Param("debugMode") boolean debugMode,
+            @Param("teamId") UUID teamId,
             Pageable pageable
     );
 

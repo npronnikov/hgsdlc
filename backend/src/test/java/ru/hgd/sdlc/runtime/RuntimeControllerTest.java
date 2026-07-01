@@ -1,11 +1,15 @@
 package ru.hgd.sdlc.runtime;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -29,15 +33,20 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.domain.benchmark.BenchmarkRunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -86,6 +95,38 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void overviewReturnsOnlyOwnTeamRunsAndAuditCountsForTeamUser() throws Exception {
+        var team = createTeam("overview-team");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+
+        RunEntity ownActiveRun = persistRun(ownProject, "overview-own-active@1.0", Instant.now().minusSeconds(300), RunStatus.RUNNING, false);
+        RunEntity ownFailedRun = persistRun(ownProject, "overview-own-failed@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
+        RunEntity foreignRun = persistRun(project, "overview-foreign@1.0", Instant.now().minusSeconds(60), RunStatus.RUNNING, false);
+
+        persistAuditEvent(ownActiveRun.getId(), 1L, Instant.now().minusSeconds(240), "run_started");
+        persistAuditEvent(ownFailedRun.getId(), 1L, Instant.now().minusSeconds(540), "run_failed");
+        persistAuditEvent(foreignRun.getId(), 1L, Instant.now().minusSeconds(30), "run_started");
+
+        var result = mockMvc.perform(get("/api/overview")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.metrics.active_runs").value(1))
+                .andExpect(jsonPath("$.data.metrics.failed_runs_24h").value(1))
+                .andExpect(jsonPath("$.data.metrics.audit_events_24h").value(2))
+                .andReturn();
+
+        JsonNode recentRuns = parseJson(readBody(result)).path("data").path("recent_runs");
+        List<String> recentRunIds = List.of(
+                recentRuns.get(0).path("run_id").asText(),
+                recentRuns.get(1).path("run_id").asText()
+        );
+        assertTrue(recentRunIds.contains(ownActiveRun.getId().toString()));
+        assertTrue(recentRunIds.contains(ownFailedRun.getId().toString()));
+        assertFalse(recentRunIds.contains(foreignRun.getId().toString()));
+    }
+
+    @Test
     void getNonExistentRunReturns404() throws Exception {
         mockMvc.perform(get("/api/runs/{runId}", UUID.randomUUID())
                         .header("Authorization", "Bearer " + token))
@@ -101,6 +142,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Create run test",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local"
         ));
@@ -125,6 +167,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Create run env test",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
                 "env", Map.of("ticket", "ABC-1")
@@ -155,6 +198,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Create run missing env test",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
                 "env", Map.of("ticket", "ABC-1")
@@ -178,6 +222,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Gate mode payload test",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
                 "gate_mode", "require_po_gates_only"
@@ -221,6 +266,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Missing key test",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local"
         ));
@@ -261,6 +307,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.run_id").value(runId.toString()));
+    }
+
+    @Test
+    void resumeRunReturns404WhenRunBelongsToAnotherTeam() throws Exception {
+        var team = createTeam("resume-team");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+
+        RunEntity foreignRun = persistRun(project, "resume-foreign@1.0", Instant.now().minusSeconds(120), RunStatus.COMPLETED, false);
+
+        mockMvc.perform(post("/api/runs/{runId}/resume", foreignRun.getId())
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -638,27 +696,104 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void purgeRunsReturns403ForTeamUser() throws Exception {
+        var team = createTeam("purge-team");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "delete_before", Instant.now().minusSeconds(60).toString(),
+                "dry_run", true
+        ));
+
+        mockMvc.perform(post("/api/runs/purge")
+                        .header("Authorization", "Bearer " + teamToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void listDebugRunsReturnsOnlyOwnTeamRunsForTeamUser() throws Exception {
+        var team = createTeam("debug-team");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+
+        RunEntity ownDebugRun = persistRun(ownProject, "debug-scope-flow@1.0", Instant.now().minusSeconds(180), RunStatus.COMPLETED, true);
+        persistRun(project, "debug-scope-flow@1.0", Instant.now().minusSeconds(60), RunStatus.COMPLETED, true);
+
+        var result = mockMvc.perform(get("/api/runs/debug")
+                        .param("canonicalName", "debug-scope-flow@1.0")
+                        .param("limit", "10")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andReturn();
+
+        JsonNode runs = parseJson(readBody(result)).path("data");
+        assertEquals(ownDebugRun.getId().toString(), runs.get(0).path("run_id").asText());
+    }
+
     private RunEntity persistRun(String flowName, Instant createdAt) {
+        return persistRun(project, flowName + "@1.0", createdAt, RunStatus.COMPLETED, false);
+    }
+
+    private RunEntity persistRun(
+            Project targetProject,
+            String flowCanonicalName,
+            Instant createdAt,
+            RunStatus status,
+            boolean debugMode
+    ) {
         UUID runId = UUID.randomUUID();
+        Instant finishedAt = switch (status) {
+            case COMPLETED, FAILED, CANCELLED, PUBLISH_FAILED -> createdAt.plusSeconds(60);
+            default -> null;
+        };
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .projectId(project.getId())
+                .projectId(targetProject.getId())
                 .targetBranch("main")
-                .flowCanonicalName(flowName + "@1.0")
+                .flowCanonicalName(flowCanonicalName)
                 .flowSnapshotJson("{\"nodes\":[]}")
+                .launchSource(RunLaunchSource.RUN_CONSOLE)
                 .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
                 .publishMode(RunPublishMode.LOCAL)
                 .workBranch("main")
-                .status(RunStatus.COMPLETED)
+                .publishStatus(RunPublishStatus.SKIPPED)
+                .pushStatus(RunPublishStatus.SKIPPED)
+                .prStatus(RunPublishStatus.SKIPPED)
+                .status(status)
                 .currentNodeId("done")
                 .featureRequest("Bulk delete test")
+                .debugMode(debugMode)
                 .workspaceRoot(tempDir.resolve("workspace").resolve(runId.toString()).toString())
                 .createdBy("tester")
                 .createdAt(createdAt)
                 .startedAt(createdAt)
-                .finishedAt(createdAt.plusSeconds(60))
+                .finishedAt(finishedAt)
                 .build();
         return runRepository.save(run);
+    }
+
+    private void persistAuditEvent(UUID runId, long sequenceNo, Instant eventTime, String eventType) {
+        auditEventRepository.save(AuditEventEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .sequenceNo(sequenceNo)
+                .eventType(eventType)
+                .eventTime(eventTime)
+                .actorType(ActorType.SYSTEM)
+                .actorId("runtime")
+                .payloadJson("{}")
+                .build());
+    }
+
+    private String teamUserToken(UUID teamId, TeamRole teamRole) throws Exception {
+        String username = "team-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String password = "password123";
+        createTeamUser(username, password, teamRole, teamId);
+        return login(username, password);
     }
 
     private String pushHumanTakeoverCommit(String workBranch, String marker) throws Exception {

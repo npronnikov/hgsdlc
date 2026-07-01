@@ -1,0 +1,320 @@
+package ru.hgd.sdlc.application.authz;
+
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.team.Team;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+public class AuthorizationService {
+    public static final String DEFAULT_TEAM_KEY = "default";
+
+    private final ProjectRepository projectRepository;
+    private final ExecutionRunRepository runRepository;
+    private final ExecutionAuditEventRepository auditEventRepository;
+    private final ExecutionGateInstanceRepository gateRepository;
+    private final ExecutionRunScheduleRepository scheduleRepository;
+    private final TeamRepository teamRepository;
+
+    public AuthorizationService(
+            ProjectRepository projectRepository,
+            ExecutionRunRepository runRepository,
+            ExecutionAuditEventRepository auditEventRepository,
+            ExecutionGateInstanceRepository gateRepository,
+            ExecutionRunScheduleRepository scheduleRepository,
+            TeamRepository teamRepository
+    ) {
+        this.projectRepository = projectRepository;
+        this.runRepository = runRepository;
+        this.auditEventRepository = auditEventRepository;
+        this.gateRepository = gateRepository;
+        this.scheduleRepository = scheduleRepository;
+        this.teamRepository = teamRepository;
+    }
+
+    public void requireUsersManage(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "User management requires admin access");
+    }
+
+    public void requirePlatformOperator(User user, String message) {
+        if (user == null || (!user.hasGlobalRole(GlobalRole.ADMIN) && !user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR))) {
+            throw new ForbiddenException(message);
+        }
+    }
+
+    public void requireSettingsView(User user) {
+        requireAuthenticated(user, "Authentication is required to view settings");
+    }
+
+    public void requireSettingsEdit(User user) {
+        requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can edit settings");
+    }
+
+    public void requireCatalogEdit(User user) {
+        requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can edit catalog");
+    }
+
+    public void requireCatalogPublish(User user) {
+        requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can publish catalog");
+    }
+
+    public void requireBenchmarkAccess(User user) {
+        requirePlatformOperator(user, "Benchmark is available only to platform operators");
+    }
+
+    public void requirePublicationAccess(User user) {
+        requirePlatformOperator(user, "Publication queue is available only to platform operators");
+    }
+
+    public List<Project> listAccessibleProjects(User user) {
+        requireAuthenticated(user, "Authentication is required to view projects");
+        if (isPlatformOperator(user)) {
+            return projectRepository.findAllByOrderByUpdatedAtDesc();
+        }
+        return projectRepository.findByTeamIdOrderByUpdatedAtDesc(requireTeamId(user));
+    }
+
+    public UUID resolveProjectTeamIdForCreate(User user, UUID requestedTeamId) {
+        requireAuthenticated(user, "Authentication is required to create projects");
+        if (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR)) {
+            UUID teamId = requestedTeamId != null ? requestedTeamId : getDefaultTeam().getId();
+            ensureTeamExists(teamId);
+            return teamId;
+        }
+        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            UUID teamId = requireTeamId(user);
+            if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
+                throw new ForbiddenException("PRODUCT_OWNER can create projects only in own team");
+            }
+            return teamId;
+        }
+        throw new ForbiddenException("Actor is not allowed to create projects");
+    }
+
+    public Project requireProjectView(UUID projectId, User user) {
+        return requireScopedProject(projectId, user, false, "Project not found: " + projectId);
+    }
+
+    public Project requireProjectEdit(UUID projectId, User user) {
+        Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
+        if (user.hasTeamRole(TeamRole.TEAM_MEMBER)) {
+            throw new ForbiddenException("TEAM_MEMBER cannot edit projects");
+        }
+        return project;
+    }
+
+    public Project requireProjectArchive(UUID projectId, User user) {
+        return requireProjectEdit(projectId, user);
+    }
+
+    public Project requireLaunchFromProductUi(UUID projectId, User user) {
+        Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
+        if (user.hasTeamRole(TeamRole.TEAM_MEMBER)) {
+            throw new ForbiddenException("TEAM_MEMBER cannot launch from product UI");
+        }
+        return project;
+    }
+
+    public Project requireLaunchFromRunConsole(UUID projectId, User user) {
+        Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
+        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot launch from run console");
+        }
+        return project;
+    }
+
+    public RunEntity requireRunView(UUID runId, User user) {
+        return requireScopedRun(runId, user);
+    }
+
+    public RunEntity requireRunOperate(UUID runId, User user) {
+        return requireScopedRun(runId, user);
+    }
+
+    public GateInstanceEntity requireGateRespond(UUID gateId, User user) {
+        requireAuthenticated(user, "Authentication is required to work with gates");
+        if (isPlatformOperator(user)) {
+            return gateRepository.findById(gateId)
+                    .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        }
+        return gateRepository.findByIdAndProjectTeamId(gateId, requireTeamId(user))
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+    }
+
+    public RunScheduleEntity requireScheduleOperate(UUID scheduleId, User user) {
+        requireAuthenticated(user, "Authentication is required to work with schedules");
+        if (isPlatformOperator(user)) {
+            return scheduleRepository.findById(scheduleId)
+                    .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+        }
+        RunScheduleEntity schedule = scheduleRepository.findByIdAndProjectTeamId(scheduleId, requireTeamId(user))
+                .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage run schedules");
+        }
+        return schedule;
+    }
+
+    public List<RunEntity> listAccessibleRuns(User user, int limit) {
+        requireAuthenticated(user, "Authentication is required to view runs");
+        int effectiveLimit = limit <= 0 ? 20 : limit;
+        if (isPlatformOperator(user)) {
+            return runRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(0, effectiveLimit));
+        }
+        return runRepository.findByProjectTeamIdOrderByCreatedAtDesc(requireTeamId(user), PageRequest.of(0, effectiveLimit));
+    }
+
+    public List<RunEntity> listAccessibleRunsByProject(UUID projectId, User user, int limit) {
+        requireProjectView(projectId, user);
+        if (isPlatformOperator(user)) {
+            return runRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
+        }
+        return runRepository.findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(projectId, requireTeamId(user));
+    }
+
+    public List<RunEntity> listAccessibleDebugRuns(User user, String canonicalName, int limit) {
+        requireAuthenticated(user, "Authentication is required to view debug runs");
+        int effectiveLimit = Math.min(Math.max(limit, 1), 200);
+        PageRequest pageRequest = PageRequest.of(0, effectiveLimit);
+        if (isPlatformOperator(user)) {
+            return runRepository.findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(canonicalName, true, pageRequest);
+        }
+        return runRepository.findByFlowCanonicalNameAndDebugModeAndProjectTeamIdOrderByCreatedAtDesc(
+                canonicalName,
+                true,
+                requireTeamId(user),
+                pageRequest
+        );
+    }
+
+    public long countAccessibleRunsByStatuses(User user, Collection<RunStatus> statuses) {
+        requireAuthenticated(user, "Authentication is required to view run metrics");
+        if (isPlatformOperator(user)) {
+            return runRepository.countByStatusIn(statuses);
+        }
+        return runRepository.countByStatusInAndProjectTeamId(statuses, requireTeamId(user));
+    }
+
+    public long countAccessibleRunsByStatusesSince(User user, Collection<RunStatus> statuses, Instant createdAt) {
+        requireAuthenticated(user, "Authentication is required to view run metrics");
+        if (isPlatformOperator(user)) {
+            return runRepository.countByStatusInAndCreatedAtGreaterThanEqual(statuses, createdAt);
+        }
+        return runRepository.countByStatusInAndCreatedAtGreaterThanEqualAndProjectTeamId(
+                statuses,
+                createdAt,
+                requireTeamId(user)
+        );
+    }
+
+    public long countAccessibleAuditEventsSince(User user, Instant eventTime) {
+        requireAuthenticated(user, "Authentication is required to view audit metrics");
+        if (isPlatformOperator(user)) {
+            return auditEventRepository.countByEventTimeGreaterThanEqual(eventTime);
+        }
+        return auditEventRepository.countByEventTimeGreaterThanEqualAndProjectTeamId(eventTime, requireTeamId(user));
+    }
+
+    public List<GateInstanceEntity> listAccessibleOpenGates(User user, Collection<GateStatus> statuses) {
+        requireAuthenticated(user, "Authentication is required to view gate inbox");
+        if (isPlatformOperator(user)) {
+            return gateRepository.findByStatusInOrderByOpenedAtAsc(statuses);
+        }
+        return gateRepository.findByStatusInAndProjectTeamIdOrderByOpenedAtAsc(statuses, requireTeamId(user));
+    }
+
+    public List<RunScheduleEntity> listAccessibleSchedules(User user, UUID projectId) {
+        requireAuthenticated(user, "Authentication is required to view schedules");
+        if (projectId != null) {
+            requireProjectView(projectId, user);
+        }
+        if (isPlatformOperator(user)) {
+            return projectId == null
+                    ? scheduleRepository.findAllByOrderByCreatedAtDesc()
+                    : scheduleRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
+        }
+        UUID teamId = requireTeamId(user);
+        if (projectId != null) {
+            return scheduleRepository.findByProjectIdOrderByCreatedAtDesc(projectId).stream()
+                    .filter(schedule -> projectId.equals(schedule.getProjectId()))
+                    .toList();
+        }
+        return scheduleRepository.findByProjectTeamIdOrderByCreatedAtDesc(teamId);
+    }
+
+    public Team getDefaultTeam() {
+        return teamRepository.findByKey(DEFAULT_TEAM_KEY)
+                .orElseThrow(() -> new NotFoundException("Default team not found"));
+    }
+
+    public boolean isPlatformOperator(User user) {
+        return user != null && (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR));
+    }
+
+    public UUID requireTeamId(User user) {
+        requireAuthenticated(user, "Authentication is required");
+        if (!user.isTeamUser() || user.getTeamId() == null) {
+            throw new ForbiddenException("Actor is not assigned to a team");
+        }
+        return user.getTeamId();
+    }
+
+    public void requireAuthenticated(User user, String message) {
+        if (user == null) {
+            throw new ForbiddenException(message);
+        }
+    }
+
+    private void requireGlobalRole(User user, GlobalRole role, String message) {
+        if (user == null || !user.hasGlobalRole(role)) {
+            throw new ForbiddenException(message);
+        }
+    }
+
+    private Project requireScopedProject(UUID projectId, User user, boolean allowOnlyView, String notFoundMessage) {
+        requireAuthenticated(user, "Authentication is required to access projects");
+        if (isPlatformOperator(user)) {
+            return projectRepository.findById(projectId)
+                    .orElseThrow(() -> new NotFoundException(notFoundMessage));
+        }
+        return projectRepository.findByIdAndTeamId(projectId, requireTeamId(user))
+                .orElseThrow(() -> new NotFoundException(notFoundMessage));
+    }
+
+    private RunEntity requireScopedRun(UUID runId, User user) {
+        requireAuthenticated(user, "Authentication is required to access runs");
+        if (isPlatformOperator(user)) {
+            return runRepository.findById(runId)
+                    .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        }
+        return runRepository.findByIdAndProjectTeamId(runId, requireTeamId(user))
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    }
+
+    private void ensureTeamExists(UUID teamId) {
+        if (teamRepository.findById(teamId).isEmpty()) {
+            throw new NotFoundException("Team not found: " + teamId);
+        }
+    }
+}

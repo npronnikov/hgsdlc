@@ -12,7 +12,7 @@ import java.util.UUID;
 public interface ExecutionListUseCase {
     List<RunEntity> findRuns(int limit);
 
-    List<RunEntity> findDebugRuns(String canonicalName, int limit);
+    List<RunEntity> findDebugRuns(String canonicalName, int limit, User user);
 
     List<RunEntity> findRunsByProject(UUID projectId, int limit);
 

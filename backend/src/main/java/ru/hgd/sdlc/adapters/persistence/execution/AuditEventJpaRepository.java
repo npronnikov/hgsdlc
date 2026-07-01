@@ -20,6 +20,23 @@ public interface AuditEventJpaRepository extends JpaRepository<AuditEventEntity,
 
     long countByEventTimeGreaterThanEqual(Instant eventTime);
 
+    @Query("""
+            select count(e)
+            from AuditEventEntity e
+            where e.eventTime >= :eventTime
+              and exists (
+                  select 1
+                  from RunEntity r, Project p
+                  where r.id = e.runId
+                    and p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            """)
+    long countByEventTimeGreaterThanEqualAndProjectTeamId(
+            @Param("eventTime") Instant eventTime,
+            @Param("teamId") UUID teamId
+    );
+
     Optional<AuditEventEntity> findByIdAndRunId(UUID id, UUID runId);
 
     Optional<AuditEventEntity> findFirstByRunIdOrderBySequenceNoDesc(UUID runId);

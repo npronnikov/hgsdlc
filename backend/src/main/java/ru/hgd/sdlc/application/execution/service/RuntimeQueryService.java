@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
@@ -11,7 +12,6 @@ import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -30,16 +30,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             GateStatus.TAKEOVER_IN_PROGRESS,
             GateStatus.FAILED_VALIDATION
     );
-    private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
-    // REQ-007: доступ к редактору кода прогона предоставляется оператору с ролью,
-    // дающей право видеть прогон. Модель доступа в системе ролевая (проектного
-    // членства нет), поэтому право «видеть прогон» = любая операционная роль.
-    private static final List<Role> RUN_CODE_VIEW_ROLES = List.of(
-            Role.ADMIN,
-            Role.FLOW_CONFIGURATOR,
-            Role.PRODUCT_OWNER,
-            Role.TECH_APPROVER
-    );
+    private static final String DEFAULT_GATE_ASSIGNEE_ROLE = "TEAM_MEMBER";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -50,6 +41,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final NodeLogService nodeLogService;
     private final WorkspacePort workspacePort;
     private final RunCodeViewService runCodeViewService;
+    private final AuthorizationService authorizationService;
 
     public RuntimeQueryService(
             ExecutionRunRepository runRepository,
@@ -60,7 +52,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             GitReviewService gitReviewService,
             NodeLogService nodeLogService,
             WorkspacePort workspacePort,
-            RunCodeViewService runCodeViewService
+            RunCodeViewService runCodeViewService,
+            AuthorizationService authorizationService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -71,6 +64,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         this.nodeLogService = nodeLogService;
         this.workspacePort = workspacePort;
         this.runCodeViewService = runCodeViewService;
+        this.authorizationService = authorizationService;
     }
 
     @Transactional(readOnly = true)
@@ -88,13 +82,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Transactional(readOnly = true)
-    public List<RunEntity> findDebugRuns(String canonicalName, int limit) {
-        int effectiveLimit = Math.min(Math.max(limit, 1), 200);
-        return runRepository.findByFlowCanonicalNameAndDebugModeOrderByCreatedAtDesc(
-                canonicalName,
-                true,
-                PageRequest.of(0, effectiveLimit)
-        );
+    public List<RunEntity> findDebugRuns(String canonicalName, int limit, User user) {
+        return authorizationService.listAccessibleDebugRuns(user, canonicalName, limit);
     }
 
     @Transactional(readOnly = true)
@@ -117,7 +106,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Transactional(readOnly = true)
     public List<GateInstanceEntity> findGateInbox(User user) {
-        List<GateInstanceEntity> all = gateInstanceRepository.findByStatusInOrderByOpenedAtAsc(OPEN_GATE_STATUSES);
+        List<GateInstanceEntity> all = authorizationService.listAccessibleOpenGates(user, OPEN_GATE_STATUSES);
         if (user == null) {
             return all;
         }
@@ -227,33 +216,33 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     @Override
     @Transactional(readOnly = true)
     public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user) {
-        enforceRunCodeViewAccess(user);
+        authorizationService.requireRunView(runId, user);
         return runCodeViewService.listTree(runId, path);
     }
 
     @Override
     @Transactional(readOnly = true)
     public RunCodeChangesResult findRunCodeChanges(UUID runId, User user) {
-        enforceRunCodeViewAccess(user);
+        authorizationService.requireRunView(runId, user);
         return runCodeViewService.listChanges(runId);
     }
 
     @Override
     @Transactional(readOnly = true)
     public RunFileDiffResult findRunFileDiff(UUID runId, String path, User user) {
-        enforceRunCodeViewAccess(user);
+        authorizationService.requireRunView(runId, user);
         return runCodeViewService.buildFileDiff(runId, path);
     }
 
     @Override
     @Transactional(readOnly = true)
     public RunFileContentResult findRunFileContent(UUID runId, String path, User user) {
-        enforceRunCodeViewAccess(user);
+        authorizationService.requireRunView(runId, user);
         return runCodeViewService.readFile(runId, path);
     }
 
     private void enforceRunCodeViewAccess(User user) {
-        if (user == null || !user.hasAnyRole(RUN_CODE_VIEW_ROLES.toArray(new Role[0]))) {
+        if (user == null) {
             throw new ForbiddenException("Actor is not allowed to view run code");
         }
     }

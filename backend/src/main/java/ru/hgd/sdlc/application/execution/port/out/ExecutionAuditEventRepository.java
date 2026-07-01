@@ -21,6 +21,8 @@ public interface ExecutionAuditEventRepository {
 
     long countByEventTimeGreaterThanEqual(Instant eventTime);
 
+    long countByEventTimeGreaterThanEqualAndProjectTeamId(Instant eventTime, UUID teamId);
+
     Optional<AuditEventEntity> findByIdAndRunId(UUID id, UUID runId);
 
     Optional<AuditEventEntity> findFirstByRunIdOrderBySequenceNoDesc(UUID runId);

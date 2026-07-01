@@ -7,6 +7,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
@@ -27,15 +28,18 @@ public class RuntimeController {
     private final ExecutionCommandUseCase executionCommandUseCase;
     private final ExecutionQueryUseCase executionQueryUseCase;
     private final RuntimeRestMapper mapper;
+    private final AuthorizationService authorizationService;
 
     public RuntimeController(
             ExecutionCommandUseCase executionCommandUseCase,
             ExecutionQueryUseCase executionQueryUseCase,
-            RuntimeRestMapper mapper
+            RuntimeRestMapper mapper,
+            AuthorizationService authorizationService
     ) {
         this.executionCommandUseCase = executionCommandUseCase;
         this.executionQueryUseCase = executionQueryUseCase;
         this.mapper = mapper;
+        this.authorizationService = authorizationService;
     }
 
     @PostMapping("/runs")
@@ -65,15 +69,19 @@ public class RuntimeController {
     }
 
     @GetMapping("/runs/{runId}")
-    public RunResponse getRun(@PathVariable UUID runId) {
+    public RunResponse getRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
         RunEntity run = executionQueryUseCase.findRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         return mapper.toRunResponseWithFlowSnapshot(run, currentGate);
     }
 
     @GetMapping("/runs")
-    public List<RunResponse> listRuns(@RequestParam(name = "limit", defaultValue = "20") int limit) {
-        return executionQueryUseCase.findRuns(limit).stream()
+    public List<RunResponse> listRuns(
+            @RequestParam(name = "limit", defaultValue = "20") int limit,
+            @AuthenticationPrincipal User user
+    ) {
+        return authorizationService.listAccessibleRuns(user, limit).stream()
                 .map((run) -> mapper.toRunResponse(
                         run,
                         executionQueryUseCase.findCurrentGate(run.getId()).orElse(null)
@@ -86,6 +94,7 @@ public class RuntimeController {
             @RequestBody RunPurgeRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requirePlatformOperator(user, "Run purge is available only to platform operators");
         return mapper.toRunPurgeResponse(
                 executionCommandUseCase.purgeRunsBefore(
                         mapper.toPurgeRunsBeforeCommand(request, user == null ? "system" : user.getUsername())
@@ -96,9 +105,10 @@ public class RuntimeController {
     @GetMapping("/runs/debug")
     public List<RunResponse> listDebugRuns(
             @RequestParam String canonicalName,
-            @RequestParam(name = "limit", defaultValue = "50") int limit
+            @RequestParam(name = "limit", defaultValue = "50") int limit,
+            @AuthenticationPrincipal User user
     ) {
-        return executionQueryUseCase.findDebugRuns(canonicalName, limit).stream()
+        return executionQueryUseCase.findDebugRuns(canonicalName, limit, user).stream()
                 .map(run -> mapper.toRunResponse(
                         run,
                         executionQueryUseCase.findCurrentGate(run.getId()).orElse(null)
@@ -107,7 +117,8 @@ public class RuntimeController {
     }
 
     @PostMapping("/runs/{runId}/resume")
-    public RunResponse resumeRun(@PathVariable UUID runId) {
+    public RunResponse resumeRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.resumeRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         return mapper.toRunResponse(run, currentGate);
@@ -115,6 +126,7 @@ public class RuntimeController {
 
     @PostMapping("/runs/{runId}/cancel")
     public RunResponse cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         return mapper.toRunResponse(run, currentGate);
@@ -122,6 +134,7 @@ public class RuntimeController {
 
     @PostMapping("/runs/{runId}/retry")
     public RunResponse retryRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.retryRun(runId, user);
         executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
@@ -130,6 +143,7 @@ public class RuntimeController {
 
     @PostMapping("/runs/{runId}/recover")
     public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         return mapper.toRunResponse(run, currentGate);
@@ -137,38 +151,45 @@ public class RuntimeController {
 
     @PostMapping("/runs/{runId}/publish/retry")
     public RunResponse retryPublish(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         return mapper.toRunResponse(run, currentGate);
     }
 
     @GetMapping("/runs/{runId}/nodes")
-    public List<NodeExecutionResponse> listNodes(@PathVariable UUID runId) {
+    public List<NodeExecutionResponse> listNodes(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
         return executionQueryUseCase.findNodeExecutions(runId).stream().map(mapper::toNodeExecutionResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/artifacts")
-    public List<ArtifactResponse> listArtifacts(@PathVariable UUID runId) {
+    public List<ArtifactResponse> listArtifacts(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
         return executionQueryUseCase.findArtifacts(runId).stream().map(mapper::toArtifactResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/artifacts/{artifactVersionId}/content")
     public ArtifactContentResponse getArtifactContent(
             @PathVariable UUID runId,
-            @PathVariable UUID artifactVersionId
+            @PathVariable UUID artifactVersionId,
+            @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireRunView(runId, user);
         ArtifactContentResult result = executionQueryUseCase.findArtifactContent(runId, artifactVersionId);
         return mapper.toArtifactContentResponse(result);
     }
 
     @GetMapping("/runs/{runId}/gates")
-    public List<GateSummaryResponse> listGates(@PathVariable UUID runId) {
+    public List<GateSummaryResponse> listGates(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
         return executionQueryUseCase.findGatesByRunId(runId).stream()
                 .map(mapper::toGateSummaryResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/gates/current")
-    public GateSummaryResponse currentGate(@PathVariable UUID runId) {
+    public GateSummaryResponse currentGate(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
         return executionQueryUseCase.findCurrentGate(runId)
                 .map(mapper::toGateSummaryResponse)
                 .orElse(null);
@@ -185,6 +206,7 @@ public class RuntimeController {
             @RequestBody GateSubmitInputRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateActionResult result = executionCommandUseCase.submitInput(
                 gateId,
                 mapper.toSubmitInputCommand(request),
@@ -200,6 +222,7 @@ public class RuntimeController {
             @RequestBody GateApproveRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateActionResult result = executionCommandUseCase.approveGate(
                 gateId,
                 mapper.toApproveGateCommand(request),
@@ -215,6 +238,7 @@ public class RuntimeController {
             @RequestBody GateReworkRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateActionResult result = executionCommandUseCase.requestRework(
                 gateId,
                 mapper.toReworkGateCommand(request),
@@ -230,6 +254,7 @@ public class RuntimeController {
             @RequestBody GateTakeoverStartRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateActionResult result = executionCommandUseCase.startTakeover(
                 gateId,
                 mapper.toStartTakeoverCommand(request),
@@ -244,6 +269,7 @@ public class RuntimeController {
             @RequestBody GateTakeoverContinueRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateActionResult result = executionCommandUseCase.completeTakeover(
                 gateId,
                 mapper.toCompleteTakeoverCommand(request),
@@ -258,6 +284,7 @@ public class RuntimeController {
             @PathVariable UUID gateId,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateChangesResult result = executionQueryUseCase.findGateChanges(gateId, user);
         return mapper.toGateChangesResponse(result);
     }
@@ -269,12 +296,17 @@ public class RuntimeController {
             @RequestParam(name = "review_head_sha", required = false) String reviewHeadSha,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, reviewHeadSha, user);
         return mapper.toGateDiffResponse(result);
     }
 
     @GetMapping("/gates/{gateId}/chat")
-    public List<ChatMessageResponse> getGateChat(@PathVariable UUID gateId) {
+    public List<ChatMessageResponse> getGateChat(
+            @PathVariable UUID gateId,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireGateRespond(gateId, user);
         return executionCommandUseCase.getGateChatHistory(gateId).stream()
                 .map(mapper::toChatMessageResponse)
                 .toList();
@@ -283,36 +315,47 @@ public class RuntimeController {
     @PostMapping("/gates/{gateId}/ask")
     public AskResponse askGate(
             @PathVariable UUID gateId,
-            @RequestBody GateAskRequest request
+            @RequestBody GateAskRequest request,
+            @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireGateRespond(gateId, user);
         GateAskResult result = executionCommandUseCase.askGate(gateId, request.question(), request.selectedDiff());
         return mapper.toAskResponse(result);
     }
 
     @GetMapping("/runs/{runId}/audit")
-    public List<AuditEventResponse> listAudit(@PathVariable UUID runId) {
+    public List<AuditEventResponse> listAudit(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
         return executionQueryUseCase.findAuditEvents(runId).stream().map(mapper::toAuditEventResponse).toList();
     }
 
     @GetMapping("/runs/{runId}/audit/count")
-    public AuditCountResponse countAudit(@PathVariable UUID runId) {
+    public AuditCountResponse countAudit(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireRunView(runId, user);
         return new AuditCountResponse(executionQueryUseCase.countAuditEvents(runId));
     }
 
     @GetMapping("/runs/{runId}/audit/{eventId}")
-    public AuditEventResponse getAuditEvent(@PathVariable UUID runId, @PathVariable UUID eventId) {
+    public AuditEventResponse getAuditEvent(
+            @PathVariable UUID runId,
+            @PathVariable UUID eventId,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireRunView(runId, user);
         return mapper.toAuditEventResponse(executionQueryUseCase.findAuditEvent(runId, eventId));
     }
 
     @GetMapping("/runs/{runId}/audit/query")
     public AuditQueryResponse queryAudit(
             @PathVariable UUID runId,
+            @AuthenticationPrincipal User user,
             @RequestParam(required = false) UUID nodeExecutionId,
             @RequestParam(required = false) String eventType,
             @RequestParam(required = false) String actorType,
             @RequestParam(required = false) Long cursor,
             @RequestParam(defaultValue = "100") int limit
     ) {
+        authorizationService.requireRunView(runId, user);
         AuditQueryResult result = executionQueryUseCase.findAuditEvents(
                 runId, nodeExecutionId, eventType, actorType, cursor, limit
         );
@@ -323,8 +366,10 @@ public class RuntimeController {
     public NodeLogResponse getNodeLog(
             @PathVariable UUID runId,
             @PathVariable UUID nodeExecutionId,
+            @AuthenticationPrincipal User user,
             @RequestParam(defaultValue = "0") long offset
     ) {
+        authorizationService.requireRunView(runId, user);
         NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset);
         return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
@@ -399,6 +444,7 @@ public class RuntimeController {
             @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("feature_request") String featureRequest,
+            @JsonProperty("launch_source") String launchSource,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("gate_mode") String gateMode,

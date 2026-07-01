@@ -24,13 +24,20 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -41,7 +48,10 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.team.Team;
+import ru.hgd.sdlc.domain.team.TeamStatus;
 
 public abstract class RuntimeIntegrationTestBase {
     private static final Pattern ON_FAILURE_TRANSITION_PATTERN = Pattern.compile(
@@ -75,6 +85,18 @@ public abstract class RuntimeIntegrationTestBase {
 
     @Autowired
     protected ExecutionGateInstanceRepository gateInstanceRepository;
+
+    @Autowired
+    protected ExecutionAuditEventRepository auditEventRepository;
+
+    @Autowired
+    protected TeamRepository teamRepository;
+
+    @Autowired
+    protected UserRepository userRepository;
+
+    @Autowired
+    protected PasswordEncoder passwordEncoder;
 
     @TempDir
     protected Path tempDir;
@@ -138,7 +160,7 @@ public abstract class RuntimeIntegrationTestBase {
         return login("admin", "admin");
     }
 
-    private String login(String username, String password) throws Exception {
+    protected String login(String username, String password) throws Exception {
         String loginPayload = objectMapper.writeValueAsString(Map.of(
                 "username", username,
                 "password", password
@@ -154,17 +176,57 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected Project createProject(String repoUrl) {
+        return createProject(repoUrl, Project.DEFAULT_TEAM_ID);
+    }
+
+    protected Project createProject(String repoUrl, UUID teamId) {
         Instant now = Instant.now();
         Project project = Project.builder()
                 .id(UUID.randomUUID())
                 .name("Runtime Test Project")
                 .repoUrl(repoUrl)
                 .defaultBranch("main")
+                .teamId(teamId)
                 .status(ProjectStatus.ACTIVE)
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
         return projectRepository.save(project);
+    }
+
+    protected Team createTeam(String key) {
+        Instant now = Instant.now();
+        Team team = Team.builder()
+                .id(UUID.randomUUID())
+                .key(key)
+                .name("Team " + key)
+                .status(TeamStatus.ACTIVE)
+                .createdAt(now)
+                .updatedAt(now)
+                .build();
+        return teamRepository.save(team);
+    }
+
+    protected User createTeamUser(String username, String password, TeamRole teamRole, UUID teamId) {
+        Instant now = Instant.now();
+        Role legacyRole = switch (teamRole) {
+            case PRODUCT_OWNER -> Role.PRODUCT_OWNER;
+            case TEAM_MEMBER -> Role.TEAM_MEMBER;
+        };
+        User user = User.builder()
+                .id(UUID.randomUUID())
+                .username(username)
+                .displayName(username)
+                .globalRole((GlobalRole) null)
+                .teamRole(teamRole)
+                .teamId(teamId)
+                .role(legacyRole)
+                .roles(java.util.Set.of(legacyRole))
+                .passwordHash(passwordEncoder.encode(password))
+                .enabled(true)
+                .createdAt(now)
+                .build();
+        return userRepository.save(user);
     }
 
     protected FlowVersion createPublishedFlow(String flowId, String flowYaml, String startNodeId) {
@@ -371,6 +433,7 @@ public abstract class RuntimeIntegrationTestBase {
         payload.put("target_branch", "main");
         payload.put("flow_canonical_name", flowCanonicalName);
         payload.put("feature_request", featureRequest);
+        payload.put("launch_source", "run_console");
         payload.put("ai_session_mode", aiSessionMode);
         payload.put("publish_mode", "local");
         if (gateMode != null && !gateMode.isBlank()) {
