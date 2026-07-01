@@ -63,9 +63,21 @@ public class WorkflowRestMapper {
     }
 
     public FlowSummaryResponse toFlowSummaryResponse(FlowVersion version, FlowYamlParser flowYamlParser) {
-        FlowModel model = flowYamlParser.parse(version.getFlowYaml());
-        Integer nodeCount = model.getNodes() == null ? 0 : model.getNodes().size();
-        return FlowSummaryResponse.from(version, nodeCount);
+        return FlowSummaryResponse.from(version, nodeCount(version, flowYamlParser));
+    }
+
+    /**
+     * Node count is a best-effort summary field derived by re-parsing the stored flow YAML. A single
+     * flow whose YAML fails strict schema validation must not fail the whole catalog listing with a
+     * 400/500 — fall back to an unknown ({@code null}) count for that row instead.
+     */
+    private Integer nodeCount(FlowVersion version, FlowYamlParser flowYamlParser) {
+        try {
+            FlowModel model = flowYamlParser.parse(version.getFlowYaml());
+            return model.getNodes() == null ? 0 : model.getNodes().size();
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     public SaveFlowCommand toSaveFlowCommand(String flowId, FlowSaveRequest request, User user) {

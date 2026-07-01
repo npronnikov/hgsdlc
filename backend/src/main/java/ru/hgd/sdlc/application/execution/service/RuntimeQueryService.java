@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.Path;
@@ -30,6 +31,15 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             GateStatus.FAILED_VALIDATION
     );
     private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
+    // REQ-007: доступ к редактору кода прогона предоставляется оператору с ролью,
+    // дающей право видеть прогон. Модель доступа в системе ролевая (проектного
+    // членства нет), поэтому право «видеть прогон» = любая операционная роль.
+    private static final List<Role> RUN_CODE_VIEW_ROLES = List.of(
+            Role.ADMIN,
+            Role.FLOW_CONFIGURATOR,
+            Role.PRODUCT_OWNER,
+            Role.TECH_APPROVER
+    );
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -216,26 +226,36 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Override
     @Transactional(readOnly = true)
-    public RunCodeTreeResult findRunCodeTree(UUID runId, String path) {
+    public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user) {
+        enforceRunCodeViewAccess(user);
         return runCodeViewService.listTree(runId, path);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public RunCodeChangesResult findRunCodeChanges(UUID runId) {
+    public RunCodeChangesResult findRunCodeChanges(UUID runId, User user) {
+        enforceRunCodeViewAccess(user);
         return runCodeViewService.listChanges(runId);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public RunFileDiffResult findRunFileDiff(UUID runId, String path) {
+    public RunFileDiffResult findRunFileDiff(UUID runId, String path, User user) {
+        enforceRunCodeViewAccess(user);
         return runCodeViewService.buildFileDiff(runId, path);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public RunFileContentResult findRunFileContent(UUID runId, String path) {
+    public RunFileContentResult findRunFileContent(UUID runId, String path, User user) {
+        enforceRunCodeViewAccess(user);
         return runCodeViewService.readFile(runId, path);
+    }
+
+    private void enforceRunCodeViewAccess(User user) {
+        if (user == null || !user.hasAnyRole(RUN_CODE_VIEW_ROLES.toArray(new Role[0]))) {
+            throw new ForbiddenException("Actor is not allowed to view run code");
+        }
     }
 
     private RunEntity getRunEntity(UUID runId) {

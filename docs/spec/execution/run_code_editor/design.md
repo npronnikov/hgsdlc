@@ -1,7 +1,7 @@
 ---
 version: "0.2"
 status: implemented
-last_updated: 2026-06-30
+last_updated: 2026-07-01
 ---
 
 # Дизайн: Редактор кода прогона (Run Code Editor)
@@ -114,8 +114,13 @@ resolveDiffBase(run):
 | `GET` | `/runs/{runId}/diff?path=<file>` | Unified patch + original/modified content относительно Diff base |
 | `GET` | `/runs/{runId}/file?path=<file>` | Текущее содержимое файла (read-only) + метаданные |
 
-Авторизация — как у прочих run-эндпоинтов контроллера (`@AuthenticationPrincipal User`,
-проверка доступа к прогону/проекту), **без** `enforceGateRole`.
+Авторизация (REQ-007): каждый из 4 эндпоинтов принимает `@AuthenticationPrincipal User` и
+делегирует в `RuntimeQueryService`, где `enforceRunCodeViewAccess(user)` требует
+аутентифицированного пользователя с операционной ролью, дающей право видеть прогон
+(`ADMIN | FLOW_CONFIGURATOR | PRODUCT_OWNER | TECH_APPROVER`); иначе — `ForbiddenException` → **403**.
+Модель доступа ролевая (проектного членства в системе нет), поэтому «право видеть прогон»
+трактуется как наличие любой из этих ролей. Это **не** `enforceGateRole` (роли конкретного гейта) —
+редактор не привязан к открытому гейту.
 
 ### Response record'ы (внутри RuntimeController, по соглашению проекта)
 
@@ -143,6 +148,12 @@ record RunFileContentResponse(UUID runId, String path, String content,
 | Макс. размер содержимого/diff | 1 МБ | `SettingsService` (новый ключ) или константа |
 | Макс. файлов в `changes` | 2000 | константа, при превышении `truncated=true` |
 | Бинарность | определение по numstat `-`/`-` и/или по NUL в первых N байтах | `RunGitReviewCore` |
+
+> **Guard на обеих сторонах diff.** Лимит размера и бинарность в `buildFileDiff` проверяются не
+> только для файла в рабочем дереве (modified-сторона), но и для blob'а базовой ревизии
+> (original-сторона) через `RunGitReviewCore.describeRevisionBlob` (`git cat-file -s` + NUL-проба
+> без выгрузки содержимого). Иначе удалённые файлы и файлы, бывшие большими/бинарными в базе,
+> утекали бы raw `original_content` в обход контракта `too_large`/`is_binary`.
 
 ---
 

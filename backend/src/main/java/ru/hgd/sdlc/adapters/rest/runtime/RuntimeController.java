@@ -332,9 +332,10 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}/tree")
     public RunTreeResponse runCodeTree(
             @PathVariable UUID runId,
-            @RequestParam(name = "path", required = false) String path
+            @RequestParam(name = "path", required = false) String path,
+            @AuthenticationPrincipal User user
     ) {
-        RunCodeTreeResult result = executionQueryUseCase.findRunCodeTree(runId, path);
+        RunCodeTreeResult result = executionQueryUseCase.findRunCodeTree(runId, path, user);
         return new RunTreeResponse(
                 result.workspaceReady(),
                 result.path(),
@@ -348,8 +349,11 @@ public class RuntimeController {
     }
 
     @GetMapping("/runs/{runId}/changes")
-    public RunChangesResponse runCodeChanges(@PathVariable UUID runId) {
-        RunCodeChangesResult result = executionQueryUseCase.findRunCodeChanges(runId);
+    public RunChangesResponse runCodeChanges(
+            @PathVariable UUID runId,
+            @AuthenticationPrincipal User user
+    ) {
+        RunCodeChangesResult result = executionQueryUseCase.findRunCodeChanges(runId, user);
         return new RunChangesResponse(
                 result.runId(),
                 result.diffBase(),
@@ -367,9 +371,10 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}/diff")
     public RunFileDiffResponse runCodeDiff(
             @PathVariable UUID runId,
-            @RequestParam("path") String path
+            @RequestParam("path") String path,
+            @AuthenticationPrincipal User user
     ) {
-        RunFileDiffResult result = executionQueryUseCase.findRunFileDiff(runId, path);
+        RunFileDiffResult result = executionQueryUseCase.findRunFileDiff(runId, path, user);
         return new RunFileDiffResponse(
                 result.runId(), result.path(), result.diffBase(), result.patch(),
                 result.originalContent(), result.modifiedContent(), result.binary(), result.tooLarge()
@@ -379,9 +384,10 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}/file")
     public RunFileContentResponse runCodeFile(
             @PathVariable UUID runId,
-            @RequestParam("path") String path
+            @RequestParam("path") String path,
+            @AuthenticationPrincipal User user
     ) {
-        RunFileContentResult result = executionQueryUseCase.findRunFileContent(runId, path);
+        RunFileContentResult result = executionQueryUseCase.findRunFileContent(runId, path, user);
         return new RunFileContentResponse(
                 result.runId(), result.path(), result.content(), result.sizeBytes(),
                 result.binary(), result.tooLarge(), result.language()

@@ -42,6 +42,8 @@ import java.util.Objects;
 @Component
 public class RunGitReviewCore {
 
+    private static final int BINARY_PROBE_BYTES = 8000;
+
     private final SettingsService settingsService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ProcessExecutionPort processExecutionPort;
@@ -325,6 +327,66 @@ public class RunGitReviewCore {
         }
         return showResult.stdout() == null ? "" : showResult.stdout();
     }
+
+    /**
+     * Metadata of a blob at {@code revision:path} without exposing its raw content: existence,
+     * byte size and whether it is binary (a NUL byte within the first
+     * {@value #BINARY_PROBE_BYTES} bytes). Lets callers apply the same too_large/is_binary guard
+     * to the diff base side that the working-tree side already gets, so deleted files or files that
+     * were large/binary in the base revision never leak raw {@code original_content}.
+     */
+    public RevisionBlob describeRevisionBlob(RunEntity run, String revision, String path) {
+        String sanitized = sanitizePath(path);
+        CommandResult existsResult = runGitQuery(run, List.of("git", "cat-file", "-e", revision + ":" + sanitized));
+        if (existsResult.exitCode() != 0) {
+            return new RevisionBlob(false, 0L, false);
+        }
+        long size = revisionBlobSize(run, revision, sanitized);
+        boolean binary = revisionBlobBinary(run, revision, sanitized, size);
+        return new RevisionBlob(true, size, binary);
+    }
+
+    private long revisionBlobSize(RunEntity run, String revision, String path) {
+        CommandResult result = runGitQuery(run, List.of("git", "cat-file", "-s", revision + ":" + path));
+        if (result.exitCode() != 0) {
+            return 0L;
+        }
+        String raw = TextUtil.trimToNull(result.stdout());
+        if (raw == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
+    }
+
+    private boolean revisionBlobBinary(RunEntity run, String revision, String path, long size) {
+        if (size <= 0) {
+            return false;
+        }
+        CommandResult result = runGitQuery(run, List.of("git", "show", revision + ":" + path));
+        if (result.exitCode() != 0 || result.stdoutPath() == null) {
+            return false;
+        }
+        int probe = (int) Math.min(size, BINARY_PROBE_BYTES);
+        try {
+            WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(Path.of(result.stdoutPath()), 0, probe);
+            byte[] data = chunk.data();
+            for (int i = 0; i < chunk.bytesRead(); i++) {
+                if (data[i] == 0) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    /** Size/binary metadata for a blob at a specific revision, without its content. */
+    public record RevisionBlob(boolean exists, long size, boolean binary) {}
 
     private String readCurrentFileContent(RunEntity run, String path) {
         Path projectRoot = resolveProjectRoot(run);

@@ -105,7 +105,11 @@ public class HumanTakeoverService {
         runBranchSyncService.pushWorkBranch(ctx.run(), "origin");
         String baseHeadSha = runBranchSyncService.resolveHead(ctx.run());
 
-        runStateTxService.startHumanTakeover(ctx.run().getId());
+        // Flip the run guard status (WAITING_GATE -> HUMAN_TAKEOVER) only after the gate is
+        // recorded: each Tx step commits independently (REQUIRES_NEW), so keeping the guard flip
+        // last means a failure in gate persistence leaves the run in WAITING_GATE and the whole
+        // step stays cleanly retryable. The git side-effects above are idempotent for the same
+        // reason (handoff snapshot is created only "if needed", push is idempotent).
         GateInstanceEntity updatedGate = gateTxService.startTakeover(
                 ctx.run().getId(),
                 ctx.gate().getId(),
@@ -121,6 +125,7 @@ public class HumanTakeoverService {
                         command.comment()
                 )
         );
+        runStateTxService.startHumanTakeover(ctx.run().getId());
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),
@@ -231,13 +236,18 @@ public class HumanTakeoverService {
             throw ex;
         }
 
+        // The workspace reset above is destructive but idempotent (reset --hard to the same
+        // remote head), and it runs while the run is still HUMAN_TAKEOVER, so a failure there
+        // leaves the step retryable. Commit the gate close and node success (both independent of
+        // run status) before flipping the run guard status HUMAN_TAKEOVER -> RUNNING, so that a
+        // failure in either of them also keeps the run retryable instead of stranding it RUNNING
+        // with an un-advanced node.
         GateInstanceEntity updatedGate = gateTxService.completeTakeover(
                 ctx.run().getId(),
                 ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(),
                 completedTakeoverPayload(ctx.gate().getPayloadJson(), command.comment(), actorId, remoteHeadSha)
         );
-        runStateTxService.completeHumanTakeover(ctx.run().getId());
         nodeExecutionTxService.markNodeExecutionSucceeded(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),
@@ -248,6 +258,7 @@ public class HumanTakeoverService {
                         TextUtil.trimToNull(command.comment())
                 ))
         );
+        runStateTxService.completeHumanTakeover(ctx.run().getId());
         gateTransitionService.applyTransition(
                 ctx.run(),
                 null,
