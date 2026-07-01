@@ -41,7 +41,7 @@ function buildLoopBackPath({
   return {
     path: `M ${sourceX},${sourceY} L ${sourceX},${outerY} L ${approachX},${outerY} L ${approachX},${targetY} L ${targetX},${targetY}`,
     labelX: (sourceX + approachX) / 2,
-    labelY: outerY + 14,
+    labelY: outerY,
   };
 }
 
