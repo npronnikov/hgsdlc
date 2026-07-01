@@ -7,6 +7,32 @@ import { toNodeData } from './flowSerializer.js';
 const NODE_WIDTH = 300;
 const NODE_HEIGHT = 104;
 
+function alignNodesOnAxis(nodes, direction) {
+  if (nodes.length === 0) {
+    return nodes;
+  }
+
+  if (direction === 'LR') {
+    const baselineY = nodes[0].position.y;
+    return nodes.map((node) => ({
+      ...node,
+      position: {
+        ...node.position,
+        y: baselineY,
+      },
+    }));
+  }
+
+  const baselineX = nodes[0].position.x;
+  return nodes.map((node) => ({
+    ...node,
+    position: {
+      ...node.position,
+      x: baselineX,
+    },
+  }));
+}
+
 function buildEdgesFromSnapshot(nodes) {
   const edges = [];
   const nodeIds = new Set(nodes.map((n) => n.id));
@@ -56,7 +82,7 @@ function layoutWithDagre(nodes, edges, direction = 'LR') {
   });
   dagre.layout(graph);
 
-  return nodes.map((node) => {
+  const laidOutNodes = nodes.map((node) => {
     const layout = graph.node(node.id);
     return {
       ...node,
@@ -66,6 +92,8 @@ function layoutWithDagre(nodes, edges, direction = 'LR') {
       },
     };
   });
+
+  return alignNodesOnAxis(laidOutNodes, direction);
 }
 
 export function buildFlowLayout(flowSnapshot, direction = 'LR') {

@@ -6,6 +6,7 @@ import { BugOutlined, CompressOutlined, ExpandOutlined } from '@ant-design/icons
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
+import { FlowDirectionToggle } from '../components/flow/FlowDirectionToggle.jsx';
 import { edgeTypes } from '../components/flow/FlowEdge.jsx';
 import { nodeTypes } from '../components/flow/FlowNode.jsx';
 import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
@@ -54,6 +55,7 @@ export default function FlowEditor() {
     routeOptions, routeChoice, setRouteChoice,
     publishDialogOpen, setPublishDialogOpen,
     publishVariant, setPublishVariant,
+    graphDirection, setGraphDirection,
     publishLabel, releaseLabel,
     flowVersionLabel,
     validationErrors,
@@ -73,6 +75,7 @@ export default function FlowEditor() {
   const canvasCardRef = useRef(null);
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
+  const flowCanvasKey = `${graphDirection}-${nodes[0]?.data?.edgeDirection || 'none'}`;
 
   useEffect(() => {
     if (showYaml) {
@@ -207,89 +210,95 @@ export default function FlowEditor() {
                   options={{ ...YAML_VIEW_OPTIONS, readOnly: isReadOnly }}
                 />
               ) : (
-                <ReactFlow
-                  nodes={nodes}
-                  edges={edges}
-                  edgeTypes={edgeTypes}
-                  onNodesChange={onNodesChange}
-                  onEdgesChange={(changes) => {
-                    if (isReadOnly) {
-                      return;
-                    }
-                    changes
-                      .filter((change) => change.type === 'remove')
-                      .forEach((change) => {
-                        const removedEdge = edges.find((edge) => edge.id === change.id);
-                        if (removedEdge) {
-                          removeConnection(removedEdge);
-                        }
+                <>
+                  <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
+                    <FlowDirectionToggle direction={graphDirection} onChange={setGraphDirection} />
+                  </div>
+                  <ReactFlow
+                    key={flowCanvasKey}
+                    nodes={nodes}
+                    edges={edges}
+                    edgeTypes={edgeTypes}
+                    onNodesChange={onNodesChange}
+                    onEdgesChange={(changes) => {
+                      if (isReadOnly) {
+                        return;
+                      }
+                      changes
+                        .filter((change) => change.type === 'remove')
+                        .forEach((change) => {
+                          const removedEdge = edges.find((edge) => edge.id === change.id);
+                          if (removedEdge) {
+                            removeConnection(removedEdge);
+                          }
+                        });
+                    }}
+                    onConnect={(connection) => {
+                      if (isReadOnly) {
+                        return;
+                      }
+                      if (!connection.source || !connection.target) {
+                        return;
+                      }
+                      const sourceNode = nodes.find((node) => node.id === connection.source);
+                      const options = getRouteOptions(sourceNode);
+                      if (options.length === 0) {
+                        return;
+                      }
+                      if (options.length === 1) {
+                        applyConnection(connection.source, connection.target, options[0].value);
+                        return;
+                      }
+                      setPendingConnection({
+                        source: connection.source,
+                        target: connection.target,
                       });
-                  }}
-                  onConnect={(connection) => {
-                    if (isReadOnly) {
-                      return;
-                    }
-                    if (!connection.source || !connection.target) {
-                      return;
-                    }
-                    const sourceNode = nodes.find((node) => node.id === connection.source);
-                    const options = getRouteOptions(sourceNode);
-                    if (options.length === 0) {
-                      return;
-                    }
-                    if (options.length === 1) {
-                      applyConnection(connection.source, connection.target, options[0].value);
-                      return;
-                    }
-                    setPendingConnection({
-                      source: connection.source,
-                      target: connection.target,
-                    });
-                    editor.setRouteOptions(options);
-                    setRouteChoice(options[0]?.value || null);
-                  }}
-                  nodeTypes={nodeTypes}
-                  nodesDraggable={!isReadOnly}
-                  nodesConnectable={!isReadOnly}
-                  fitView
-                  onInit={setFlowInstance}
-                  onNodeClick={(_, node) => {
-                    setSelectedNodeId(node.id);
-                    setContextMenu(null);
-                  }}
-                  onPaneClick={() => {
-                    setSelectedNodeId(null);
-                    setContextMenu(null);
-                  }}
-                  onPaneContextMenu={(event) => {
-                    if (isReadOnly) {
-                      return;
-                    }
-                    event.preventDefault();
-                    setContextMenu({
-                      x: event.clientX,
-                      y: event.clientY,
-                      type: 'pane',
-                    });
-                  }}
-                  onNodeContextMenu={(event, node) => {
-                    if (isReadOnly) {
-                      return;
-                    }
-                    event.preventDefault();
-                    setSelectedNodeId(node.id);
-                    setContextMenu({
-                      x: event.clientX,
-                      y: event.clientY,
-                      type: 'node',
-                      nodeId: node.id,
-                    });
-                  }}
-                  proOptions={{ hideAttribution: true }}
-                >
-                  <Background gap={20} color="#e2e8f0" />
-                  <Controls />
-                </ReactFlow>
+                      editor.setRouteOptions(options);
+                      setRouteChoice(options[0]?.value || null);
+                    }}
+                    nodeTypes={nodeTypes}
+                    nodesDraggable={!isReadOnly}
+                    nodesConnectable={!isReadOnly}
+                    fitView
+                    onInit={setFlowInstance}
+                    onNodeClick={(_, node) => {
+                      setSelectedNodeId(node.id);
+                      setContextMenu(null);
+                    }}
+                    onPaneClick={() => {
+                      setSelectedNodeId(null);
+                      setContextMenu(null);
+                    }}
+                    onPaneContextMenu={(event) => {
+                      if (isReadOnly) {
+                        return;
+                      }
+                      event.preventDefault();
+                      setContextMenu({
+                        x: event.clientX,
+                        y: event.clientY,
+                        type: 'pane',
+                      });
+                    }}
+                    onNodeContextMenu={(event, node) => {
+                      if (isReadOnly) {
+                        return;
+                      }
+                      event.preventDefault();
+                      setSelectedNodeId(node.id);
+                      setContextMenu({
+                        x: event.clientX,
+                        y: event.clientY,
+                        type: 'node',
+                        nodeId: node.id,
+                      });
+                    }}
+                    proOptions={{ hideAttribution: true }}
+                  >
+                    <Background gap={20} color="#e2e8f0" />
+                    <Controls />
+                  </ReactFlow>
+                </>
               )}
               {contextMenu && (
                 <div

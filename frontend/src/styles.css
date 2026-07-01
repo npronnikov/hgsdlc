@@ -3364,6 +3364,7 @@ body {
   /* Fixed width keeps nodes uniform and matches the dagre layout reservation
      (NODE_WIDTH in flowLayout.js) so neighbours never overlap regardless of title length. */
   width: 300px;
+  min-height: 104px;
   box-sizing: border-box;
   box-shadow: var(--shadow-1);
   font-size: var(--fs-13);

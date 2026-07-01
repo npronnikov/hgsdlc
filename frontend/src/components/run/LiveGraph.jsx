@@ -3,8 +3,8 @@ import {
 } from 'react';
 import ReactFlow, { Background, Controls, ReactFlowProvider, useReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Button, Space } from 'antd';
 import { edgeTypes } from '../flow/FlowEdge.jsx';
+import { FlowDirectionToggle } from '../flow/FlowDirectionToggle.jsx';
 import { nodeTypes } from '../flow/FlowNode.jsx';
 import { buildFlowLayout } from '../../utils/flowLayout.js';
 
@@ -132,22 +132,7 @@ function LiveGraph({
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       {allowDirectionToggle && (
         <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
-          <Space>
-            <Button
-              size="small"
-              type={direction === 'LR' ? 'primary' : 'default'}
-              onClick={() => setDirection('LR')}
-            >
-              LR
-            </Button>
-            <Button
-              size="small"
-              type={direction === 'TB' ? 'primary' : 'default'}
-              onClick={() => setDirection('TB')}
-            >
-              TB
-            </Button>
-          </Space>
+          <FlowDirectionToggle direction={direction} onChange={setDirection} />
         </div>
       )}
       <ReactFlowProvider>

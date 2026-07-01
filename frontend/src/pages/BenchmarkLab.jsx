@@ -1071,7 +1071,6 @@ export default function BenchmarkLab() {
                     activeNodeId={graphRuntimeRun.current_node_id}
                     isActive={graphRunIsActive}
                     initialDirection="TB"
-                    allowDirectionToggle={false}
                   />
                 ) : (
                   <Empty

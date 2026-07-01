@@ -1,19 +1,14 @@
 import {
   BaseEdge,
   EdgeLabelRenderer,
-  getBezierPath,
+  getSmoothStepPath,
   Position,
 } from 'reactflow';
 
-function cubicBezierPoint(p0, p1, p2, p3, t) {
-  const mt = 1 - t;
-  const mt2 = mt * mt;
-  const t2 = t * t;
-  return (mt2 * mt * p0)
-    + (3 * mt2 * t * p1)
-    + (3 * mt * t2 * p2)
-    + (t2 * t * p3);
-}
+const LOOP_SPAN_MIN = 88;
+const LOOP_SPAN_MAX = 164;
+const LOOP_DISTANCE_FACTOR = 0.18;
+const LOOP_APPROACH_OFFSET = 28;
 
 function buildLoopBackPath({
   sourceX,
@@ -23,21 +18,29 @@ function buildLoopBackPath({
   isVerticalFlow,
 }) {
   if (isVerticalFlow) {
-    const controlX = Math.max(sourceX, targetX) + Math.max(96, Math.abs(sourceY - targetY) * 0.4);
-    const t = 0.42;
+    const loopSpan = Math.min(
+      LOOP_SPAN_MAX,
+      Math.max(LOOP_SPAN_MIN, Math.abs(sourceY - targetY) * LOOP_DISTANCE_FACTOR)
+    );
+    const outerX = Math.max(sourceX, targetX) + loopSpan;
+    const approachY = targetY - LOOP_APPROACH_OFFSET;
     return {
-      path: `M ${sourceX},${sourceY} C ${controlX},${sourceY} ${controlX},${targetY} ${targetX},${targetY}`,
-      labelX: cubicBezierPoint(sourceX, controlX, controlX, targetX, t),
-      labelY: (sourceY + targetY) / 2,
+      path: `M ${sourceX},${sourceY} L ${outerX},${sourceY} L ${outerX},${approachY} L ${targetX},${approachY} L ${targetX},${targetY}`,
+      labelX: outerX + 14,
+      labelY: (sourceY + approachY) / 2,
     };
   }
 
-  const controlY = Math.max(sourceY, targetY) + Math.max(88, Math.abs(sourceX - targetX) * 0.35);
-  const t = 0.42;
+  const loopSpan = Math.min(
+    LOOP_SPAN_MAX,
+    Math.max(LOOP_SPAN_MIN, Math.abs(sourceX - targetX) * LOOP_DISTANCE_FACTOR)
+  );
+  const outerY = Math.max(sourceY, targetY) + loopSpan;
+  const approachX = targetX - LOOP_APPROACH_OFFSET;
   return {
-    path: `M ${sourceX},${sourceY} C ${sourceX},${controlY} ${targetX},${controlY} ${targetX},${targetY}`,
-    labelX: (sourceX + targetX) / 2,
-    labelY: cubicBezierPoint(sourceY, controlY, controlY, targetY, t),
+    path: `M ${sourceX},${sourceY} L ${sourceX},${outerY} L ${approachX},${outerY} L ${approachX},${targetY} L ${targetX},${targetY}`,
+    labelX: (sourceX + approachX) / 2,
+    labelY: outerY + 14,
   };
 }
 
@@ -65,13 +68,15 @@ export function FlowEdge({
       isVerticalFlow,
     })
     : (() => {
-      const [path, labelPosX, labelPosY] = getBezierPath({
+      const [path, labelPosX, labelPosY] = getSmoothStepPath({
         sourceX,
         sourceY,
         sourcePosition,
         targetX,
         targetY,
         targetPosition,
+        borderRadius: 0,
+        offset: 24,
       });
       return { path, labelX: labelPosX, labelY: labelPosY };
     })();
