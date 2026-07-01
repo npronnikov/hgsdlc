@@ -84,6 +84,48 @@ class RunCodeViewServiceTest {
     }
 
     @Test
+    void diffMarksTooLargeWhenFileDeletedButBaseBlobLarge() {
+        // File removed in the working tree; the working-tree guard is skipped, so the base-revision
+        // blob must still be size-checked instead of leaking raw original_content.
+        RunEntity run = readyRun("base-sha");
+        when(core.sanitizePath("deleted-big.txt")).thenReturn("deleted-big.txt");
+        Path resolved = projectRoot.resolve("deleted-big.txt");
+        when(workspacePort.exists(resolved)).thenReturn(false);
+        when(core.describeRevisionBlob(run, "base-sha", "deleted-big.txt"))
+                .thenReturn(new RunGitReviewCore.RevisionBlob(true, RunCodeViewService.MAX_CONTENT_BYTES + 1, false));
+
+        RunFileDiffResult result = service.buildFileDiff(run.getId(), "deleted-big.txt");
+
+        assertTrue(result.tooLarge());
+        assertFalse(result.binary());
+        assertEquals("", result.originalContent());
+        Mockito.verify(core, Mockito.never()).buildFileDiff(any(), any(), any());
+    }
+
+    @Test
+    void diffMarksBinaryWhenBaseBlobBinaryEvenIfWorkingTreeText() throws Exception {
+        // Working-tree copy is small text, but the base revision was binary: still mark is_binary
+        // and never emit raw original_content.
+        RunEntity run = readyRun("base-sha");
+        when(core.sanitizePath("swapped.bin")).thenReturn("swapped.bin");
+        Path resolved = projectRoot.resolve("swapped.bin");
+        when(workspacePort.exists(resolved)).thenReturn(true);
+        when(workspacePort.isDirectory(resolved)).thenReturn(false);
+        when(workspacePort.size(resolved)).thenReturn(32L);
+        byte[] text = new byte[]{'o', 'k'};
+        when(workspacePort.readChunk(eq(resolved), eq(0L), Mockito.anyInt()))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0, 32, text, text.length));
+        when(core.describeRevisionBlob(run, "base-sha", "swapped.bin"))
+                .thenReturn(new RunGitReviewCore.RevisionBlob(true, 64L, true));
+
+        RunFileDiffResult result = service.buildFileDiff(run.getId(), "swapped.bin");
+
+        assertTrue(result.binary());
+        assertFalse(result.tooLarge());
+        Mockito.verify(core, Mockito.never()).buildFileDiff(any(), any(), any());
+    }
+
+    @Test
     void fileContentMarksBinary() throws Exception {
         RunEntity run = readyRun("base-sha");
         when(core.sanitizePath("logo.png")).thenReturn("logo.png");

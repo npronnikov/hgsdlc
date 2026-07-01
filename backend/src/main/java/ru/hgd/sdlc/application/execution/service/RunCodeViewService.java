@@ -177,6 +177,20 @@ public class RunCodeViewService {
             }
         }
 
+        // Guard the base-revision (original) side too: the working-tree check above misses deleted
+        // files and files that were large/binary in the base revision, letting raw original_content
+        // leak past the too_large/is_binary contract otherwise.
+        String baseRef = baseRefOf(selection.base());
+        if (baseRef != null) {
+            RunGitReviewCore.RevisionBlob baseBlob = gitReviewCore.describeRevisionBlob(run, baseRef, sanitized);
+            if (baseBlob.exists() && baseBlob.size() > MAX_CONTENT_BYTES) {
+                return new RunFileDiffResult(runId, sanitized, selection.label(), "", "", "", false, true);
+            }
+            if (baseBlob.exists() && baseBlob.binary()) {
+                return new RunFileDiffResult(runId, sanitized, selection.label(), "", "", "", true, false);
+            }
+        }
+
         RunGitReviewCore.FileDiff diff = gitReviewCore.buildFileDiff(run, selection.base(), sanitized);
         return new RunFileDiffResult(
                 runId, diff.path(), selection.label(),
@@ -327,6 +341,16 @@ public class RunCodeViewService {
             throw new ValidationException("path escapes repository root");
         }
         return normalized.toString().replace('\\', '/');
+    }
+
+    private String baseRefOf(RunGitReviewCore.DiffBase base) {
+        if (base instanceof RunGitReviewCore.WorkingTreeBase workingTree) {
+            return workingTree.ref();
+        }
+        if (base instanceof RunGitReviewCore.RangeBase range) {
+            return range.baseRef();
+        }
+        return null;
     }
 
     private Long safeSize(Path path) {

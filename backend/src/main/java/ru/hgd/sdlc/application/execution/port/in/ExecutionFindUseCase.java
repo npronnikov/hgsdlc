@@ -28,11 +28,11 @@ public interface ExecutionFindUseCase {
 
     NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset);
 
-    RunCodeTreeResult findRunCodeTree(UUID runId, String path);
+    RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user);
 
-    RunCodeChangesResult findRunCodeChanges(UUID runId);
+    RunCodeChangesResult findRunCodeChanges(UUID runId, User user);
 
-    RunFileDiffResult findRunFileDiff(UUID runId, String path);
+    RunFileDiffResult findRunFileDiff(UUID runId, String path, User user);
 
-    RunFileContentResult findRunFileContent(UUID runId, String path);
+    RunFileContentResult findRunFileContent(UUID runId, String path, User user);
 }
