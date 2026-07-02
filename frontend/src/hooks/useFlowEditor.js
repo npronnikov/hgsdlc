@@ -20,6 +20,7 @@ import {
   buildEdges,
   parseFlowYaml,
   parseFlowYamlWithMeta,
+  relayoutEditorNodes,
   DEFAULT_REWORK,
   DEFAULT_AI_ROUTING_TYPE,
 } from '../utils/flowSerializer.js';
@@ -124,6 +125,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const [isEditing, setIsEditing] = useState(false);
   const [publishDialogOpen, setPublishDialogOpen] = useState(false);
   const [publishVariant, setPublishVariant] = useState('minor');
+  const [graphDirection, setGraphDirection] = useState('TB');
 
   const latestPublishedVersion = getLatestVersion(versionOptions, 'published');
   const currentParsed = parseMajorMinor(flowVersion || baseVersion || latestPublishedVersion || DEFAULT_VERSION);
@@ -495,7 +497,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         id,
         type: 'flowNode',
         position,
-        data: buildNodeData(kind, id),
+        data: {
+          ...buildNodeData(kind, id),
+          edgeDirection: graphDirection,
+        },
       };
       setSelectedNodeId(id);
       return [...prev, nextNode];
@@ -564,7 +569,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const loadFlow = async (id) => {
     try {
       const data = await apiRequest(`/flows/${id}`);
-      const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '');
+      const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '', graphDirection);
       setRawFlowYaml(data.flow_yaml || '');
       setFlowMeta((prev) => ({
         ...prev,
@@ -609,7 +614,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }
     try {
       const data = await apiRequest(`/flows/${targetFlowId}/versions/${value}`);
-      const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '');
+      const parsedNodes = parseFlowYaml(data.flow_yaml, data.start_node_id || '', graphDirection);
       setRawFlowYaml(data.flow_yaml || '');
       setFlowMeta((prev) => ({
         ...prev,
@@ -1097,6 +1102,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     setNodes((prev) => syncHumanInputManagedOutputs(prev));
   }, [nodes, setNodes]);
 
+  useEffect(() => {
+    setNodes((prev) => relayoutEditorNodes(prev, graphDirection));
+  }, [graphDirection, setNodes]);
+
   const handleStartNodeChange = (value) => {
     updateFlowMeta({ startNodeId: value });
     setNodes((prev) =>
@@ -1188,7 +1197,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const importFlowYaml = (yamlString) => {
     let result;
     try {
-      result = parseFlowYamlWithMeta(yamlString);
+      result = parseFlowYamlWithMeta(yamlString, graphDirection);
     } catch (err) {
       message.error(`YAML parse error: ${err.message}`);
       return false;
@@ -1260,6 +1269,8 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     setPublishDialogOpen,
     publishVariant,
     setPublishVariant,
+    graphDirection,
+    setGraphDirection,
     pendingConnection,
     setPendingConnection,
     routeOptions,

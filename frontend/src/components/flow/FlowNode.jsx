@@ -34,9 +34,12 @@ const RUN_STATUS_CLASS = {
 function FlowNodeComponent({ data, selected }) {
   const visuals = NODE_KIND_META[data.nodeKind] || {};
   const statusClass = RUN_STATUS_CLASS[data.runStatus] || '';
+  const isVerticalFlow = data.edgeDirection === 'TB';
+  const targetPosition = isVerticalFlow ? Position.Top : Position.Left;
+  const sourcePosition = isVerticalFlow ? Position.Bottom : Position.Right;
   return (
     <div className={`flow-node ${visuals.variant || data.variant || ''} ${statusClass} ${selected ? 'is-selected' : ''}`}>
-      <Handle type="target" position={Position.Left} />
+      <Handle type="target" position={targetPosition} />
       <div className="flow-node-header">
         <div>
           <div className="flow-node-title" title={typeof data.title === 'string' ? data.title : undefined}>{data.title}</div>
@@ -55,7 +58,7 @@ function FlowNodeComponent({ data, selected }) {
       </div>
       <div className="flow-node-id">{data.id}</div>
       {data.isTerminal && <span className="flow-node-stop">Stop</span>}
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={sourcePosition} />
     </div>
   );
 }

@@ -9,6 +9,72 @@ export const DEFAULT_REWORK = {
   sessionPolicy: '',
 };
 export const DEFAULT_AI_ROUTING_TYPE = 'static';
+const EDITOR_NODE_WIDTH = 300;
+const EDITOR_NODE_HEIGHT = 104;
+
+function alignNodesOnAxis(nodes, direction) {
+  if (nodes.length === 0) {
+    return nodes;
+  }
+
+  if (direction === 'LR') {
+    const baselineY = nodes[0].position.y;
+    return nodes.map((node) => ({
+      ...node,
+      position: {
+        ...node.position,
+        y: baselineY,
+      },
+    }));
+  }
+
+  const baselineX = nodes[0].position.x;
+  return nodes.map((node) => ({
+    ...node,
+    position: {
+      ...node.position,
+      x: baselineX,
+    },
+  }));
+}
+
+function layoutEditorNodes(nodes, direction = 'TB') {
+  if (nodes.length === 0) {
+    return nodes;
+  }
+
+  const nodesWithDirection = nodes.map((node) => ({
+    ...node,
+    data: {
+      ...node.data,
+      edgeDirection: direction,
+    },
+  }));
+  const edges = buildEdges(nodesWithDirection);
+  const graph = new dagre.graphlib.Graph();
+  graph.setDefaultEdgeLabel(() => ({}));
+  graph.setGraph({ rankdir: direction, nodesep: 80, ranksep: 140 });
+  nodesWithDirection.forEach((node) => {
+    graph.setNode(node.id, { width: EDITOR_NODE_WIDTH, height: EDITOR_NODE_HEIGHT });
+  });
+  edges.forEach((edge) => {
+    graph.setEdge(edge.source, edge.target);
+  });
+  dagre.layout(graph);
+
+  const laidOutNodes = nodesWithDirection.map((node) => {
+    const layout = graph.node(node.id);
+    return {
+      ...node,
+      position: {
+        x: layout.x - EDITOR_NODE_WIDTH / 2,
+        y: layout.y - EDITOR_NODE_HEIGHT / 2,
+      },
+    };
+  });
+
+  return alignNodesOnAxis(laidOutNodes, direction);
+}
 
 function extractHandlerTransition(raw) {
   if (!raw) return '';
@@ -57,10 +123,10 @@ export function buildEdges(nodes) {
       source,
       target,
       label,
-      type: 'smoothstep',
+      type: 'flowEdge',
       markerEnd: { type: MarkerType.ArrowClosed },
       className: `edge-${routeType}`,
-      data: { routeType },
+      data: { label, routeType },
     });
   };
 
@@ -171,55 +237,37 @@ export function toNodeData(node, isStart) {
   };
 }
 
-function layoutNodes(rawNodes, startNodeId) {
+function layoutNodes(rawNodes, startNodeId, direction = 'TB') {
   const nodes = rawNodes.map((node, index) => ({
     id: node.id || `node-${index + 1}`,
     type: 'flowNode',
     position: { x: index * 220, y: 0 },
-    data: toNodeData(node, node.id === startNodeId),
+    data: {
+      ...toNodeData(node, node.id === startNodeId),
+      edgeDirection: direction,
+    },
   }));
-  if (nodes.length === 0) {
-    return nodes;
-  }
-  const edges = buildEdges(nodes);
-  const NODE_WIDTH = 220;
-  const NODE_HEIGHT = 90;
-  const graph = new dagre.graphlib.Graph();
-  graph.setDefaultEdgeLabel(() => ({}));
-  graph.setGraph({ rankdir: 'TB', nodesep: 80, ranksep: 140 });
-  nodes.forEach((node) => {
-    graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
-  });
-  edges.forEach((edge) => {
-    graph.setEdge(edge.source, edge.target);
-  });
-  dagre.layout(graph);
-  return nodes.map((node) => {
-    const layout = graph.node(node.id);
-    return {
-      ...node,
-      position: {
-        x: layout.x - NODE_WIDTH / 2,
-        y: layout.y - NODE_HEIGHT / 2,
-      },
-    };
-  });
+  return layoutEditorNodes(nodes, direction);
 }
 
-export function parseFlowYaml(flowYaml, startNodeId) {
+export function relayoutEditorNodes(nodes, direction = 'TB') {
+  return layoutEditorNodes(nodes, direction);
+}
+
+export function parseFlowYaml(flowYaml, startNodeId, direction = 'TB') {
   if (!flowYaml) {
     return [];
   }
   try {
     const parsed = parseYaml(flowYaml);
     const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-    return layoutNodes(rawNodes, startNodeId);
+    return layoutNodes(rawNodes, startNodeId, direction);
   } catch {
     return [];
   }
 }
 
-export function parseFlowYamlWithMeta(yamlString) {
+export function parseFlowYamlWithMeta(yamlString, direction = 'TB') {
   const parsed = parseYaml(yamlString);
   if (!parsed || typeof parsed !== 'object') {
     return null;
@@ -228,6 +276,6 @@ export function parseFlowYamlWithMeta(yamlString) {
   const startNodeId = parsed.start_node_id ?? '';
   return {
     meta: parsed,
-    nodes: layoutNodes(rawNodes, startNodeId),
+    nodes: layoutNodes(rawNodes, startNodeId, direction),
   };
 }
