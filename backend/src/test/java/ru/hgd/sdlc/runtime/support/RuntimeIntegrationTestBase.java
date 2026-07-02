@@ -194,12 +194,12 @@ public abstract class RuntimeIntegrationTestBase {
         return projectRepository.save(project);
     }
 
-    protected Team createTeam(String key) {
+    protected Team createTeam(String name) {
         Instant now = Instant.now();
         Team team = Team.builder()
                 .id(UUID.randomUUID())
-                .key(key)
-                .name("Team " + key)
+                .name("Team " + name)
+                .defaultTeam(false)
                 .status(TeamStatus.ACTIVE)
                 .createdAt(now)
                 .updatedAt(now)

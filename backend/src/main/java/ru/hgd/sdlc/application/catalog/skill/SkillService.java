@@ -780,7 +780,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     }
 
     private boolean isApprover(User user) {
-        return user != null && user.hasAnyRole(Role.TECH_APPROVER, Role.ADMIN);
+        return user != null && user.hasAnyRole(Role.FLOW_CONFIGURATOR, Role.ADMIN);
     }
 
     private void requireApprover(User user) {

@@ -11,7 +11,11 @@ import java.util.UUID;
 public interface ProjectJpaRepository extends JpaRepository<Project, UUID> {
     List<Project> findAllByOrderByUpdatedAtDesc();
 
+    List<Project> findByTeamIdOrderByUpdatedAtDesc(UUID teamId);
+
     List<Project> findByLastRunIdIn(Collection<UUID> runIds);
+
+    Optional<Project> findByIdAndTeamId(UUID projectId, UUID teamId);
 
     Optional<Project> findFirstByRepoUrl(String repoUrl);
 }

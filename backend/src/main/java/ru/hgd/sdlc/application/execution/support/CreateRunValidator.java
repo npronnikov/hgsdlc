@@ -8,6 +8,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -35,6 +36,9 @@ public class CreateRunValidator {
         }
         if (command.featureRequest() == null || command.featureRequest().isBlank()) {
             throw new ValidationException("feature_request is required");
+        }
+        if (command.launchSource() == null || command.launchSource().isBlank()) {
+            throw new ValidationException("launch_source is required");
         }
         if (command.targetBranch() == null || command.targetBranch().isBlank()) {
             throw new ValidationException("target_branch is required");
@@ -73,6 +77,14 @@ public class CreateRunValidator {
             return RunPublishMode.PR;
         }
         throw new ValidationException("publish_mode must be local, branch, direct_push or pr");
+    }
+
+    public RunLaunchSource resolveLaunchSource(String rawLaunchSource) {
+        try {
+            return RunLaunchSource.fromApiValue(rawLaunchSource);
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException(ex.getMessage());
+        }
     }
 
     public RunGateMode resolveGateMode(String rawMode) {

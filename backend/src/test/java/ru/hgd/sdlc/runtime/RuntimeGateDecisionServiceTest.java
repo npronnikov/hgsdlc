@@ -755,6 +755,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         payload.put("target_branch", "main");
         payload.put("flow_canonical_name", flow.getCanonicalName());
         payload.put("feature_request", "Shared mode should ignore policy");
+        payload.put("launch_source", "run_console");
         payload.put("ai_session_mode", "shared_run_session");
         payload.put("publish_mode", "local");
 
@@ -781,6 +782,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         payload.put("target_branch", "main");
         payload.put("flow_canonical_name", flow.getCanonicalName());
         payload.put("feature_request", "Shared mode allows missing policy");
+        payload.put("launch_source", "run_console");
         payload.put("ai_session_mode", "shared_run_session");
         payload.put("publish_mode", "local");
 

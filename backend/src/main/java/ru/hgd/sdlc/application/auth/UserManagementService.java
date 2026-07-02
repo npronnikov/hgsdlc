@@ -13,15 +13,24 @@ import ru.hgd.sdlc.application.auth.port.in.UserManagementCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.UserResult;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.team.Team;
 
 import java.time.Instant;
-import java.util.*;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 
 @Service
 public class UserManagementService implements UserManagementQueryUseCase, UserManagementCommandUseCase {
@@ -30,10 +39,16 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final TeamRepository teamRepository;
 
-    public UserManagementService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserManagementService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            TeamRepository teamRepository
+    ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.teamRepository = teamRepository;
     }
 
     @Transactional(readOnly = true)
@@ -48,7 +63,6 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         String username = command.username();
         String displayName = command.displayName();
         String password = command.password();
-        Set<Role> roles = command.roles();
         if (username == null || username.isBlank()) {
             throw new ValidationException("Username is required");
         }
@@ -61,22 +75,32 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         if (password.length() < 6) {
             throw new ValidationException("Password must be at least 6 characters");
         }
-        if (roles == null || roles.isEmpty()) {
-            throw new ValidationException("At least one role is required");
-        }
 
         String normalizedUsername = username.trim().toLowerCase();
         if (userRepository.findByUsername(normalizedUsername).isPresent()) {
             throw new ConflictException("Username '" + normalizedUsername + "' is already taken");
         }
 
+        RoleAssignment assignment = resolveRoleAssignment(
+                command.roles(),
+                command.globalRole(),
+                command.teamRole(),
+                command.teamId(),
+                null,
+                null,
+                null
+        );
+
         User user = User.builder()
                 .id(UUID.randomUUID())
                 .username(normalizedUsername)
                 .displayName(displayName.trim())
+                .globalRole(assignment.globalRole())
+                .teamRole(assignment.teamRole())
+                .teamId(assignment.teamId())
                 .passwordHash(passwordEncoder.encode(password))
-                .roles(new HashSet<>(roles))
-                .role(syncLegacyRole(roles))
+                .roles(new HashSet<>(assignment.legacyRoles()))
+                .role(assignment.primaryRole())
                 .enabled(true)
                 .createdAt(Instant.now())
                 .build();
@@ -91,7 +115,6 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         UUID targetId = command.targetId();
         String callerUsername = command.callerUsername();
         String displayName = command.displayName();
-        Set<Role> roles = command.roles();
         Boolean enabled = command.enabled();
         User user = userRepository.findById(targetId)
                 .orElseThrow(() -> new NotFoundException("User not found: " + targetId));
@@ -107,12 +130,21 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
             user.setDisplayName(displayName.trim());
         }
 
-        if (roles != null) {
-            if (roles.isEmpty()) {
-                throw new ValidationException("At least one role is required");
-            }
-            user.setRoles(new HashSet<>(roles));
-            user.setRole(syncLegacyRole(roles));
+        if (command.roles() != null || command.globalRole() != null || command.teamRole() != null || command.teamId() != null) {
+            RoleAssignment assignment = resolveRoleAssignment(
+                    command.roles(),
+                    command.globalRole(),
+                    command.teamRole(),
+                    command.teamId(),
+                    user.getGlobalRole(),
+                    user.getTeamRole(),
+                    user.getTeamId()
+            );
+            user.setGlobalRole(assignment.globalRole());
+            user.setTeamRole(assignment.teamRole());
+            user.setTeamId(assignment.teamId());
+            user.setRoles(new HashSet<>(assignment.legacyRoles()));
+            user.setRole(assignment.primaryRole());
         }
 
         if (enabled != null) {
@@ -158,12 +190,105 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         log.info("User deleted: id={}, username={}", targetId, user.getUsername());
     }
 
-    private Role syncLegacyRole(Set<Role> roles) {
-        if (roles.contains(Role.ADMIN)) {
-            return Role.ADMIN;
+    private RoleAssignment resolveRoleAssignment(
+            Set<Role> requestedRoles,
+            GlobalRole requestedGlobalRole,
+            TeamRole requestedTeamRole,
+            UUID requestedTeamId,
+            GlobalRole currentGlobalRole,
+            TeamRole currentTeamRole,
+            UUID currentTeamId
+    ) {
+        GlobalRole globalRole = requestedGlobalRole;
+        TeamRole teamRole = requestedTeamRole;
+        UUID teamId = requestedTeamId;
+
+        if (requestedRoles != null) {
+            if (requestedRoles.isEmpty()) {
+                throw new ValidationException("At least one role is required");
+            }
+            globalRole = resolveGlobalRole(requestedRoles);
+            teamRole = resolveTeamRole(requestedRoles);
+            if (teamRole != null) {
+                teamId = teamId != null ? teamId : resolveDefaultTeam().getId();
+            } else {
+                teamId = null;
+            }
+        } else if (requestedGlobalRole != null || requestedTeamRole != null || requestedTeamId != null) {
+            globalRole = requestedGlobalRole;
+            teamRole = requestedTeamRole;
+            teamId = requestedTeamId;
+        } else {
+            globalRole = currentGlobalRole;
+            teamRole = currentTeamRole;
+            teamId = currentTeamId;
         }
-        return roles.stream()
-                .min(Comparator.comparing(Role::name))
-                .orElse(Role.FLOW_CONFIGURATOR);
+
+        if (globalRole != null && teamRole != null) {
+            throw new ValidationException("global_role and team_role cannot both be set");
+        }
+        if (globalRole == null && teamRole == null) {
+            throw new ValidationException("Either global_role or team_role is required");
+        }
+        if (teamRole != null && teamId == null) {
+            throw new ValidationException("team_id is required for team_role");
+        }
+        if (teamRole == null && teamId != null) {
+            throw new ValidationException("team_id requires team_role");
+        }
+        if (teamId != null && teamRepository.findById(teamId).isEmpty()) {
+            throw new NotFoundException("Team not found: " + teamId);
+        }
+
+        LinkedHashSet<Role> legacyRoles = new LinkedHashSet<>();
+        if (globalRole == GlobalRole.ADMIN) {
+            legacyRoles.add(Role.ADMIN);
+        }
+        if (globalRole == GlobalRole.FLOW_CONFIGURATOR) {
+            legacyRoles.add(Role.FLOW_CONFIGURATOR);
+        }
+        if (teamRole == TeamRole.PRODUCT_OWNER) {
+            legacyRoles.add(Role.PRODUCT_OWNER);
+        }
+        if (teamRole == TeamRole.TEAM_MEMBER) {
+            legacyRoles.add(Role.TEAM_MEMBER);
+        }
+        Role primaryRole = legacyRoles.contains(Role.ADMIN)
+                ? Role.ADMIN
+                : legacyRoles.stream().findFirst().orElse(Role.FLOW_CONFIGURATOR);
+        return new RoleAssignment(globalRole, teamRole, teamId, legacyRoles, primaryRole);
     }
+
+    private GlobalRole resolveGlobalRole(Set<Role> roles) {
+        if (roles.contains(Role.ADMIN)) {
+            return GlobalRole.ADMIN;
+        }
+        if (roles.contains(Role.FLOW_CONFIGURATOR)) {
+            return GlobalRole.FLOW_CONFIGURATOR;
+        }
+        return null;
+    }
+
+    private TeamRole resolveTeamRole(Set<Role> roles) {
+        if (roles.contains(Role.PRODUCT_OWNER)) {
+            return TeamRole.PRODUCT_OWNER;
+        }
+        if (roles.contains(Role.TEAM_MEMBER) || roles.contains(Role.TECH_APPROVER)) {
+            return TeamRole.TEAM_MEMBER;
+        }
+        return null;
+    }
+
+    private Team resolveDefaultTeam() {
+        return teamRepository.findDefaultTeam()
+                .orElseThrow(() -> new NotFoundException("Default team not found"));
+    }
+
+    private record RoleAssignment(
+            GlobalRole globalRole,
+            TeamRole teamRole,
+            UUID teamId,
+            Set<Role> legacyRoles,
+            Role primaryRole
+    ) {}
 }

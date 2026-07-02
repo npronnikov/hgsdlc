@@ -8,6 +8,7 @@ public record UpdateProjectCommand(
         String description,
         String repoUrl,
         String defaultBranch,
+        UUID teamId,
         Long resourceVersion
 ) {
 }

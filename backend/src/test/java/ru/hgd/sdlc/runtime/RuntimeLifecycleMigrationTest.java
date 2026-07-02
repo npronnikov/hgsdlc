@@ -32,6 +32,7 @@ import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -89,6 +90,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Resume lifecycle run",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -112,6 +114,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Cancel lifecycle run",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -134,6 +137,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Crash running run during startup reconciliation",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -175,6 +179,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         humanInputFlowCanonicalName,
                         "Leave waiting gate run unchanged",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -192,6 +197,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Leave waiting publish run unchanged",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -224,6 +230,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Recover crashed run manually",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -266,6 +273,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", terminalFlowCanonicalName,
                 "feature_request", "Idempotent lifecycle run",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local"
         ));
@@ -300,6 +308,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "First active run",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -317,6 +326,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                                 "main",
                                 terminalFlowCanonicalName,
                                 "Second active run",
+                                "run_console",
                                 "isolated_attempt_sessions",
                                 "local",
                                 null,
@@ -337,6 +347,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 "main",
                 "benchmark:" + UUID.randomUUID() + ":a",
                 "{}",
+                RunLaunchSource.RUN_CONSOLE,
                 AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
                 null,
                 RunPublishMode.LOCAL,
@@ -361,6 +372,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Regular production run should still launch",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -381,6 +393,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Debug run",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -397,6 +410,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Regular production run should still launch",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -417,6 +431,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Production run",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,
@@ -433,6 +448,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         "main",
                         terminalFlowCanonicalName,
                         "Debug run should still launch",
+                        "run_console",
                         "isolated_attempt_sessions",
                         "local",
                         null,

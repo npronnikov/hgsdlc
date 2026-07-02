@@ -612,7 +612,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     }
 
     private void requireApprover(User user) {
-        if (user == null || !user.hasAnyRole(Role.TECH_APPROVER, Role.ADMIN)) {
+        if (user == null || !user.hasAnyRole(Role.FLOW_CONFIGURATOR, Role.ADMIN)) {
             throw new ValidationException("Approver role is required");
         }
     }

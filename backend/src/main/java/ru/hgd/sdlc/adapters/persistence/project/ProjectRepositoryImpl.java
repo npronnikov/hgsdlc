@@ -18,6 +18,11 @@ public class ProjectRepositoryImpl implements ProjectRepository {
     public List<Project> findAllByOrderByUpdatedAtDesc() {
         return repository.findAllByOrderByUpdatedAtDesc();
     }
+
+    @Override
+    public List<Project> findByTeamIdOrderByUpdatedAtDesc(UUID teamId) {
+        return repository.findByTeamIdOrderByUpdatedAtDesc(teamId);
+    }
     @Override
     public List<Project> findAllById(Iterable<UUID> projectIds) {
         return repository.findAllById(projectIds);
@@ -29,6 +34,11 @@ public class ProjectRepositoryImpl implements ProjectRepository {
     @Override
     public Optional<Project> findById(UUID projectId) {
         return repository.findById(projectId);
+    }
+
+    @Override
+    public Optional<Project> findByIdAndTeamId(UUID projectId, UUID teamId) {
+        return repository.findByIdAndTeamId(projectId, teamId);
     }
     @Override
     public Optional<Project> findFirstByRepoUrl(String repoUrl) {

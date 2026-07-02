@@ -19,6 +19,11 @@ public class GateInstanceRepositoryImpl implements ExecutionGateInstanceReposito
     public Optional<GateInstanceEntity> findById(UUID id) {
         return repository.findById(id);
     }
+
+    @Override
+    public Optional<GateInstanceEntity> findByIdAndProjectTeamId(UUID id, UUID teamId) {
+        return repository.findByIdAndProjectTeamId(id, teamId);
+    }
     @Override
     public GateInstanceEntity save(GateInstanceEntity gate) {
         return repository.save(gate);
@@ -37,6 +42,14 @@ public class GateInstanceRepositoryImpl implements ExecutionGateInstanceReposito
     @Override
     public List<GateInstanceEntity> findByStatusInOrderByOpenedAtAsc(Collection<GateStatus> statuses) {
         return repository.findByStatusInOrderByOpenedAtAsc(statuses);
+    }
+
+    @Override
+    public List<GateInstanceEntity> findByStatusInAndProjectTeamIdOrderByOpenedAtAsc(
+            Collection<GateStatus> statuses,
+            UUID teamId
+    ) {
+        return repository.findByStatusInAndProjectTeamIdOrderByOpenedAtAsc(statuses, teamId);
     }
     @Override
     public List<GateInstanceEntity> findByRunIdOrderByOpenedAtDesc(UUID runId) {

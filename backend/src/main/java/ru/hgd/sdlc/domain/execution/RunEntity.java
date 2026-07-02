@@ -30,6 +30,11 @@ public class RunEntity {
     @Column(name = "flow_snapshot_json", nullable = false, columnDefinition = "TEXT")
     private String flowSnapshotJson;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "launch_source", nullable = false, length = 32)
+    @Builder.Default
+    private RunLaunchSource launchSource = RunLaunchSource.RUN_CONSOLE;
+
     @Convert(converter = AiSessionModeConverter.class)
     @Column(name = "ai_session_mode", nullable = false, length = 64)
     @Builder.Default

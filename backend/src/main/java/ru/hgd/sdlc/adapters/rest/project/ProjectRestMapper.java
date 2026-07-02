@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.project;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
@@ -11,11 +12,19 @@ import ru.hgd.sdlc.application.project.query.ListProjectsQuery;
 import ru.hgd.sdlc.application.project.result.ProjectAutonomyResult;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.team.Team;
 
 import java.util.UUID;
 
 @Component
 public class ProjectRestMapper {
+    private final TeamRepository teamRepository;
+
+    public ProjectRestMapper(TeamRepository teamRepository) {
+        this.teamRepository = teamRepository;
+    }
+
     public ListProjectsQuery toListProjectsQuery() {
         return new ListProjectsQuery();
     }
@@ -32,7 +41,13 @@ public class ProjectRestMapper {
         if (request == null) {
             return null;
         }
-        return new CreateProjectCommand(request.name(), request.description(), request.repoUrl(), request.defaultBranch());
+        return new CreateProjectCommand(
+                request.name(),
+                request.description(),
+                request.repoUrl(),
+                request.defaultBranch(),
+                request.teamId()
+        );
     }
 
     public UpdateProjectCommand toUpdateProjectCommand(UUID projectId, ProjectUpdateRequest request) {
@@ -45,6 +60,7 @@ public class ProjectRestMapper {
                 request.description(),
                 request.repoUrl(),
                 request.defaultBranch(),
+                request.teamId(),
                 request.resourceVersion()
         );
     }
@@ -58,12 +74,15 @@ public class ProjectRestMapper {
     }
 
     public ProjectResponse toProjectResponse(ProjectResult result) {
+        Team team = result.teamId() == null ? null : teamRepository.findById(result.teamId()).orElse(null);
         return new ProjectResponse(
                 result.id(),
                 result.name(),
                 result.description(),
                 result.repoUrl(),
                 result.defaultBranch(),
+                result.teamId(),
+                team == null ? null : team.getName(),
                 result.status().name().toLowerCase(),
                 result.lastRunId(),
                 result.createdAt(),
@@ -73,16 +92,54 @@ public class ProjectRestMapper {
     }
 
     public ProjectSummaryResponse toProjectSummaryResponse(ProjectSummaryResult result) {
+        Team team = result.teamId() == null ? null : teamRepository.findById(result.teamId()).orElse(null);
         return new ProjectSummaryResponse(
                 result.id(),
                 result.name(),
                 result.description(),
                 result.repoUrl(),
                 result.defaultBranch(),
+                result.teamId(),
+                team == null ? null : team.getName(),
                 result.status().name().toLowerCase(),
                 result.lastRunId(),
                 result.updatedAt(),
                 result.resourceVersion()
+        );
+    }
+
+    public ProjectResponse toProjectResponse(Project project) {
+        Team team = project.getTeamId() == null ? null : teamRepository.findById(project.getTeamId()).orElse(null);
+        return new ProjectResponse(
+                project.getId(),
+                project.getName(),
+                project.getDescription(),
+                project.getRepoUrl(),
+                project.getDefaultBranch(),
+                project.getTeamId(),
+                team == null ? null : team.getName(),
+                project.getStatus().name().toLowerCase(),
+                project.getLastRunId(),
+                project.getCreatedAt(),
+                project.getUpdatedAt(),
+                project.getResourceVersion()
+        );
+    }
+
+    public ProjectSummaryResponse toProjectSummaryResponse(Project project) {
+        Team team = project.getTeamId() == null ? null : teamRepository.findById(project.getTeamId()).orElse(null);
+        return new ProjectSummaryResponse(
+                project.getId(),
+                project.getName(),
+                project.getDescription(),
+                project.getRepoUrl(),
+                project.getDefaultBranch(),
+                project.getTeamId(),
+                team == null ? null : team.getName(),
+                project.getStatus().name().toLowerCase(),
+                project.getLastRunId(),
+                project.getUpdatedAt(),
+                project.getResourceVersion()
         );
     }
 

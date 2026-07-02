@@ -54,6 +54,7 @@ class RuntimeBaselineSnapshotTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Snapshot baseline request",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local"
         ));

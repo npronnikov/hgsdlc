@@ -27,7 +27,7 @@ const ROLE_OPTIONS = [
   { value: 'ADMIN', label: 'Admin' },
   { value: 'FLOW_CONFIGURATOR', label: 'Flow Configurator' },
   { value: 'PRODUCT_OWNER', label: 'Product Owner' },
-  { value: 'TECH_APPROVER', label: 'Tech Approver' },
+  { value: 'TEAM_MEMBER', label: 'Team Member' },
 ];
 const AI_RETRY_ERROR_OPTIONS = [
   {

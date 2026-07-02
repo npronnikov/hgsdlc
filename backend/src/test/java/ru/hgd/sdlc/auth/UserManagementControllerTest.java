@@ -26,6 +26,8 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class UserManagementControllerTest {
+    private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
+
 
     @Autowired
     private MockMvc mockMvc;
@@ -43,10 +45,9 @@ class UserManagementControllerTest {
     void nonAdminCannotListUsers() throws Exception {
         String token = loginAs("test", "test");
 
-        // AccessDeniedException from @PreAuthorize is caught by the generic Exception handler → 5xx
         mockMvc.perform(get("/api/admin/users")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().is5xxServerError());
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -114,7 +115,8 @@ class UserManagementControllerTest {
         UUID userId = createUser(token, username);
 
         String updateBody = objectMapper.writeValueAsString(Map.of(
-                "roles", List.of("TECH_APPROVER")
+                "team_role", "TEAM_MEMBER",
+                "team_id", DEFAULT_TEAM_ID
         ));
 
         mockMvc.perform(patch("/api/admin/users/{userId}", userId)
@@ -123,7 +125,9 @@ class UserManagementControllerTest {
                         .content(updateBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.username").value(username))
-                .andExpect(jsonPath("$.data.roles[0]").value("TECH_APPROVER"));
+                .andExpect(jsonPath("$.data.team_role").value("TEAM_MEMBER"))
+                .andExpect(jsonPath("$.data.team_id").value(DEFAULT_TEAM_ID))
+                .andExpect(jsonPath("$.data.roles[0]").value("TEAM_MEMBER"));
     }
 
     @Test

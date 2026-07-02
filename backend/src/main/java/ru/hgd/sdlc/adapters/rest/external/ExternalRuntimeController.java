@@ -70,6 +70,7 @@ public class ExternalRuntimeController {
                 targetBranch,
                 request.flowCanonicalName(),
                 request.featureRequest(),
+                "run_console",
                 aiSessionMode,
                 publishMode,
                 request.gateMode(),

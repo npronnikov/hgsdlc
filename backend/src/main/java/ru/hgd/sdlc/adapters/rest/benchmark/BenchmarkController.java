@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDiffService;
 import ru.hgd.sdlc.application.benchmark.port.in.BenchmarkCommandUseCase;
 import ru.hgd.sdlc.application.benchmark.port.in.BenchmarkQueryUseCase;
@@ -23,15 +24,18 @@ public class BenchmarkController {
     private final BenchmarkQueryUseCase benchmarkQueryUseCase;
     private final BenchmarkCommandUseCase benchmarkCommandUseCase;
     private final BenchmarkRestMapper mapper;
+    private final AuthorizationService authorizationService;
 
     public BenchmarkController(
             BenchmarkQueryUseCase benchmarkQueryUseCase,
             BenchmarkCommandUseCase benchmarkCommandUseCase,
-            BenchmarkRestMapper mapper
+            BenchmarkRestMapper mapper,
+            AuthorizationService authorizationService
     ) {
         this.benchmarkQueryUseCase = benchmarkQueryUseCase;
         this.benchmarkCommandUseCase = benchmarkCommandUseCase;
         this.mapper = mapper;
+        this.authorizationService = authorizationService;
     }
 
     // --- Cases ---
@@ -41,6 +45,7 @@ public class BenchmarkController {
             @RequestBody CreateCaseRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireBenchmarkAccess(user);
         if (request == null) {
             throw new ValidationException("Request body is required");
         }
@@ -50,18 +55,21 @@ public class BenchmarkController {
     }
 
     @DeleteMapping("/cases/{caseId}")
-    public ResponseEntity<Void> deleteCase(@PathVariable UUID caseId) {
+    public ResponseEntity<Void> deleteCase(@PathVariable UUID caseId, @AuthenticationPrincipal User user) {
+        authorizationService.requireBenchmarkAccess(user);
         benchmarkCommandUseCase.deleteCase(mapper.toDeleteCaseCommand(caseId));
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/cases")
-    public List<CaseResponse> listCases() {
+    public List<CaseResponse> listCases(@AuthenticationPrincipal User user) {
+        authorizationService.requireBenchmarkAccess(user);
         return benchmarkQueryUseCase.listCases().stream().map(CaseResponse::from).toList();
     }
 
     @GetMapping("/cases/{caseId}/runs")
-    public List<RunResponse> listRunsByCase(@PathVariable UUID caseId) {
+    public List<RunResponse> listRunsByCase(@PathVariable UUID caseId, @AuthenticationPrincipal User user) {
+        authorizationService.requireBenchmarkAccess(user);
         return benchmarkQueryUseCase.listRunsByCase(caseId).stream().map(RunResponse::from).toList();
     }
 
@@ -72,6 +80,7 @@ public class BenchmarkController {
             @RequestBody StartRunRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireBenchmarkAccess(user);
         if (request == null) {
             throw new ValidationException("Request body is required");
         }
@@ -86,6 +95,7 @@ public class BenchmarkController {
             @RequestBody(required = false) RerunRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireBenchmarkAccess(user);
         String actor = user != null ? user.getUsername() : "system";
         RerunRequest req = request != null ? request : new RerunRequest(null, null, null, null, null);
         BenchmarkRunEntity entity = benchmarkCommandUseCase.rerun(mapper.toRerunCommand(runId, req, actor));
@@ -93,17 +103,20 @@ public class BenchmarkController {
     }
 
     @GetMapping("/runs")
-    public List<RunResponse> listAllRuns() {
+    public List<RunResponse> listAllRuns(@AuthenticationPrincipal User user) {
+        authorizationService.requireBenchmarkAccess(user);
         return benchmarkQueryUseCase.listAllRuns().stream().map(RunResponse::from).toList();
     }
 
     @GetMapping("/runs/{runId}")
-    public RunResponse getBenchmarkRun(@PathVariable UUID runId) {
+    public RunResponse getBenchmarkRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireBenchmarkAccess(user);
         return RunResponse.from(benchmarkQueryUseCase.getBenchmarkRun(runId));
     }
 
     @GetMapping("/runs/{runId}/file-comparison")
-    public FileComparisonResponse getRunFileComparison(@PathVariable UUID runId) {
+    public FileComparisonResponse getRunFileComparison(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorizationService.requireBenchmarkAccess(user);
         return mapper.toFileComparisonResponse(runId, benchmarkQueryUseCase.getRunFileComparison(runId));
     }
 
@@ -113,6 +126,7 @@ public class BenchmarkController {
             @RequestBody VerdictRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireBenchmarkAccess(user);
         if (request == null) {
             throw new ValidationException("Request body is required");
         }

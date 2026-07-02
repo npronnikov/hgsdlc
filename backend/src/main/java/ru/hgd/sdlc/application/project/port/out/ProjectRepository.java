@@ -10,11 +10,15 @@ import java.util.UUID;
 public interface ProjectRepository {
     List<Project> findAllByOrderByUpdatedAtDesc();
 
+    List<Project> findByTeamIdOrderByUpdatedAtDesc(UUID teamId);
+
     List<Project> findAllById(Iterable<UUID> projectIds);
 
     List<Project> findByLastRunIdIn(Collection<UUID> runIds);
 
     Optional<Project> findById(UUID projectId);
+
+    Optional<Project> findByIdAndTeamId(UUID projectId, UUID teamId);
 
     Optional<Project> findFirstByRepoUrl(String repoUrl);
 

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -17,13 +18,16 @@ import java.util.UUID;
 public class RunScheduleController {
     private final RunScheduleService runScheduleService;
     private final RunScheduleRestMapper mapper;
+    private final AuthorizationService authorizationService;
 
     public RunScheduleController(
             RunScheduleService runScheduleService,
-            RunScheduleRestMapper mapper
+            RunScheduleRestMapper mapper,
+            AuthorizationService authorizationService
     ) {
         this.runScheduleService = runScheduleService;
         this.mapper = mapper;
+        this.authorizationService = authorizationService;
     }
 
     @PostMapping("/run-schedules")
@@ -32,12 +36,16 @@ public class RunScheduleController {
             @RequestBody RunScheduleCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireLaunchFromRunConsole(request.projectId(), user);
         return mapper.toResponse(runScheduleService.create(mapper.toCreateCommand(request), user));
     }
 
     @GetMapping("/run-schedules")
-    public List<RunScheduleResponse> list(@RequestParam(required = false) UUID projectId) {
-        return runScheduleService.list(projectId).stream()
+    public List<RunScheduleResponse> list(
+            @RequestParam(required = false) UUID projectId,
+            @AuthenticationPrincipal User user
+    ) {
+        return authorizationService.listAccessibleSchedules(user, projectId).stream()
                 .map(mapper::toResponse)
                 .toList();
     }
@@ -45,29 +53,36 @@ public class RunScheduleController {
     @PatchMapping("/run-schedules/{scheduleId}")
     public RunScheduleResponse update(
             @PathVariable UUID scheduleId,
-            @RequestBody RunScheduleCreateRequest request
+            @RequestBody RunScheduleCreateRequest request,
+            @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireScheduleOperate(scheduleId, user);
+        authorizationService.requireLaunchFromRunConsole(request.projectId(), user);
         return mapper.toResponse(runScheduleService.update(scheduleId, mapper.toCreateCommand(request)));
     }
 
     @PostMapping("/run-schedules/{scheduleId}/pause")
-    public RunScheduleResponse pause(@PathVariable UUID scheduleId) {
+    public RunScheduleResponse pause(@PathVariable UUID scheduleId, @AuthenticationPrincipal User user) {
+        authorizationService.requireScheduleOperate(scheduleId, user);
         return mapper.toResponse(runScheduleService.pause(scheduleId));
     }
 
     @PostMapping("/run-schedules/{scheduleId}/resume")
-    public RunScheduleResponse resume(@PathVariable UUID scheduleId) {
+    public RunScheduleResponse resume(@PathVariable UUID scheduleId, @AuthenticationPrincipal User user) {
+        authorizationService.requireScheduleOperate(scheduleId, user);
         return mapper.toResponse(runScheduleService.resume(scheduleId));
     }
 
     @PostMapping("/run-schedules/{scheduleId}/trigger")
-    public RunScheduleResponse triggerNow(@PathVariable UUID scheduleId) {
+    public RunScheduleResponse triggerNow(@PathVariable UUID scheduleId, @AuthenticationPrincipal User user) {
+        authorizationService.requireScheduleOperate(scheduleId, user);
         return mapper.toResponse(runScheduleService.triggerNow(scheduleId));
     }
 
     @DeleteMapping("/run-schedules/{scheduleId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable UUID scheduleId) {
+    public void delete(@PathVariable UUID scheduleId, @AuthenticationPrincipal User user) {
+        authorizationService.requireScheduleOperate(scheduleId, user);
         runScheduleService.delete(scheduleId);
     }
 

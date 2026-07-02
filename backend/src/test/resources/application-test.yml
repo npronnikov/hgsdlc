@@ -15,11 +15,11 @@ auth:
     - username: test
       display-name: Test User
       password: test
-      roles: [FLOW_CONFIGURATOR]
+      global-role: FLOW_CONFIGURATOR
     - username: admin
       display-name: Admin
       password: admin
-      roles: [ADMIN, FLOW_CONFIGURATOR, TECH_APPROVER]
+      global-role: ADMIN
 
 catalog:
   seed:

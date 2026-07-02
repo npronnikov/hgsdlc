@@ -4,10 +4,11 @@ import { CheckOutlined, CloseOutlined, RedoOutlined, ReloadOutlined, SearchOutli
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { canViewPublicationQueue } from '../auth/roleModel.js';
 import { apiRequest } from '../api/request.js';
 
 const { Text } = Typography;
-const canModerateRequests = (role) => role === 'TECH_APPROVER' || role === 'ADMIN';
+const canModerateRequests = (user) => canViewPublicationQueue(user);
 
 const formatTs = (value) => {
   if (!value) return '—';
@@ -41,7 +42,7 @@ export default function Requests() {
   const [rejectReason, setRejectReason] = useState('');
 
   const load = async () => {
-    if (!canModerateRequests(user?.role)) {
+    if (!canModerateRequests(user)) {
       setRequests([]);
       setJobs([]);
       return;
@@ -64,7 +65,7 @@ export default function Requests() {
 
   useEffect(() => {
     load();
-  }, [user?.role, statusFilter]);
+  }, [user, statusFilter]);
 
   const latestJobByRequestId = useMemo(() => {
     const map = new Map();

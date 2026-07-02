@@ -27,6 +27,7 @@ class ProjectServiceTest {
                 "My Project",
                 null,
                 "https://example.com/repo.git",
+                null,
                 null
         ));
 
@@ -48,6 +49,7 @@ class ProjectServiceTest {
                 () -> service.update(new UpdateProjectCommand(
                         projectId,
                         "New Name",
+                        null,
                         null,
                         null,
                         null,

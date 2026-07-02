@@ -121,3 +121,9 @@ databaseChangeLog:
       file: db/changelog/065-run-base-head-sha.sql
   - include:
       file: db/changelog/066-publication-jobs-nullable-request-id.sql
+  - include:
+      file: db/changelog/067-team-role-model-v2.sql
+  - include:
+      file: db/changelog/068-runs-launch-source.sql
+  - include:
+      file: db/changelog/069-team-default-flag.sql

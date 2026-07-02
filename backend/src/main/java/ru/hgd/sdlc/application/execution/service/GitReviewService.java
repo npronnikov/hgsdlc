@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class GitReviewService {
-    private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TECH_APPROVER.name());
+    private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TEAM_MEMBER.name());
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
@@ -276,6 +276,9 @@ public class GitReviewService {
     }
 
     private void enforceGateRole(NodeModel node, User user) {
+        if (isPlatformOperator(user)) {
+            return;
+        }
         List<String> allowedRoles = resolveAllowedRoles(node);
         if (user == null || !user.hasAnyRoleName(allowedRoles)) {
             throw new ForbiddenException("Actor role is not allowed for this gate");
@@ -292,6 +295,10 @@ public class GitReviewService {
             return DEFAULT_GATE_ALLOWED_ROLES;
         }
         return normalized;
+    }
+
+    private boolean isPlatformOperator(User user) {
+        return user != null && user.hasRole(Role.ADMIN);
     }
 
     private GateInstanceEntity getGateEntity(UUID gateId) {

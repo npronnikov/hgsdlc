@@ -5,16 +5,22 @@ import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
+import {
+  canCreateProject,
+  isAdmin,
+  isFlowConfigurator,
+  isProductOwner,
+} from '../auth/roleModel.js';
 import { apiRequest } from '../api/request.js';
 import { buildProjectAutonomyPath } from '../utils/projectAutonomy.js';
 
-const canCreateProject = (role) => role === 'ADMIN' || role === 'FLOW_CONFIGURATOR' || role === 'PRODUCT_OWNER';
 const { TextArea } = Input;
 
 export default function Projects() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [projects, setProjects] = useState([]);
+  const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -27,6 +33,8 @@ export default function Projects() {
     try {
       const data = await apiRequest('/projects');
       setProjects(data || []);
+      const teamsData = await apiRequest('/teams').catch(() => []);
+      setTeams(Array.isArray(teamsData) ? teamsData : []);
     } catch (err) {
       message.error(err.message || 'Failed to load projects');
     } finally {
@@ -51,6 +59,7 @@ export default function Projects() {
       description: project.description || '',
       repo_url: project.repo_url,
       default_branch: project.default_branch,
+      team_id: project.team_id || undefined,
     });
     setIsModalOpen(true);
   };
@@ -63,6 +72,7 @@ export default function Projects() {
         name: values.name?.trim(),
         description: values.description?.trim() || '',
         repo_url: values.repo_url?.trim(),
+        team_id: values.team_id || undefined,
       };
       const trimmedBranch = values.default_branch?.trim();
       if (trimmedBranch) {
@@ -152,6 +162,11 @@ export default function Projects() {
     )),
     [projects, statusFilter]
   );
+  const teamOptions = useMemo(
+    () => teams.map((team) => ({ value: team.id, label: team.name })),
+    [teams]
+  );
+  const canAssignTeam = isAdmin(user) || isFlowConfigurator(user);
 
 
   return (
@@ -168,7 +183,7 @@ export default function Projects() {
               ]}
               style={{ width: 130 }}
             />
-            {canCreateProject(user?.role) ? (
+            {canCreateProject(user) ? (
               <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>New project</Button>
             ) : null}
           </Space>
@@ -220,6 +235,7 @@ export default function Projects() {
                 )}
                 <div className="resource-card-description mono project-repo-url">{project.repo_url}</div>
                 <div className="resource-card-footer resource-card-footer-stack">
+                  <span className="resource-canonical mono">team: {project.team_name || '—'}</span>
                   <span className="resource-canonical mono">branch: {project.default_branch}</span>
                   <span className="resource-canonical mono">last run: {project.last_run_id || '—'}</span>
                 </div>
@@ -259,6 +275,18 @@ export default function Projects() {
           </Form.Item>
           <Form.Item label="Description (optional)" name="description">
             <TextArea rows={3} />
+          </Form.Item>
+          <Form.Item
+            label="Team"
+            name="team_id"
+            initialValue={isProductOwner(user) ? user?.team_id : undefined}
+            rules={[{ required: true, message: 'Select a team' }]}
+          >
+            <Select
+              options={teamOptions}
+              disabled={!canAssignTeam}
+              placeholder="Select team"
+            />
           </Form.Item>
           <Form.Item label="Default branch" name="default_branch">
             <Input placeholder="main" />

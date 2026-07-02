@@ -78,6 +78,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         project.setDescription(description);
         project.setRepoUrl(repoUrl);
         project.setDefaultBranch(defaultBranch);
+        project.setTeamId(command.teamId());
         project.setStatus(ProjectStatus.ACTIVE);
         project.setCreatedAt(now);
         project.setUpdatedAt(now);
@@ -132,6 +133,10 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             project.setDefaultBranch(branch);
             updated = true;
         }
+        if (command.teamId() != null && !command.teamId().equals(project.getTeamId())) {
+            project.setTeamId(command.teamId());
+            updated = true;
+        }
         if (!updated) {
             throw new ValidationException("No fields to update");
         }
@@ -176,6 +181,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getDescription(),
                 project.getRepoUrl(),
                 project.getDefaultBranch(),
+                project.getTeamId(),
                 project.getStatus(),
                 project.getLastRunId(),
                 project.getUpdatedAt(),
@@ -190,6 +196,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getDescription(),
                 project.getRepoUrl(),
                 project.getDefaultBranch(),
+                project.getTeamId(),
                 project.getStatus(),
                 project.getLastRunId(),
                 project.getCreatedAt(),

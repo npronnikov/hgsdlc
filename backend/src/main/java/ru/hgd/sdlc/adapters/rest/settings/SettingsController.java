@@ -3,9 +3,9 @@ package ru.hgd.sdlc.adapters.rest.settings;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -33,6 +33,7 @@ public class SettingsController {
     private final SettingsRestMapper mapper;
     private final ApiKeyCommandUseCase apiKeyCommandUseCase;
     private final ApiKeyQueryUseCase apiKeyQueryUseCase;
+    private final AuthorizationService authorizationService;
 
     public SettingsController(
             SettingsQueryUseCase settingsQueryUseCase,
@@ -40,7 +41,8 @@ public class SettingsController {
             CatalogRepairUseCase catalogRepairUseCase,
             SettingsRestMapper mapper,
             ApiKeyCommandUseCase apiKeyCommandUseCase,
-            ApiKeyQueryUseCase apiKeyQueryUseCase
+            ApiKeyQueryUseCase apiKeyQueryUseCase,
+            AuthorizationService authorizationService
     ) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
@@ -48,18 +50,22 @@ public class SettingsController {
         this.mapper = mapper;
         this.apiKeyCommandUseCase = apiKeyCommandUseCase;
         this.apiKeyQueryUseCase = apiKeyQueryUseCase;
+        this.authorizationService = authorizationService;
     }
 
     @GetMapping("/runtime")
-    public RuntimeSettingsResponse getRuntimeSettings() {
+    public RuntimeSettingsResponse getRuntimeSettings(@AuthenticationPrincipal User user) {
+        authorizationService.requireSettingsView(user);
         SettingsService.RuntimeSettings settings = settingsQueryUseCase.getRuntimeSettings(new GetRuntimeSettingsQuery());
         return mapper.toRuntimeSettingsResponse(settings);
     }
 
     @GetMapping("/publish-modes")
     public PublishModesResponse getAvailablePublishModes(
+            @AuthenticationPrincipal User user,
             @RequestParam(value = "context", required = false) String context
     ) {
+        authorizationService.requireSettingsView(user);
         return mapper.toPublishModesResponse(settingsQueryUseCase.listAvailablePublishModes(
                 mapper.toListPublishModesQuery(context)
         ));
@@ -67,8 +73,10 @@ public class SettingsController {
 
     @GetMapping("/runtime/agent-command")
     public AgentCommandResponse getRuntimeAgentCommand(
+            @AuthenticationPrincipal User user,
             @RequestParam("coding_agent") String codingAgent
     ) {
+        authorizationService.requireSettingsView(user);
         return mapper.toAgentCommandResponse(settingsQueryUseCase.getRuntimeAgentCommand(
                 new GetRuntimeAgentCommandQuery(codingAgent)
         ));
@@ -79,6 +87,7 @@ public class SettingsController {
             @RequestBody RuntimeSettingsRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireSettingsEdit(user);
         if (request == null || request.workspaceRoot() == null || request.workspaceRoot().isBlank()) {
             throw new ValidationException("workspace_root is required");
         }
@@ -110,6 +119,7 @@ public class SettingsController {
             @RequestBody CatalogSettingsRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireSettingsEdit(user);
         SettingsService.RuntimeSettings updated = settingsCommandUseCase.updateCatalogSettings(
                 mapper.toUpdateCatalogSettingsCommand(request, user == null ? "system" : user.getUsername())
         );
@@ -121,6 +131,7 @@ public class SettingsController {
             @RequestBody(required = false) RepairRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireSettingsEdit(user);
         return ResponseEntity.status(HttpStatus.OK).body(mapper.toRepairResponse(catalogRepairUseCase.repairCatalog(
                 mapper.toRepairCatalogCommand(user == null ? "system" : user.getUsername(), request)
         )));
@@ -129,8 +140,8 @@ public class SettingsController {
     // ---- API Keys ----
 
     @GetMapping("/api-keys")
-    @PreAuthorize("hasRole('ADMIN')")
-    public List<ApiKeyResponse> listApiKeys() {
+    public List<ApiKeyResponse> listApiKeys(@AuthenticationPrincipal User user) {
+        authorizationService.requireUsersManage(user);
         return apiKeyQueryUseCase.listApiKeys().stream()
                 .map(ApiKeyResponse::from)
                 .toList();
@@ -138,11 +149,11 @@ public class SettingsController {
 
     @PostMapping("/api-keys")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('ADMIN')")
     public ApiKeyCreateResponse createApiKey(
             @RequestBody ApiKeyCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requireUsersManage(user);
         if (request.name() == null || request.name().isBlank()) {
             throw new ValidationException("name is required");
         }
@@ -160,8 +171,8 @@ public class SettingsController {
     }
 
     @PostMapping("/api-keys/{id}/revoke")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ApiKeyResponse revokeApiKey(@PathVariable UUID id) {
+    public ApiKeyResponse revokeApiKey(@PathVariable UUID id, @AuthenticationPrincipal User user) {
+        authorizationService.requireUsersManage(user);
         return ApiKeyResponse.from(apiKeyCommandUseCase.revokeApiKey(id));
     }
 

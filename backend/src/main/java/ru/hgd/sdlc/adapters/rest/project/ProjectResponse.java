@@ -11,6 +11,8 @@ public record ProjectResponse(
         @JsonProperty("description") String description,
         @JsonProperty("repo_url") String repoUrl,
         @JsonProperty("default_branch") String defaultBranch,
+        @JsonProperty("team_id") UUID teamId,
+        @JsonProperty("team_name") String teamName,
         @JsonProperty("status") String status,
         @JsonProperty("last_run_id") UUID lastRunId,
         @JsonProperty("created_at") Instant createdAt,

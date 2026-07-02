@@ -198,6 +198,7 @@ export default function RunLaunch() {
           target_branch: values.target_branch,
           flow_canonical_name: selectedFlowCanonical,
           feature_request: values.feature_request,
+          launch_source: 'run_console',
           ai_session_mode: values.ai_session_mode,
           gate_mode: values.gate_mode,
           publish_mode: values.publish_mode,

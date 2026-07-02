@@ -28,8 +28,6 @@ import java.util.UUID;
 
 @Service
 public class AuthorizationService {
-    public static final String DEFAULT_TEAM_KEY = "default";
-
     private final ProjectRepository projectRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
@@ -264,7 +262,7 @@ public class AuthorizationService {
     }
 
     public Team getDefaultTeam() {
-        return teamRepository.findByKey(DEFAULT_TEAM_KEY)
+        return teamRepository.findDefaultTeam()
                 .orElseThrow(() -> new NotFoundException("Default team not found"));
     }
 

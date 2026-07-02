@@ -496,6 +496,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Env missing contract",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
                 "env", Map.of("ticket", "ABC-1")
@@ -518,6 +519,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "Missing idempotency header",
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local"
         ));
@@ -985,6 +987,7 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flowCanonicalName,
                 "feature_request", featureRequest,
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local",
                 "gate_mode", "require_all_gates",

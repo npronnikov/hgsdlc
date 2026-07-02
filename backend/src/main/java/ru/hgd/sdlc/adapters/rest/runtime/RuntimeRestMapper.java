@@ -22,6 +22,7 @@ public class RuntimeRestMapper {
                 request.targetBranch(),
                 request.flowCanonicalName(),
                 request.featureRequest(),
+                request.launchSource(),
                 request.aiSessionMode(),
                 request.publishMode(),
                 request.gateMode(),

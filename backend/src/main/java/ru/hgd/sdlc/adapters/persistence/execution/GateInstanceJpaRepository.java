@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 
@@ -10,6 +12,20 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface GateInstanceJpaRepository extends JpaRepository<GateInstanceEntity, UUID> {
+    @Query("""
+            select g
+            from GateInstanceEntity g
+            where g.id = :gateId
+              and exists (
+                  select 1
+                  from RunEntity r, Project p
+                  where r.id = g.runId
+                    and p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            """)
+    Optional<GateInstanceEntity> findByIdAndProjectTeamId(@Param("gateId") UUID gateId, @Param("teamId") UUID teamId);
+
     Optional<GateInstanceEntity> findFirstByRunIdAndStatusInOrderByOpenedAtDesc(
             UUID runId,
             Collection<GateStatus> statuses
@@ -18,6 +34,24 @@ public interface GateInstanceJpaRepository extends JpaRepository<GateInstanceEnt
     long countByStatusIn(Collection<GateStatus> statuses);
 
     List<GateInstanceEntity> findByStatusInOrderByOpenedAtAsc(Collection<GateStatus> statuses);
+
+    @Query("""
+            select g
+            from GateInstanceEntity g
+            where g.status in :statuses
+              and exists (
+                  select 1
+                  from RunEntity r, Project p
+                  where r.id = g.runId
+                    and p.id = r.projectId
+                    and p.teamId = :teamId
+              )
+            order by g.openedAt asc
+            """)
+    List<GateInstanceEntity> findByStatusInAndProjectTeamIdOrderByOpenedAtAsc(
+            @Param("statuses") Collection<GateStatus> statuses,
+            @Param("teamId") UUID teamId
+    );
 
     List<GateInstanceEntity> findByRunIdOrderByOpenedAtDesc(UUID runId);
 

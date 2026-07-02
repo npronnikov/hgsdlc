@@ -31,7 +31,7 @@ import java.util.UUID;
 @Service
 public class RunGateOrchestrationService {
 
-    private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TECH_APPROVER.name();
+    private static final String DEFAULT_GATE_ASSIGNEE_ROLE = Role.TEAM_MEMBER.name();
     private static final Set<String> FAILURE_TRANSITIONS = Set.of(TransitionName.ON_FAILURE, TransitionName.IMPLICIT_FAILURE);
 
     private final GateTxService gateTxService;

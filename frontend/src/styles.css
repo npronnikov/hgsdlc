@@ -57,6 +57,9 @@
   --status-warn: #b45309;
   --status-warn-bg: color-mix(in oklab, #b45309 10%, white);
   --team-scope-corner: #f3bf69;
+  --team-card-selected-border: var(--border-strong);
+  --team-card-selected-bg: var(--surface-hover-strong);
+  --team-card-selected-shadow: var(--surface-hover-strong-border);
   --status-err: #b91c1c;
   --status-err-bg: color-mix(in oklab, #b91c1c 8%, white);
   --status-info: #1d4ed8;
@@ -162,6 +165,9 @@
   --status-warn: #f59e0b;
   --status-warn-bg: color-mix(in oklab, #f59e0b 14%, transparent);
   --team-scope-corner: var(--status-warn);
+  --team-card-selected-border: var(--border-strong);
+  --team-card-selected-bg: var(--surface-hover-strong);
+  --team-card-selected-shadow: var(--surface-hover-strong-border);
   --status-err: #ef4444;
   --status-err-bg: color-mix(in oklab, #ef4444 14%, transparent);
   --status-info: #3b82f6;
@@ -2249,6 +2255,287 @@ body {
   height: 100%;
 }
 
+.users-workspace {
+  min-height: 0;
+  height: 100%;
+}
+
+.users-workspace-grid {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  height: 100%;
+}
+
+.users-team-rail,
+.users-main-stack,
+.users-main-grid,
+.users-table-card,
+.users-context-card,
+.users-empty-card {
+  min-height: 0;
+}
+
+.users-team-rail .ant-card-body,
+.users-table-card .ant-card-body,
+.users-context-card .ant-card-body,
+.users-empty-card .ant-card-body {
+  min-height: 0;
+}
+
+.users-team-rail .ant-card-body {
+  padding: 12px;
+}
+
+.users-team-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.users-team-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 12px;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+  cursor: pointer;
+}
+
+.users-team-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.users-team-card.is-selected {
+  border-color: var(--team-card-selected-border);
+  background: var(--team-card-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--team-card-selected-shadow);
+}
+
+.users-team-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.users-team-card-title-wrap {
+  min-width: 0;
+}
+
+.users-team-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.users-team-card-subtitle {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.users-team-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.users-team-card-meta {
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.users-main-stack {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  height: 100%;
+}
+
+.users-summary-card .ant-card-body {
+  padding: 16px;
+}
+
+.users-summary-card--compact {
+  min-height: 0;
+}
+
+.users-summary-card--compact .ant-card-body {
+  padding: 8px 16px;
+}
+
+.users-summary-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.users-summary-card--compact .users-summary-header {
+  min-height: 0;
+  align-items: center;
+}
+
+.users-summary-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.users-summary-card--compact .users-summary-title {
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.users-summary-subtitle {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.users-summary-card--compact .users-summary-subtitle {
+  margin-top: 4px;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.users-summary-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(88px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.users-summary-card--compact .users-summary-stats {
+  gap: 8px;
+}
+
+.users-summary-stat {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.users-summary-card--compact .users-summary-stat {
+  min-height: 0;
+  padding: 6px 10px;
+  gap: 1px;
+  justify-content: center;
+}
+
+.users-summary-stat-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.users-summary-stat-value {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.users-summary-card--compact .users-summary-stat-value {
+  font-size: 16px;
+}
+
+.users-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  min-height: 0;
+  height: 100%;
+  align-items: stretch;
+}
+
+.users-table-card .ant-card-body,
+.users-context-card .ant-card-body {
+  padding: 12px;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+
+.users-table-card,
+.users-context-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.users-project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.users-project-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  padding: 12px;
+}
+
+.users-project-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.users-project-meta {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 1200px) {
+  .users-workspace-grid,
+  .users-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .users-main-stack {
+    grid-template-rows: none;
+    height: auto;
+  }
+
+  .users-summary-header {
+    flex-direction: column;
+  }
+
+  .users-summary-card--compact {
+    min-height: 0;
+  }
+
+  .users-summary-card--compact .users-summary-header {
+    min-height: 0;
+    align-items: flex-start;
+  }
+
+  .users-summary-stats {
+    width: 100%;
+  }
+}
+
 .catalog-empty-state {
   height: 100%;
   min-height: 100%;
@@ -2273,6 +2560,10 @@ body {
   overflow: hidden;
   position: relative;
   --status-accent: var(--text-muted);
+}
+
+.project-card {
+  border-radius: var(--radius-sm);
 }
 
 .resource-card:hover {

@@ -288,6 +288,7 @@ class WebhookControllerTest extends RuntimeIntegrationTestBase {
             payload.put("target_branch", "main");
             payload.put("flow_canonical_name", flow.getCanonicalName());
             payload.put("feature_request", "Outbound hook test");
+            payload.put("launch_source", "run_console");
             payload.put("ai_session_mode", "isolated_attempt_sessions");
             payload.put("publish_mode", "local");
             payload.put("outbound_hooks", java.util.List.of(Map.of("hook_id", hookId.toString())));

@@ -54,7 +54,7 @@ class PublicationServiceTest {
 
     @Test
     void approveSkillPublicationRejectsNonApproverRole() {
-        User configurator = userWithRole("alice", Role.FLOW_CONFIGURATOR);
+        User configurator = userWithRole("alice", Role.PRODUCT_OWNER);
         PublicationRequest request = pendingRequest("skill-a", "1.0", PublicationEntityType.SKILL, "other-author");
         SkillVersion skill = publishedSkill("skill-a", "1.0");
 
@@ -73,7 +73,7 @@ class PublicationServiceTest {
 
     @Test
     void approveSkillPublicationRejectsSelfApproval() {
-        User approver = userWithRole("alice", Role.TECH_APPROVER);
+        User approver = userWithRole("alice", Role.FLOW_CONFIGURATOR);
         PublicationRequest request = pendingRequest("skill-a", "1.0", PublicationEntityType.SKILL, "alice");
         SkillVersion skill = publishedSkill("skill-a", "1.0");
 
@@ -92,7 +92,7 @@ class PublicationServiceTest {
 
     @Test
     void approveSkillPublicationRejectsNonPendingRequest() {
-        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
         PublicationRequest alreadyApproved = pendingRequest("skill-a", "1.0", PublicationEntityType.SKILL, "alice");
         alreadyApproved.setStatus(PublicationStatus.APPROVED);
         SkillVersion skill = publishedSkill("skill-a", "1.0");
@@ -112,7 +112,7 @@ class PublicationServiceTest {
 
     @Test
     void approveSkillPublicationThrowsNotFoundWhenRequestMissing() {
-        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
 
         Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
                 PublicationEntityType.SKILL, "ghost-skill", "1.0"
@@ -126,7 +126,7 @@ class PublicationServiceTest {
 
     @Test
     void rejectSkillPublicationSetsStatusToRejected() {
-        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
         PublicationRequest request = pendingRequest("skill-b", "2.0", PublicationEntityType.SKILL, "alice");
         SkillVersion skill = publishedSkill("skill-b", "2.0");
 
@@ -151,7 +151,7 @@ class PublicationServiceTest {
 
     @Test
     void retrySkillPublicationRejectsNonFailedRequest() {
-        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
         PublicationRequest pendingRequest = pendingRequest("skill-c", "1.0", PublicationEntityType.SKILL, "alice");
         SkillVersion skill = publishedSkill("skill-c", "1.0");
 
@@ -233,7 +233,7 @@ class PublicationServiceTest {
 
     @Test
     void retrySkillPublicationSucceedsForFailedRequest() {
-        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
         PublicationRequest failedRequest = pendingRequest("skill-retry", "1.0", PublicationEntityType.SKILL, "alice");
         failedRequest.setStatus(PublicationStatus.FAILED);
         SkillVersion skill = teamScopeSkill("skill-retry", "1.0");
@@ -258,7 +258,7 @@ class PublicationServiceTest {
 
     @Test
     void approveSkillPublicationTeamScopeSetsPublished() {
-        User approver = userWithRole("bob", Role.TECH_APPROVER);
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
         PublicationRequest request = pendingRequest("skill-team", "1.0", PublicationEntityType.SKILL, "alice");
         SkillVersion skill = teamScopeSkill("skill-team", "1.0");
 

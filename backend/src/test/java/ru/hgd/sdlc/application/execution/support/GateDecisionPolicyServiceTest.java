@@ -9,6 +9,8 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -68,5 +70,24 @@ class GateDecisionPolicyServiceTest {
         );
 
         Assertions.assertTrue(ex.getMessage().contains("no previous AI session exists"));
+    }
+
+    @Test
+    void enforceGateRoleAllowsGlobalAdminForDefaultTeamMemberGate() {
+        NodeModel node = NodeModel.builder()
+                .id("review-node")
+                .nodeKind("human_approval")
+                .build();
+        User admin = User.builder()
+                .id(UUID.randomUUID())
+                .username("admin")
+                .displayName("Admin")
+                .globalRole(GlobalRole.ADMIN)
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(java.time.Instant.now())
+                .build();
+
+        Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, admin));
     }
 }

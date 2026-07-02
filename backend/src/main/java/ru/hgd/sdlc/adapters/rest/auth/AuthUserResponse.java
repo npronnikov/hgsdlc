@@ -7,6 +7,10 @@ public class AuthUserResponse {
     private UUID id;
     private String username;
     private String role;
+    private String globalRole;
+    private String teamRole;
+    private UUID teamId;
+    private String teamName;
     private List<String> roles;
 
     public AuthUserResponse() {
@@ -48,6 +52,38 @@ public class AuthUserResponse {
 
     public void setRole(String role) {
         this.role = role;
+    }
+
+    public String getGlobalRole() {
+        return globalRole;
+    }
+
+    public void setGlobalRole(String globalRole) {
+        this.globalRole = globalRole;
+    }
+
+    public String getTeamRole() {
+        return teamRole;
+    }
+
+    public void setTeamRole(String teamRole) {
+        this.teamRole = teamRole;
+    }
+
+    public UUID getTeamId() {
+        return teamId;
+    }
+
+    public void setTeamId(UUID teamId) {
+        this.teamId = teamId;
+    }
+
+    public String getTeamName() {
+        return teamName;
+    }
+
+    public void setTeamName(String teamName) {
+        this.teamName = teamName;
     }
 
     public List<String> getRoles() {

@@ -14,6 +14,8 @@ import java.util.UUID;
 @Entity
 @Table(name = "projects")
 public class Project {
+    public static final UUID DEFAULT_TEAM_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
+
     @Id
     @Column(nullable = false, updatable = false)
     private UUID id;
@@ -29,6 +31,9 @@ public class Project {
 
     @Column(name = "default_branch", nullable = false, length = 255)
     private String defaultBranch;
+
+    @Column(name = "team_id", nullable = false)
+    private UUID teamId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
@@ -46,4 +51,12 @@ public class Project {
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;
+
+    @PrePersist
+    @PreUpdate
+    void ensureDefaults() {
+        if (teamId == null) {
+            teamId = DEFAULT_TEAM_ID;
+        }
+    }
 }

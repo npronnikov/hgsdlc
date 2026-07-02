@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.support.*;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
@@ -68,6 +69,7 @@ public class RunLifecycleService {
     private final ProjectRepository projectRepository;
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
     private final HookDispatchService hookDispatchService;
+    private final AuthorizationService authorizationService;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -90,7 +92,8 @@ public class RunLifecycleService {
             RevisitWorkspaceService revisitWorkspaceService,
             ProjectRepository projectRepository,
             AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
-            HookDispatchService hookDispatchService
+            HookDispatchService hookDispatchService,
+            AuthorizationService authorizationService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -113,13 +116,20 @@ public class RunLifecycleService {
         this.projectRepository = projectRepository;
         this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
         this.hookDispatchService = hookDispatchService;
+        this.authorizationService = authorizationService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
         createRunValidator.validateCreateRunCommand(command);
-        var project = projectRepository.findById(command.projectId())
-                .orElseThrow(() -> new NotFoundException("Project not found: " + command.projectId()));
+        RunLaunchSource launchSource = createRunValidator.resolveLaunchSource(command.launchSource());
+        var project = user == null
+                ? projectRepository.findById(command.projectId())
+                    .orElseThrow(() -> new NotFoundException("Project not found: " + command.projectId()))
+                : switch (launchSource) {
+                    case PRODUCT_UI -> authorizationService.requireLaunchFromProductUi(command.projectId(), user);
+                    case RUN_CONSOLE -> authorizationService.requireLaunchFromRunConsole(command.projectId(), user);
+                };
         if (project.getStatus() != ProjectStatus.ACTIVE) {
             throw new ValidationException("Project is archived and cannot be launched: " + command.projectId());
         }
@@ -193,6 +203,7 @@ public class RunLifecycleService {
                 normalizedBranch,
                 flowVersion.getCanonicalName(),
                 jsonPayloads.toJson(flowModel),
+                launchSource,
                 aiSessionMode,
                 runSessionId,
                 publishMode,

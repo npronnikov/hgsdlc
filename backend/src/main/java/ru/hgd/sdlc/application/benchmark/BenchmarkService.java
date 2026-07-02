@@ -297,6 +297,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 targetBranch,
                 "benchmark:" + benchmarkRunId + ":a",
                 flowAJson,
+                RunLaunchSource.RUN_CONSOLE,
                 AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
                 null,
                 RunPublishMode.LOCAL,
@@ -322,6 +323,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 targetBranch,
                 "benchmark:" + benchmarkRunId + ":b",
                 flowBJson,
+                RunLaunchSource.RUN_CONSOLE,
                 AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
                 null,
                 RunPublishMode.LOCAL,
@@ -680,7 +682,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 .title("Benchmark Review")
                 .type("human_approval")
                 .executionContext(List.of())
-                .allowedRoles(List.of("TECH_APPROVER", "ADMIN"))
+                .allowedRoles(List.of("FLOW_CONFIGURATOR", "ADMIN"))
                 .userInstructions("Benchmark comparison: review changes")
                 .handlers(approvalNodeHandlers)
                 .build();

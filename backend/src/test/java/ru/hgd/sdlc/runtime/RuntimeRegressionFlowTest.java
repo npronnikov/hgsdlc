@@ -1531,6 +1531,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 "target_branch", "main",
                 "flow_canonical_name", flowCanonicalName,
                 "feature_request", featureRequest,
+                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "pr",
                 "pr_commit_strategy", "squash"

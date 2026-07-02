@@ -462,6 +462,7 @@ export default function FlowDebugger() {
           target_branch: normalizedTargetBranch,
           flow_canonical_name: debugCanonicalName,
           feature_request: featureRequest.trim(),
+          launch_source: 'run_console',
           ai_session_mode: 'isolated_attempt_sessions',
           publish_mode: normalizedPublishMode,
           pr_commit_strategy: normalizedPublishMode === 'pr' ? 'squash' : undefined,

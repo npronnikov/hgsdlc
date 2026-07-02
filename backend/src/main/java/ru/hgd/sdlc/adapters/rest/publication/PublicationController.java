@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.publication;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.adapters.rest.catalog.rule.RuleResponse;
 import ru.hgd.sdlc.adapters.rest.catalog.skill.SkillResponse;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowResponse;
@@ -27,31 +28,46 @@ public class PublicationController {
     private final PublicationCommandUseCase publicationCommandUseCase;
     private final FlowYamlParser flowYamlParser;
     private final PublicationRestMapper mapper;
+    private final AuthorizationService authorizationService;
 
     public PublicationController(
             PublicationQueryUseCase publicationQueryUseCase,
             PublicationCommandUseCase publicationCommandUseCase,
             FlowYamlParser flowYamlParser,
-            PublicationRestMapper mapper
+            PublicationRestMapper mapper,
+            AuthorizationService authorizationService
     ) {
         this.publicationQueryUseCase = publicationQueryUseCase;
         this.publicationCommandUseCase = publicationCommandUseCase;
         this.flowYamlParser = flowYamlParser;
         this.mapper = mapper;
+        this.authorizationService = authorizationService;
     }
 
     @GetMapping("/requests")
-    public List<PublicationRequestResponse> requests(@RequestParam(required = false) String status) {
+    public List<PublicationRequestResponse> requests(
+            @RequestParam(required = false) String status,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requirePublicationAccess(user);
         return mapper.toRequestResponses(publicationQueryUseCase.listRequests(status));
     }
 
     @GetMapping("/jobs")
-    public List<PublicationJobResponse> jobs(@RequestParam(required = false) String status) {
+    public List<PublicationJobResponse> jobs(
+            @RequestParam(required = false) String status,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requirePublicationAccess(user);
         return mapper.toJobResponses(publicationQueryUseCase.listJobs(status));
     }
 
     @GetMapping("/requests/{requestId}/jobs")
-    public List<PublicationJobResponse> jobsByRequest(@PathVariable UUID requestId) {
+    public List<PublicationJobResponse> jobsByRequest(
+            @PathVariable UUID requestId,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requirePublicationAccess(user);
         return mapper.toJobResponses(publicationQueryUseCase.jobsByRequest(requestId));
     }
 
@@ -61,6 +77,7 @@ public class PublicationController {
             @PathVariable String version,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requirePublicationAccess(user);
         SkillVersion updated = publicationCommandUseCase.approveSkillPublication(skillId, version, user);
         return mapper.toSkillResponse(updated);
     }
@@ -72,6 +89,7 @@ public class PublicationController {
             @AuthenticationPrincipal User user,
             @RequestBody(required = false) RejectRequest request
     ) {
+        authorizationService.requirePublicationAccess(user);
         SkillVersion updated = publicationCommandUseCase.rejectSkillPublication(
                 skillId,
                 version,
@@ -87,6 +105,7 @@ public class PublicationController {
             @PathVariable String version,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requirePublicationAccess(user);
         SkillVersion updated = publicationCommandUseCase.retrySkillPublication(skillId, version, user);
         return mapper.toSkillResponse(updated);
     }
@@ -97,6 +116,7 @@ public class PublicationController {
             @PathVariable String version,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requirePublicationAccess(user);
         RuleVersion updated = publicationCommandUseCase.approveRulePublication(ruleId, version, user);
         return mapper.toRuleResponse(updated);
     }
@@ -108,6 +128,7 @@ public class PublicationController {
             @AuthenticationPrincipal User user,
             @RequestBody(required = false) RejectRequest request
     ) {
+        authorizationService.requirePublicationAccess(user);
         RuleVersion updated = publicationCommandUseCase.rejectRulePublication(
                 ruleId,
                 version,
@@ -123,6 +144,7 @@ public class PublicationController {
             @PathVariable String version,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requirePublicationAccess(user);
         RuleVersion updated = publicationCommandUseCase.retryRulePublication(ruleId, version, user);
         return mapper.toRuleResponse(updated);
     }
@@ -133,6 +155,7 @@ public class PublicationController {
             @PathVariable String version,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requirePublicationAccess(user);
         FlowVersion updated = publicationCommandUseCase.approveFlowPublication(flowId, version, user);
         return mapper.toFlowResponse(updated, flowYamlParser);
     }
@@ -144,6 +167,7 @@ public class PublicationController {
             @AuthenticationPrincipal User user,
             @RequestBody(required = false) RejectRequest request
     ) {
+        authorizationService.requirePublicationAccess(user);
         FlowVersion updated = publicationCommandUseCase.rejectFlowPublication(
                 flowId,
                 version,
@@ -159,6 +183,7 @@ public class PublicationController {
             @PathVariable String version,
             @AuthenticationPrincipal User user
     ) {
+        authorizationService.requirePublicationAccess(user);
         FlowVersion updated = publicationCommandUseCase.retryFlowPublication(flowId, version, user);
         return mapper.toFlowResponse(updated, flowYamlParser);
     }

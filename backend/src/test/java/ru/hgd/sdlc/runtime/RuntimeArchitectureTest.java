@@ -58,6 +58,7 @@ class RuntimeArchitectureTest {
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.domain.auth")
                         || packageName.startsWith("ru.hgd.sdlc.domain.shared")
+                        || packageName.startsWith("ru.hgd.sdlc.application.authz")
                         || packageName.startsWith("ru.hgd.sdlc.application.idempotency")) {
                     return true;
                 }

@@ -30,22 +30,30 @@ public class AuthProperties {
         List<SeedUser> defaults = new ArrayList<>();
         defaults.add(seedUser(
                 "admin",
-                "All Roles",
+                "Admin",
                 "admin",
-                List.of("ADMIN", "FLOW_CONFIGURATOR", "PRODUCT_OWNER", "TECH_APPROVER")
+                "ADMIN",
+                null
         ));
-        defaults.add(seedUser("flow_configurator", "Flow Configurator", "admin", List.of("FLOW_CONFIGURATOR")));
-        defaults.add(seedUser("product_owner", "Product Owner", "admin", List.of("PRODUCT_OWNER")));
-        defaults.add(seedUser("tech_approver", "Tech Approver", "admin", List.of("TECH_APPROVER")));
+        defaults.add(seedUser("flow_configurator", "Flow Configurator", "admin", "FLOW_CONFIGURATOR", null));
+        defaults.add(seedUser("product_owner", "Product Owner", "admin", null, "PRODUCT_OWNER"));
+        defaults.add(seedUser("team_member", "Team Member", "admin", null, "TEAM_MEMBER"));
         return defaults;
     }
 
-    private static SeedUser seedUser(String username, String displayName, String password, List<String> roles) {
+    private static SeedUser seedUser(
+            String username,
+            String displayName,
+            String password,
+            String globalRole,
+            String teamRole
+    ) {
         SeedUser user = new SeedUser();
         user.setUsername(username);
         user.setDisplayName(displayName);
         user.setPassword(password);
-        user.setRoles(roles);
+        user.setGlobalRole(globalRole);
+        user.setTeamRole(teamRole);
         return user;
     }
 
@@ -55,6 +63,8 @@ public class AuthProperties {
         private String password;
         private String role;
         private List<String> roles = new ArrayList<>();
+        private String globalRole;
+        private String teamRole;
 
         public String getUsername() {
             return username;
@@ -94,6 +104,22 @@ public class AuthProperties {
 
         public void setRoles(List<String> roles) {
             this.roles = roles == null ? new ArrayList<>() : new ArrayList<>(roles);
+        }
+
+        public String getGlobalRole() {
+            return globalRole;
+        }
+
+        public void setGlobalRole(String globalRole) {
+            this.globalRole = globalRole;
+        }
+
+        public String getTeamRole() {
+            return teamRole;
+        }
+
+        public void setTeamRole(String teamRole) {
+            this.teamRole = teamRole;
         }
     }
 }

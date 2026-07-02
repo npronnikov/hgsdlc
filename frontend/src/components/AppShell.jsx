@@ -3,6 +3,7 @@ import { Layout, Menu, Space, Avatar, Typography, Dropdown, Spin } from 'antd';
 import {
   ApartmentOutlined,
   AuditOutlined,
+  BulbOutlined,
   CalendarOutlined,
   DeploymentUnitOutlined,
   ExperimentOutlined,
@@ -20,6 +21,15 @@ import {
 } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.jsx';
+import {
+  canManageUsers,
+  canUseBenchmark,
+  canUseProductLaunch,
+  canUseRunConsole,
+  canViewPublicationQueue,
+  getUserRoles,
+  isProductOwner,
+} from '../auth/roleModel.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { apiRequest } from '../api/request.js';
 import { consumeJustLoggedIn } from '../loginTransition.js';
@@ -32,25 +42,28 @@ const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
 
 function buildNavItems(userRoles) {
-  const isProductOwnerOnly = userRoles.includes('PRODUCT_OWNER') && !userRoles.includes('ADMIN');
-  return [
+  const items = [
     { key: '/projects', icon: <ProjectOutlined />, label: 'Projects' },
     { key: '/flows', icon: <ApartmentOutlined />, label: 'Flows' },
     { key: '/rules', icon: <AuditOutlined />, label: 'Rules' },
     { key: '/skills', icon: <RobotOutlined />, label: 'Skills' },
-    { key: '/benchmark', icon: <ExperimentOutlined />, label: 'Benchmark' },
-    { key: '/requests', icon: <GithubOutlined />, label: 'Catalog Requests' },
-    { key: isProductOwnerOnly ? '/product-pipeline' : '/run-launch', icon: <PlayCircleOutlined />, label: 'Run Launch' },
-    { key: '/schedule', icon: <CalendarOutlined />, label: 'Schedule Run' },
-    { key: '/run-console', icon: <DeploymentUnitOutlined />, label: 'Runs' },
   ];
+  if (canUseBenchmark({ roles: userRoles })) {
+    items.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: 'Benchmark' });
+  }
+  if (canViewPublicationQueue({ roles: userRoles })) {
+    items.push({ key: '/requests', icon: <GithubOutlined />, label: 'Catalog Requests' });
+  }
+  if (canUseProductLaunch({ roles: userRoles })) {
+    items.push({ key: '/product-pipeline', icon: <BulbOutlined />, label: 'Idea to Dev' });
+  }
+  if (canUseRunConsole({ roles: userRoles })) {
+    items.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: 'Run Launch' });
+    items.push({ key: '/schedule', icon: <CalendarOutlined />, label: 'Schedule Run' });
+    items.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: 'Runs' });
+  }
+  return items;
 }
-
-const NAV_ITEM_ALLOWED_ROLES = {
-  '/rules': ['ADMIN', 'FLOW_CONFIGURATOR', 'TECH_APPROVER'],
-  '/skills': ['ADMIN', 'FLOW_CONFIGURATOR', 'TECH_APPROVER'],
-  '/requests': ['ADMIN', 'FLOW_CONFIGURATOR', 'TECH_APPROVER'],
-};
 
 const routeMeta = {
   '/overview': { title: 'Overview', menuKey: '/overview' },
@@ -107,12 +120,8 @@ export default function AppShell() {
   const [autonomyProjectLabel, setAutonomyProjectLabel] = useState(null);
   const [logoAnimation, setLogoAnimation] = useState(null);
   const [entering, setEntering] = useState(() => consumeJustLoggedIn());
-  const userRoles = user?.roles || [];
-  const navItems = buildNavItems(userRoles).filter((item) => {
-    const allowedRoles = NAV_ITEM_ALLOWED_ROLES[item.key];
-    if (!allowedRoles) return true;
-    return allowedRoles.some((role) => userRoles.includes(role));
-  });
+  const userRoles = getUserRoles(user);
+  const navItems = buildNavItems(userRoles);
   const ruleIdFromPath = location.pathname.startsWith('/rules/') ? location.pathname.split('/')[2] : null;
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
@@ -159,7 +168,7 @@ export default function AppShell() {
   const displayName = user?.username || 'User';
   const bottomNavItems = [
     { key: '/settings', icon: <SettingOutlined />, label: 'Settings' },
-    ...(userRoles.includes('ADMIN') ? [{ key: '/users', icon: <TeamOutlined />, label: 'Users' }] : []),
+    ...(canManageUsers(user) ? [{ key: '/users', icon: <TeamOutlined />, label: 'Users' }] : []),
   ];
   const userMenuItems = [
     {

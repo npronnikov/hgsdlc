@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -66,6 +67,7 @@ class RunLifecycleServiceTest {
     private RunPublishService runPublishService;
     private CreateRunValidator createRunValidator;
     private RevisitWorkspaceService revisitWorkspaceService;
+    private AuthorizationService authorizationService;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -84,6 +86,7 @@ class RunLifecycleServiceTest {
         runPublishService = Mockito.mock(RunPublishService.class);
         createRunValidator = Mockito.mock(CreateRunValidator.class);
         revisitWorkspaceService = Mockito.mock(RevisitWorkspaceService.class);
+        authorizationService = Mockito.mock(AuthorizationService.class);
 
         service = new RunLifecycleService(
                 runRepository,
@@ -106,7 +109,8 @@ class RunLifecycleServiceTest {
                 revisitWorkspaceService,
                 projectRepository,
                 new AiInstructionEnvVarScanner(),
-                Mockito.mock(HookDispatchService.class)
+                Mockito.mock(HookDispatchService.class),
+                authorizationService
         );
     }
 
@@ -115,9 +119,8 @@ class RunLifecycleServiceTest {
         UUID projectId = UUID.randomUUID();
         CreateRunCommand command = new CreateRunCommand(
                 projectId, "main", "missing-flow@1.0", "Implement feature",
-                "isolated_attempt_sessions", "local", null, null, false
+                "run_console", "isolated_attempt_sessions", "local", null, null, false
         );
-        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
 
         Project project = Project.builder()
                 .id(projectId)
@@ -132,7 +135,7 @@ class RunLifecycleServiceTest {
         Mockito.when(flowVersionRepository.findFirstByCanonicalName("missing-flow@1.0"))
                 .thenReturn(Optional.empty());
 
-        Assertions.assertThrows(NotFoundException.class, () -> service.createRun(command, user));
+        Assertions.assertThrows(NotFoundException.class, () -> service.createRun(command, null));
     }
 
     @Test
@@ -140,9 +143,8 @@ class RunLifecycleServiceTest {
         UUID projectId = UUID.randomUUID();
         CreateRunCommand command = new CreateRunCommand(
                 projectId, "main", "my-flow@1.0", "Implement feature",
-                "isolated_attempt_sessions", "local", null, null, false
+                "run_console", "isolated_attempt_sessions", "local", null, null, false
         );
-        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
 
         Project project = Project.builder()
                 .id(projectId)
@@ -183,7 +185,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq(projectId), Mockito.any(), Mockito.any()
         )).thenReturn(true);
 
-        Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, user));
+        Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, null));
     }
 
     @Test
@@ -194,6 +196,7 @@ class RunLifecycleServiceTest {
                 "main",
                 "my-flow@1.0",
                 "Implement feature",
+                "run_console",
                 "isolated_attempt_sessions",
                 "local",
                 null,
@@ -202,7 +205,6 @@ class RunLifecycleServiceTest {
                 Map.of("ticket", "ABC-1"),
                 false
         );
-        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
 
         Project project = Project.builder()
                 .id(projectId)
@@ -246,7 +248,7 @@ class RunLifecycleServiceTest {
         Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
         Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
 
-        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, user));
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
         Assertions.assertTrue(ex.getMessage().contains("Missing env variables"));
         Assertions.assertTrue(ex.getMessage().contains("team"));
     }
@@ -259,13 +261,13 @@ class RunLifecycleServiceTest {
                 "main",
                 "codex-flow@1.0",
                 "Implement feature",
+                "run_console",
                 "shared_run_session",
                 "local",
                 null,
                 null,
                 false
         );
-        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
 
         Project project = Project.builder()
                 .id(projectId)
@@ -304,7 +306,7 @@ class RunLifecycleServiceTest {
         Mockito.when(createRunValidator.resolveAiSessionMode("shared_run_session"))
                 .thenReturn(AiSessionMode.SHARED_RUN_SESSION);
 
-        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, user));
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
 
         Assertions.assertEquals(
                 "shared_run_session is not supported for codex; use isolated_attempt_sessions",

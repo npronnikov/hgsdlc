@@ -3,14 +3,22 @@ package ru.hgd.sdlc.adapters.rest.auth;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.auth.command.LoginCommand;
 import ru.hgd.sdlc.application.auth.result.LoginResult;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.team.Team;
 
 import java.util.Comparator;
 import java.util.List;
 
 @Component
 public class AuthRestMapper {
+    private final TeamRepository teamRepository;
+
+    public AuthRestMapper(TeamRepository teamRepository) {
+        this.teamRepository = teamRepository;
+    }
+
     public LoginCommand toLoginCommand(LoginRequest request) {
         return new LoginCommand(request.getUsername(), request.getPassword());
     }
@@ -27,6 +35,12 @@ public class AuthRestMapper {
         String primaryRole = roleNames.contains(Role.ADMIN.name())
                 ? Role.ADMIN.name()
                 : (user.getRole() == null ? (roleNames.isEmpty() ? null : roleNames.get(0)) : user.getRole().name());
-        return new AuthUserResponse(user.getId(), user.getUsername(), primaryRole, roleNames);
+        Team team = user.getTeamId() == null ? null : teamRepository.findById(user.getTeamId()).orElse(null);
+        AuthUserResponse response = new AuthUserResponse(user.getId(), user.getUsername(), primaryRole, roleNames);
+        response.setGlobalRole(user.getGlobalRole() == null ? null : user.getGlobalRole().name());
+        response.setTeamRole(user.getTeamRole() == null ? null : user.getTeamRole().name());
+        response.setTeamId(user.getTeamId());
+        response.setTeamName(team == null ? null : team.getName());
+        return response;
     }
 }

@@ -25,21 +25,21 @@ auth:
   session-ttl-seconds: 86400
   seed-users:
     - username: admin
-      display-name: All Roles
+      display-name: Admin
       password: admin
-      roles: [ADMIN, FLOW_CONFIGURATOR, PRODUCT_OWNER, TECH_APPROVER]
+      global-role: ADMIN
     - username: flow_configurator
       display-name: Flow Configurator
       password: admin
-      roles: [FLOW_CONFIGURATOR]
+      global-role: FLOW_CONFIGURATOR
     - username: product_owner
       display-name: Product Owner
       password: admin
-      roles: [PRODUCT_OWNER]
-    - username: tech_approver
-      display-name: Tech Approver
+      team-role: PRODUCT_OWNER
+    - username: team_member
+      display-name: Team Member
       password: admin
-      roles: [TECH_APPROVER]
+      team-role: TEAM_MEMBER
 
 logging:
   file:

@@ -24,6 +24,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
@@ -92,6 +93,7 @@ public class RunStateTxService {
             String targetBranch,
             String flowCanonicalName,
             String flowSnapshotJson,
+            RunLaunchSource launchSource,
             AiSessionMode aiSessionMode,
             String runSessionId,
             RunPublishMode publishMode,
@@ -119,6 +121,7 @@ public class RunStateTxService {
                 .targetBranch(targetBranch)
                 .flowCanonicalName(flowCanonicalName)
                 .flowSnapshotJson(flowSnapshotJson)
+                .launchSource(launchSource)
                 .aiSessionMode(aiSessionMode)
                 .runSessionId(runSessionId)
                 .publishMode(publishMode)
@@ -153,6 +156,7 @@ public class RunStateTxService {
                         "project_id", projectId,
                         "target_branch", targetBranch,
                         "flow_canonical_name", flowCanonicalName,
+                        "launch_source", launchSource == null ? null : launchSource.apiValue(),
                         "ai_session_mode", aiSessionMode == null ? null : aiSessionMode.apiValue(),
                         "run_session_id", runSessionId,
                         "publish_mode", publishMode == null ? null : publishMode.name().toLowerCase(Locale.ROOT),
@@ -171,6 +175,7 @@ public class RunStateTxService {
             String targetBranch,
             String flowCanonicalName,
             String flowSnapshotJson,
+            RunLaunchSource launchSource,
             AiSessionMode aiSessionMode,
             String runSessionId,
             RunPublishMode publishMode,
@@ -195,6 +200,7 @@ public class RunStateTxService {
                 targetBranch,
                 flowCanonicalName,
                 flowSnapshotJson,
+                launchSource,
                 aiSessionMode,
                 runSessionId,
                 publishMode,
@@ -225,6 +231,7 @@ public class RunStateTxService {
             String targetBranch,
             String flowCanonicalName,
             String flowSnapshotJson,
+            RunLaunchSource launchSource,
             AiSessionMode aiSessionMode,
             String runSessionId,
             RunPublishMode publishMode,
@@ -248,6 +255,7 @@ public class RunStateTxService {
                 targetBranch,
                 flowCanonicalName,
                 flowSnapshotJson,
+                launchSource,
                 aiSessionMode,
                 runSessionId,
                 publishMode,

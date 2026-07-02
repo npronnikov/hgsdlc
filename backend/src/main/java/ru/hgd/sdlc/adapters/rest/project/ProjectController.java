@@ -1,13 +1,18 @@
 package ru.hgd.sdlc.adapters.rest.project;
 
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectAutonomyQueryUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueryUseCase;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.time.Instant;
 import java.util.List;
@@ -21,55 +26,71 @@ public class ProjectController {
     private final ProjectCommandUseCase projectCommandUseCase;
     private final ExecutionListUseCase executionListUseCase;
     private final ProjectRestMapper mapper;
+    private final AuthorizationService authorizationService;
 
     public ProjectController(
             ProjectQueryUseCase projectQueryUseCase,
             ProjectAutonomyQueryUseCase projectAutonomyQueryUseCase,
             ProjectCommandUseCase projectCommandUseCase,
             ExecutionListUseCase executionListUseCase,
-            ProjectRestMapper mapper
+            ProjectRestMapper mapper,
+            AuthorizationService authorizationService
     ) {
         this.projectQueryUseCase = projectQueryUseCase;
         this.projectAutonomyQueryUseCase = projectAutonomyQueryUseCase;
         this.projectCommandUseCase = projectCommandUseCase;
         this.executionListUseCase = executionListUseCase;
         this.mapper = mapper;
+        this.authorizationService = authorizationService;
     }
 
     @GetMapping
-    public List<ProjectSummaryResponse> list() {
-        return projectQueryUseCase.list(mapper.toListProjectsQuery()).stream()
+    public List<ProjectSummaryResponse> list(@AuthenticationPrincipal User user) {
+        return authorizationService.listAccessibleProjects(user).stream()
                 .map(mapper::toProjectSummaryResponse)
                 .toList();
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR','PRODUCT_OWNER')")
-    public ProjectResponse create(@RequestBody ProjectCreateRequest request) {
-        return mapper.toProjectResponse(projectCommandUseCase.create(mapper.toCreateProjectCommand(request)));
+    public ProjectResponse create(@RequestBody ProjectCreateRequest request, @AuthenticationPrincipal User user) {
+        UUID resolvedTeamId = authorizationService.resolveProjectTeamIdForCreate(user, request == null ? null : request.teamId());
+        ProjectCreateRequest effectiveRequest = request == null
+                ? null
+                : new ProjectCreateRequest(request.name(), request.description(), request.repoUrl(), request.defaultBranch(), resolvedTeamId);
+        return mapper.toProjectResponse(projectCommandUseCase.create(mapper.toCreateProjectCommand(effectiveRequest)));
     }
 
     @GetMapping("/{projectId}")
-    public ProjectResponse get(@PathVariable UUID projectId) {
-        return mapper.toProjectResponse(projectQueryUseCase.get(mapper.toGetProjectQuery(projectId)));
+    public ProjectResponse get(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
+        Project project = authorizationService.requireProjectView(projectId, user);
+        return mapper.toProjectResponse(project);
     }
 
     @PatchMapping("/{projectId}")
     public ProjectResponse update(
             @PathVariable UUID projectId,
-            @RequestBody ProjectUpdateRequest request
+            @RequestBody ProjectUpdateRequest request,
+            @AuthenticationPrincipal User user
     ) {
+        Project project = authorizationService.requireProjectEdit(projectId, user);
+        if (request != null
+                && request.teamId() != null
+                && !request.teamId().equals(project.getTeamId())
+                && !user.hasGlobalRole(GlobalRole.ADMIN)) {
+            throw new ForbiddenException("Only ADMIN can change project team");
+        }
         return mapper.toProjectResponse(projectCommandUseCase.update(mapper.toUpdateProjectCommand(projectId, request)));
     }
 
     @PostMapping("/{projectId}/archive")
-    public ProjectResponse archive(@PathVariable UUID projectId) {
+    public ProjectResponse archive(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
+        authorizationService.requireProjectArchive(projectId, user);
         return mapper.toProjectResponse(projectCommandUseCase.archive(mapper.toArchiveProjectCommand(projectId)));
     }
 
     @DeleteMapping("/{projectId}")
-    @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR','PRODUCT_OWNER')")
-    public ResponseEntity<Void> delete(@PathVariable UUID projectId) {
+    public ResponseEntity<Void> delete(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
+        authorizationService.requireProjectArchive(projectId, user);
         projectCommandUseCase.delete(mapper.toDeleteProjectCommand(projectId));
         return ResponseEntity.noContent().build();
     }
@@ -77,10 +98,11 @@ public class ProjectController {
     @GetMapping("/{projectId}/runs")
     public List<RunSummaryResponse> runs(
             @PathVariable UUID projectId,
+            @AuthenticationPrincipal User user,
             @RequestParam(name = "limit", defaultValue = "10") int limit
     ) {
-        projectQueryUseCase.get(mapper.toGetProjectQuery(projectId));
-        return executionListUseCase.findRunsByProject(projectId, limit).stream()
+        authorizationService.requireProjectView(projectId, user);
+        return authorizationService.listAccessibleRunsByProject(projectId, user, limit).stream()
                 .map((run) -> new RunSummaryResponse(
                         run.getId(),
                         run.getStatus().name().toLowerCase(),
@@ -93,8 +115,10 @@ public class ProjectController {
     @GetMapping("/{projectId}/autonomy")
     public ProjectAutonomyResponse autonomy(
             @PathVariable UUID projectId,
+            @AuthenticationPrincipal User user,
             @RequestParam(name = "period", defaultValue = "30d") String period
     ) {
+        authorizationService.requireProjectView(projectId, user);
         return mapper.toProjectAutonomyResponse(
                 projectAutonomyQueryUseCase.getAutonomy(mapper.toGetProjectAutonomyQuery(projectId, period))
         );

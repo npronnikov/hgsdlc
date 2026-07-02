@@ -32,7 +32,7 @@ import java.util.Set;
 @Component
 public class GateDecisionPolicyService {
 
-    private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TECH_APPROVER.name());
+    private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TEAM_MEMBER.name());
 
     private final ObjectMapper objectMapper;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -84,6 +84,9 @@ public class GateDecisionPolicyService {
     }
 
     public void enforceGateRole(NodeModel node, User user) {
+        if (isPlatformOperator(user)) {
+            return;
+        }
         List<String> allowedRoles = resolveAllowedRoles(node);
         if (user == null || !user.hasAnyRoleName(allowedRoles)) {
             throw new ForbiddenException("Actor role is not allowed for this gate");
@@ -281,6 +284,10 @@ public class GateDecisionPolicyService {
             return DEFAULT_GATE_ALLOWED_ROLES;
         }
         return normalized;
+    }
+
+    private boolean isPlatformOperator(User user) {
+        return user != null && user.hasRole(Role.ADMIN);
     }
 
     public record ReworkPlan(

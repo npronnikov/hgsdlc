@@ -124,7 +124,7 @@ export const gates = [
     title: 'Approve requirements',
     run: 'run-0041',
     status: 'awaiting_decision',
-    role: 'TECH_APPROVER',
+    role: 'TEAM_MEMBER',
   },
   {
     key: 'g2',

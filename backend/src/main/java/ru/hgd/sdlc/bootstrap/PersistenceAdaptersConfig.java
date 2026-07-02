@@ -28,6 +28,8 @@ import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.team.TeamRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.webhook.*;
@@ -43,6 +45,7 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
@@ -106,6 +109,11 @@ public class PersistenceAdaptersConfig {
     @Bean
     public ProjectRepository projectRepository(ProjectJpaRepository projectRepository) {
         return new ProjectRepositoryImpl(projectRepository);
+    }
+
+    @Bean
+    public TeamRepository teamRepository(TeamJpaRepository teamRepository) {
+        return new TeamRepositoryImpl(teamRepository);
     }
 
     @Bean

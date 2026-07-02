@@ -6,6 +6,13 @@ import { Spin } from 'antd';
 import AppShell from './components/AppShell.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Login from './pages/Login.jsx';
+import {
+  canManageUsers,
+  canUseBenchmark,
+  canUseProductLaunch,
+  canUseRunConsole,
+  hasAnyRole,
+} from './auth/roleModel.js';
 // Code-splitting (H5): страницы грузятся лениво, чтобы не тянуть весь UI
 // (monaco/mermaid/reactflow + 2200-строчные страницы) в стартовый бандл.
 // Login оставлен eager — он нужен на первом рендере.
@@ -57,7 +64,7 @@ function RequireAuth({ children }) {
 
 function RequireRole({ role, children }) {
   const { user } = useAuth();
-  if (!user?.roles?.includes(role)) {
+  if (!hasAnyRole(user, [role])) {
     return <Navigate to="/overview" replace />;
   }
   return children;
@@ -65,8 +72,32 @@ function RequireRole({ role, children }) {
 
 function RequireAnyRole({ roles, children }) {
   const { user } = useAuth();
-  const hasAllowedRole = roles.some((role) => user?.roles?.includes(role));
+  const hasAllowedRole = hasAnyRole(user, roles);
   if (!hasAllowedRole) {
+    return <Navigate to="/overview" replace />;
+  }
+  return children;
+}
+
+function RequireProductLaunch({ children }) {
+  const { user } = useAuth();
+  if (!canUseProductLaunch(user)) {
+    return <Navigate to="/overview" replace />;
+  }
+  return children;
+}
+
+function RequireRunConsole({ children }) {
+  const { user } = useAuth();
+  if (!canUseRunConsole(user)) {
+    return <Navigate to="/overview" replace />;
+  }
+  return children;
+}
+
+function RequireBenchmark({ children }) {
+  const { user } = useAuth();
+  if (!canUseBenchmark(user)) {
     return <Navigate to="/overview" replace />;
   }
   return children;
@@ -171,10 +202,38 @@ export default function App() {
                 </RequireAnyRole>
               )}
             />
-            <Route path="requests" element={<Requests />} />
-            <Route path="run-launch" element={<RunLaunch />} />
-            <Route path="run-console" element={<RunConsole />} />
-            <Route path="schedule" element={<Schedule />} />
+            <Route
+              path="requests"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <Requests />
+                </RequireAnyRole>
+              )}
+            />
+            <Route
+              path="run-launch"
+              element={(
+                <RequireRunConsole>
+                  <RunLaunch />
+                </RequireRunConsole>
+              )}
+            />
+            <Route
+              path="run-console"
+              element={(
+                <RequireRunConsole>
+                  <RunConsole />
+                </RequireRunConsole>
+              )}
+            />
+            <Route
+              path="schedule"
+              element={(
+                <RequireRunConsole>
+                  <Schedule />
+                </RequireRunConsole>
+              )}
+            />
             <Route path="settings" element={<Settings />} />
             <Route path="gates-inbox" element={<GatesInbox />} />
             <Route path="gate-input" element={<HumanGate />} />
@@ -188,10 +247,38 @@ export default function App() {
             <Route path="autonomy" element={<Navigate to="/projects" replace />} />
             <Route path="projects/:projectId/autonomy" element={<Autonomy />} />
             <Route path="delta-summary" element={<DeltaSummary />} />
-            <Route path="product-pipeline" element={<ProductPipelineMvp />} />
-            <Route path="benchmark" element={<Benchmark />} />
-            <Route path="benchmark/:caseId" element={<BenchmarkLab />} />
-            <Route path="benchmark/lab/:caseId" element={<LegacyBenchmarkLabRedirect />} />
+            <Route
+              path="product-pipeline"
+              element={(
+                <RequireProductLaunch>
+                  <ProductPipelineMvp />
+                </RequireProductLaunch>
+              )}
+            />
+            <Route
+              path="benchmark"
+              element={(
+                <RequireBenchmark>
+                  <Benchmark />
+                </RequireBenchmark>
+              )}
+            />
+            <Route
+              path="benchmark/:caseId"
+              element={(
+                <RequireBenchmark>
+                  <BenchmarkLab />
+                </RequireBenchmark>
+              )}
+            />
+            <Route
+              path="benchmark/lab/:caseId"
+              element={(
+                <RequireBenchmark>
+                  <LegacyBenchmarkLabRedirect />
+                </RequireBenchmark>
+              )}
+            />
             <Route path="flow-debug" element={<FlowDebugger />} />
             <Route
               path="users"
