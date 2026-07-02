@@ -4,6 +4,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.team.Team;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -24,6 +25,11 @@ public class TeamRepositoryImpl implements TeamRepository {
     @Override
     public Optional<Team> findDefaultTeam() {
         return repository.findByDefaultTeamTrue();
+    }
+
+    @Override
+    public List<Team> findAllById(Collection<UUID> ids) {
+        return repository.findAllById(ids);
     }
 
     @Override

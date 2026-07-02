@@ -303,11 +303,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("ctrl-po-product-ui-flow", terminalOnlyFlowYaml("ctrl-po-product-ui-flow"), "complete");
 
         String body = objectMapper.writeValueAsString(Map.of(
-                "project_id", ownProject.getId(),
                 "target_branch", "main",
                 "flow_canonical_name", flow.getCanonicalName(),
                 "feature_request", "PO launches from product UI endpoint",
-                "launch_source", "run_console",
                 "ai_session_mode", "isolated_attempt_sessions",
                 "publish_mode", "local"
         ));

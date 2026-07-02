@@ -433,7 +433,6 @@ public abstract class RuntimeIntegrationTestBase {
         payload.put("target_branch", "main");
         payload.put("flow_canonical_name", flowCanonicalName);
         payload.put("feature_request", featureRequest);
-        payload.put("launch_source", "run_console");
         payload.put("ai_session_mode", aiSessionMode);
         payload.put("publish_mode", "local");
         if (gateMode != null && !gateMode.isBlank()) {

@@ -22,8 +22,11 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.team.Team;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -116,6 +119,43 @@ public class AuthorizationService {
         return new ProjectTeamRef(project.getTeamId(), team == null ? null : team.getName());
     }
 
+    public Map<UUID, ProjectTeamRef> resolveProjectTeamRefs(Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) {
+            return Map.of();
+        }
+        List<UUID> resolvedProjectIds = projectIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (resolvedProjectIds.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<UUID, Project> projectsById = projectRepository.findAllById(resolvedProjectIds).stream()
+                .collect(LinkedHashMap::new, (acc, project) -> acc.put(project.getId(), project), Map::putAll);
+        List<UUID> teamIds = projectsById.values().stream()
+                .map(Project::getTeamId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<UUID, Team> teamsById = teamIds.isEmpty()
+                ? Map.of()
+                : teamRepository.findAllById(teamIds).stream()
+                        .collect(LinkedHashMap::new, (acc, team) -> acc.put(team.getId(), team), Map::putAll);
+
+        Map<UUID, ProjectTeamRef> refsByProjectId = new LinkedHashMap<>();
+        for (UUID projectId : resolvedProjectIds) {
+            Project project = projectsById.get(projectId);
+            if (project == null || project.getTeamId() == null) {
+                refsByProjectId.put(projectId, ProjectTeamRef.empty());
+                continue;
+            }
+            Team team = teamsById.get(project.getTeamId());
+            refsByProjectId.put(projectId, new ProjectTeamRef(project.getTeamId(), team == null ? null : team.getName()));
+        }
+        return refsByProjectId;
+    }
+
     public UUID resolveProjectTeamIdForCreate(User user, UUID requestedTeamId) {
         requireAuthenticated(user, "Authentication is required to create projects");
         if (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR)) {
@@ -145,11 +185,7 @@ public class AuthorizationService {
     }
 
     public Project requireProjectEdit(UUID projectId, User user) {
-        Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
-        if (user.hasTeamRole(TeamRole.TEAM_MEMBER)) {
-            throw new ForbiddenException("TEAM_MEMBER cannot edit projects");
-        }
-        return project;
+        return requireScopedProject(projectId, user, false, "Project not found: " + projectId);
     }
 
     public Project requireProjectArchive(UUID projectId, User user) {

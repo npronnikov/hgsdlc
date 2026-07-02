@@ -6,7 +6,7 @@ import Settings from './Settings.jsx';
 import { apiRequest } from '../api/request.js';
 
 const authState = {
-  user: { roles: ['FLOW_CONFIGURATOR'] },
+  user: { roles: ['TEAM_MEMBER'] },
 };
 
 vi.mock('../api/request.js', () => ({ apiRequest: vi.fn() }));
@@ -49,7 +49,7 @@ describe('Settings read-only mode for non-admin users', () => {
   const originalGetComputedStyle = window.getComputedStyle;
 
   beforeEach(() => {
-    authState.user = { roles: ['FLOW_CONFIGURATOR'] };
+    authState.user = { roles: ['TEAM_MEMBER'] };
     apiRequest.mockReset();
     window.getComputedStyle = (element) => originalGetComputedStyle(element);
     apiRequest.mockImplementation(async (path) => {

@@ -58,13 +58,10 @@ public class RuntimeController {
     @ResponseStatus(HttpStatus.CREATED)
     public RunCreateResponse createProjectRun(
             @PathVariable UUID projectId,
-            @RequestBody RunCreateRequest request,
+            @RequestBody ProjectRunCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        if (request != null && request.projectId() != null && !projectId.equals(request.projectId())) {
-            throw new ValidationException("project_id in body must match projectId in path");
-        }
-        return createRunInternal(request, projectId, RunLaunchSource.PRODUCT_UI, user);
+        return createRunInternal(toRunCreateRequest(projectId, request), projectId, RunLaunchSource.PRODUCT_UI, user);
     }
 
     @GetMapping("/runs/{runId}")
@@ -81,17 +78,8 @@ public class RuntimeController {
             @RequestParam(name = "limit", defaultValue = "20") int limit,
             @AuthenticationPrincipal User user
     ) {
-        return authorizationService.listAccessibleRuns(user, limit).stream()
-                .map((run) -> {
-                    var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-                    return mapper.toRunResponse(
-                            run,
-                            executionQueryUseCase.findCurrentGate(run.getId()).orElse(null),
-                            team.teamId(),
-                            team.teamName()
-                    );
-                })
-                .toList();
+        List<RunEntity> runs = authorizationService.listAccessibleRuns(user, limit);
+        return toRunResponses(runs);
     }
 
     @PostMapping("/runs/purge")
@@ -113,17 +101,7 @@ public class RuntimeController {
             @RequestParam(name = "limit", defaultValue = "50") int limit,
             @AuthenticationPrincipal User user
     ) {
-        return executionQueryUseCase.findDebugRuns(canonicalName, limit, user).stream()
-                .map((run) -> {
-                    var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-                    return mapper.toRunResponse(
-                            run,
-                            executionQueryUseCase.findCurrentGate(run.getId()).orElse(null),
-                            team.teamId(),
-                            team.teamName()
-                    );
-                })
-                .toList();
+        return toRunResponses(executionQueryUseCase.findDebugRuns(canonicalName, limit, user));
     }
 
     @PostMapping("/runs/{runId}/resume")
@@ -459,7 +437,20 @@ public class RuntimeController {
             @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("feature_request") String featureRequest,
-            @JsonProperty("launch_source") String launchSource,
+            @JsonProperty("ai_session_mode") String aiSessionMode,
+            @JsonProperty("publish_mode") String publishMode,
+            @JsonProperty("gate_mode") String gateMode,
+            @JsonProperty("work_branch") String workBranch,
+            @JsonProperty("pr_commit_strategy") String prCommitStrategy,
+            @JsonProperty("env") Map<String, Object> env,
+            @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
+            @JsonProperty("debug_mode") Boolean debugMode
+    ) {}
+
+    public record ProjectRunCreateRequest(
+            @JsonProperty("target_branch") String targetBranch,
+            @JsonProperty("flow_canonical_name") String flowCanonicalName,
+            @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("gate_mode") String gateMode,
@@ -496,6 +487,43 @@ public class RuntimeController {
             executionCommandUseCase.dispatchStartRun(run.getId());
         }
         return created;
+    }
+
+    private List<RunResponse> toRunResponses(List<RunEntity> runs) {
+        Map<UUID, AuthorizationService.ProjectTeamRef> teamRefsByProjectId = authorizationService.resolveProjectTeamRefs(
+                runs.stream().map(RunEntity::getProjectId).toList()
+        );
+        return runs.stream()
+                .map((run) -> {
+                    var team = teamRefsByProjectId.getOrDefault(run.getProjectId(), AuthorizationService.ProjectTeamRef.empty());
+                    return mapper.toRunResponse(
+                            run,
+                            executionQueryUseCase.findCurrentGate(run.getId()).orElse(null),
+                            team.teamId(),
+                            team.teamName()
+                    );
+                })
+                .toList();
+    }
+
+    private RunCreateRequest toRunCreateRequest(UUID projectId, ProjectRunCreateRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return new RunCreateRequest(
+                projectId,
+                request.targetBranch(),
+                request.flowCanonicalName(),
+                request.featureRequest(),
+                request.aiSessionMode(),
+                request.publishMode(),
+                request.gateMode(),
+                request.workBranch(),
+                request.prCommitStrategy(),
+                request.env(),
+                request.outboundHooks(),
+                request.debugMode()
+        );
     }
 
     public record RunOutboundHookRequest(

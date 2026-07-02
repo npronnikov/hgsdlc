@@ -16,6 +16,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.team.Team;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -119,5 +120,42 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                         .content(createPayload))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.message").value("TEAM_MEMBER can create projects only in own team"));
+    }
+
+    @Test
+    void teamMemberCanUpdateOwnTeamProject() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "team_member_update_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/member-update.git", ownTeam.getId());
+
+        String updatePayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Updated by Team Member",
+                "description", "Team member can update own project",
+                "resource_version", project.getResourceVersion()
+        ));
+
+        mockMvc.perform(patch("/api/projects/{projectId}", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updatePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("Updated by Team Member"))
+                .andExpect(jsonPath("$.data.description").value("Team member can update own project"));
+    }
+
+    @Test
+    void teamMemberCanArchiveOwnTeamProject() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "team_member_archive_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/member-archive.git", ownTeam.getId());
+
+        mockMvc.perform(post("/api/projects/{projectId}/archive", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("archived"));
     }
 }

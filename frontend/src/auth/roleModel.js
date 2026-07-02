@@ -66,7 +66,7 @@ export function canUseBenchmark(user) {
 }
 
 export function canEditSettings(user) {
-  return isAdmin(user);
+  return isPlatformOperator(user);
 }
 
 function buildPath(pathname, params = {}) {

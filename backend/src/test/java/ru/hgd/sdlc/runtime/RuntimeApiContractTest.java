@@ -26,6 +26,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
@@ -469,6 +470,26 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 null
         );
         assertEquals(RunGateMode.REQUIRE_ALL_GATES, runRepository.findById(runId).orElseThrow().getGateMode());
+    }
+
+    @Test
+    void runCreateRequestContractDoesNotExposeLaunchSourceField() {
+        List<String> componentNames = List.of(RuntimeController.RunCreateRequest.class.getRecordComponents()).stream()
+                .map(component -> component.getName())
+                .toList();
+
+        assertTrue(componentNames.contains("projectId"));
+        assertFalse(componentNames.contains("launchSource"));
+    }
+
+    @Test
+    void projectRunCreateRequestContractOmitsProjectIdAndLaunchSourceFields() {
+        List<String> componentNames = List.of(RuntimeController.ProjectRunCreateRequest.class.getRecordComponents()).stream()
+                .map(component -> component.getName())
+                .toList();
+
+        assertFalse(componentNames.contains("projectId"));
+        assertFalse(componentNames.contains("launchSource"));
     }
 
     @Test

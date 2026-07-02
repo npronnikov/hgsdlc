@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canCreateProject, canUseRunList } from './roleModel.js';
+import { canCreateProject, canEditSettings, canUseRunList } from './roleModel.js';
 
 describe('canCreateProject', () => {
   it('allows team members to create projects', () => {
@@ -10,5 +10,11 @@ describe('canCreateProject', () => {
 describe('canUseRunList', () => {
   it('allows product owners to open the runs list', () => {
     expect(canUseRunList({ roles: ['PRODUCT_OWNER'] })).toBe(true);
+  });
+});
+
+describe('canEditSettings', () => {
+  it('allows flow configurators to edit settings', () => {
+    expect(canEditSettings({ roles: ['FLOW_CONFIGURATOR'] })).toBe(true);
   });
 });
