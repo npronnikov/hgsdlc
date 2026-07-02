@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.execution;
 
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -39,8 +38,7 @@ public class RuntimeIntegrationTestConfig {
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            SettingsService settingsService
     ) {
         return new StubCodingAgentStrategy(
                 ruleRepository,
@@ -49,8 +47,7 @@ public class RuntimeIntegrationTestConfig {
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService,
-                agentWorkspaceQuarantineService
+                settingsService
         );
 
     }
@@ -68,8 +65,7 @@ public class RuntimeIntegrationTestConfig {
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
                 WorkspacePort workspacePort,
-                SettingsService settingsService,
-                AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+                SettingsService settingsService
         ) {
             super(
                     ruleRepository,
@@ -78,8 +74,7 @@ public class RuntimeIntegrationTestConfig {
                     agentPromptBuilder,
                     catalogContentResolver,
                     workspacePort,
-                    settingsService,
-                    agentWorkspaceQuarantineService
+                    settingsService
             );
         }
 

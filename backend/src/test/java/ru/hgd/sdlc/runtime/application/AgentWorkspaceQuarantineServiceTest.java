@@ -458,7 +458,6 @@ class AgentWorkspaceQuarantineServiceTest {
         service.quarantineCurrentAgentWorkspace(run, projectRoot, "flow_only");
         Files.createDirectories(projectRoot.resolve(Path.of(settingsPath).getParent()));
         Files.writeString(projectRoot.resolve(settingsPath), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
-        service.registerRuntimeOwnedPath(run, projectRoot, Path.of("." + agent).resolve("settings.json"));
 
         service.prepareGitCleanView(run, projectRoot);
 
@@ -507,7 +506,6 @@ class AgentWorkspaceQuarantineServiceTest {
         Files.createDirectories(projectRoot.resolve(".qwen"));
         Files.writeString(projectRoot.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
         service.prepareGitCleanView(run, projectRoot);
-        service.registerRuntimeOwnedPath(run, projectRoot, Path.of(".qwen/skills"));
 
         Assertions.assertEquals(
                 "tracked-skill\n",

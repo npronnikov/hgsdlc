@@ -4,12 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.InOrder;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -22,7 +20,6 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -54,8 +51,7 @@ class RunWorkspaceBootstrapTest {
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
-                runWorkspacePaths,
-                Mockito.mock(AgentWorkspaceQuarantineService.class)
+                runWorkspacePaths
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-codex");
@@ -86,7 +82,6 @@ class RunWorkspaceBootstrapTest {
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
-        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
@@ -99,8 +94,7 @@ class RunWorkspaceBootstrapTest {
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
-                runWorkspacePaths,
-                quarantineService
+                runWorkspacePaths
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-qwen");
@@ -136,7 +130,6 @@ class RunWorkspaceBootstrapTest {
 
         bootstrap.ensureWorkspacePrepared(run);
 
-        Mockito.verifyNoInteractions(quarantineService);
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
         // Run diff baseline is captured from HEAD right after checkout, before any node runs.
         Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "abc123");
