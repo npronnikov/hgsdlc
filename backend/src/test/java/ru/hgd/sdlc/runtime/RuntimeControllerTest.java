@@ -271,6 +271,63 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void productOwnerCannotLaunchRunConsoleEndpointEvenWhenPayloadClaimsProductUi() throws Exception {
+        var team = createTeam("po-run-console");
+        String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
+        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        var flow = createPublishedFlow("ctrl-po-run-console-flow", terminalOnlyFlowYaml("ctrl-po-run-console-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", ownProject.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "PO should not use run console endpoint",
+                "launch_source", "product_ui",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local"
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + productOwnerToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void productOwnerCanLaunchFromProductUiEndpointEvenWhenPayloadClaimsRunConsole() throws Exception {
+        var team = createTeam("po-product-ui");
+        String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
+        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        var flow = createPublishedFlow("ctrl-po-product-ui-flow", terminalOnlyFlowYaml("ctrl-po-product-ui-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", ownProject.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "PO launches from product UI endpoint",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local"
+        ));
+
+        var result = mockMvc.perform(post("/api/projects/{projectId}/runs", ownProject.getId())
+                        .header("Authorization", "Bearer " + productOwnerToken)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+        Assertions.assertEquals(RunLaunchSource.PRODUCT_UI, runRepository.findById(runId).orElseThrow().getLaunchSource());
+    }
+
+    @Test
     void createRunWithoutIdempotencyKeyReturns400() throws Exception {
         var flow = createPublishedFlow("ctrl-idempotency-flow", terminalOnlyFlowYaml("ctrl-idempotency-flow"), "complete");
 
@@ -332,6 +389,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/runs/{runId}/resume", foreignRun.getId())
                         .header("Authorization", "Bearer " + teamToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void productOwnerCannotOperateOwnTeamRun() throws Exception {
+        var team = createTeam("po-operate-run");
+        String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
+        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        RunEntity run = persistRun(ownProject, "po-operate-run@1.0", Instant.now().minusSeconds(120), RunStatus.RUNNING, false);
+
+        mockMvc.perform(post("/api/runs/{runId}/cancel", run.getId())
+                        .header("Authorization", "Bearer " + productOwnerToken))
+                .andExpect(status().isForbidden());
     }
 
     @Test

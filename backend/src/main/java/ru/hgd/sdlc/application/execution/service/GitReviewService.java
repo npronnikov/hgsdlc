@@ -298,7 +298,7 @@ public class GitReviewService {
     }
 
     private boolean isPlatformOperator(User user) {
-        return user != null && user.hasRole(Role.ADMIN);
+        return user != null && user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR);
     }
 
     private GateInstanceEntity getGateEntity(UUID gateId) {

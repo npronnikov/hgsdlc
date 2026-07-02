@@ -592,15 +592,13 @@ export default function ProductPipeline() {
       const idempotencyKey = uuidv4();
       const [flowDetails, runResponse] = await Promise.all([
         apiRequest(`/flows/${selectedFlow}`),
-        apiRequest('/runs', {
+        apiRequest(`/projects/${selectedProject}/runs`, {
           method: 'POST',
           headers: { 'Idempotency-Key': idempotencyKey },
           body: JSON.stringify({
-            project_id: selectedProject,
             target_branch: targetBranch,
             flow_canonical_name: flowRecord.canonical_name,
             feature_request: task.trim(),
-            launch_source: 'product_ui',
             ai_session_mode: 'isolated_attempt_sessions',
             publish_mode: 'branch',
           }),

@@ -17,13 +17,17 @@ public class RuntimeRestMapper {
         this.objectMapper = objectMapper;
     }
 
-    public CreateRunCommand toCreateRunCommand(RuntimeController.RunCreateRequest request) {
+    public CreateRunCommand toCreateRunCommand(
+            RuntimeController.RunCreateRequest request,
+            UUID projectId,
+            RunLaunchSource launchSource
+    ) {
         return new CreateRunCommand(
-                request.projectId(),
+                projectId,
                 request.targetBranch(),
                 request.flowCanonicalName(),
                 request.featureRequest(),
-                request.launchSource(),
+                launchSource.apiValue(),
                 request.aiSessionMode(),
                 request.publishMode(),
                 request.gateMode(),

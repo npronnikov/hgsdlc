@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
@@ -49,23 +50,21 @@ public class RuntimeController {
             @RequestBody RunCreateRequest request,
             @AuthenticationPrincipal User user
     ) {
-        if (request == null) {
-            throw new ValidationException("Request body is required");
+        return createRunInternal(request, request == null ? null : request.projectId(), RunLaunchSource.RUN_CONSOLE, user);
+    }
+
+    @PostMapping("/projects/{projectId}/runs")
+    @Idempotent(scope = "runs.project.create")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RunCreateResponse createProjectRun(
+            @PathVariable UUID projectId,
+            @RequestBody RunCreateRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        if (request != null && request.projectId() != null && !projectId.equals(request.projectId())) {
+            throw new ValidationException("project_id in body must match projectId in path");
         }
-        RunEntity run = executionCommandUseCase.createRun(mapper.toCreateRunCommand(request), user);
-        RunCreateResponse created = mapper.toRunCreateResponse(run);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            UUID createdRunId = run.getId();
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    executionCommandUseCase.dispatchStartRun(createdRunId);
-                }
-            });
-        } else {
-            executionCommandUseCase.dispatchStartRun(run.getId());
-        }
-        return created;
+        return createRunInternal(request, projectId, RunLaunchSource.PRODUCT_UI, user);
     }
 
     @GetMapping("/runs/{runId}")
@@ -470,6 +469,34 @@ public class RuntimeController {
             @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode
     ) {}
+
+    private RunCreateResponse createRunInternal(
+            RunCreateRequest request,
+            UUID projectId,
+            RunLaunchSource launchSource,
+            User user
+    ) {
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        RunEntity run = executionCommandUseCase.createRun(
+                mapper.toCreateRunCommand(request, projectId, launchSource),
+                user
+        );
+        RunCreateResponse created = mapper.toRunCreateResponse(run);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            UUID createdRunId = run.getId();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    executionCommandUseCase.dispatchStartRun(createdRunId);
+                }
+            });
+        } else {
+            executionCommandUseCase.dispatchStartRun(run.getId());
+        }
+        return created;
+    }
 
     public record RunOutboundHookRequest(
             @JsonProperty("hook_id") UUID hookId

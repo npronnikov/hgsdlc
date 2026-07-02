@@ -90,4 +90,23 @@ class GateDecisionPolicyServiceTest {
 
         Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, admin));
     }
+
+    @Test
+    void enforceGateRoleAllowsFlowConfiguratorPlatformOperator() {
+        NodeModel node = NodeModel.builder()
+                .id("review-node")
+                .nodeKind("human_approval")
+                .build();
+        User flowConfigurator = User.builder()
+                .id(UUID.randomUUID())
+                .username("flow-configurator")
+                .displayName("Flow Configurator")
+                .globalRole(GlobalRole.FLOW_CONFIGURATOR)
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(java.time.Instant.now())
+                .build();
+
+        Assertions.assertDoesNotThrow(() -> service.enforceGateRole(node, flowConfigurator));
+    }
 }

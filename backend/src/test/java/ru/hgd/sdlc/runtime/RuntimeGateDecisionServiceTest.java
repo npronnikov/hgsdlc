@@ -886,7 +886,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void approveDefaultsToTechApproverWhenAllowedRolesMissing() throws Exception {
+    void approveDefaultsToTechApproverAndAllowsPlatformOperatorWhenAllowedRolesMissing() throws Exception {
         String marker = "DEFAULT_APPROVER_" + UUID.randomUUID().toString().substring(0, 8);
         var flow = createPublishedFlow(
                 "gate-default-tech-approver-approval",
@@ -899,16 +899,22 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
 
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
-        Assertions.assertThrows(
-                ForbiddenException.class,
-                () -> gateDecisionService.approveGate(gate.getId(), command, flowConfigurator)
-        );
+        Assertions.assertDoesNotThrow(() -> gateDecisionService.approveGate(gate.getId(), command, flowConfigurator));
 
-        gateDecisionService.approveGate(gate.getId(), command, techApprover);
+        Project secondProject = createProject(project.getRepoUrl());
+        UUID secondRunId = createRunViaApi(token, secondProject.getId(), flow.getCanonicalName(), "Implement and review again");
+        waitForRunStatus(secondRunId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity secondGate = waitForGateStatus(secondRunId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+        Assertions.assertDoesNotThrow(() -> gateDecisionService.approveGate(
+                        secondGate.getId(),
+                        new ApproveGateCommand(secondGate.getResourceVersion(), "Approve", List.of()),
+                        techApprover
+                )
+        );
     }
 
     @Test
-    void submitInputDefaultsToTechApproverWhenAllowedRolesMissing() throws Exception {
+    void submitInputDefaultsToTechApproverAndAllowsPlatformOperatorWhenAllowedRolesMissing() throws Exception {
         var flow = createPublishedFlow(
                 "gate-default-tech-approver-input",
                 humanInputFlowYamlWithoutAllowedRoles("gate-default-tech-approver-input"),
@@ -937,12 +943,34 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "Answers"
         );
 
-        Assertions.assertThrows(
-                ForbiddenException.class,
-                () -> gateDecisionService.submitInput(gate.getId(), command, flowConfigurator)
-        );
+        Assertions.assertDoesNotThrow(() -> gateDecisionService.submitInput(gate.getId(), command, flowConfigurator));
 
-        gateDecisionService.submitInput(gate.getId(), command, techApprover);
+        Project secondProject = createProject(project.getRepoUrl());
+        UUID secondRunId = createRunViaApi(token, secondProject.getId(), flow.getCanonicalName(), "Collect details again");
+        RunEntity secondRun = waitForRunStatus(secondRunId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity secondGate = waitForGateStatus(secondRunId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        Path secondQuestionsPath = Path.of(secondRun.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve(secondGate.getNodeId())
+                .resolve("attempt-1")
+                .resolve("questions.md");
+        String secondEditedContent = Files.readString(secondQuestionsPath, StandardCharsets.UTF_8) + "\nQ2: answer\n";
+        Assertions.assertDoesNotThrow(() -> gateDecisionService.submitInput(
+                        secondGate.getId(),
+                        new SubmitInputCommand(
+                                secondGate.getResourceVersion(),
+                                List.of(new SubmittedArtifact(
+                                        "questions",
+                                        "questions.md",
+                                        "run",
+                                        encodeBase64(secondEditedContent)
+                                )),
+                                "Answers"
+                        ),
+                        techApprover
+                )
+        );
     }
 
     private String humanInputFlowYaml(String flowId) {

@@ -287,7 +287,7 @@ public class GateDecisionPolicyService {
     }
 
     private boolean isPlatformOperator(User user) {
-        return user != null && user.hasRole(Role.ADMIN);
+        return user != null && user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR);
     }
 
     public record ReworkPlan(

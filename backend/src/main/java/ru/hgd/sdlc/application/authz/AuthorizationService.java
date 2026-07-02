@@ -177,7 +177,11 @@ public class AuthorizationService {
     }
 
     public RunEntity requireRunOperate(UUID runId, User user) {
-        return requireScopedRun(runId, user);
+        RunEntity run = requireScopedRun(runId, user);
+        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot operate runs from run console");
+        }
+        return run;
     }
 
     public GateInstanceEntity requireGateRespond(UUID gateId, User user) {
