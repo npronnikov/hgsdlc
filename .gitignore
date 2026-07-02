@@ -135,7 +135,9 @@ _bmad/*
 .cursor/skills/bmad-*
 .superpowers/*
 sdd-spec-kit/*
-sdd-openspec/*
+sdd-bmad
+sdd-open-spec
 sdd-superpowers/*
 bmad/*
-maister/*
+mAIster
+sdd-superpowers

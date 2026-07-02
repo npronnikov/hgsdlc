@@ -85,20 +85,27 @@ public class SettingsRestMapper {
                 settings.catalogDefaultBranch(),
                 settings.catalogVerifyChecksum(),
                 settings.publishMode(),
-                settings.gitSshPrivateKey(),
+                maskSecret(settings.gitSshPrivateKey()),
                 settings.gitSshPublicKey(),
-                settings.gitSshPassphrase(),
+                maskSecret(settings.gitSshPassphrase()),
                 settings.gitCertificate(),
-                settings.gitCertificateKey(),
+                maskSecret(settings.gitCertificateKey()),
                 settings.gitUsername(),
                 settings.scmProvider(),
                 settings.scmApiBaseUrl(),
-                settings.scmApiToken(),
+                maskSecret(settings.scmApiToken()),
                 settings.localGitUsername(),
                 settings.localGitEmail(),
                 settings.updatedAt(),
                 settings.updatedBy()
         );
+    }
+
+    private String maskSecret(String value) {
+        if (value == null || value.isBlank()) {
+            return value;
+        }
+        return "***";
     }
 
     public SettingsController.PublishModesResponse toPublishModesResponse(List<SettingsService.PublishModeOption> options) {

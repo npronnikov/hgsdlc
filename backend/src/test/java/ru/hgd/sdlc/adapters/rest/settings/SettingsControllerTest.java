@@ -1,7 +1,9 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -23,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class SettingsControllerTest {
+    private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
 
     @Autowired
     private MockMvc mockMvc;
@@ -32,7 +35,7 @@ class SettingsControllerTest {
 
     @Test
     void runtimeAndAgentCommandUseEnvelopeContract() throws Exception {
-        String token = loginAsTestUser();
+        String token = loginAsAdmin();
 
         mockMvc.perform(get("/api/settings/runtime")
                         .header("Authorization", "Bearer " + token))
@@ -48,6 +51,57 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.coding_agent").value("qwen"))
                 .andExpect(jsonPath("$.data.agent_launch_command").exists());
+    }
+
+    @Test
+    void runtimeSettingsRequireOperatorRole() throws Exception {
+        String token = loginAsTeamMember();
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void runtimeResponsesMaskStoredCatalogSecrets() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.ofEntries(
+                Map.entry("catalog_repo_url", "git@example.com:org/repo.git"),
+                Map.entry("catalog_default_branch", "main"),
+                Map.entry("catalog_verify_checksum", false),
+                Map.entry("publish_mode", "direct_push"),
+                Map.entry("git_ssh_private_key", "private-key"),
+                Map.entry("git_ssh_public_key", "public-key"),
+                Map.entry("git_ssh_passphrase", "ssh-passphrase"),
+                Map.entry("git_certificate", "certificate-body"),
+                Map.entry("git_certificate_key", "certificate-key"),
+                Map.entry("git_username", "git-user"),
+                Map.entry("scm_provider", "github"),
+                Map.entry("scm_api_base_url", "https://api.github.com"),
+                Map.entry("scm_api_token", "token-value"),
+                Map.entry("local_git_username", "Local User"),
+                Map.entry("local_git_email", "local@example.com")
+        ));
+
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.git_ssh_private_key").value("***"))
+                .andExpect(jsonPath("$.data.git_ssh_public_key").value("public-key"))
+                .andExpect(jsonPath("$.data.git_ssh_passphrase").value("***"))
+                .andExpect(jsonPath("$.data.git_certificate_key").value("***"))
+                .andExpect(jsonPath("$.data.scm_api_token").value("***"));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.git_ssh_private_key").value("***"))
+                .andExpect(jsonPath("$.data.git_ssh_public_key").value("public-key"))
+                .andExpect(jsonPath("$.data.git_ssh_passphrase").value("***"))
+                .andExpect(jsonPath("$.data.git_certificate_key").value("***"))
+                .andExpect(jsonPath("$.data.scm_api_token").value("***"));
     }
 
     @Test
@@ -123,6 +177,54 @@ class SettingsControllerTest {
         String payload = objectMapper.writeValueAsString(Map.of(
                 "username", "admin",
                 "password", "admin"
+        ));
+
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
+    private String loginAsTeamMember() throws Exception {
+        String adminToken = loginAsAdmin();
+        String username = "settings-member-" + Instant.now().toEpochMilli();
+        String password = "password123";
+        String createBody = objectMapper.writeValueAsString(Map.of(
+                "username", username,
+                "display_name", "Settings Team Member",
+                "password", password,
+                "roles", java.util.List.of("FLOW_CONFIGURATOR")
+        ));
+
+        String createResponse = mockMvc.perform(post("/api/admin/users")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createBody))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String userId = objectMapper.readTree(createResponse).path("data").path("id").asText();
+        String updateBody = objectMapper.writeValueAsString(Map.of(
+                "team_role", "TEAM_MEMBER",
+                "team_id", DEFAULT_TEAM_ID
+        ));
+
+        mockMvc.perform(patch("/api/admin/users/{userId}", userId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updateBody))
+                .andExpect(status().isOk());
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "username", username,
+                "password", password
         ));
 
         String response = mockMvc.perform(post("/api/auth/login")
