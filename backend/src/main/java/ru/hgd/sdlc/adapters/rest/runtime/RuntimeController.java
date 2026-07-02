@@ -145,6 +145,7 @@ public class RuntimeController {
     public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
+        executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         return mapper.toRunResponse(run, currentGate);
     }
@@ -482,6 +483,8 @@ public class RuntimeController {
     public record RunResponse(
             @JsonProperty("run_id") UUID runId,
             @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("team_id") UUID teamId,
+            @JsonProperty("team_name") String teamName,
             @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("work_branch") String workBranch,
             @JsonProperty("publish_mode") String publishMode,
@@ -513,17 +516,26 @@ public class RuntimeController {
             @JsonProperty("token_usage") Object tokenUsage
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null, null);
+            return from(run, currentGate, null, null, null, null);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
-            return from(run, currentGate, flowSnapshot, null);
+            return from(run, currentGate, flowSnapshot, null, null, null);
         }
 
-        static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot, Object tokenUsage) {
+        static RunResponse from(
+                RunEntity run,
+                GateSummaryResponse currentGate,
+                Object flowSnapshot,
+                Object tokenUsage,
+                UUID teamId,
+                String teamName
+        ) {
             return new RunResponse(
                     run.getId(),
                     run.getProjectId(),
+                    teamId,
+                    teamName,
                     run.getTargetBranch(),
                     run.getWorkBranch(),
                     run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(),

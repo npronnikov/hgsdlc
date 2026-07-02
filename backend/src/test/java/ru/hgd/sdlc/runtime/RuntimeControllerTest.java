@@ -134,6 +134,19 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void getRunReturnsOwningTeamMetadata() throws Exception {
+        var team = createTeam("run-team");
+        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        RunEntity run = persistRun(ownProject, "run-team-flow@1.0", Instant.now().minusSeconds(90), RunStatus.COMPLETED, false);
+
+        mockMvc.perform(get("/api/runs/{runId}", run.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_id").value(team.getId().toString()))
+                .andExpect(jsonPath("$.data.team_name").value(team.getName()));
+    }
+
+    @Test
     void createRunReturns201WithRunId() throws Exception {
         var flow = createPublishedFlow("ctrl-create-flow", terminalOnlyFlowYaml("ctrl-create-flow"), "complete");
 
@@ -322,7 +335,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void recoverRunEndpointReturnsUpdatedRunAfterCrash() throws Exception {
+    void recoverRunEndpointReturnsRunningStateAndCompletesAsyncAfterCrash() throws Exception {
         var flow = createPublishedFlow("ctrl-recover-crashed-flow", terminalOnlyFlowYaml("ctrl-recover-crashed-flow"), "complete");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Recover crashed run");
@@ -336,7 +349,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.run_id").value(runId.toString()))
-                .andExpect(jsonPath("$.data.status").isString());
+                .andExpect(jsonPath("$.data.status").value("running"));
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
 
     @Test

@@ -4,16 +4,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.result.*;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.team.Team;
 
 import java.util.List;
+import java.util.UUID;
 
 @Component
 public class RuntimeRestMapper {
     private final ObjectMapper objectMapper;
+    private final ProjectRepository projectRepository;
+    private final TeamRepository teamRepository;
 
-    public RuntimeRestMapper(ObjectMapper objectMapper) {
+    public RuntimeRestMapper(ObjectMapper objectMapper, ProjectRepository projectRepository, TeamRepository teamRepository) {
         this.objectMapper = objectMapper;
+        this.projectRepository = projectRepository;
+        this.teamRepository = teamRepository;
     }
 
     public CreateRunCommand toCreateRunCommand(RuntimeController.RunCreateRequest request) {
@@ -58,15 +67,26 @@ public class RuntimeRestMapper {
     }
 
     public RuntimeController.RunResponse toRunResponse(RunEntity run, GateInstanceEntity currentGate) {
-        return RuntimeController.RunResponse.from(run, toGateSummaryResponse(currentGate), null, parseJson(run.getTokenUsageJson()));
+        TeamRef team = resolveRunTeam(run.getProjectId());
+        return RuntimeController.RunResponse.from(
+                run,
+                toGateSummaryResponse(currentGate),
+                null,
+                parseJson(run.getTokenUsageJson()),
+                team.teamId(),
+                team.teamName()
+        );
     }
 
     public RuntimeController.RunResponse toRunResponseWithFlowSnapshot(RunEntity run, GateInstanceEntity currentGate) {
+        TeamRef team = resolveRunTeam(run.getProjectId());
         return RuntimeController.RunResponse.from(
                 run,
                 toGateSummaryResponse(currentGate),
                 parseJson(run.getFlowSnapshotJson()),
-                parseJson(run.getTokenUsageJson())
+                parseJson(run.getTokenUsageJson()),
+                team.teamId(),
+                team.teamName()
         );
     }
 
@@ -247,6 +267,24 @@ public class RuntimeRestMapper {
             return objectMapper.readValue(rawJson, Object.class);
         } catch (Exception ex) {
             return rawJson;
+        }
+    }
+
+    private TeamRef resolveRunTeam(UUID projectId) {
+        if (projectId == null) {
+            return TeamRef.empty();
+        }
+        Project project = projectRepository.findById(projectId).orElse(null);
+        if (project == null || project.getTeamId() == null) {
+            return TeamRef.empty();
+        }
+        Team team = teamRepository.findById(project.getTeamId()).orElse(null);
+        return new TeamRef(project.getTeamId(), team == null ? null : team.getName());
+    }
+
+    private record TeamRef(UUID teamId, String teamName) {
+        private static TeamRef empty() {
+            return new TeamRef(null, null);
         }
     }
 }

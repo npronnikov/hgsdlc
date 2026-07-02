@@ -34,11 +34,15 @@ export function isTeamMember(user) {
 }
 
 export function canCreateProject(user) {
-  return isPlatformOperator(user) || isProductOwner(user);
+  return isPlatformOperator(user) || isProductOwner(user) || isTeamMember(user);
 }
 
 export function canUseProductLaunch(user) {
   return isPlatformOperator(user) || isProductOwner(user);
+}
+
+export function canUseRunList(user) {
+  return isPlatformOperator(user) || isProductOwner(user) || isTeamMember(user);
 }
 
 export function canUseRunConsole(user) {
@@ -62,5 +66,28 @@ export function canUseBenchmark(user) {
 }
 
 export function canEditSettings(user) {
-  return isPlatformOperator(user);
+  return isAdmin(user);
+}
+
+function buildPath(pathname, params = {}) {
+  const searchParams = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === null || value === undefined || value === '') {
+      return;
+    }
+    searchParams.set(key, String(value));
+  });
+  const query = searchParams.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+export function getRunsListPath(params = {}) {
+  return buildPath('/run-console', params);
+}
+
+export function getRunDetailPath(user, runId, params = {}) {
+  return buildPath(isProductOwner(user) ? '/product-pipeline' : '/run-console', {
+    ...params,
+    runId,
+  });
 }

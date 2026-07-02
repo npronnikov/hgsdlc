@@ -10,6 +10,7 @@ import {
   canManageUsers,
   canUseBenchmark,
   canUseProductLaunch,
+  canUseRunList,
   canUseRunConsole,
   hasAnyRole,
 } from './auth/roleModel.js';
@@ -38,7 +39,7 @@ const PromptPackage = lazy(() => import('./pages/PromptPackage.jsx'));
 const Artifacts = lazy(() => import('./pages/Artifacts.jsx'));
 const DeltaSummary = lazy(() => import('./pages/DeltaSummary.jsx'));
 const Users = lazy(() => import('./pages/Users.jsx'));
-const ProductPipelineMvp = lazy(() => import('./pages/ProductPipelineMvp.jsx'));
+const ProductPipeline = lazy(() => import('./pages/ProductPipelineMvp.jsx'));
 const Benchmark = lazy(() => import('./pages/Benchmark.jsx'));
 const BenchmarkLab = lazy(() => import('./pages/BenchmarkLab.jsx'));
 const FlowDebugger = lazy(() => import('./pages/FlowDebugger.jsx'));
@@ -46,6 +47,7 @@ const Schedule = lazy(() => import('./pages/Schedule.jsx'));
 import { AuthProvider, useAuth } from './auth/AuthContext.jsx';
 
 const CATALOG_EDITOR_ROLES = ['ADMIN', 'FLOW_CONFIGURATOR'];
+const CATALOG_VIEWER_ROLES = [...CATALOG_EDITOR_ROLES, 'PRODUCT_OWNER'];
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
@@ -95,6 +97,14 @@ function RequireRunConsole({ children }) {
   return children;
 }
 
+function RequireRunList({ children }) {
+  const { user } = useAuth();
+  if (!canUseRunList(user)) {
+    return <Navigate to="/overview" replace />;
+  }
+  return children;
+}
+
 function RequireBenchmark({ children }) {
   const { user } = useAuth();
   if (!canUseBenchmark(user)) {
@@ -139,7 +149,7 @@ export default function App() {
             <Route
               path="flows/:flowId"
               element={(
-                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
                   <FlowEditor />
                 </RequireAnyRole>
               )}
@@ -164,7 +174,7 @@ export default function App() {
             <Route
               path="rules/:ruleId"
               element={(
-                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
                   <RuleEditor />
                 </RequireAnyRole>
               )}
@@ -189,7 +199,7 @@ export default function App() {
             <Route
               path="skills/:skillId"
               element={(
-                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
                   <SkillEditor />
                 </RequireAnyRole>
               )}
@@ -221,9 +231,9 @@ export default function App() {
             <Route
               path="run-console"
               element={(
-                <RequireRunConsole>
+                <RequireRunList>
                   <RunConsole />
-                </RequireRunConsole>
+                </RequireRunList>
               )}
             />
             <Route
@@ -251,7 +261,7 @@ export default function App() {
               path="product-pipeline"
               element={(
                 <RequireProductLaunch>
-                  <ProductPipelineMvp />
+                  <ProductPipeline />
                 </RequireProductLaunch>
               )}
             />

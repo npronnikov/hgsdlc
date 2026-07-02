@@ -25,10 +25,10 @@ import {
   canManageUsers,
   canUseBenchmark,
   canUseProductLaunch,
+  canUseRunList,
   canUseRunConsole,
   canViewPublicationQueue,
   getUserRoles,
-  isProductOwner,
 } from '../auth/roleModel.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { apiRequest } from '../api/request.js';
@@ -60,6 +60,8 @@ function buildNavItems(userRoles) {
   if (canUseRunConsole({ roles: userRoles })) {
     items.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: 'Run Launch' });
     items.push({ key: '/schedule', icon: <CalendarOutlined />, label: 'Schedule Run' });
+  }
+  if (canUseRunList({ roles: userRoles })) {
     items.push({ key: '/run-console', icon: <DeploymentUnitOutlined />, label: 'Runs' });
   }
   return items;

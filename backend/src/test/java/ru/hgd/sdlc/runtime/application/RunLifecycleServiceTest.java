@@ -593,7 +593,7 @@ class RunLifecycleServiceTest {
     }
 
     @Test
-    void recoverCrashedRunResetsStateAndProcessesCurrentNode() {
+    void recoverCrashedRunResetsStateWithoutProcessingCurrentNodeInline() {
         UUID runId = UUID.randomUUID();
         User user = User.builder().id(UUID.randomUUID()).username("dev").build();
         RunEntity crashedRun = RunEntity.builder()
@@ -615,6 +615,6 @@ class RunLifecycleServiceTest {
 
         Assertions.assertEquals(RunStatus.RUNNING, result.getStatus());
         Mockito.verify(runStateTxService).resetCrashedRunForRecovery(runId, "dev");
-        Mockito.verify(runStepService).processRunStep(runId);
+        Mockito.verifyNoInteractions(runStepService);
     }
 }

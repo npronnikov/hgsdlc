@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Card,
   Col,
@@ -39,6 +40,8 @@ import StatusTag from '../StatusTag.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../HumanFormViewer.jsx';
 import { apiRequest } from '../../api/request.js';
+import { useAuth } from '../../auth/AuthContext.jsx';
+import { isPlatformOperator } from '../../auth/roleModel.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 
@@ -123,6 +126,22 @@ function shortSha(value) {
     return '—';
   }
   return String(value).slice(0, 10);
+}
+
+function formatGateAssigneeRoleLabel(role) {
+  const normalized = String(role || '').trim();
+  if (normalized === 'TEAM_MEMBER') {
+    return 'Team Member';
+  }
+  if (normalized === 'PRODUCT_OWNER') {
+    return 'Product Owner';
+  }
+  return normalized
+    .toLowerCase()
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
 }
 
 function isNoNewTakeoverCommitsConflict(error) {
@@ -291,6 +310,7 @@ function resolvePortalContainer() {
 }
 
 export default function HumanGatePanel({ runId, gateId, onResolved, compact = false }) {
+  const { user, loading: authLoading } = useAuth();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
 
@@ -343,6 +363,15 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
 
   const isInput = gate?.gate_kind === 'human_input';
   const isApproval = gate?.gate_kind === 'human_approval';
+  const gateAssigneeRole = String(gate?.assignee_role || '').trim();
+  const gateAssigneeRoleLabel = formatGateAssigneeRoleLabel(gateAssigneeRole);
+  const gateActionLabel = isInput ? 'input' : 'approval';
+  const userRoles = Array.isArray(user?.roles) ? user.roles : [];
+  const isGateWaitingForAnotherRole = !authLoading
+    && !!gateAssigneeRole
+    && !isPlatformOperator(user)
+    && !userRoles.includes(gateAssigneeRole);
+  const gateRoleWarningText = `This gate is waiting for ${gateAssigneeRoleLabel} ${gateActionLabel}`;
   const canUseRework = isInput || isApproval;
   const reworkDiscardUnavailableReason = gate?.payload?.rework_discard_unavailable_reason || '';
   const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
@@ -497,9 +526,22 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         goBack();
         return;
       }
-      const changesData = await apiRequest(`/gates/${gateId}/changes`);
       setRun(runData);
       setGate(currentGate);
+      const currentAssigneeRole = String(currentGate?.assignee_role || '').trim();
+      const currentUserRoles = Array.isArray(user?.roles) ? user.roles : [];
+      const gateBelongsToAnotherRole = !authLoading
+        && !!currentAssigneeRole
+        && !isPlatformOperator(user)
+        && !currentUserRoles.includes(currentAssigneeRole);
+      if (gateBelongsToAnotherRole) {
+        setChanges([]);
+        setSummary({ files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
+        setTakeoverReview({ baseHeadSha: '', headSha: '' });
+        setSelectedPath('');
+        return;
+      }
+      const changesData = await apiRequest(`/gates/${gateId}/changes`);
       setChanges(changesData.git_changes || []);
       setSummary(changesData.git_summary || { files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
       setTakeoverReview({
@@ -539,7 +581,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
 
   useEffect(() => {
     const loadDiff = async () => {
-      if (!selectedPath || !gateId) {
+      if (isGateWaitingForAnotherRole || !selectedPath || !gateId) {
         setOriginalContent('');
         setModifiedContent('');
         setPatchContent('');
@@ -572,7 +614,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       }
     };
     loadDiff();
-  }, [selectedPath, selectedGitChange, gateId, isTakeoverInProgress, takeoverReview.headSha]);
+  }, [selectedPath, selectedGitChange, gateId, isGateWaitingForAnotherRole, isTakeoverInProgress, takeoverReview.headSha]);
 
   useEffect(() => {
     const node = editorTitleRef.current;
@@ -1072,47 +1114,49 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
               </span>
             )}
           </Space>
-          <Space className="human-approval-summary-actions">
-            <Button size="small" type="primary" icon={<CommentOutlined />} onClick={openChat}>Ask Agent</Button>
-            {isTakeoverInProgress && (
-              <Button size="small" icon={<ReloadOutlined />} onClick={refresh} loading={loading}>
-                Pull Diff
-              </Button>
-            )}
-            {isApproval && !isTakeoverInProgress && (
-              <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
-            )}
-            {isInput && (
-              <Button
-                size="small"
-                onClick={submitInput}
-                loading={submitting === 'submit'}
-                type="primary"
-              >
-                Submit input
-              </Button>
-            )}
-            {canUseRework && !isTakeoverInProgress && (
-              <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
-            )}
-            {canStartTakeover && (
-              <Button
-                size="small"
-                onClick={() => setTakeoverPanelMode('start')}
-              >
-                Human Takeover
-              </Button>
-            )}
-            {canContinueTakeover && (
-              <Button
-                size="small"
-                type="primary"
-                onClick={() => setTakeoverPanelMode('continue')}
-              >
-                End Takeover
-              </Button>
-            )}
-          </Space>
+          {!isGateWaitingForAnotherRole && (
+            <Space className="human-approval-summary-actions">
+              <Button size="small" type="primary" icon={<CommentOutlined />} onClick={openChat}>Ask Agent</Button>
+              {isTakeoverInProgress && (
+                <Button size="small" icon={<ReloadOutlined />} onClick={refresh} loading={loading}>
+                  Pull Diff
+                </Button>
+              )}
+              {isApproval && !isTakeoverInProgress && (
+                <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
+              )}
+              {isInput && (
+                <Button
+                  size="small"
+                  onClick={submitInput}
+                  loading={submitting === 'submit'}
+                  type="primary"
+                >
+                  Submit input
+                </Button>
+              )}
+              {canUseRework && !isTakeoverInProgress && (
+                <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
+              )}
+              {canStartTakeover && (
+                <Button
+                  size="small"
+                  onClick={() => setTakeoverPanelMode('start')}
+                >
+                  Human Takeover
+                </Button>
+              )}
+              {canContinueTakeover && (
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={() => setTakeoverPanelMode('continue')}
+                >
+                  End Takeover
+                </Button>
+              )}
+            </Space>
+          )}
         </div>
       </Card>
 
@@ -1235,7 +1279,17 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   />
                 </div>
               )}
-              {selectedIsBinary ? (
+              {isGateWaitingForAnotherRole ? (
+                <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+                  <Alert
+                    type="error"
+                    showIcon
+                    message={gateRoleWarningText}
+                    description={`Only ${gateAssigneeRoleLabel} can continue this gate.`}
+                    style={{ maxWidth: 560 }}
+                  />
+                </div>
+              ) : selectedIsBinary ? (
                 <div className="hg-binary-placeholder">
                   <Text type="secondary">Binary file changed. Cannot display diff.</Text>
                 </div>

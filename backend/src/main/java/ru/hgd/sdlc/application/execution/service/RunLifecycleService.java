@@ -335,7 +335,6 @@ public class RunLifecycleService {
         }
         String actorId = identityPort.resolveActorId(user);
         runStateTxService.resetCrashedRunForRecovery(runId, actorId);
-        runTickSafely(runId);
         return getRunEntity(runId);
     }
 

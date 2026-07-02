@@ -10,6 +10,8 @@ import {
 import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
+import { useAuth } from '../auth/AuthContext.jsx';
+import { getRunDetailPath, getRunsListPath } from '../auth/roleModel.js';
 import { apiRequest } from '../api/request.js';
 
 const { Text } = Typography;
@@ -81,6 +83,7 @@ function resolveHealthIcon(status) {
 
 export default function Overview() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const [overview, setOverview] = useState({
@@ -153,7 +156,7 @@ export default function Overview() {
         label: 'Active Runs',
         value: formatNumber(overview.metrics.active_runs),
         trend: 'Live execution footprint',
-        onClick: () => navigate('/run-console?status=active'),
+        onClick: () => navigate(getRunsListPath({ status: 'active' })),
       },
       {
         key: 'waiting-gates',
@@ -169,7 +172,7 @@ export default function Overview() {
         label: 'Failed Runs (24h)',
         value: formatNumber(overview.metrics.failed_runs_24h),
         trend: 'Includes runtime and publish failures',
-        onClick: () => navigate('/run-console?status=failed_group'),
+        onClick: () => navigate(getRunsListPath({ status: 'failed_group' })),
       },
       {
         key: 'median-gate-wait',
@@ -193,10 +196,10 @@ export default function Overview() {
         label: 'Audit Events (24h)',
         value: formatNumber(overview.metrics.audit_events_24h),
         trend: 'Trace volume across runtime events',
-        onClick: () => navigate('/run-console'),
+        onClick: () => navigate(getRunsListPath()),
       },
     ];
-  }, [navigate, overview.metrics]);
+  }, [navigate, overview.metrics, user]);
 
   const healthUpdatedAt = overview.health?.observed_at || lastUpdatedAt;
 
@@ -280,7 +283,7 @@ export default function Overview() {
           <Card
             className="overview-detail-card"
             title="Recent Runs"
-            extra={<Button size="small" type="default" onClick={() => navigate('/run-console')}>View all</Button>}
+            extra={<Button size="small" type="default" onClick={() => navigate(getRunsListPath())}>View all</Button>}
             loading={loading}
             size="small"
           >
@@ -290,7 +293,7 @@ export default function Overview() {
               dataSource={overview.recent_runs}
               locale={{ emptyText: 'No runs yet' }}
               renderItem={(item) => (
-                <List.Item className="overview-list-item" onClick={() => navigate(`/run-console?runId=${item.run_id}`)}>
+                <List.Item className="overview-list-item" onClick={() => navigate(getRunDetailPath(user, item.run_id))}>
                   <List.Item.Meta
                     title={item.project}
                     description={`${item.flow || '—'} · ${formatDateTime(item.created_at)}`}

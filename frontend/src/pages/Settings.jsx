@@ -4,6 +4,8 @@ import dayjs from 'dayjs';
 import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
+import { useAuth } from '../auth/AuthContext.jsx';
+import { canEditSettings } from '../auth/roleModel.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 
@@ -103,7 +105,7 @@ function SettingRowExpanded({ label, hint, action, children }) {
   );
 }
 
-function RepairCatalogModal({ open, onClose, onRepair, loading }) {
+function RepairCatalogModal({ open, onClose, onRepair, loading, readOnly }) {
   const [mode, setMode] = useState('pull_remote');
   const descriptions = {
     pull_remote: 'Pulls latest versions from the remote git repository and merges them into the local catalog index.',
@@ -121,6 +123,7 @@ function RepairCatalogModal({ open, onClose, onRepair, loading }) {
           type={mode === 'full_repair' ? 'default' : 'primary'}
           danger={mode === 'full_repair'}
           loading={loading}
+          disabled={readOnly}
           onClick={() => onRepair(mode)}
         >
           {mode === 'full_repair' ? 'Run Full Repair' : 'Pull Remote'}
@@ -131,6 +134,7 @@ function RepairCatalogModal({ open, onClose, onRepair, loading }) {
         <Select
           value={mode}
           onChange={setMode}
+          disabled={readOnly}
           style={{ width: '100%' }}
           options={[
             { value: 'pull_remote', label: 'Pull Remote' },
@@ -153,7 +157,7 @@ function RepairCatalogModal({ open, onClose, onRepair, loading }) {
   );
 }
 
-function GenerateKeyModal({ open, onClose, onCreated }) {
+function GenerateKeyModal({ open, onClose, onCreated, readOnly }) {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [flows, setFlows] = useState([]);
@@ -218,14 +222,14 @@ function GenerateKeyModal({ open, onClose, onCreated }) {
           key="create"
           type="primary"
           loading={loading}
-          disabled={!selectedFlows.length}
+          disabled={readOnly || !selectedFlows.length}
           onClick={handleSubmit}
         >
           Generate
         </Button>,
       ]}
     >
-      <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
+      <Form form={form} layout="vertical" style={{ marginTop: 12 }} disabled={readOnly}>
         <Form.Item label="Name" name="name" rules={[{ required: true, message: 'Name is required' }]}>
           <Input placeholder="CI pipeline key" />
         </Form.Item>
@@ -244,6 +248,7 @@ function GenerateKeyModal({ open, onClose, onCreated }) {
         >
           <Select
             mode="multiple"
+            disabled={readOnly}
             loading={flowsLoading}
             options={flowOptions}
             value={selectedFlows}
@@ -292,7 +297,7 @@ function NewKeyRevealModal({ open, plaintext, onClose }) {
   );
 }
 
-function ApiKeysSection({ createOpen, onCloseCreate }) {
+function ApiKeysSection({ createOpen, onCloseCreate, readOnly }) {
   const [keys, setKeys] = useState([]);
   const [keysLoading, setKeysLoading] = useState(true);
   const [revealOpen, setRevealOpen] = useState(false);
@@ -304,14 +309,18 @@ function ApiKeysSection({ createOpen, onCloseCreate }) {
   const load = async () => {
     setKeysLoading(true);
     try {
-      const [keysData, projectsData] = await Promise.all([
-        apiRequest('/settings/api-keys'),
-        apiRequest('/projects').catch(() => []),
-      ]);
+      const keysData = await apiRequest('/settings/api-keys');
       setKeys(Array.isArray(keysData) ? keysData : []);
       const map = {};
-      if (Array.isArray(projectsData)) {
-        projectsData.forEach((p) => { map[p.id] = p.name; });
+      if (Array.isArray(keysData)) {
+        keysData.forEach((key) => {
+          const allowedProjects = Array.isArray(key?.allowed_projects) ? key.allowed_projects : [];
+          allowedProjects.forEach((project) => {
+            if (project?.id && project?.name) {
+              map[project.id] = project.name;
+            }
+          });
+        });
       }
       setProjectsById(map);
     } catch (err) {
@@ -404,6 +413,7 @@ function ApiKeysSection({ createOpen, onCloseCreate }) {
             <Button
               size="small"
               danger
+              disabled={readOnly}
               loading={revoking === record.id}
               onClick={() => {
                 Modal.confirm({
@@ -441,6 +451,7 @@ function ApiKeysSection({ createOpen, onCloseCreate }) {
           size="small"
           checked={showRevoked}
           onChange={setShowRevoked}
+          disabled={readOnly}
         />
         <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
           Show revoked{revokedCount > 0 ? ` (${revokedCount})` : ''}
@@ -459,6 +470,7 @@ function ApiKeysSection({ createOpen, onCloseCreate }) {
         open={createOpen}
         onClose={onCloseCreate}
         onCreated={handleCreated}
+        readOnly={readOnly}
       />
       <NewKeyRevealModal
         open={revealOpen}
@@ -469,7 +481,7 @@ function ApiKeysSection({ createOpen, onCloseCreate }) {
   );
 }
 
-function CleanupSection() {
+function CleanupSection({ readOnly }) {
   const [purgeCutoff, setPurgeCutoff] = useState(() => dayjs().startOf('day'));
   const [purgePreview, setPurgePreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -531,7 +543,7 @@ function CleanupSection() {
         hint="This operation is destructive. Preview first, then confirm deletion."
         action={(
           <Space>
-            <Button onClick={previewPurge} loading={previewLoading} disabled={!purgeCutoff || purgeLoading}>
+            <Button onClick={previewPurge} loading={previewLoading} disabled={readOnly || !purgeCutoff || purgeLoading}>
               Preview
             </Button>
             <Button
@@ -539,7 +551,7 @@ function CleanupSection() {
               type="primary"
               onClick={applyPurge}
               loading={purgeLoading}
-              disabled={!purgePreview || purgePreview.candidate_run_count === 0 || previewLoading}
+              disabled={readOnly || !purgePreview || purgePreview.candidate_run_count === 0 || previewLoading}
             >
               Delete
             </Button>
@@ -551,6 +563,7 @@ function CleanupSection() {
             showTime
             value={purgeCutoff}
             onChange={setPurgeCutoff}
+            disabled={readOnly}
             style={{ width: '100%' }}
           />
           {purgePreview && (
@@ -566,7 +579,7 @@ function CleanupSection() {
   );
 }
 
-function WebhooksSection() {
+function WebhooksSection({ readOnly }) {
   const [settings, setSettings] = useState({ inbound_enabled: false, outbound_enabled: false });
   const [outboundHooks, setOutboundHooks] = useState([]);
   const [inboundHooks, setInboundHooks] = useState([]);
@@ -701,7 +714,7 @@ function WebhooksSection() {
     <>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
-          <Button type="primary" loading={settingsSaving} onClick={saveSettings}>
+          <Button type="primary" loading={settingsSaving} onClick={saveSettings} disabled={readOnly}>
             Save
           </Button>
         </div>
@@ -712,19 +725,21 @@ function WebhooksSection() {
             <Switch
               checked={settings.inbound_enabled}
               onChange={(checked) => setSettings((current) => ({ ...current, inbound_enabled: checked }))}
+              disabled={readOnly}
             />
           </SettingRow>
           <SettingRow label="Outbound hook" hint="If off, run events are not sent to configured outbound hooks.">
             <Switch
               checked={settings.outbound_enabled}
               onChange={(checked) => setSettings((current) => ({ ...current, outbound_enabled: checked }))}
+              disabled={readOnly}
             />
           </SettingRow>
         </SettingSection>
 
         <SettingSection title="Outgoing hooks" desc="Run events sent to external URLs.">
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
-            <Button onClick={() => openOutboundModal()}>Add outgoing hook</Button>
+            <Button onClick={() => openOutboundModal()} disabled={readOnly}>Add outgoing hook</Button>
           </div>
           <Table
             rowKey="id"
@@ -744,8 +759,8 @@ function WebhooksSection() {
                 width: 140,
                 render: (_, row) => (
                   <Space size={6}>
-                    <Button size="small" onClick={() => openOutboundModal(row)}>Edit</Button>
-                    <Button size="small" danger onClick={() => deleteOutbound(row)}>Delete</Button>
+                    <Button size="small" onClick={() => openOutboundModal(row)} disabled={readOnly}>Edit</Button>
+                    <Button size="small" danger onClick={() => deleteOutbound(row)} disabled={readOnly}>Delete</Button>
                   </Space>
                 ),
               },
@@ -755,7 +770,7 @@ function WebhooksSection() {
 
         <SettingSection title="Incoming hooks" desc="Receiver URLs for CI systems.">
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
-            <Button onClick={() => openInboundModal()}>Add incoming hook</Button>
+            <Button onClick={() => openInboundModal()} disabled={readOnly}>Add incoming hook</Button>
           </div>
           <Table
             rowKey="id"
@@ -772,8 +787,8 @@ function WebhooksSection() {
                 width: 140,
                 render: (_, row) => (
                   <Space size={6}>
-                    <Button size="small" onClick={() => openInboundModal(row)}>Edit</Button>
-                    <Button size="small" danger onClick={() => deleteInbound(row)}>Delete</Button>
+                    <Button size="small" onClick={() => openInboundModal(row)} disabled={readOnly}>Edit</Button>
+                    <Button size="small" danger onClick={() => deleteInbound(row)} disabled={readOnly}>Delete</Button>
                   </Space>
                 ),
               },
@@ -786,8 +801,9 @@ function WebhooksSection() {
           onCancel={() => { setOutboundModalOpen(false); setEditingOutbound(null); outboundForm.resetFields(); }}
           onOk={submitOutbound}
           okText={editingOutbound ? 'Save' : 'Add'}
+          okButtonProps={{ disabled: readOnly }}
         >
-          <Form form={outboundForm} layout="vertical">
+          <Form form={outboundForm} layout="vertical" disabled={readOnly}>
             <Form.Item label="Name" name="name" rules={HOOK_NAME_RULES}><Input placeholder="hook-name" /></Form.Item>
             <Form.Item label="Display name" name="display_name" rules={[{ required: true }]}><Input /></Form.Item>
             <Row gutter={16}>
@@ -835,8 +851,9 @@ function WebhooksSection() {
           onCancel={() => { setInboundModalOpen(false); setEditingInbound(null); inboundForm.resetFields(); }}
           onOk={submitInbound}
           okText={editingInbound ? 'Save' : 'Add'}
+          okButtonProps={{ disabled: readOnly }}
         >
-          <Form form={inboundForm} layout="vertical">
+          <Form form={inboundForm} layout="vertical" disabled={readOnly}>
             <Form.Item label="Name" name="name" rules={HOOK_NAME_RULES}><Input placeholder="hook-name" /></Form.Item>
             <Form.Item label="Display name" name="display_name" rules={[{ required: true }]}><Input /></Form.Item>
             <Form.Item label="Require API key" name="require_api_key" valuePropName="checked"><Switch /></Form.Item>
@@ -848,6 +865,7 @@ function WebhooksSection() {
 }
 
 export default function Settings() {
+  const { user } = useAuth();
   const [activeSection, setActiveSection] = useState('Runtime Settings');
   const [form] = Form.useForm();
   const { isDark } = useThemeMode();
@@ -860,6 +878,7 @@ export default function Settings() {
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState(defaultAgentSettingsJsonTemplate('qwen'));
   const [codingAgentValue, setCodingAgentValue] = useState('qwen');
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
+  const isReadOnlySettings = !canEditSettings(user);
 
   const load = async () => {
     setLoading(true);
@@ -960,6 +979,7 @@ export default function Settings() {
   }, [codingAgentValue, commandAgent, form, initialValues]);
 
   const handleSave = async () => {
+    if (isReadOnlySettings) return;
     try {
       const values = await form.validateFields();
       const agent = values.coding_agent || 'qwen';
@@ -1010,6 +1030,7 @@ export default function Settings() {
   };
 
   const runRepair = async (mode) => {
+    if (isReadOnlySettings) return;
     try {
       setSaving(true);
       const result = await apiRequest('/settings/catalog/repair', {
@@ -1062,15 +1083,15 @@ export default function Settings() {
           <div className="page-header page-header-controls">
             <Space>
               {activeSection === 'Catalog Settings' && (
-                <Button onClick={() => setRepairModalOpen(true)} loading={saving}>Repair Catalog</Button>
+                <Button onClick={() => setRepairModalOpen(true)} loading={saving} disabled={isReadOnlySettings}>Repair Catalog</Button>
               )}
-              <Button type="primary" onClick={handleSave} loading={saving}>Save</Button>
+              <Button type="primary" onClick={handleSave} loading={saving} disabled={isReadOnlySettings}>Save</Button>
             </Space>
           </div>
         )}
         {activeSection === 'API Keys Settings' && (
           <div className="page-header page-header-controls">
-            <Button type="primary" onClick={() => setApiKeyCreateOpen(true)}>Generate API Key</Button>
+            <Button type="primary" onClick={() => setApiKeyCreateOpen(true)} disabled={isReadOnlySettings}>Generate API Key</Button>
           </div>
         )}
       </HeaderActionsPortal>
@@ -1095,7 +1116,7 @@ export default function Settings() {
           </div>
 
           {!loading && initialValues && (
-            <Form form={form} initialValues={initialValues} component={false}>
+            <Form form={form} initialValues={initialValues} component={false} disabled={isReadOnlySettings}>
               {activeSection === 'Runtime Settings' && (
                 <>
                   <SettingSection title="Agent" desc="Coding agent selection and workspace path.">
@@ -1159,6 +1180,7 @@ export default function Settings() {
                           <Button
                             type="primary"
                             size="small"
+                            disabled={isReadOnlySettings}
                             onClick={() => {
                               form.setFieldValue('agent_launch_command', defaultAgentLaunchCommand(codingAgentValue || 'qwen'));
                               form.setFieldValue('agent_init_command', defaultAgentInitCommand(codingAgentValue || 'qwen'));
@@ -1178,7 +1200,7 @@ export default function Settings() {
                             hint="Placeholders: {{PROMPT}}, {{PROMPT_FILE}}"
                           >
                             <Form.Item name="agent_launch_command" noStyle trigger="onChange" getValueFromEvent={(v) => v ?? ''} getValueProps={(v) => ({ value: v ?? '' })}>
-                              <Editor height="90px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={BASE_EDITOR_OPTIONS} />
+                              <Editor height="90px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly: isReadOnlySettings }} />
                             </Form.Item>
                           </SettingRowExpanded>
                           <SettingRowExpanded
@@ -1186,7 +1208,7 @@ export default function Settings() {
                             hint="Bootstrap before launch when flow has no rules. Placeholders: {{PROMPT}}, {{PROJECT_ROOT}}"
                           >
                             <Form.Item name="agent_init_command" noStyle trigger="onChange" getValueFromEvent={(v) => v ?? ''} getValueProps={(v) => ({ value: v ?? '' })}>
-                              <Editor height="65px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={BASE_EDITOR_OPTIONS} />
+                              <Editor height="65px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly: isReadOnlySettings }} />
                             </Form.Item>
                           </SettingRowExpanded>
                           <SettingRow label="Rules policy" hint="smart (recommended): flow rules -> project rules -> init -> fail if still missing">
@@ -1213,6 +1235,7 @@ export default function Settings() {
                           <Button
                             type="primary"
                             size="small"
+                            disabled={isReadOnlySettings}
                             onClick={() => form.setFieldValue('agent_settings_json', agentSettingsDefaults || '')}
                           >
                             Load Defaults
@@ -1221,7 +1244,7 @@ export default function Settings() {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                           <div style={{ border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden' }}>
                             <Form.Item name="agent_settings_json" noStyle trigger="onChange" getValueFromEvent={(v) => v ?? ''} getValueProps={(v) => ({ value: v ?? '' })}>
-                              <Editor height="260px" language="json" beforeMount={configureMonacoThemes} theme={monacoTheme} options={BASE_EDITOR_OPTIONS} />
+                              <Editor height="260px" language="json" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly: isReadOnlySettings }} />
                             </Form.Item>
                           </div>
                           <SettingRow label="Enable settings.json initialization" hint="Copies agent settings to the run workspace on startup">
@@ -1314,17 +1337,18 @@ export default function Settings() {
 
           {!isFormSection && !loading && activeSection === 'API Keys Settings' && (
             <ApiKeysSection
+              readOnly={isReadOnlySettings}
               createOpen={apiKeyCreateOpen}
               onCloseCreate={() => setApiKeyCreateOpen(false)}
             />
           )}
 
           {!isFormSection && !loading && activeSection === 'System Cleanup' && (
-            <CleanupSection />
+            <CleanupSection readOnly={isReadOnlySettings} />
           )}
 
           {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (
-            <WebhooksSection />
+            <WebhooksSection readOnly={isReadOnlySettings} />
           )}
 
           {!isFormSection && !loading && activeSection !== 'API Keys Settings' && activeSection !== 'System Cleanup' && activeSection !== 'Webhooks Settings' && (
@@ -1338,6 +1362,7 @@ export default function Settings() {
         onClose={() => setRepairModalOpen(false)}
         onRepair={runRepair}
         loading={saving}
+        readOnly={isReadOnlySettings}
       />
     </div>
   );

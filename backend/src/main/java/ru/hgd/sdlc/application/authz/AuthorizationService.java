@@ -93,6 +93,17 @@ public class AuthorizationService {
         return projectRepository.findByTeamIdOrderByUpdatedAtDesc(requireTeamId(user));
     }
 
+    public List<Team> listAccessibleTeams(User user) {
+        requireAuthenticated(user, "Authentication is required to view teams");
+        if (isPlatformOperator(user)) {
+            return teamRepository.findAllByOrderByNameAsc();
+        }
+        UUID teamId = requireTeamId(user);
+        Team team = teamRepository.findById(teamId)
+                .orElseThrow(() -> new NotFoundException("Team not found: " + teamId));
+        return List.of(team);
+    }
+
     public UUID resolveProjectTeamIdForCreate(User user, UUID requestedTeamId) {
         requireAuthenticated(user, "Authentication is required to create projects");
         if (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR)) {
@@ -104,6 +115,13 @@ public class AuthorizationService {
             UUID teamId = requireTeamId(user);
             if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
                 throw new ForbiddenException("PRODUCT_OWNER can create projects only in own team");
+            }
+            return teamId;
+        }
+        if (user.hasTeamRole(TeamRole.TEAM_MEMBER)) {
+            UUID teamId = requireTeamId(user);
+            if (requestedTeamId != null && !requestedTeamId.equals(teamId)) {
+                throw new ForbiddenException("TEAM_MEMBER can create projects only in own team");
             }
             return teamId;
         }

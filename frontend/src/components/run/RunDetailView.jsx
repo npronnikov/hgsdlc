@@ -513,11 +513,11 @@ export default function RunDetailView({ runId }) {
         : <Text type="secondary">—</Text>,
     },
     {
-      key: 'publish-status',
-      label: 'Publish Status',
-      tone: run.publish_status ? 'status' : 'neutral',
-      value: run.publish_status
-        ? <StatusTag value={run.publish_status} />
+      key: 'team',
+      label: 'Team',
+      tone: run.team_name ? 'neutral' : 'neutral',
+      value: run.team_name
+        ? <span className="mono">{run.team_name}</span>
         : <Text type="secondary">—</Text>,
     },
     { key: 'section-context', section: 'Context' },

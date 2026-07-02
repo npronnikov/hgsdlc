@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
@@ -16,10 +17,13 @@ import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -34,6 +38,7 @@ public class SettingsController {
     private final ApiKeyCommandUseCase apiKeyCommandUseCase;
     private final ApiKeyQueryUseCase apiKeyQueryUseCase;
     private final AuthorizationService authorizationService;
+    private final ProjectRepository projectRepository;
 
     public SettingsController(
             SettingsQueryUseCase settingsQueryUseCase,
@@ -42,7 +47,8 @@ public class SettingsController {
             SettingsRestMapper mapper,
             ApiKeyCommandUseCase apiKeyCommandUseCase,
             ApiKeyQueryUseCase apiKeyQueryUseCase,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ProjectRepository projectRepository
     ) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
@@ -51,6 +57,7 @@ public class SettingsController {
         this.apiKeyCommandUseCase = apiKeyCommandUseCase;
         this.apiKeyQueryUseCase = apiKeyQueryUseCase;
         this.authorizationService = authorizationService;
+        this.projectRepository = projectRepository;
     }
 
     @GetMapping("/runtime")
@@ -141,9 +148,11 @@ public class SettingsController {
 
     @GetMapping("/api-keys")
     public List<ApiKeyResponse> listApiKeys(@AuthenticationPrincipal User user) {
-        authorizationService.requireUsersManage(user);
-        return apiKeyQueryUseCase.listApiKeys().stream()
-                .map(ApiKeyResponse::from)
+        authorizationService.requireSettingsView(user);
+        List<ApiKeyEntity> keys = apiKeyQueryUseCase.listApiKeys();
+        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(keys);
+        return keys.stream()
+                .map((key) -> ApiKeyResponse.from(key, projectsById))
                 .toList();
     }
 
@@ -167,13 +176,38 @@ public class SettingsController {
         ApiKeyCommandUseCase.CreateApiKeyResult result = apiKeyCommandUseCase.createApiKey(
                 request.name(), request.expiresAt(), request.allowedProjectIds(), actor
         );
-        return new ApiKeyCreateResponse(ApiKeyResponse.from(result.key()), result.plaintext());
+        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(result.key()));
+        return new ApiKeyCreateResponse(ApiKeyResponse.from(result.key(), projectsById), result.plaintext());
     }
 
     @PostMapping("/api-keys/{id}/revoke")
     public ApiKeyResponse revokeApiKey(@PathVariable UUID id, @AuthenticationPrincipal User user) {
         authorizationService.requireUsersManage(user);
-        return ApiKeyResponse.from(apiKeyCommandUseCase.revokeApiKey(id));
+        ApiKeyEntity revoked = apiKeyCommandUseCase.revokeApiKey(id);
+        Map<String, AllowedProjectResponse> projectsById = resolveAllowedProjects(List.of(revoked));
+        return ApiKeyResponse.from(revoked, projectsById);
+    }
+
+    private Map<String, AllowedProjectResponse> resolveAllowedProjects(List<ApiKeyEntity> keys) {
+        Set<UUID> projectIds = keys.stream()
+                .flatMap((key) -> key.getAllowedProjectIds().stream())
+                .map(this::parseProjectId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+
+        Map<String, AllowedProjectResponse> projectsById = new LinkedHashMap<>();
+        for (Project project : projectRepository.findAllById(projectIds)) {
+            projectsById.put(project.getId().toString(), new AllowedProjectResponse(project.getId(), project.getName()));
+        }
+        return projectsById;
+    }
+
+    private UUID parseProjectId(String rawId) {
+        try {
+            return rawId == null || rawId.isBlank() ? null : UUID.fromString(rawId);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     // ---- Request / Response types ----
@@ -307,9 +341,10 @@ public class SettingsController {
             @JsonProperty("last_used_at") Instant lastUsedAt,
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("created_by") String createdBy,
-            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds
+            @JsonProperty("allowed_project_ids") Set<String> allowedProjectIds,
+            @JsonProperty("allowed_projects") List<AllowedProjectResponse> allowedProjects
     ) {
-        static ApiKeyResponse from(ApiKeyEntity key) {
+        static ApiKeyResponse from(ApiKeyEntity key, Map<String, AllowedProjectResponse> projectsById) {
             return new ApiKeyResponse(
                     key.getId(),
                     key.getName(),
@@ -319,8 +354,17 @@ public class SettingsController {
                     key.getLastUsedAt(),
                     key.getCreatedAt(),
                     key.getCreatedBy(),
-                    key.getAllowedProjectIds()
+                    key.getAllowedProjectIds(),
+                    key.getAllowedProjectIds().stream()
+                            .map(projectsById::get)
+                            .filter(java.util.Objects::nonNull)
+                            .toList()
             );
         }
     }
+
+    public record AllowedProjectResponse(
+            @JsonProperty("id") UUID id,
+            @JsonProperty("name") String name
+    ) {}
 }

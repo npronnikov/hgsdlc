@@ -8,27 +8,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.team.Team;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.servlet.MockMvc;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-class ProjectControllerTest {
-
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Autowired
-    private ObjectMapper objectMapper;
+class ProjectControllerTest extends RuntimeIntegrationTestBase {
 
     @Test
     void createGetAndUpdatePreserveEnvelopeContract() throws Exception {
@@ -80,20 +76,48 @@ class ProjectControllerTest {
                 .andExpect(jsonPath("$.data.description").value("Updated description"));
     }
 
-    private String loginAsTestUser() throws Exception {
-        String payload = objectMapper.writeValueAsString(Map.of(
-                "username", "test",
-                "password", "test"
+    @Test
+    void teamMemberCanCreateProjectOnlyInOwnTeam() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "team_member_create_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+
+        String createPayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Team Member Project",
+                "description", "Created by team member",
+                "repo_url", "https://example.com/team-member.git"
         ));
 
-        String response = mockMvc.perform(post("/api/auth/login")
+        mockMvc.perform(post("/api/projects")
+                        .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(payload))
+                        .content(createPayload))
                 .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString();
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.team_id").value(ownTeam.getId().toString()));
+    }
 
-        return objectMapper.readTree(response).path("data").path("token").asText();
+    @Test
+    void teamMemberCannotCreateProjectInAnotherTeam() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        Team anotherTeam = createTeam("Other");
+        String username = "team_member_blocked_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+
+        String createPayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Wrong Team Project",
+                "description", "Should be rejected",
+                "repo_url", "https://example.com/wrong-team.git",
+                "team_id", anotherTeam.getId().toString()
+        ));
+
+        mockMvc.perform(post("/api/projects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.message").value("TEAM_MEMBER can create projects only in own team"));
     }
 }

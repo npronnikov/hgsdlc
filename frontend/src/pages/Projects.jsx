@@ -9,7 +9,6 @@ import {
   canCreateProject,
   isAdmin,
   isFlowConfigurator,
-  isProductOwner,
 } from '../auth/roleModel.js';
 import { apiRequest } from '../api/request.js';
 import { buildProjectAutonomyPath } from '../utils/projectAutonomy.js';
@@ -19,6 +18,7 @@ const { TextArea } = Input;
 export default function Projects() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const canAssignTeam = isAdmin(user) || isFlowConfigurator(user);
   const [projects, setProjects] = useState([]);
   const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -27,6 +27,7 @@ export default function Projects() {
   const [editingProject, setEditingProject] = useState(null);
   const [statusFilter, setStatusFilter] = useState('active');
   const [form] = Form.useForm();
+  const lockedTeamId = user?.team_id || (!canAssignTeam && teams.length === 1 ? teams[0]?.id : undefined);
 
   const loadProjects = async () => {
     setLoading(true);
@@ -49,8 +50,20 @@ export default function Projects() {
   const openCreate = () => {
     setEditingProject(null);
     form.resetFields();
+    if (!canAssignTeam && lockedTeamId) {
+      form.setFieldsValue({ team_id: lockedTeamId });
+    }
     setIsModalOpen(true);
   };
+
+  useEffect(() => {
+    if (!isModalOpen || canAssignTeam || editingProject || !lockedTeamId) {
+      return;
+    }
+    if (form.getFieldValue('team_id') !== lockedTeamId) {
+      form.setFieldsValue({ team_id: lockedTeamId });
+    }
+  }, [canAssignTeam, editingProject, form, isModalOpen, lockedTeamId]);
 
   const openEdit = (project) => {
     setEditingProject(project);
@@ -166,7 +179,6 @@ export default function Projects() {
     () => teams.map((team) => ({ value: team.id, label: team.name })),
     [teams]
   );
-  const canAssignTeam = isAdmin(user) || isFlowConfigurator(user);
 
 
   return (
@@ -279,7 +291,6 @@ export default function Projects() {
           <Form.Item
             label="Team"
             name="team_id"
-            initialValue={isProductOwner(user) ? user?.team_id : undefined}
             rules={[{ required: true, message: 'Select a team' }]}
           >
             <Select

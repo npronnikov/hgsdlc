@@ -5,6 +5,8 @@ import {
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import HeaderActionsPortal from "../HeaderActionsPortal.jsx";
 import StatusTag, { formatStatusLabel } from "../StatusTag.jsx";
+import { useAuth } from "../../auth/AuthContext.jsx";
+import { getRunDetailPath, isProductOwner } from "../../auth/roleModel.js";
 import { apiRequest } from "../../api/request.js";
 import {
   ACTIVE_RUN_STATUSES, formatDate, formatRunIdLabel, resolveRunProjectName, normalizeSearch,
@@ -15,6 +17,7 @@ const RUN_LIST_PAGE_SIZE = 10;
 const RUN_LIST_SCROLL_Y_FULL_HEIGHT = "calc(100dvh - 330px)";
 
 export default function RunListView({ navigate, initialStatusFilter, initialProjectFilter, initialSearchText }) {
+  const { user } = useAuth();
   const [runs, setRuns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -258,11 +261,11 @@ export default function RunListView({ navigate, initialStatusFilter, initialProj
             rowClassName={(record) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record) => ({
               onClick: () => {
-                if (record.debug_mode && record.flow_canonical_name) {
+                if (record.debug_mode && record.flow_canonical_name && !isProductOwner(user)) {
                   navigate(`/flow-debug?flowId=${encodeURIComponent(record.flow_canonical_name)}&runId=${record.run_id}`);
                   return;
                 }
-                navigate(`/run-console?runId=${record.run_id}`);
+                navigate(getRunDetailPath(user, record.run_id));
               },
               style: { cursor: 'pointer' },
             })}
@@ -272,4 +275,3 @@ export default function RunListView({ navigate, initialStatusFilter, initialProj
     </div>
   );
 }
-

@@ -26,8 +26,7 @@ public class TeamController {
 
     @GetMapping
     public List<TeamResponse> list(@AuthenticationPrincipal User user) {
-        authorizationService.requireAuthenticated(user, "Authentication is required to view teams");
-        return teamService.list().stream().map(TeamResponse::from).toList();
+        return authorizationService.listAccessibleTeams(user).stream().map(TeamResponse::from).toList();
     }
 
     public record TeamResponse(

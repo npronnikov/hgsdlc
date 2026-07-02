@@ -6,6 +6,7 @@ import { parse as parseYaml } from 'yaml';
 import { apiRequest } from '../api/request.js';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../components/HumanFormViewer.jsx';
 import { v4 as uuidv4 } from 'uuid';
+import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -53,6 +54,35 @@ function formatDateTime(value) {
   }).format(date);
 }
 
+function formatElapsedDuration(totalSeconds) {
+  const safeSeconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  if (safeSeconds < 60) {
+    return `${safeSeconds}s`;
+  }
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const seconds = safeSeconds % 60;
+  if (hours > 0) {
+    return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  }
+  return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+}
+
+function buildFlowNodeMetaFromNodes(rawNodes) {
+  const nodes = Array.isArray(rawNodes) ? rawNodes : [];
+  const titleById = {};
+  const nodeOrder = [];
+  for (const node of nodes) {
+    const nodeId = node?.id;
+    if (!nodeId) {
+      continue;
+    }
+    titleById[nodeId] = node?.title || node?.name || nodeId;
+    nodeOrder.push(nodeId);
+  }
+  return { titleById, nodeOrder };
+}
+
 function buildFlowNodeMeta(flowYaml) {
   if (!flowYaml) {
     return {
@@ -62,24 +92,21 @@ function buildFlowNodeMeta(flowYaml) {
   }
   try {
     const parsed = parseYaml(flowYaml);
-    const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-    const titleById = {};
-    const nodeOrder = [];
-    for (const node of rawNodes) {
-      const nodeId = node?.id;
-      if (!nodeId) {
-        continue;
-      }
-      titleById[nodeId] = node?.title || node?.name || nodeId;
-      nodeOrder.push(nodeId);
-    }
-    return { titleById, nodeOrder };
+    return buildFlowNodeMetaFromNodes(parsed?.nodes);
   } catch (_) {
     return {
       titleById: {},
       nodeOrder: [],
     };
   }
+}
+
+function resolveGateActionLabel(gateKind) {
+  return gateKind === 'human_input' ? 'input' : 'approval';
+}
+
+function formatGateAssigneeRoleCopy(role) {
+  return String(role || '').trim() === 'TEAM_MEMBER' ? 'team member' : String(role || '').trim();
 }
 
 function encodeBase64Utf8(value) {
@@ -267,7 +294,7 @@ function ProductOwnerApprovalGatePanel({ gate, onDone }) {
   );
 }
 
-export default function ProductPipelineMvp() {
+export default function ProductPipeline() {
   const [searchParams, setSearchParams] = useSearchParams();
   const shellRef = useRef(null);
   const centerZoneRef = useRef(null);
@@ -290,6 +317,7 @@ export default function ProductPipelineMvp() {
   const [flowNodeTitlesById, setFlowNodeTitlesById] = useState({});
   const [flowNodeOrder, setFlowNodeOrder] = useState([]);
   const [progressMessageIndex, setProgressMessageIndex] = useState(0);
+  const [elapsedNowMs, setElapsedNowMs] = useState(() => Date.now());
 
   const [launching, setLaunching] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -340,23 +368,30 @@ export default function ProductPipelineMvp() {
     setFlowNodeTitlesById({});
     setFlowNodeOrder([]);
     setProgressMessageIndex(0);
+    setElapsedNowMs(Date.now());
   }, []);
 
   useEffect(() => {
     let active = true;
     const loadProjectAndFlowOptions = async () => {
       try {
-        const [projectData, flowData] = await Promise.all([
+        const [projectResult, flowResult, runtimeSettingsResult] = await Promise.allSettled([
           apiRequest('/projects'),
           apiRequest('/flows'),
+          apiRequest('/settings/runtime').catch(() => null),
         ]);
         if (!active) {
           return;
         }
-        const projectList = Array.isArray(projectData) ? projectData : [];
-        const publishedFlows = (Array.isArray(flowData) ? flowData : [])
-          .filter((item) => item?.status === 'published');
-
+        const projectList = projectResult.status === 'fulfilled' && Array.isArray(projectResult.value)
+          ? projectResult.value
+          : [];
+        const normalizedRuntimeAgent = normalizeCodingAgent(
+          runtimeSettingsResult.status === 'fulfilled' ? runtimeSettingsResult.value?.coding_agent : null
+        );
+        const publishedFlows = filterScheduleFlowsByRuntimeAgent(((flowResult.status === 'fulfilled' && Array.isArray(flowResult.value))
+          ? flowResult.value
+          : []), normalizedRuntimeAgent);
         setProjects(projectList);
         setFlows(publishedFlows);
         setSelectedProject((current) => (
@@ -369,6 +404,10 @@ export default function ProductPipelineMvp() {
             ? current
             : (publishedFlows[0]?.flow_id || null)
         ));
+        if (projectResult.status === 'rejected' || flowResult.status === 'rejected') {
+          const error = projectResult.status === 'rejected' ? projectResult.reason : flowResult.reason;
+          message.error(error?.message || 'Failed to load projects and flows');
+        }
       } catch (err) {
         if (!active) {
           return;
@@ -512,6 +551,17 @@ export default function ProductPipelineMvp() {
       window.clearInterval(timerId);
     };
   }, [activeRunId, activeRun?.status, isRunningFlow, loadRunRuntime]);
+
+  useEffect(() => {
+    if (!activeRunId || !isStageVisible) {
+      return undefined;
+    }
+    setElapsedNowMs(Date.now());
+    const timerId = window.setInterval(() => {
+      setElapsedNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [activeRunId, isStageVisible]);
 
   const startRun = useCallback(async () => {
     if (!task.trim()) {
@@ -686,22 +736,57 @@ export default function ProductPipelineMvp() {
     return runNodes[runNodes.length - 1]?.node_id || null;
   }, [activeRun?.current_node_id, runNodes]);
 
+  const snapshotFlowNodeMeta = useMemo(
+    () => buildFlowNodeMetaFromNodes(activeRun?.flow_snapshot?.nodes),
+    [activeRun?.flow_snapshot?.nodes]
+  );
+
+  const effectiveFlowNodeTitlesById = useMemo(
+    () => (Object.keys(flowNodeTitlesById).length > 0 ? flowNodeTitlesById : snapshotFlowNodeMeta.titleById),
+    [flowNodeTitlesById, snapshotFlowNodeMeta.titleById]
+  );
+
+  const effectiveFlowNodeOrder = useMemo(
+    () => (flowNodeOrder.length > 0 ? flowNodeOrder : snapshotFlowNodeMeta.nodeOrder),
+    [flowNodeOrder, snapshotFlowNodeMeta.nodeOrder]
+  );
+
   const currentNodeTitle = useMemo(() => {
     if (!currentNodeId) {
       return null;
     }
-    const direct = flowNodeTitlesById[currentNodeId];
+    const direct = effectiveFlowNodeTitlesById[currentNodeId];
     if (direct) {
       return direct;
     }
     const currentExecution = runNodes.find((item) => item.node_id === currentNodeId);
     return currentExecution?.node_title || currentExecution?.title || currentNodeId;
-  }, [currentNodeId, flowNodeTitlesById, runNodes]);
+  }, [currentNodeId, effectiveFlowNodeTitlesById, runNodes]);
+
+  const currentProjectName = useMemo(() => {
+    if (!activeRun?.project_id) {
+      return null;
+    }
+    const project = projects.find((item) => item.id === activeRun.project_id);
+    return project?.name || activeRun.project_id;
+  }, [activeRun?.project_id, projects]);
+
+  const runStartTimestamp = activeRun?.started_at || activeRun?.created_at || null;
+  const elapsedRunTimeLabel = useMemo(() => {
+    if (!runStartTimestamp) {
+      return null;
+    }
+    const startMs = new Date(runStartTimestamp).getTime();
+    if (Number.isNaN(startMs)) {
+      return null;
+    }
+    return formatElapsedDuration((elapsedNowMs - startMs) / 1000);
+  }, [elapsedNowMs, runStartTimestamp]);
 
   const runningStepInfo = useMemo(() => {
     const uniqueExecutedNodes = Array.from(new Set(runNodes.map((node) => node?.node_id).filter(Boolean)));
     const totalSteps = Math.max(
-      flowNodeOrder.length,
+      effectiveFlowNodeOrder.length,
       uniqueExecutedNodes.length,
       1
     );
@@ -710,7 +795,7 @@ export default function ProductPipelineMvp() {
       return { step: 1, total: totalSteps };
     }
 
-    const flowIndex = flowNodeOrder.indexOf(currentNodeId);
+    const flowIndex = effectiveFlowNodeOrder.indexOf(currentNodeId);
     if (flowIndex >= 0) {
       return { step: flowIndex + 1, total: totalSteps };
     }
@@ -721,8 +806,17 @@ export default function ProductPipelineMvp() {
     }
 
     return { step: 1, total: totalSteps };
-  }, [currentNodeId, flowNodeOrder, runNodes]);
+  }, [currentNodeId, effectiveFlowNodeOrder, runNodes]);
 
+  const currentGate = activeRun?.current_gate || null;
+  const hasHumanGate = currentGate && HUMAN_GATE_KINDS.includes(currentGate.gate_kind);
+  const hasHumanInputGate = hasHumanGate && currentGate.gate_kind === 'human_input';
+  const currentGateAssigneeRole = String(currentGate?.assignee_role || 'TEAM_MEMBER');
+  const currentGateAssigneeRoleCopy = formatGateAssigneeRoleCopy(currentGateAssigneeRole);
+  const isCurrentGateForProductOwner = hasHumanGate && currentGateAssigneeRole === 'PRODUCT_OWNER';
+  const nonProductOwnerGateStatusText = hasHumanGate && !isCurrentGateForProductOwner
+    ? `Waiting for ${currentGateAssigneeRoleCopy} ${resolveGateActionLabel(currentGate.gate_kind)} to continue`
+    : null;
   const statusText = useMemo(() => {
     if (!activeRun) {
       return 'Waiting for run status…';
@@ -730,12 +824,11 @@ export default function ProductPipelineMvp() {
     if (activeRun.status === 'running') {
       return `Running step ${runningStepInfo.step} of ${runningStepInfo.total}`;
     }
+    if (nonProductOwnerGateStatusText) {
+      return nonProductOwnerGateStatusText;
+    }
     return `${formatRunStatusLabel(activeRun.status)}${activeRun?.publish_status ? ` · publish ${formatRunStatusLabel(activeRun.publish_status)}` : ''}`;
-  }, [activeRun, runningStepInfo.step, runningStepInfo.total]);
-
-  const currentGate = activeRun?.current_gate || null;
-  const hasHumanGate = currentGate && HUMAN_GATE_KINDS.includes(currentGate.gate_kind);
-  const hasHumanInputGate = hasHumanGate && currentGate.gate_kind === 'human_input';
+  }, [activeRun, nonProductOwnerGateStatusText, runningStepInfo.step, runningStepInfo.total]);
   const isCancelDisabled = isFlowFinished || stopping;
   const rotatingProgressMessage = isFlowFinished
     ? 'Flow completed, you can watch results now'
@@ -778,7 +871,11 @@ export default function ProductPipelineMvp() {
         <Text className="vp-stage-kicker">Pipeline status</Text>
         <Title level={3} className="vp-stage-title">{currentNodeTitle || 'Spinning up delivery pipeline'}</Title>
         <Text className="vp-stage-live-text">{statusText}</Text>
-        <Text className="vp-live-run-meta mono">Run {activeRunId.slice(0, 12)} · started {formatDateTime(activeRun?.created_at)}</Text>
+        <Text className="vp-live-run-meta mono">
+          {currentProjectName ? `${currentProjectName} · ` : ''}
+          Run {activeRunId.slice(0, 12)}
+          {elapsedRunTimeLabel ? ` · ${elapsedRunTimeLabel}` : ''}
+        </Text>
 
         {!hasHumanGate && (
           <div className="vp-live-message-strip">
@@ -788,13 +885,13 @@ export default function ProductPipelineMvp() {
           </div>
         )}
 
-        {hasHumanGate && currentGate.gate_kind === 'human_input' && (
+        {hasHumanGate && isCurrentGateForProductOwner && currentGate.gate_kind === 'human_input' && (
           <ProductOwnerInputGatePanel
             gate={currentGate}
             onDone={() => loadRunRuntime(activeRunId)}
           />
         )}
-        {hasHumanGate && currentGate.gate_kind === 'human_approval' && (
+        {hasHumanGate && isCurrentGateForProductOwner && currentGate.gate_kind === 'human_approval' && (
           <ProductOwnerApprovalGatePanel
             gate={currentGate}
             onDone={() => loadRunRuntime(activeRunId)}
@@ -908,6 +1005,7 @@ export default function ProductPipelineMvp() {
             )}
           </div>
         </div>
+
       </div>
     </div>
   );
