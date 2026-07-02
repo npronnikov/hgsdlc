@@ -104,6 +104,18 @@ public class AuthorizationService {
         return List.of(team);
     }
 
+    public ProjectTeamRef resolveProjectTeamRef(UUID projectId) {
+        if (projectId == null) {
+            return ProjectTeamRef.empty();
+        }
+        Project project = projectRepository.findById(projectId).orElse(null);
+        if (project == null || project.getTeamId() == null) {
+            return ProjectTeamRef.empty();
+        }
+        Team team = teamRepository.findById(project.getTeamId()).orElse(null);
+        return new ProjectTeamRef(project.getTeamId(), team == null ? null : team.getName());
+    }
+
     public UUID resolveProjectTeamIdForCreate(User user, UUID requestedTeamId) {
         requireAuthenticated(user, "Authentication is required to create projects");
         if (user.hasGlobalRole(GlobalRole.ADMIN) || user.hasGlobalRole(GlobalRole.FLOW_CONFIGURATOR)) {
@@ -331,6 +343,12 @@ public class AuthorizationService {
     private void ensureTeamExists(UUID teamId) {
         if (teamRepository.findById(teamId).isEmpty()) {
             throw new NotFoundException("Team not found: " + teamId);
+        }
+    }
+
+    public record ProjectTeamRef(UUID teamId, String teamName) {
+        public static ProjectTeamRef empty() {
+            return new ProjectTeamRef(null, null);
         }
     }
 }

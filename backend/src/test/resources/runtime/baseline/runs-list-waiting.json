@@ -71,6 +71,8 @@
     "started_at" : "<instant>",
     "status" : "waiting_gate",
     "target_branch" : "main",
+    "team_id" : "00000000-0000-0000-0000-000000000001",
+    "team_name" : "Default Team",
     "token_usage" : null,
     "work_branch" : "run/<uuid>",
     "workspace_root" : "<path>/workspace/<uuid>"

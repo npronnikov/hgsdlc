@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,6 +19,13 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class TeamControllerTest extends RuntimeIntegrationTestBase {
+    @BeforeEach
+    void setUp() {
+        resetRuntimeData();
+        jdbcTemplate.execute("DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE username NOT IN ('test', 'admin'))");
+        jdbcTemplate.execute("DELETE FROM users WHERE username NOT IN ('test', 'admin')");
+        jdbcTemplate.execute("DELETE FROM teams WHERE id <> '00000000-0000-0000-0000-000000000001'");
+    }
 
     @Test
     void adminCanSeeAllTeams() throws Exception {

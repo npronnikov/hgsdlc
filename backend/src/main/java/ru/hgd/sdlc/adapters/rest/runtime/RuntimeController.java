@@ -73,7 +73,8 @@ public class RuntimeController {
         authorizationService.requireRunView(runId, user);
         RunEntity run = executionQueryUseCase.findRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponseWithFlowSnapshot(run, currentGate);
+        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+        return mapper.toRunResponseWithFlowSnapshot(run, currentGate, team.teamId(), team.teamName());
     }
 
     @GetMapping("/runs")
@@ -82,10 +83,15 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         return authorizationService.listAccessibleRuns(user, limit).stream()
-                .map((run) -> mapper.toRunResponse(
-                        run,
-                        executionQueryUseCase.findCurrentGate(run.getId()).orElse(null)
-                ))
+                .map((run) -> {
+                    var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+                    return mapper.toRunResponse(
+                            run,
+                            executionQueryUseCase.findCurrentGate(run.getId()).orElse(null),
+                            team.teamId(),
+                            team.teamName()
+                    );
+                })
                 .toList();
     }
 
@@ -109,10 +115,15 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         return executionQueryUseCase.findDebugRuns(canonicalName, limit, user).stream()
-                .map(run -> mapper.toRunResponse(
-                        run,
-                        executionQueryUseCase.findCurrentGate(run.getId()).orElse(null)
-                ))
+                .map((run) -> {
+                    var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+                    return mapper.toRunResponse(
+                            run,
+                            executionQueryUseCase.findCurrentGate(run.getId()).orElse(null),
+                            team.teamId(),
+                            team.teamName()
+                    );
+                })
                 .toList();
     }
 
@@ -121,7 +132,8 @@ public class RuntimeController {
         authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.resumeRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponse(run, currentGate);
+        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
     }
 
     @PostMapping("/runs/{runId}/cancel")
@@ -129,7 +141,8 @@ public class RuntimeController {
         authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponse(run, currentGate);
+        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
     }
 
     @PostMapping("/runs/{runId}/retry")
@@ -138,16 +151,17 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.retryRun(runId, user);
         executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponse(run, currentGate);
+        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
     }
 
     @PostMapping("/runs/{runId}/recover")
     public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
-        executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponse(run, currentGate);
+        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
     }
 
     @PostMapping("/runs/{runId}/publish/retry")
@@ -155,7 +169,8 @@ public class RuntimeController {
         authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        return mapper.toRunResponse(run, currentGate);
+        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
     }
 
     @GetMapping("/runs/{runId}/nodes")

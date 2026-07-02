@@ -112,7 +112,9 @@ public class RuntimeCommandService implements
     }
 
     public RunEntity recoverCrashedRun(UUID runId, User user) {
-        return runLifecycleService.recoverCrashedRun(runId, user);
+        RunEntity run = runLifecycleService.recoverCrashedRun(runId, user);
+        dispatchProcessRunStep(runId);
+        return run;
     }
 
     public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
