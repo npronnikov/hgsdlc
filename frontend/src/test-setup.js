@@ -30,3 +30,30 @@ if (!window.ResizeObserver) {
     disconnect() {}
   };
 }
+
+// jsdom localStorage может быть недоступен/сломан на некоторых версиях Node —
+// ставим in-memory реализацию только если реальная не проходит roundtrip.
+function localStorageWorks() {
+  try {
+    const k = '__ls_probe__';
+    window.localStorage.setItem(k, '1');
+    const ok = window.localStorage.getItem(k) === '1';
+    window.localStorage.removeItem(k);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+if (!localStorageWorks()) {
+  const store = new Map();
+  const fake = {
+    getItem: (key) => (store.has(String(key)) ? store.get(String(key)) : null),
+    setItem: (key, value) => { store.set(String(key), String(value)); },
+    removeItem: (key) => { store.delete(String(key)); },
+    clear: () => { store.clear(); },
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    get length() { return store.size; },
+  };
+  Object.defineProperty(window, 'localStorage', { value: fake, configurable: true });
+}
