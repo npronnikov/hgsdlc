@@ -15,7 +15,6 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
@@ -77,8 +76,7 @@ public class PluginAdaptersConfig {
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            SettingsService settingsService
     ) {
         return new ClaudeCodingAgentStrategy(
                 ruleRepository,
@@ -87,8 +85,7 @@ public class PluginAdaptersConfig {
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService,
-                agentWorkspaceQuarantineService
+                settingsService
         );
     }
 
@@ -100,8 +97,7 @@ public class PluginAdaptersConfig {
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            SettingsService settingsService
     ) {
         return new QwenCodingAgentStrategy(
                 ruleRepository,
@@ -110,8 +106,7 @@ public class PluginAdaptersConfig {
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService,
-                agentWorkspaceQuarantineService
+                settingsService
         );
     }
 
@@ -123,8 +118,7 @@ public class PluginAdaptersConfig {
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            SettingsService settingsService
     ) {
         return new CodexCodingAgentStrategy(
                 ruleRepository,
@@ -133,8 +127,7 @@ public class PluginAdaptersConfig {
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService,
-                agentWorkspaceQuarantineService
+                settingsService
         );
     }
 
@@ -146,8 +139,7 @@ public class PluginAdaptersConfig {
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            SettingsService settingsService
     ) {
         return new GigacodeCodingAgentStrategy(
                 ruleRepository,
@@ -156,8 +148,7 @@ public class PluginAdaptersConfig {
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService,
-                agentWorkspaceQuarantineService
+                settingsService
         );
     }
 }

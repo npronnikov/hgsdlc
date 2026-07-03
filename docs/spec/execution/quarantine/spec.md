@@ -242,6 +242,6 @@ Runtime agent state ДОЛЖЕН создаваться заново для ка
 ## Ограничения и примечания
 
 1. **Quarantine касается только agent paths** — `.hgsdlc`, node logs и прочие runtime metadata живут по своим правилам.
-2. **Текущая реализация хранит manifest quarantine** — он используется и для восстановления project-owned originals (`TRACKED_ORIGINAL` / `UNTRACKED_ORIGINAL`), и для отката quarantine-target путей, которых не было в проекте: такие пути помечаются `RUNTIME_OWNED` на шаге quarantine и удаляются при restore. Публичные `registerRuntimeOwned*` API при этом остаются no-op.
-3. **`prepareRuntimeView(...)` в текущей реализации является no-op** — потому что project-owned files уже физически перемещены в quarantine на шаге `quarantineCurrentAgentWorkspace(...)`.
-4. **`restoreForPublish(...)` и post-AI restore используют один и тот же контракт** — восстановить `project view` и не допустить hybrid state.
+2. **Текущая реализация хранит manifest quarantine** — он используется и для восстановления project-owned originals (`TRACKED_ORIGINAL` / `UNTRACKED_ORIGINAL`), и для отката quarantine-target путей, которых не было в проекте: такие пути помечаются `RUNTIME_OWNED` на шаге quarantine и удаляются при restore. Отдельного публичного API регистрации runtime-owned путей нет — запись делает сам шаг quarantine.
+3. **`restoreForPublish(...)` и post-AI restore используют один и тот же контракт** — восстановить `project view` и не допустить hybrid state.
+4. **Runtime rules file для Codex — `AGENTS.md`** — Codex CLI не читает `CODEX.md`, поэтому flow-правила материализуются в `AGENTS.md` (см. `CodingAgentPort.rulesFileName()`).

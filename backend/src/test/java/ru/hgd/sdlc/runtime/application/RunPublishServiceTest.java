@@ -12,7 +12,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
-import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.ScmApiClient;
@@ -35,7 +34,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
 
 class RunPublishServiceTest {
 
@@ -264,8 +262,6 @@ class RunPublishServiceTest {
         Files.createDirectories(repo.resolve(".qwen/skills/runtime-skill"));
         Files.writeString(repo.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
         Files.writeString(repo.resolve(".qwen/skills/runtime-skill/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
-        quarantineService.registerRuntimeOwnedPath(run, repo, Path.of(".qwen/settings.json"));
-        quarantineService.registerRuntimeOwnedPath(run, repo, Path.of(".qwen/skills/runtime-skill"));
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
