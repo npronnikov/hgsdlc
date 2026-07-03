@@ -224,6 +224,7 @@ class RunCodeEditorEndpointTest {
         JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
         String hash = data.path("hash").asText();
         // README.md после initRepoWithChanges содержит "line1\nline2\n".
+        Assertions.assertEquals("2751a3a2f303ad21752038085e2b8c5f98ecff61a2e4ebbd43506a941725be80", hash);
         Assertions.assertEquals(64, hash.length());
         Assertions.assertTrue(hash.matches("[0-9a-f]{64}"));
     }
