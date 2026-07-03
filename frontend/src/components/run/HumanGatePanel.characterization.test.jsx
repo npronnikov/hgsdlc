@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import HumanGatePanel from './HumanGatePanel.jsx';
+import { apiRequest } from '../../api/request.js';
+
+const authState = { user: { roles: ['TEAM_MEMBER', 'PRODUCT_OWNER'] }, loading: false };
+
+vi.mock('../../api/request.js', () => ({ apiRequest: vi.fn() }));
+vi.mock('../../auth/AuthContext.jsx', () => ({ useAuth: () => authState }));
+vi.mock('../../theme/ThemeContext.jsx', () => ({ useThemeMode: () => ({ isDark: false }) }));
+
+// Monaco: default → editable textarea (эмулирует onChange артефакта); DiffEditor → div.
+vi.mock('@monaco-editor/react', () => ({
+  __esModule: true,
+  default: ({ value, onChange }) => (
+    <textarea data-testid="monaco-editor" value={value ?? ''}
+      onChange={(e) => onChange && onChange(e.target.value)} />
+  ),
+  DiffEditor: () => <div data-testid="monaco-diff-editor" />,
+}));
+
+// Форма: isHumanForm → null (не форма, редактируем как обычный текст);
+// validateHumanForm → null (валидна).
+vi.mock('../HumanFormViewer.jsx', () => ({
+  default: () => <div>Human form viewer</div>,
+  isHumanForm: () => null,
+  validateHumanForm: () => null,
+}));
+
+// Хелпер: мок API гейта human_input с одним editable-артефактом и changes,
+// где один путь editable, а второй — нет (для проверки filterPaths).
+function mockInputGate({ artifactContent = 'hello world\n' } = {}) {
+  const run = {
+    run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
+    current_gate: {
+      gate_id: 'gate-1', run_id: 'run-1', node_id: 'collect', gate_kind: 'human_input',
+      status: 'awaiting_input', assignee_role: 'TEAM_MEMBER', resource_version: 3,
+      payload: {
+        user_instructions: 'Fill in the spec.',
+        human_input_artifacts: [
+          { artifact_key: 'spec', path: 'docs/spec.md', scope: 'run', content: artifactContent, workspace_path: 'docs/spec.md' },
+        ],
+      },
+    },
+  };
+  const changes = {
+    gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',
+    status_label: 'Awaiting input',
+    git_changes: [
+      { path: 'docs/spec.md', status: 'modified', added: 1, removed: 0, is_binary: false },
+      { path: 'src/other.js', status: 'modified', added: 2, removed: 1, is_binary: false },
+    ],
+    git_summary: { files_changed: 2, added_lines: 3, removed_lines: 1, status_label: 'Awaiting input' },
+    focus_file_path: 'docs/spec.md', review_base_head_sha: 'base', review_head_sha: 'head',
+  };
+  apiRequest.mockImplementation(async (path, opts) => {
+    if (path === '/runs/run-1') return run;
+    if (path === '/gates/gate-1/changes') return changes;
+    if (path.startsWith('/gates/gate-1/diff')) {
+      return { original_content: 'hello\n', modified_content: artifactContent, patch: '@@ diff @@' };
+    }
+    if (path === '/gates/gate-1/submit-input' && opts?.method === 'POST') {
+      mockInputGate._lastSubmit = JSON.parse(opts.body);
+      return {};
+    }
+    throw new Error(`Unexpected API path: ${path}`);
+  });
+}
+
+describe('HumanGatePanel — characterization (behavior to preserve)', () => {
+  beforeEach(() => { authState.user = { roles: ['TEAM_MEMBER', 'PRODUCT_OWNER'] }; apiRequest.mockReset(); });
+  afterEach(() => { vi.clearAllMocks(); document.body.innerHTML = ''; mockInputGate._lastSubmit = undefined; });
+
+  it('human_input: показывает только editable-путь в списке файлов (filterPaths)', async () => {
+    mockInputGate();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    // editable-файл присутствует
+    expect(await screen.findByText('spec.md')).toBeInTheDocument();
+    // не-editable файл отфильтрован
+    expect(screen.queryByText('other.js')).not.toBeInTheDocument();
+  });
+
+  it('human_input: submit-input шлёт только изменённый артефакт с корректным base64', async () => {
+    mockInputGate();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByText('spec.md');
+    // редактируем содержимое артефакта в замоканном Monaco
+    const editor = await screen.findByTestId('monaco-editor');
+    fireEvent.change(editor, { target: { value: 'hello world EDITED\n' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit input/i }));
+    await waitFor(() => expect(mockInputGate._lastSubmit).toBeTruthy());
+    const body = mockInputGate._lastSubmit;
+    expect(body.expected_gate_version).toBe(3);
+    expect(body.artifacts).toHaveLength(1);
+    const art = body.artifacts[0];
+    expect(art.artifact_key).toBe('spec');
+    expect(art.path).toBe('docs/spec.md');
+    expect(art.scope).toBe('run');
+    // base64 корректно декодируется обратно в отредактированный текст
+    expect(atob(art.content_base64)).toBe('hello world EDITED\n');
+    // comment фиксированный, задаётся самим компонентом (не пользователем)
+    expect(body.comment).toBe('submitted from unified human gate');
+  });
+
+  it('human_input: submit без изменений не шлёт запрос (предупреждение)', async () => {
+    mockInputGate();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByText('spec.md');
+    fireEvent.click(screen.getByRole('button', { name: /submit input/i }));
+    // submit-input не вызывался
+    await waitFor(() => {
+      const called = apiRequest.mock.calls.some(([p]) => p === '/gates/gate-1/submit-input');
+      expect(called).toBe(false);
+    });
+  });
+
+  it('human_input: выбор файла в дереве помечает его как просмотренный (viewed-tracking)', async () => {
+    mockInputGate();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByText('spec.md');
+    // единственный editable-файл автоматически выбран (focus_file_path) и должен
+    // сразу попасть в просмотренные — прогресс-бар показывает "1/1"
+    await waitFor(() => {
+      expect(screen.getByText('1/1')).toBeInTheDocument();
+    });
+  });
+});
