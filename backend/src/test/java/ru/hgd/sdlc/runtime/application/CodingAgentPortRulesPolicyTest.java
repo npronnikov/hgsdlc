@@ -16,7 +16,6 @@ import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.catalog.rule.RuleProvider;
@@ -64,7 +63,8 @@ class CodingAgentPortRulesPolicyTest {
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
                 null,
-                null
+                null,
+                "flow_only"
         ));
 
         Assertions.assertFalse(Files.exists(projectRoot.resolve("QWEN.md")));
@@ -104,13 +104,75 @@ class CodingAgentPortRulesPolicyTest {
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
                 null,
-                null
+                null,
+                "flow_only"
         ));
 
         Path rulesPath = projectRoot.resolve("QWEN.md");
         Assertions.assertTrue(Files.exists(rulesPath));
         Assertions.assertTrue(Files.readString(rulesPath, StandardCharsets.UTF_8).contains("rule.alpha"));
         Assertions.assertEquals("flow", harness.captureRulesSource());
+    }
+
+    @Test
+    void flowRulesWriteManagedExcludeBlockInsideGitRepo() throws Exception {
+        TestHarness harness = new TestHarness("flow_only");
+        RunEntity run = newRun();
+        NodeExecutionEntity execution = newExecution(run.getId());
+        FlowModel flow = flowModel(List.of("rule.alpha"));
+        NodeModel node = nodeModel(List.of());
+
+        RuleVersion rule = RuleVersion.builder()
+                .id(UUID.randomUUID())
+                .canonicalName("rule.alpha")
+                .codingAgent(RuleProvider.QWEN)
+                .ruleMarkdown("# Rule Alpha")
+                .build();
+        Mockito.when(harness.ruleRepository.findFirstByCanonicalName("rule.alpha")).thenReturn(Optional.of(rule));
+        Mockito.when(harness.catalogContentResolver.resolveRuleMarkdown(rule)).thenReturn("# Rule Alpha");
+
+        Path projectRoot = tempDir.resolve("project-flow-exclude");
+        Path nodeRoot = tempDir.resolve("node-flow-exclude");
+        Files.createDirectories(projectRoot.resolve(".git"));
+        Files.createDirectories(nodeRoot);
+
+        harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                null,
+                "flow_only"
+        ));
+
+        String exclude = Files.readString(projectRoot.resolve(".git/info/exclude"), StandardCharsets.UTF_8);
+        // The entry lives inside the managed block so quarantine restore can remove it wholesale.
+        Assertions.assertTrue(exclude.contains("QWEN.md"), exclude);
+        Assertions.assertTrue(exclude.contains("hgsdlc runtime rules"), exclude);
+
+        // Repeated materialization must not accumulate duplicate blocks.
+        harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                null,
+                "flow_only"
+        ));
+        String excludeAfterRepeat = Files.readString(projectRoot.resolve(".git/info/exclude"), StandardCharsets.UTF_8);
+        Assertions.assertEquals(exclude, excludeAfterRepeat);
     }
 
     @Test
@@ -147,7 +209,8 @@ class CodingAgentPortRulesPolicyTest {
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
                 null,
-                null
+                null,
+                "project_only"
         ));
 
         Assertions.assertEquals("project rules", Files.readString(projectRulesPath, StandardCharsets.UTF_8));
@@ -187,7 +250,8 @@ class CodingAgentPortRulesPolicyTest {
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
                 null,
-                null
+                null,
+                "smart"
         ));
 
         Assertions.assertTrue(Files.exists(projectRoot.resolve("QWEN.md")));
@@ -220,7 +284,8 @@ class CodingAgentPortRulesPolicyTest {
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
                 null,
-                null
+                null,
+                "smart"
         ));
 
         Assertions.assertEquals("project", harness.captureRulesSource());
@@ -252,7 +317,8 @@ class CodingAgentPortRulesPolicyTest {
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
                 null,
-                null
+                null,
+                "smart"
         ));
 
         Assertions.assertEquals("init", harness.captureRulesSource());
@@ -294,7 +360,8 @@ class CodingAgentPortRulesPolicyTest {
                 List.of(),
                 AgentSessionCommandMode.NEW_SESSION,
                 null,
-                node.getModel()
+                node.getModel(),
+                "smart"
         ));
 
         Assertions.assertTrue(context.command().get(2).contains("--model sonnet-4"));
@@ -342,7 +409,6 @@ class CodingAgentPortRulesPolicyTest {
         private final CatalogContentResolver catalogContentResolver = Mockito.mock(CatalogContentResolver.class);
         private final WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         private final SettingsService settingsService = Mockito.mock(SettingsService.class);
-        private final AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
         private final CodingAgentPort port;
 
         private TestHarness(String rulesPolicy) {
@@ -381,8 +447,7 @@ class CodingAgentPortRulesPolicyTest {
                     agentPromptBuilder,
                     catalogContentResolver,
                     workspacePort,
-                    settingsService,
-                    quarantineService
+                    settingsService
             );
         }
 
@@ -420,8 +485,7 @@ class CodingAgentPortRulesPolicyTest {
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
                 WorkspacePort workspacePort,
-                SettingsService settingsService,
-                AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+                SettingsService settingsService
         ) {
             super(
                     ruleRepository,
@@ -430,8 +494,7 @@ class CodingAgentPortRulesPolicyTest {
                     agentPromptBuilder,
                     catalogContentResolver,
                     workspacePort,
-                    settingsService,
-                    agentWorkspaceQuarantineService
+                    settingsService
             );
         }
 

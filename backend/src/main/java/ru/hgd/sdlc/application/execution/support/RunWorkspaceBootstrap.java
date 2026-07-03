@@ -60,8 +60,7 @@ public class RunWorkspaceBootstrap {
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
-            RunWorkspacePaths runWorkspacePaths,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            RunWorkspacePaths runWorkspacePaths
     ) {
         this.workBranchService = workBranchService;
         this.settingsService = settingsService;

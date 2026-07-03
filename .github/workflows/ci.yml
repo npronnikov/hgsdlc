@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, codex/master]
+    # Все долгоживущие ветки: прямые коммиты в development разрешены contributing-гайдом (§1.2),
+    # поэтому они обязаны проходить CI наравне с PR. experimantal — до переименования ветки на origin.
+    branches: [main, bank, development, experimental, experimantal, codex/master]
   pull_request:
 
 # Отменяем устаревшие прогоны на том же ref, чтобы не жечь раннеры.

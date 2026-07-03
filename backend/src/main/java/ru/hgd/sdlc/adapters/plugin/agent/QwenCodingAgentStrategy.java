@@ -4,7 +4,6 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
@@ -16,8 +15,7 @@ public class QwenCodingAgentStrategy extends CodingAgentPort {
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
             WorkspacePort workspacePort,
-            SettingsService settingsService,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService
+            SettingsService settingsService
     ) {
         super(
                 ruleRepository,
@@ -26,8 +24,7 @@ public class QwenCodingAgentStrategy extends CodingAgentPort {
                 agentPromptBuilder,
                 catalogContentResolver,
                 workspacePort,
-                settingsService,
-                agentWorkspaceQuarantineService
+                settingsService
         );
     }
     @Override
