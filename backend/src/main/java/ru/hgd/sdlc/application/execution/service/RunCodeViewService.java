@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult.RunCodeTreeNode;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
+import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -224,6 +225,49 @@ public class RunCodeViewService {
             return new RunFileContentResult(
                     runId, sanitized, content, size, false, false, language,
                     ContentHashing.sha256Hex(content));
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to read file content for path: " + sanitized);
+        }
+    }
+
+    private static final java.util.Map<String, String> RAW_CONTENT_TYPES = java.util.Map.ofEntries(
+            java.util.Map.entry("png", "image/png"),
+            java.util.Map.entry("jpg", "image/jpeg"),
+            java.util.Map.entry("jpeg", "image/jpeg"),
+            java.util.Map.entry("gif", "image/gif"),
+            java.util.Map.entry("webp", "image/webp"),
+            java.util.Map.entry("svg", "image/svg+xml")
+    );
+
+    private static String guessContentType(String path) {
+        int dot = path.lastIndexOf('.');
+        if (dot < 0 || dot == path.length() - 1) {
+            return "application/octet-stream";
+        }
+        String ext = path.substring(dot + 1).toLowerCase(Locale.ROOT);
+        return RAW_CONTENT_TYPES.getOrDefault(ext, "application/octet-stream");
+    }
+
+    @Transactional(readOnly = true)
+    public RunRawFileResult readRawFile(UUID runId, String path) {
+        RunEntity run = getRun(runId);
+        String sanitized = gitReviewCore.sanitizePath(path);
+        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
+        Path resolved = projectRoot.resolve(sanitized).normalize();
+        if (!resolved.startsWith(projectRoot)) {
+            throw new ValidationException("path escapes repository root");
+        }
+        if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
+        long size = safeSize(resolved) == null ? 0L : safeSize(resolved);
+        String contentType = guessContentType(sanitized);
+        if (size > MAX_CONTENT_BYTES) {
+            return new RunRawFileResult(runId, sanitized, null, contentType, size, true);
+        }
+        try {
+            byte[] content = workspacePort.readAllBytes(resolved);
+            return new RunRawFileResult(runId, sanitized, content, contentType, size, false);
         } catch (IOException ex) {
             throw new ValidationException("Failed to read file content for path: " + sanitized);
         }

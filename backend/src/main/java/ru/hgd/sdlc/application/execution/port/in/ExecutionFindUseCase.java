@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
+import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -35,4 +36,6 @@ public interface ExecutionFindUseCase {
     RunFileDiffResult findRunFileDiff(UUID runId, String path, User user);
 
     RunFileContentResult findRunFileContent(UUID runId, String path, User user);
+
+    RunRawFileResult findRunRawFile(UUID runId, String path, User user);
 }

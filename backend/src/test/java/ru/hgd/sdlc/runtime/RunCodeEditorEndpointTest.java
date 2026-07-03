@@ -3,6 +3,7 @@ package ru.hgd.sdlc.runtime;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -209,6 +210,66 @@ class RunCodeEditorEndpointTest {
                 .andExpect(jsonPath("$.data.language").value("markdown"))
                 .andExpect(jsonPath("$.data.is_binary").value(false))
                 .andExpect(jsonPath("$.data.too_large").value(false));
+    }
+
+    @Test
+    void rawFileReturnsBytesWithGuessedContentType() throws Exception {
+        Path repo = repo("raw");
+        String baseSha = initRepoWithChanges(repo);
+        // 1x1 PNG (валидный минимальный PNG-файл).
+        byte[] png = java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        Files.write(repo.resolve("logo.png"), png);
+        RunEntity run = createRun(repo, baseSha);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "logo.png")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "image/png"))
+                .andReturn();
+
+        byte[] returned = result.getResponse().getContentAsByteArray();
+        Assertions.assertArrayEquals(png, returned);
+    }
+
+    @Test
+    void rawFileGuessesSvgContentType() throws Exception {
+        Path repo = repo("raw-svg");
+        String baseSha = initRepoWithChanges(repo);
+        Files.writeString(repo.resolve("diagram.svg"),
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "diagram.svg")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "image/svg+xml"));
+    }
+
+    @Test
+    void rawFileMissingReturns404() throws Exception {
+        Path repo = repo("raw-missing");
+        String baseSha = initRepoWithChanges(repo);
+        RunEntity run = createRun(repo, baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "does/not/exist.png")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void rawFilePathTraversalIsRejected() throws Exception {
+        Path repo = repo("raw-safety");
+        String baseSha = initRepoWithChanges(repo);
+        RunEntity run = createRun(repo, baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "../outside.png")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

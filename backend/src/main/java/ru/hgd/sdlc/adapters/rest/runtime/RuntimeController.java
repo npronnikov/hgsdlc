@@ -432,6 +432,21 @@ public class RuntimeController {
         );
     }
 
+    @GetMapping("/runs/{runId}/file/raw")
+    public org.springframework.http.ResponseEntity<byte[]> runCodeFileRaw(
+            @PathVariable UUID runId,
+            @RequestParam("path") String path,
+            @AuthenticationPrincipal User user
+    ) {
+        RunRawFileResult result = executionQueryUseCase.findRunRawFile(runId, path, user);
+        if (result.tooLarge()) {
+            throw new ValidationException("File is too large for raw preview: " + result.path());
+        }
+        return org.springframework.http.ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.parseMediaType(result.contentType()))
+                .body(result.content());
+    }
+
     @PutMapping("/runs/{runId}/file")
     public SaveFileResponse saveRunFile(
             @PathVariable UUID runId,

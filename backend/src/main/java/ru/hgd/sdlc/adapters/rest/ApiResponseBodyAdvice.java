@@ -29,7 +29,8 @@ public class ApiResponseBodyAdvice implements ResponseBodyAdvice<Object> {
         if (!path.startsWith("/api")) {
             return body;
         }
-        if (body instanceof ApiResponse<?> || body instanceof ApiError || body instanceof PlainApiResponse) {
+        if (body instanceof ApiResponse<?> || body instanceof ApiError || body instanceof PlainApiResponse
+                || body instanceof byte[]) {
             return body;
         }
 

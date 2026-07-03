@@ -241,6 +241,13 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return runCodeViewService.readFile(runId, path);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public RunRawFileResult findRunRawFile(UUID runId, String path, User user) {
+        authorizationService.requireRunView(runId, user);
+        return runCodeViewService.readRawFile(runId, path);
+    }
+
     private void enforceRunCodeViewAccess(User user) {
         if (user == null) {
             throw new ForbiddenException("Actor is not allowed to view run code");
