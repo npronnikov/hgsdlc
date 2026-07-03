@@ -15,7 +15,7 @@ const { Text } = Typography;
  * the human gate review. `editMode` controls whether the file viewer is editable and shows
  * Save/Revert ('readonly' | 'direct-save').
  */
-export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showFullTree = true, editMode = 'readonly' }) {
+export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showFullTree = true, editMode = 'readonly', forms = false }) {
   const [panel, setPanel] = useState('changes');
   const [diffMode, setDiffMode] = useState('side-by-side');
   const [leftWidth, setLeftWidth] = useState(320);
@@ -85,6 +85,7 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
         saving={wb.saving} saveError={wb.saveError}
         dataSource={dataSource}
         hasChanges={wb.changes.some((c) => c.path === wb.selectedPath)}
+        forms={forms}
       />
     </div>
   );

@@ -22,6 +22,14 @@ vi.mock('./FilePreview.jsx', () => ({
     return null;
   },
 }));
+vi.mock('./FormArtifactEditor.jsx', () => ({
+  __esModule: true,
+  default: ({ content, onChange, readOnly }) => (
+    <div data-testid="form-artifact-editor" data-readonly={String(!!readOnly)}>
+      <textarea data-testid="form-buffer" value={content ?? ''} onChange={(e) => onChange && onChange(e.target.value)} />
+    </div>
+  ),
+}));
 
 const base = {
   selectedPath: 'README.md', viewMode: 'file',
@@ -69,5 +77,62 @@ describe('FileEditorPane', () => {
   it('не показывает таб Diff когда у файла нет изменений', () => {
     render(<FileEditorPane {...base} selectedPath="README.md" dataSource={{}} hasChanges={false} />);
     expect(screen.queryByRole('radio', { name: /^diff$/i })).toBeNull();
+  });
+
+  it('рендерит DiffViewer (не форму) когда forms=false, даже если isForm=true', () => {
+    render(<FileEditorPane {...base} forms={false} viewData={{ ...base.viewData, isForm: true }} />);
+    expect(screen.queryByTestId('form-artifact-editor')).toBeNull();
+    expect(screen.getByTestId('editor')).toBeInTheDocument();
+  });
+
+  it('рендерит FormArtifactEditor когда forms=true и viewData.isForm=true', () => {
+    render(<FileEditorPane {...base} forms viewData={{ ...base.viewData, isForm: true, content: '{"kind":"human-form","fields":[]}' }} />);
+    expect(screen.getByTestId('form-artifact-editor')).toBeInTheDocument();
+    expect(screen.queryByTestId('editor')).toBeNull();
+  });
+
+  it('форма прокидывает editedContent/onEdit через тот же dirty-буфер', () => {
+    const onEdit = vi.fn();
+    render(
+      <FileEditorPane
+        {...base}
+        forms
+        viewData={{ ...base.viewData, isForm: true, content: '{"kind":"human-form","fields":[]}' }}
+        editedContent='{"kind":"human-form","fields":[{"id":"q1","value":"x"}]}'
+        isDirty
+        onEdit={onEdit}
+      />
+    );
+    const buffer = screen.getByTestId('form-buffer');
+    expect(buffer.value).toBe('{"kind":"human-form","fields":[{"id":"q1","value":"x"}]}');
+    fireEvent.change(buffer, { target: { value: '{"kind":"human-form","fields":[]}' } });
+    expect(onEdit).toHaveBeenCalledWith('{"kind":"human-form","fields":[]}');
+  });
+
+  it('Save-панель над формой ведёт себя как обычно (disabled без dirty)', () => {
+    render(<FileEditorPane {...base} forms viewData={{ ...base.viewData, isForm: true }} />);
+    expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+  });
+
+  it('FF1: activeTab следует за viewMode при неизменном selectedPath', () => {
+    const diffProps = {
+      ...base,
+      viewData: { ...base.viewData, original_content: 'old', modified_content: 'new' },
+    };
+    const { rerender } = render(<FileEditorPane {...diffProps} viewMode="file" />);
+    expect(screen.getByTestId('editor')).toBeInTheDocument();
+    rerender(<FileEditorPane {...diffProps} viewMode="diff" />);
+    expect(screen.queryByTestId('editor')).toBeNull();
+    expect(screen.getByTestId('diff-editor')).toBeInTheDocument();
+  });
+
+  it('FF1: ручной выбор Preview не сбрасывается на несвязанном ре-рендере с тем же selectedPath/viewMode', () => {
+    const { rerender } = render(<FileEditorPane {...base} saveError="" />);
+    const previewTab = screen.getByRole('radio', { name: /preview/i });
+    fireEvent.click(previewTab);
+    expect(screen.getByTestId('file-preview')).toBeInTheDocument();
+    // Несвязанный ре-рендер: тот же selectedPath и viewMode, поменялось что-то постороннее (saving).
+    rerender(<FileEditorPane {...base} saveError="" saving />);
+    expect(screen.getByTestId('file-preview')).toBeInTheDocument();
   });
 });
