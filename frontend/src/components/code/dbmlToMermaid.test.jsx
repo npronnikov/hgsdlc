@@ -46,4 +46,22 @@ Table users {
     expect(chart).toContain('users');
     expect(warnings.some((w) => /enum/i.test(w))).toBe(true);
   });
+
+  it('помечает unique-поля маркером UK и предупреждает про composite index', () => {
+    const dbml = `
+Table members {
+  id int [pk]
+  email varchar [unique]
+  org_id int
+
+  indexes {
+    (org_id, email)
+  }
+}
+`;
+    const { chart, warnings } = dbmlToMermaid(dbml);
+    expect(chart).toMatch(/^erDiagram/);
+    expect(chart).toContain('UK');
+    expect(warnings.some((w) => /index/i.test(w))).toBe(true);
+  });
 });
