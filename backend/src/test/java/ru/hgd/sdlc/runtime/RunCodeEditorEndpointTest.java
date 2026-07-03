@@ -274,7 +274,7 @@ class RunCodeEditorEndpointTest {
     @Test
     void saveWritesFileAndReturnsNewHashAndChange() throws Exception {
         String baseSha = initRepoWithChanges(repo("save"));
-        RunEntity run = createRun(repo("save"), baseSha); // статус RUNNING по умолчанию — заменим в Task 3
+        RunEntity run = createRunWithStatus(repo("save"), baseSha, RunStatus.WAITING_GATE);
 
         // Прочитать текущий hash README.md.
         MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
@@ -303,6 +303,43 @@ class RunCodeEditorEndpointTest {
         String newHash = objectMapper.readTree(saved.getResponse().getContentAsString())
                 .path("data").path("hash").asText();
         Assertions.assertNotEquals(baseHash, newHash);
+    }
+
+    @Test
+    void saveRejectsTerminalRunWith403() throws Exception {
+        String baseSha = initRepoWithChanges(repo("term"));
+        RunEntity run = createRunWithStatus(repo("term"), baseSha, RunStatus.COMPLETED);
+        String hash = currentHash(run.getId(), "README.md");
+        putFile(run.getId(), "README.md", "x\n", hash).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void saveRejectsRunningRunWith409() throws Exception {
+        String baseSha = initRepoWithChanges(repo("busy"));
+        RunEntity run = createRunWithStatus(repo("busy"), baseSha, RunStatus.RUNNING);
+        String hash = currentHash(run.getId(), "README.md");
+        putFile(run.getId(), "README.md", "x\n", hash).andExpect(status().isConflict());
+    }
+
+    @Test
+    void saveRejectsStaleHashWith409() throws Exception {
+        String baseSha = initRepoWithChanges(repo("stale"));
+        RunEntity run = createRunWithStatus(repo("stale"), baseSha, RunStatus.WAITING_GATE);
+        putFile(run.getId(), "README.md", "x\n", "deadbeef").andExpect(status().isConflict());
+    }
+
+    @Test
+    void saveRejectsPathTraversalWith400() throws Exception {
+        String baseSha = initRepoWithChanges(repo("trav"));
+        RunEntity run = createRunWithStatus(repo("trav"), baseSha, RunStatus.WAITING_GATE);
+        putFile(run.getId(), "../../etc/passwd", "x\n", "any").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void saveRejectsMissingFileWith404() throws Exception {
+        String baseSha = initRepoWithChanges(repo("missing"));
+        RunEntity run = createRunWithStatus(repo("missing"), baseSha, RunStatus.WAITING_GATE);
+        putFile(run.getId(), "does/not/exist.txt", "x\n", "any").andExpect(status().isNotFound());
     }
 
     // --- helpers ---
@@ -376,5 +413,42 @@ class RunCodeEditorEndpointTest {
             throw new IllegalStateException("git interrupted", ex);
         }
         return output;
+    }
+
+    private RunEntity createRunWithStatus(Path workspaceRoot, String baseHeadSha, RunStatus status) {
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .workBranch("codex/test")
+                .flowCanonicalName("test-flow@1.0")
+                .flowSnapshotJson("{}")
+                .status(status)
+                .currentNodeId("node-1")
+                .featureRequest("editor test")
+                .workspaceRoot(workspaceRoot.toAbsolutePath().toString())
+                .baseHeadSha(baseHeadSha)
+                .createdBy("test")
+                .createdAt(Instant.now())
+                .build();
+        return runRepository.save(run);
+    }
+
+    private String currentHash(UUID runId, String path) throws Exception {
+        MvcResult r = mockMvc.perform(get("/api/runs/{runId}/file", runId)
+                        .param("path", path).header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk()).andReturn();
+        return objectMapper.readTree(r.getResponse().getContentAsString()).path("data").path("hash").asText();
+    }
+
+    private org.springframework.test.web.servlet.ResultActions putFile(
+            UUID runId, String path, String content, String baseHash) throws Exception {
+        String body = objectMapper.writeValueAsString(new HashMap<>() {{
+            put("content", content);
+            put("base_hash", baseHash);
+        }});
+        return mockMvc.perform(put("/api/runs/{runId}/file", runId)
+                .param("path", path).header("Authorization", "Bearer " + authToken)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 }
