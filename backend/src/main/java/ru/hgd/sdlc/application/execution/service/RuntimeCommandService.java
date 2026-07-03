@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
@@ -44,6 +46,8 @@ public class RuntimeCommandService implements
     private final GateAskService gateAskService;
     private final RunCleanupService runCleanupService;
     private final TaskExecutor taskExecutor;
+    private final AuthorizationService authorizationService;
+    private final RunCodeEditService runCodeEditService;
 
     public RuntimeCommandService(
             RunLifecycleService runLifecycleService,
@@ -52,7 +56,9 @@ public class RuntimeCommandService implements
             RunPublishService runPublishService,
             GateAskService gateAskService,
             RunCleanupService runCleanupService,
-            TaskExecutor taskExecutor
+            TaskExecutor taskExecutor,
+            AuthorizationService authorizationService,
+            RunCodeEditService runCodeEditService
     ) {
         this.runLifecycleService = runLifecycleService;
         this.runStepService = runStepService;
@@ -61,6 +67,8 @@ public class RuntimeCommandService implements
         this.gateAskService = gateAskService;
         this.runCleanupService = runCleanupService;
         this.taskExecutor = taskExecutor;
+        this.authorizationService = authorizationService;
+        this.runCodeEditService = runCodeEditService;
     }
 
     public GateAskResult askGate(UUID gateId, String question, String selectedDiff) {
@@ -151,5 +159,11 @@ public class RuntimeCommandService implements
                 log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
             }
         });
+    }
+
+    @Override
+    public SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user) {
+        authorizationService.requireRunOperate(runId, user);
+        return runCodeEditService.saveFile(runId, path, content, baseHash);
     }
 }

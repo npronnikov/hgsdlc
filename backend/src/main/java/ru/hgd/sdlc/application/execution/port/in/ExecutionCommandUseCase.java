@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -30,4 +31,6 @@ public interface ExecutionCommandUseCase extends
     RunEntity recoverCrashedRun(UUID runId, User user);
 
     PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command);
+
+    SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user);
 }

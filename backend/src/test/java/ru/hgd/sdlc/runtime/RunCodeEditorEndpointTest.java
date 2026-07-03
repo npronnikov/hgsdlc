@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -268,6 +269,40 @@ class RunCodeEditorEndpointTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.diff_base").value("head"))
                 .andExpect(jsonPath("$.data.workspace_ready").value(true));
+    }
+
+    @Test
+    void saveWritesFileAndReturnsNewHashAndChange() throws Exception {
+        String baseSha = initRepoWithChanges(repo("save"));
+        RunEntity run = createRun(repo("save"), baseSha); // статус RUNNING по умолчанию — заменим в Task 3
+
+        // Прочитать текущий hash README.md.
+        MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk()).andReturn();
+        String baseHash = objectMapper.readTree(read.getResponse().getContentAsString())
+                .path("data").path("hash").asText();
+
+        String body = objectMapper.writeValueAsString(
+                Map.of("content", "line1\nline2\nEDITED\n", "base_hash", baseHash));
+
+        MvcResult saved = mockMvc.perform(put("/api/runs/{runId}/file", run.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + authToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hash").isNotEmpty())
+                .andReturn();
+
+        // Файл на диске действительно перезаписан.
+        Assertions.assertEquals("line1\nline2\nEDITED\n",
+                Files.readString(repo("save").resolve("README.md"), StandardCharsets.UTF_8));
+        // Новый hash отличается от базового.
+        String newHash = objectMapper.readTree(saved.getResponse().getContentAsString())
+                .path("data").path("hash").asText();
+        Assertions.assertNotEquals(baseHash, newHash);
     }
 
     // --- helpers ---

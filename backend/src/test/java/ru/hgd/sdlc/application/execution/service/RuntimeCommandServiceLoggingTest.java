@@ -28,7 +28,9 @@ class RuntimeCommandServiceLoggingTest {
                 mock(RunPublishService.class),
                 mock(GateAskService.class),
                 mock(RunCleanupService.class),
-                new SyncTaskExecutor()
+                new SyncTaskExecutor(),
+                mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
+                mock(RunCodeEditService.class)
         );
         ListAppender<ILoggingEvent> appender = attachAppender(RuntimeCommandService.class);
 
@@ -53,7 +55,9 @@ class RuntimeCommandServiceLoggingTest {
                 mock(RunPublishService.class),
                 mock(GateAskService.class),
                 mock(RunCleanupService.class),
-                new SyncTaskExecutor()
+                new SyncTaskExecutor(),
+                mock(ru.hgd.sdlc.application.authz.AuthorizationService.class),
+                mock(RunCodeEditService.class)
         );
         ListAppender<ILoggingEvent> appender = attachAppender(RuntimeCommandService.class);
 

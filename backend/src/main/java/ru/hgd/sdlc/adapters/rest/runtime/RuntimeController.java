@@ -432,6 +432,25 @@ public class RuntimeController {
         );
     }
 
+    @PutMapping("/runs/{runId}/file")
+    public SaveFileResponse saveRunFile(
+            @PathVariable UUID runId,
+            @RequestParam("path") String path,
+            @RequestBody SaveFileRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        if (request == null || request.content() == null) {
+            throw new ValidationException("content is required");
+        }
+        SaveRunFileResult result = executionCommandUseCase.saveRunFile(
+                runId, path, request.content(), request.baseHash(), user);
+        return new SaveFileResponse(
+                result.contentHash(),
+                new GitChangeResponse(
+                        result.change().path(), result.change().status(),
+                        result.change().added(), result.change().removed(), result.change().binary()));
+    }
+
     public record RunCreateRequest(
             @JsonProperty("project_id") UUID projectId,
             @JsonProperty("target_branch") String targetBranch,
@@ -904,6 +923,16 @@ public class RuntimeController {
             @JsonProperty("too_large") boolean tooLarge,
             @JsonProperty("language") String language,
             @JsonProperty("hash") String hash
+    ) {}
+
+    public record SaveFileRequest(
+            @JsonProperty("content") String content,
+            @JsonProperty("base_hash") String baseHash
+    ) {}
+
+    public record SaveFileResponse(
+            @JsonProperty("hash") String hash,
+            @JsonProperty("change") GitChangeResponse change
     ) {}
 
     public record ChatMessageResponse(
