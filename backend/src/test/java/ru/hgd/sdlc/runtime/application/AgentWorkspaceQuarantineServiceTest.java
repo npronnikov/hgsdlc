@@ -543,6 +543,38 @@ class AgentWorkspaceQuarantineServiceTest {
     }
 
     @Test
+    void restoreClearsManagedRuntimeRulesExcludeBlockAndKeepsUserEntries() throws Exception {
+        Path projectRoot = initGitRepo("exclude-cleanup");
+        Files.writeString(projectRoot.resolve("QWEN.md"), "project rules\n", StandardCharsets.UTF_8);
+        git(projectRoot, "add", ".");
+        git(projectRoot, "commit", "-m", "seed");
+
+        AgentWorkspaceQuarantineService service = serviceWithRuntimeAgent("qwen");
+        RunEntity run = runForAgent("qwen");
+        service.quarantineCurrentAgentWorkspace(run, projectRoot, "flow_only");
+
+        // Simulate what materializeWorkspace writes for rules_source=flow: a managed exclude
+        // block for the runtime rules file, next to a pre-existing user entry.
+        Path excludePath = projectRoot.resolve(".git/info/exclude");
+        Files.createDirectories(excludePath.getParent());
+        Files.writeString(
+                excludePath,
+                "user-entry.txt\n"
+                        + "# >>> hgsdlc runtime rules (auto-managed, removed on project-view restore) >>>\n"
+                        + "QWEN.md\n"
+                        + "# <<< hgsdlc runtime rules <<<\n",
+                StandardCharsets.UTF_8
+        );
+
+        service.restoreForPublish(run, projectRoot);
+
+        String exclude = Files.readString(excludePath, StandardCharsets.UTF_8);
+        Assertions.assertFalse(exclude.contains("hgsdlc runtime rules"), exclude);
+        Assertions.assertFalse(exclude.contains("QWEN.md"), exclude);
+        Assertions.assertTrue(exclude.contains("user-entry.txt"), exclude);
+    }
+
+    @Test
     void quarantineRollsBackMovedFilesWhenManifestWriteFails() throws Exception {
         Path projectRoot = tempDir.resolve("manifest-write-fails");
         Files.createDirectories(projectRoot);

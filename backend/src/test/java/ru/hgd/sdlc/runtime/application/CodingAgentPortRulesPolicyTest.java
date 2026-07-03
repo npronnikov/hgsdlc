@@ -115,6 +115,67 @@ class CodingAgentPortRulesPolicyTest {
     }
 
     @Test
+    void flowRulesWriteManagedExcludeBlockInsideGitRepo() throws Exception {
+        TestHarness harness = new TestHarness("flow_only");
+        RunEntity run = newRun();
+        NodeExecutionEntity execution = newExecution(run.getId());
+        FlowModel flow = flowModel(List.of("rule.alpha"));
+        NodeModel node = nodeModel(List.of());
+
+        RuleVersion rule = RuleVersion.builder()
+                .id(UUID.randomUUID())
+                .canonicalName("rule.alpha")
+                .codingAgent(RuleProvider.QWEN)
+                .ruleMarkdown("# Rule Alpha")
+                .build();
+        Mockito.when(harness.ruleRepository.findFirstByCanonicalName("rule.alpha")).thenReturn(Optional.of(rule));
+        Mockito.when(harness.catalogContentResolver.resolveRuleMarkdown(rule)).thenReturn("# Rule Alpha");
+
+        Path projectRoot = tempDir.resolve("project-flow-exclude");
+        Path nodeRoot = tempDir.resolve("node-flow-exclude");
+        Files.createDirectories(projectRoot.resolve(".git"));
+        Files.createDirectories(nodeRoot);
+
+        harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                null,
+                "flow_only"
+        ));
+
+        String exclude = Files.readString(projectRoot.resolve(".git/info/exclude"), StandardCharsets.UTF_8);
+        // The entry lives inside the managed block so quarantine restore can remove it wholesale.
+        Assertions.assertTrue(exclude.contains("QWEN.md"), exclude);
+        Assertions.assertTrue(exclude.contains("hgsdlc runtime rules"), exclude);
+
+        // Repeated materialization must not accumulate duplicate blocks.
+        harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                null,
+                "flow_only"
+        ));
+        String excludeAfterRepeat = Files.readString(projectRoot.resolve(".git/info/exclude"), StandardCharsets.UTF_8);
+        Assertions.assertEquals(exclude, excludeAfterRepeat);
+    }
+
+    @Test
     void projectOnlyDoesNotOverwriteProjectRulesFile() throws Exception {
         TestHarness harness = new TestHarness("project_only");
         RunEntity run = newRun();

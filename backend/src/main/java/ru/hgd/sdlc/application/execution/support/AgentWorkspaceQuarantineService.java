@@ -131,8 +131,24 @@ public class AgentWorkspaceQuarantineService {
         // their initial — absent — state, independent of rules_policy. Otherwise the
         // flow would leave its own changes in the agent config dir at commit time.
         changed |= deleteRuntimeOwnedPaths(projectRoot, manifest, agent);
+        // The runtime-rules exclusion in .git/info/exclude must not outlive the runtime
+        // view: a leftover entry would hide a later legitimate rules file at the same
+        // path from git status and drop it from publish's `git add -A`.
+        clearRuntimeRulesExclude(projectRoot, strict);
         if (changed) {
             writeManifest(projectRoot, manifest);
+        }
+    }
+
+    private void clearRuntimeRulesExclude(Path projectRoot, boolean strict) {
+        try {
+            RuntimeRulesGitExclude.clear(workspacePort, projectRoot);
+        } catch (IOException ex) {
+            if (strict) {
+                throw new ValidationException(
+                        "Failed to remove runtime rules exclusion from .git/info/exclude in " + projectRoot);
+            }
+            log.warn("Best-effort restore: failed to clear runtime rules git exclude in {}", projectRoot, ex);
         }
     }
 

@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.application.execution.support.RuntimeRulesGitExclude;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
@@ -109,10 +110,12 @@ public abstract class CodingAgentPort {
         }
 
         if ("flow".equals(rulesSource)) {
-            // The runtime rules file must never leak into git snapshots. Exclude it via
-            // .git/info/exclude (local-only) instead of the project .gitignore, which is a
-            // user-owned file and would carry the mutation into the final publish commit.
-            ensureGitInfoExcludeContains(projectRoot, rulesFileName());
+            // The runtime rules file must never leak into git snapshots. Exclude it via a
+            // managed block in .git/info/exclude (local-only) instead of the project
+            // .gitignore, which is user-owned and would carry the mutation into the final
+            // publish commit. The block is removed on every project-view restore — a
+            // permanent entry would hide a later legitimate rules file at the same path.
+            ensureRuntimeRulesExcluded(projectRoot);
             writeFileOrThrow(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
         }
         auditTxService.appendAudit(
@@ -295,47 +298,15 @@ public abstract class CodingAgentPort {
         }
     }
 
-    private void ensureGitInfoExcludeContains(Path projectRoot, String entry) throws CodingAgentException {
-        if (projectRoot == null || entry == null || entry.isBlank()) {
-            return;
-        }
-        if (!workspacePort.exists(projectRoot.resolve(".git"))) {
-            return;
-        }
-        Path excludePath = projectRoot.resolve(".git").resolve("info").resolve("exclude");
+    private void ensureRuntimeRulesExcluded(Path projectRoot) throws CodingAgentException {
         try {
-            String content = workspacePort.exists(excludePath)
-                ? workspacePort.readString(excludePath, StandardCharsets.UTF_8)
-                : "";
-            if (hasGitIgnoreEntry(content, entry)) {
-                return;
-            }
-            if (excludePath.getParent() != null) {
-                workspacePort.createDirectories(excludePath.getParent());
-            }
-            StringBuilder updated = new StringBuilder(content == null ? "" : content);
-            if (!updated.isEmpty() && updated.charAt(updated.length() - 1) != '\n') {
-                updated.append('\n');
-            }
-            updated.append(entry).append('\n');
-            workspacePort.writeString(excludePath, updated.toString(), StandardCharsets.UTF_8);
+            RuntimeRulesGitExclude.ensureExcluded(workspacePort, projectRoot, rulesFileName());
         } catch (IOException ex) {
-            throw new CodingAgentException("AGENT_WORKSPACE_FAILED", "Failed to update git exclude file: " + excludePath);
+            throw new CodingAgentException(
+                    "AGENT_WORKSPACE_FAILED",
+                    "Failed to update git exclude file for runtime rules: " + rulesFileName()
+            );
         }
-    }
-
-    private boolean hasGitIgnoreEntry(String content, String entry) {
-        if (content == null || content.isBlank()) {
-            return false;
-        }
-        String[] lines = content.split("\\R");
-        for (String line : lines) {
-            String normalized = line == null ? "" : line.trim();
-            if (normalized.equals(entry) || normalized.equals("/" + entry)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void setExecutable(Path path) throws CodingAgentException {
