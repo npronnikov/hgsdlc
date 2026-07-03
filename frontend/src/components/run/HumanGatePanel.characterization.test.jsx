@@ -79,8 +79,8 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   it('human_input: показывает только editable-путь в списке файлов (filterPaths)', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    // editable-файл присутствует
-    expect(await screen.findByText('docs/spec.md')).toBeInTheDocument();
+    // editable-файл присутствует (в списке файлов — кнопка с полным путём)
+    expect(await screen.findByTitle('docs/spec.md')).toBeInTheDocument();
     // не-editable файл отфильтрован
     expect(screen.queryByText('src/other.js')).not.toBeInTheDocument();
   });
@@ -88,8 +88,9 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   it('human_input: submit-input шлёт только изменённый артефакт с корректным base64', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    // открываем editable-файл в workbench и переключаемся на редактируемый Source-таб
-    fireEvent.click(await screen.findByText('docs/spec.md'));
+    // focus_file_path уже авто-открыт workbench'ом на загрузке (docs/spec.md встречается и в
+    // списке файлов, и в шапке редактора) — кликаем по кнопке файла в списке однозначно.
+    fireEvent.click(await screen.findByTitle('docs/spec.md'));
     fireEvent.click(await screen.findByText('Source'));
     // редактируем содержимое артефакта в замоканном Monaco (editable textarea в source-режиме)
     const editor = await screen.findByTestId('monaco-editor');
@@ -112,7 +113,7 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   it('human_input: submit без изменений не шлёт запрос (предупреждение)', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    await screen.findByText('docs/spec.md');
+    await screen.findByTitle('docs/spec.md');
     fireEvent.click(screen.getByRole('button', { name: /submit input/i }));
     // submit-input не вызывался
     await waitFor(() => {
@@ -121,13 +122,12 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     });
   });
 
-  it('human_input: выбор файла помечает его как просмотренный (viewed-tracking)', async () => {
+  it('human_input: focus_file_path авто-выбирается и помечается просмотренным без ручного клика', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    // до выбора файл ещё не просмотрен
-    expect(await screen.findByText('0/1')).toBeInTheDocument();
-    // выбор единственного editable-файла помечает его просмотренным → прогресс "1/1"
-    fireEvent.click(screen.getByText('docs/spec.md'));
+    // focus_file_path ('docs/spec.md') авто-открывается на загрузке и сразу засчитывается
+    // как просмотренный — без единого клика пользователя прогресс должен быть "1/1".
+    await screen.findByTitle('docs/spec.md');
     await waitFor(() => {
       expect(screen.getByText('1/1')).toBeInTheDocument();
     });

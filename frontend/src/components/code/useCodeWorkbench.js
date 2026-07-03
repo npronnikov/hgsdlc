@@ -4,8 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * Вся state-логика код-поверхности: загрузка изменений/файла/диффа, выбор,
  * dirty-буфер правок, сохранение с оптимистичной блокировкой, guard против
  * затирания несохранённых правок при поллинге (refreshKey).
+ *
+ * `focusPath` (опционально) — путь файла, который нужно авто-открыть на ПЕРВОЙ загрузке
+ * changes (пока пользователь ещё ничего не выбрал сам). Используется гейтом, чтобы
+ * восстановить поведение старого HumanGatePanel: авто-выбор focus_file_path на маунте.
+ * Ручной выбор пользователя никогда не перетирается — авто-выбор срабатывает только пока
+ * selectedPath ещё null.
  */
-export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'readonly' }) {
+export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'readonly', focusPath }) {
   const [changes, setChanges] = useState([]);
   const [summary, setSummary] = useState({ diffBase: '', filesChanged: 0, added: 0, removed: 0, truncated: false });
   const [selectedPath, setSelectedPath] = useState(null);
@@ -15,6 +21,10 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const requestRef = useRef(0);
+  const [changesLoaded, setChangesLoaded] = useState(false);
+  // Авто-фокус должен сработать не более одного раза (на первичной загрузке), даже если
+  // changes перезагрузятся снова (refreshKey) до того, как пользователь успеет выбрать файл.
+  const autoFocusedRef = useRef(false);
 
   const editable = editMode !== 'readonly';
   const isDirty = editable && selectedPath != null
@@ -31,7 +41,8 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
         diffBase: data.diff_base || '', filesChanged: data.files_changed || 0,
         added: data.added || 0, removed: data.removed || 0, truncated: !!data.truncated,
       });
-    }).catch(() => { if (!cancelled) setChanges([]); });
+      setChangesLoaded(true);
+    }).catch(() => { if (!cancelled) { setChanges([]); setChangesLoaded(true); } });
     return () => { cancelled = true; };
   }, [dataSource, refreshKey]);
 
@@ -59,6 +70,19 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
     if (!hasPendingEdit) openFile(selectedPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey]);
+
+  // Авто-фокус focusPath на первичной загрузке changes (пока пользователь ничего не выбрал
+  // сам). Ждём changesLoaded, чтобы не судить "нет в changes" по ещё-не-загруженному []
+  // (иначе всегда попадали бы в openFile вместо openDiff). Срабатывает максимум один раз за
+  // время жизни хука (autoFocusedRef), чтобы не перевыбирать файл повторно на каждом
+  // refreshKey-бампе и не затирать ручной выбор.
+  useEffect(() => {
+    if (!focusPath || !changesLoaded || autoFocusedRef.current || selectedPath) return;
+    autoFocusedRef.current = true;
+    const inChanges = changes.some((c) => c.path === focusPath);
+    if (inChanges) openDiff(focusPath); else openFile(focusPath);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changes, changesLoaded, focusPath]);
 
   const onEdit = useCallback((value) => {
     if (!editable || selectedPath == null) return;

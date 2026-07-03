@@ -77,4 +77,43 @@ describe('CodeChangesWorkbench gate capabilities', () => {
     fireEvent.click(await screen.findByText('docs/spec.md'));
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument();
   });
+
+  it('focusPath: авто-открывает файл на загрузке и засчитывает его просмотренным (viewedTracking)', async () => {
+    const onViewedChange = vi.fn();
+    render(
+      <CodeChangesWorkbench
+        dataSource={ds} editMode="buffered" viewedTracking onViewedChange={onViewedChange}
+        focusPath="docs/spec.md"
+      />,
+    );
+    // Без единого клика workbench уже загрузил дифф для focusPath.
+    await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('docs/spec.md'));
+    await waitFor(() => expect(onViewedChange).toHaveBeenCalled());
+    const [viewedPaths] = onViewedChange.mock.calls.at(-1);
+    expect(viewedPaths).toContain('docs/spec.md');
+  });
+
+  it('focusPath: повторная загрузка changes (refreshKey) не перевыбирает файл поверх ручного выбора', async () => {
+    const { rerender } = render(
+      <CodeChangesWorkbench dataSource={ds} editMode="buffered" focusPath="docs/spec.md" refreshKey={0} />,
+    );
+    // Авто-фокус срабатывает один раз на первичной загрузке.
+    await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('docs/spec.md'));
+    // Пользователь затем сам выбирает другой файл.
+    fireEvent.click(await screen.findByText('src/other.js'));
+    await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('src/other.js'));
+    ds.loadDiff.mockClear();
+    // Гейт бампает refreshKey (например, после ручного Pull Diff) — changes перезагружаются,
+    // но ручной выбор пользователя не должен быть перетёрт обратно на focusPath.
+    rerender(<CodeChangesWorkbench dataSource={ds} editMode="buffered" focusPath="docs/spec.md" refreshKey={1} />);
+    await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('src/other.js'));
+    expect(ds.loadDiff).not.toHaveBeenCalledWith('docs/spec.md');
+  });
+
+  it('без focusPath (default undefined) поведение не меняется — ничего не открывается сама собой', async () => {
+    render(<CodeChangesWorkbench dataSource={ds} />);
+    await screen.findByText('docs/spec.md');
+    expect(ds.loadDiff).not.toHaveBeenCalled();
+    expect(ds.loadFile).not.toHaveBeenCalled();
+  });
 });

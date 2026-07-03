@@ -181,6 +181,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [changes, setChanges] = useState([]);
   const [summary, setSummary] = useState({ files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
   const [takeoverReview, setTakeoverReview] = useState({ baseHeadSha: '', headSha: '' });
+  const [focusFilePath, setFocusFilePath] = useState('');
   const [viewedFiles, setViewedFiles] = useState(new Set());
   const [viewedTotal, setViewedTotal] = useState(0);
   const [selectedPath, setSelectedPath] = useState('');
@@ -336,6 +337,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         setSummary({ files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
         setTakeoverReview({ baseHeadSha: '', headSha: '' });
         setSelectedPath('');
+        setFocusFilePath('');
         return;
       }
       const changesData = await apiRequest(`/gates/${gateId}/changes`);
@@ -345,6 +347,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         baseHeadSha: changesData.review_base_head_sha || '',
         headSha: changesData.review_head_sha || '',
       });
+      setFocusFilePath(changesData.focus_file_path || '');
       // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
       setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {
@@ -815,6 +818,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   forms={isInput}
                   decorations={undefined}
                   contextMenu={undefined}
+                  focusPath={focusFilePath || undefined}
                 />
               </div>
             )}

@@ -34,6 +34,29 @@ describe('createGateCodeDataSource', () => {
     expect(res.modified_content).toBe('m');
   });
 
+  it('loadDiff помечает isForm: true, когда modified_content — human-form JSON', async () => {
+    const formContent = JSON.stringify({ kind: 'human-form', fields: [] });
+    apiRequest.mockResolvedValueOnce({ patch: '', original_content: '', modified_content: formContent });
+    const ds = createGateCodeDataSource('gate-1');
+    const res = await ds.loadDiff('docs/form.json');
+    expect(res.isForm).toBe(true);
+  });
+
+  it('loadDiff не помечает isForm для обычного текстового содержимого', async () => {
+    apiRequest.mockResolvedValueOnce({ patch: '', original_content: '', modified_content: 'plain text\n' });
+    const ds = createGateCodeDataSource('gate-1');
+    const res = await ds.loadDiff('docs/plain.md');
+    expect(res.isForm).toBe(false);
+  });
+
+  it('loadFile наследует isForm из loadDiff (гейт не имеет отдельного /file)', async () => {
+    const formContent = JSON.stringify({ kind: 'human-form', fields: [] });
+    apiRequest.mockResolvedValueOnce({ patch: '', original_content: '', modified_content: formContent });
+    const ds = createGateCodeDataSource('gate-1');
+    const res = await ds.loadFile('docs/form.json');
+    expect(res.isForm).toBe(true);
+  });
+
   it('submitBuffer шлёт submit-input с base64 и expected_gate_version', async () => {
     apiRequest.mockResolvedValueOnce({});
     const ds = createGateCodeDataSource('gate-1');

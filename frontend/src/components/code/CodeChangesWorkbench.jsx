@@ -26,6 +26,8 @@ const { Text } = Typography;
  *  - `forms` — already supported by `FileEditorPane`/`FormArtifactEditor` (Phase 3); just
  *    forwarded here.
  *  - `onSelectPath` — notifies the parent (gate) when the selected file changes.
+ *  - `focusPath` — path to auto-open on first load (before the user picks anything), e.g. the
+ *    gate's `focus_file_path`. Default undefined — Code tab behavior unchanged.
  */
 export default function CodeChangesWorkbench({
   dataSource, refreshKey = 0, showFullTree = true, editMode = 'readonly',
@@ -38,13 +40,14 @@ export default function CodeChangesWorkbench({
   forms = false,
   onSelectPath,
   onBufferChange,
+  focusPath,
 }) {
   const [panel, setPanel] = useState('changes');
   const [diffMode, setDiffMode] = useState('side-by-side');
   const [leftWidth, setLeftWidth] = useState(320);
   const [viewedPaths, setViewedPaths] = useState(() => new Set());
 
-  const wb = useCodeWorkbench({ dataSource, refreshKey, editMode });
+  const wb = useCodeWorkbench({ dataSource, refreshKey, editMode, focusPath });
 
   // Гейтовая фильтрация: без filterPaths — все файлы (обратная совместимость вкладки Code).
   const visibleChanges = useMemo(() => {
