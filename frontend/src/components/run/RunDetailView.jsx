@@ -23,6 +23,7 @@ import {
   resolveWorkflowConfigAgent, nodeTimelineColor, isSamePollPayload,
 } from "../../utils/runConsoleFormat.js";
 import { hasGateBeenNotified, markGateNotified } from "../../utils/notifiedGates.js";
+import { writeLastRunId } from "../../utils/lastRunStorage.js";
 import { useFullscreen } from "../../hooks/useFullscreen.js";
 
 const { Text } = Typography;
@@ -168,9 +169,7 @@ export default function RunDetailView({ runId }) {
   }, []);
 
   useEffect(() => {
-    if (runId) {
-      localStorage.setItem('lastRunId', runId);
-    }
+    writeLastRunId(runId);
     notificationPermissionRequestedRef.current = false;
     setSelectedNodeId(null);
     setSelectedNodeExecutionId(null);

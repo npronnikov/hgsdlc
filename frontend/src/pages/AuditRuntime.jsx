@@ -4,19 +4,18 @@ import { useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { apiRequest } from '../api/request.js';
+import { readLastRunId, writeLastRunId } from '../utils/lastRunStorage.js';
 
 const { Title } = Typography;
 
 export default function AuditRuntime() {
   const [searchParams] = useSearchParams();
-  const runId = searchParams.get('runId') || localStorage.getItem('lastRunId');
+  const runId = searchParams.get('runId') || readLastRunId();
   const [events, setEvents] = useState([]);
   const [filter, setFilter] = useState('');
 
   useEffect(() => {
-    if (runId) {
-      localStorage.setItem('lastRunId', runId);
-    }
+    writeLastRunId(runId);
     const load = async () => {
       if (!runId) {
         return;

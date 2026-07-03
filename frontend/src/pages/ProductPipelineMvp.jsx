@@ -7,6 +7,7 @@ import { apiRequest } from '../api/request.js';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../components/HumanFormViewer.jsx';
 import { v4 as uuidv4 } from 'uuid';
 import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
+import { writeLastRunId } from '../utils/lastRunStorage.js';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -487,7 +488,7 @@ export default function ProductPipeline() {
     setFlowNodeTitlesById({});
     setFlowNodeOrder([]);
     setProgressMessageIndex(0);
-    localStorage.setItem('lastRunId', runIdFromQuery);
+    writeLastRunId(runIdFromQuery);
   }, [activeRunId, clearTimers, runIdFromQuery, stopping]);
 
   const loadRunRuntime = useCallback(async (runId, { silent = false } = {}) => {
@@ -628,7 +629,7 @@ export default function ProductPipeline() {
         next.set('runId', runId);
         return next;
       }, { replace: true });
-      localStorage.setItem('lastRunId', runId);
+      writeLastRunId(runId);
       setLaunching(false);
       await loadRunRuntime(runId);
     } catch (err) {

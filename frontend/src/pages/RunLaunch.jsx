@@ -9,6 +9,7 @@ import 'reactflow/dist/style.css';
 import { parse as parseYaml } from 'yaml';
 import { v4 as uuidv4 } from 'uuid';
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
+import { writeLastRunId } from '../utils/lastRunStorage.js';
 
 function normalizeAgent(value) {
   const normalized = String(value || '').trim().toLowerCase();
@@ -208,7 +209,7 @@ export default function RunLaunch() {
           outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
         }),
       });
-      localStorage.setItem('lastRunId', response.run_id);
+      writeLastRunId(response.run_id);
       message.success(`Flow started: ${response.run_id}`);
       navigate(`/run-console?runId=${response.run_id}`);
     } catch (err) {
