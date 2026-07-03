@@ -67,6 +67,20 @@
 - `buffered` — правки копятся в буфере `editedByPath` и уходят пачкой через gate `submit-input`
   (текущее поведение гейта).
 
+### Маппинг статуса рана → доступность правок (вкладка Code)
+
+`RunStatus`: `CREATED, RUNNING, WAITING_GATE, HUMAN_TAKEOVER, WAITING_PUBLISH, PUBLISH_FAILED,
+CRASHED, COMPLETED, FAILED, CANCELLED`.
+
+| Статус рана | Фронт `editMode` | Backend на `PUT /file` |
+|---|---|---|
+| `COMPLETED`, `FAILED`, `CANCELLED`, `CRASHED` (терминальные) | `readonly` | `403` |
+| `RUNNING` (активный AI, workspace занят) | `direct-save`, но Save вернёт 409 | `409` (workspace занят) |
+| `WAITING_GATE`, `HUMAN_TAKEOVER`, `WAITING_PUBLISH`, `PUBLISH_FAILED`, `CREATED` | `direct-save` | `200`/`409`(hash)/`404` |
+
+Источник истины — backend (фронт-маппинг лишь UX-подсказка). Единая функция `isTerminal(status)`
+переиспользует текущий список `TERMINAL_STATUSES` из `RunCodeEditor`.
+
 ### Frontend — структура после декомпозиции
 
 ```
@@ -90,9 +104,44 @@ components/run/gate/            // ПОЛНАЯ пересборка HumanGatePa
 ```
 
 Гейтовые фичи (rework-декорации, «просмотрено», контекстное меню «add rework request») подаются
-в `CodeChangesWorkbench` как **опциональные расширения** через пропы
-(`capabilities = { editMode, showFullTree, forms, preview, viewedTracking, decorations, contextMenu }`),
-а не зашиты внутрь.
+в `CodeChangesWorkbench` как **опциональные расширения** через пропы, а не зашиты внутрь.
+
+### Контракты интерфейсов
+
+**`dataSource`** — адаптер источника данных (существующий, расширяем `saveFile`/`loadRaw`):
+
+```
+dataSource = {
+  fullTree: boolean,
+  loadChanges(): Promise<{ changes, diff_base, files_changed, added, removed, truncated }>,
+  loadTree(path?): Promise<{ nodes, workspace_ready, path }>,
+  loadDiff(path): Promise<{ patch, original_content, modified_content, is_binary, too_large, language }>,
+  loadFile(path): Promise<{ content, language, is_binary, too_large, hash }>,   // + hash (новое)
+  loadRaw(path): Promise<Blob>,                          // новое: бинарные байты для preview
+  saveFile?(path, { content, baseHash }): Promise<{ hash, change }>,  // новое; отсутствует в readonly
+  submitBuffer?(edits): Promise<void>,                   // новое; только gate (buffered) → submit-input
+}
+```
+
+Два адаптера: `createRunCodeDataSource(runId)` (вкладка Code, есть `saveFile`/`loadRaw`) и
+`createGateCodeDataSource(gateId)` (гейт, есть `submitBuffer`, нет `saveFile`).
+
+**`capabilities`** — конфигурация поведения `CodeChangesWorkbench`:
+
+```
+capabilities = {
+  editMode: 'readonly' | 'direct-save' | 'buffered',
+  showFullTree: boolean,          // вкладка Code — true; гейт — false (только изменённые)
+  forms: boolean,                 // рендерить human-form как FormArtifactEditor
+  preview: boolean,               // включить тумблер Preview
+  viewedTracking: boolean,        // гейтовый чек-лист «просмотрено»
+  decorations?: Decoration[],     // гейтовые rework-декорации в Monaco
+  contextMenu?: (ctx) => Item[],  // гейтовое контекстное меню «add rework request»
+  filterPaths?: string[],         // гейт: ограничение до editable human_input_artifacts
+}
+```
+
+Компонент не знает о гейте: все гейт-специфичные вещи приходят пропами и по умолчанию выключены.
 
 ### Правый пейн (`FileEditorPane`) — режимы просмотра
 
@@ -109,7 +158,11 @@ components/run/gate/            // ПОЛНАЯ пересборка HumanGatePa
   - «Форма» — существующий `HumanFormViewer` (структурный ввод);
   - «JSON» — Monaco с сырым содержимым артефакта, JSON-валидация на blur.
   - Оба режима пишут в тот же dirty-буфер; расхождение (невалидный JSON) блокирует submit.
-- В гейте изменённая форма уходит через `submit-input` (как сейчас). На вкладке Code форм нет.
+- В гейте изменённая форма уходит через `submit-input` как обычный артефакт
+  `{ artifact_key, path, scope, content_base64 }`, где `content_base64` — base64 сериализованного
+  JSON формы (структура `{ kind: 'human-form', fields: [...] }`). На вкладке Code форм нет.
+- `FormArtifactEditor` — единственный владелец сериализации формы: и «Форма», и «JSON» пишут в один
+  и тот же строковый буфер артефакта (JSON-текст), чтобы submit не зависел от активного таба.
 
 ### Preview / диаграммы (`FilePreview`)
 
@@ -123,6 +176,23 @@ components/run/gate/            // ПОЛНАЯ пересборка HumanGatePa
 | SVG | `<img>` + blob-URL (скрипты в `<img>` не исполняются) | — | raw-bytes эндпоинт |
 | DBML | `@dbml/core` парсит DBML → генерим mermaid `erDiagram` → рендерим существующим mermaid | **`@dbml/core`** | — |
 
+**Выбор рендера по расширению** (`FilePreview` — единая точка диспетчеризации):
+
+| Расширения | Рендер | Источник данных |
+|---|---|---|
+| `.md`, `.markdown` | `MarkdownPreview` (markdown+GFM+mermaid-фенсы) | текст (`loadFile`) |
+| `.mmd`, `.mermaid` | `MermaidBlock` (вынести из `MarkdownPreview` в общий модуль) | текст |
+| `.dbml` | `@dbml/core` парсит → генерим mermaid `erDiagram` → `MermaidBlock` | текст |
+| `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp` | `<img src=blobURL>` | байты (`loadRaw`) |
+| `.svg` | `<img src=blobURL>` (скрипты в `<img>` не исполняются) | байты (`loadRaw`) |
+
+Тумблер **Preview** показывается только для файлов из таблицы. Для остальных — `Diff`/`Source`.
+`MermaidBlock` выносится из `MarkdownPreview.jsx` в переиспользуемый модуль (напр.
+`components/code/MermaidBlock.jsx`), чтобы standalone-диаграммы и DBML не тянули весь markdown-рендер.
+
+**DBML→mermaid:** маппим таблицы/поля/refs в `erDiagram`. Неподдержанные конструкции DBML
+(enum-блоки, сложные indexes) игнорируются с предупреждением, а не роняют preview.
+
 Гейтовый `markdownViewTab` (source/diff/preview) складывается в единый механизм `FileEditorPane`,
 устраняя ещё один кусок дублирования.
 
@@ -135,28 +205,44 @@ components/run/gate/            // ПОЛНАЯ пересборка HumanGatePa
 `RunWorkspacePaths.resolveProjectRoot`.
 
 ```
-PUT /api/runs/{runId}/file?path=...
-body: { content: string, baseHash: string }   // baseHash — хеш содержимого, которое редактировали
+PUT /api/runs/{runId}/file?path=<rel/path>
+Request:  { "content": "<полный новый текст файла>", "base_hash": "<hash читанного содержимого>" }
+Response 200: { "hash": "<новый hash>", "change": { "path", "status", "added", "removed", "binary" } }
 ```
 
+**Схема хеша (оптимистичная блокировка):** `base_hash` = SHA-256 hex от UTF-8 байтов содержимого,
+которое клиент читал через `loadFile` (`hash` возвращается там же). Перед записью backend считает
+хеш текущего файла на диске; несовпадение → `409`. Дёшево и детерминированно, без git-SHA.
+
 Ответы:
-- `200` — записал; возвращает новый `hash` + свежий diff-статус файла;
-- `409` — `baseHash` не совпал с текущим на диске (файл изменился под нами) — оптимистичная блокировка;
-- `409` — ран в активном AI-состоянии (workspace занят);
-- `403` — ран терминальный (workspace недоступен для правок);
+- `200` — записал (`workspacePort.writeString`); возвращает новый `hash` и свежий diff-статус файла
+  (чтобы фронт обновил список изменений без полного рефетча);
+- `409 code=stale` — `base_hash` не совпал с текущим на диске (файл изменился под нами);
+- `409 code=workspace_busy` — ран в `RUNNING` (активный AI-нод, workspace занят);
+- `403 code=run_terminal` — ран терминальный (workspace недоступен для правок);
 - `404` — workspace/файл отсутствует.
 
-Путь санитайзится существующим `gitReviewCore.sanitizePath` (защита от path traversal).
-Диф-база и managed-paths переиспользуются.
+Тело ошибки использует существующий формат `ru.hgd.sdlc.common.*` исключений
+(`ConflictException`, `ForbiddenException`, `NotFoundException`) с локальным `@ExceptionHandler`.
+Путь санитайзится существующим `gitReviewCore.sanitizePath` (защита от path traversal); запись
+запрещена вне `resolveProjectRoot` и для managed-paths (runtime-rules и пр.). Диф-база переиспользуется.
+
+**Слои (гексагональная архитектура):** новый метод в use-case порту `ExecutionInputUseCase`
+(или отдельный `RunCodeEditUseCase`), реализация в `RunCodeViewService`/`RunCodeEditService`
+(`application/execution/service/`), контроллерный `record` — внутри `RuntimeController`.
 
 ### 2. Отдача сырых байтов (бинарные preview: PNG/JPEG/SVG)
 
 ```
-GET /api/runs/{runId}/file/raw?path=...      // + аналог для gate при необходимости
-→ бинарный поток с корректным Content-Type; та же санитизация пути и guard workspace.
+GET /api/runs/{runId}/file/raw?path=<rel/path>
+→ 200 application/octet-stream (или угаданный Content-Type по расширению: image/png, image/svg+xml, ...),
+  тело — сырые байты файла; та же санитизация пути (sanitizePath) и guard workspace.
+→ 404 если файл/workspace отсутствует.
 ```
 
-`GET /file` (текст) остаётся для Source/Diff; `raw` — только для бинарного preview.
+`GET /file` (текст + `hash`) остаётся для Source/Diff; `raw` — только для бинарного preview
+(PNG/JPEG/GIF/WEBP/SVG). Для SVG отдаём `image/svg+xml`, но фронт рендерит его через `<img>` (blob),
+что нейтрализует встроенные скрипты без доп. санитайзера. Лимит размера — как у текущего `too_large`.
 
 ## Потоки данных
 
@@ -165,6 +251,13 @@ GET /api/runs/{runId}/file/raw?path=...      // + аналог для gate пр�
   при 200 обновляем hash и diff-статус; при 409/403/404 → тост + перезагрузка файла.
 - **Gate / правка:** правки в `editedByPath` → `submit-input` собирает изменённые артефакты
   (включая форму) → отправка (как сейчас).
+
+**Взаимодействие polling ↔ dirty-буфер (важно):** `RunCodeEditor` поллит `refreshKey` каждые 4с
+для живого обновления. При редактировании это НЕ должно затирать несохранённые правки:
+- список изменений/дерево обновляются свободно;
+- содержимое **открытого файла с pending-изменениями** на рефреше НЕ перезагружается (буфер приоритетнее);
+- для чистых (не dirty) файлов авто-рефреш содержимого сохраняется, как сейчас;
+- при активном редактировании (`RUNNING` невозможен для правок → 409) UI показывает, что файл под правкой.
 
 ## Обработка ошибок
 
@@ -183,15 +276,25 @@ GET /api/runs/{runId}/file/raw?path=...      // + аналог для gate пр�
 - **Frontend:** unit на `useCodeWorkbench` (dirty-буфер, save, три режима), на `FormArtifactEditor`
   (Форма↔JSON, невалидный JSON), на `FilePreview` (выбор рендера по расширению, dbml→mermaid),
   поведенческие/снапшот-тесты пересобранных гейт-компонентов.
-- **Anti-regression гейта:** зафиксировать текущее поведение approve/rework/takeover/chat тестами
-  ДО пересборки; держать зелёными после каждого шага.
+- **Anti-regression гейта:** зафиксировать текущее поведение тестами ДО пересборки; держать зелёными
+  после каждого шага. Чек-лист сценариев, которые нельзя сломать:
+  - `human_approval`: approve с комментарием; request-rework (keep vs discard); блокировка discard при
+    наличии rework-запросов; чек-лист «просмотрено» и его влияние на кнопки.
+  - `human_input`: фильтрация до `human_input_artifacts`; редактирование файла-артефакта; опросник
+    (Форма и JSON); submit-input с корректным base64.
+  - Takeover: start (awaiting_decision + waiting_gate), continue/pull diff, конфликт «no new commits»,
+    empty-diff состояние.
+  - Rework: контекстное меню «add rework request» (scope file/selection), декорации диапазонов,
+    ручная инструкция vs список запросов, `reworkSessionPolicy` (isolated vs shared session mode).
+  - Chat/ask: история и отправка.
+  - Markdown: source/diff/preview таб, fullscreen-preview.
 
 ## Фазы (каждая мёржится самостоятельно в `experimental`)
 
-1. **Editable workbench + backend save + вкладка Code.** Три режима, `PUT /file`, оптимистичная
-   блокировка, гварды терминального рана.
-2. **Preview/диаграммы в workbench.** `FilePreview`: md+mermaid, `.mmd`, PNG/JPEG/SVG (raw-bytes
-   эндпоинт), DBML (`@dbml/core`→mermaid). Тумблер `Diff | Source | Preview`.
+1. **Editable workbench + backend save + вкладка Code.** Три режима, `PUT /file` + `hash` в `loadFile`,
+   оптимистичная блокировка, гварды статусов рана, корректное взаимодействие polling↔dirty-буфер.
+2. **Preview/диаграммы в workbench.** Вынести `MermaidBlock` в общий модуль; `FilePreview`: md+mermaid,
+   `.mmd`, PNG/JPEG/SVG (raw-bytes эндпоинт), DBML (`@dbml/core`→mermaid). Тумблер `Diff | Source | Preview`.
 3. **Опросник Форма↔JSON** в workbench (`FormArtifactEditor`).
 4. **Перевод гейта на общий workbench** (behavior-preserving): гейт выбрасывает свой Monaco/дерево/
    markdownViewTab и использует `CodeChangesWorkbench` с `editMode='buffered'` + gate-расширениями.
