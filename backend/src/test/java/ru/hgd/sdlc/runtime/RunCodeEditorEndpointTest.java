@@ -273,6 +273,35 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
+    void rawFileTooLargeReturns400() throws Exception {
+        Path repo = repo("raw-toolarge");
+        String baseSha = initRepoWithChanges(repo);
+        // > MAX_CONTENT_BYTES (1_000_000)
+        byte[] big = new byte[1_000_001];
+        Files.write(repo.resolve("big.png"), big);
+        RunEntity run = createRun(repo, baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "big.png")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void rawFileUnknownExtensionFallsBackToOctetStream() throws Exception {
+        Path repo = repo("raw-octet");
+        String baseSha = initRepoWithChanges(repo);
+        Files.write(repo.resolve("data.bin"), new byte[] { 1, 2, 3, 4 });
+        RunEntity run = createRun(repo, baseSha);
+
+        mockMvc.perform(get("/api/runs/{runId}/file/raw", run.getId())
+                        .param("path", "data.bin")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/octet-stream"));
+    }
+
+    @Test
     void fileReturnsSha256ContentHash() throws Exception {
         String baseSha = initRepoWithChanges(repo("hash"));
         RunEntity run = createRun(repo("hash"), baseSha);
