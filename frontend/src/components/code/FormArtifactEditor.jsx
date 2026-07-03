@@ -20,18 +20,25 @@ export default function FormArtifactEditor({ content, onChange, readOnly = false
 
   const formJson = useMemo(() => isHumanForm(content), [content]);
 
+  // Отслеживаем последний текст, введённый в JSON-редактор, отдельно от пропа `content`:
+  // проп обновляется через onChange только когда родитель прокидывает новое значение обратно,
+  // а валидация на blur должна смотреть на то, что реально сейчас в редакторе.
+  const jsonBufferRef = useRef(content);
+  jsonBufferRef.current = content;
+
   const handleFormChange = (nextString) => {
     setJsonError('');
     onChange(nextString);
   };
 
   const handleJsonChange = (nextString) => {
+    jsonBufferRef.current = nextString ?? '';
     onChange(nextString ?? '');
   };
 
   const handleJsonBlur = () => {
     try {
-      const parsed = JSON.parse(content);
+      const parsed = JSON.parse(jsonBufferRef.current);
       if (!parsed || parsed.kind !== 'human-form') {
         setJsonError('JSON must have "kind": "human-form"');
         return;

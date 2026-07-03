@@ -4,14 +4,21 @@ import FormArtifactEditor from './FormArtifactEditor.jsx';
 
 vi.mock('@monaco-editor/react', () => ({
   __esModule: true,
-  default: ({ value, onChange, options }) => (
-    <textarea
-      data-testid="json-editor"
-      data-readonly={String(!!options?.readOnly)}
-      value={value ?? ''}
-      onChange={(e) => onChange && onChange(e.target.value)}
-    />
-  ),
+  default: ({ value, onChange, onMount, options }) => {
+    let blurHandler = () => {};
+    if (onMount) {
+      onMount({ onDidBlurEditorText: (fn) => { blurHandler = fn; } });
+    }
+    return (
+      <textarea
+        data-testid="json-editor"
+        data-readonly={String(!!options?.readOnly)}
+        value={value ?? ''}
+        onChange={(e) => onChange && onChange(e.target.value)}
+        onBlur={() => blurHandler()}
+      />
+    );
+  },
 }));
 vi.mock('../../theme/ThemeContext.jsx', () => ({ useThemeMode: () => ({ isDark: false }) }));
 vi.mock('../../utils/monacoTheme.js', () => ({
@@ -62,5 +69,41 @@ describe('FormArtifactEditor', () => {
     expect(screen.queryByLabelText('Comment')).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /json/i }));
     expect(screen.getByTestId('json-editor').getAttribute('data-readonly')).toBe('true');
+  });
+
+  it('невалидный JSON на blur показывает ошибку и блокирует переключение на Форма', () => {
+    render(<FormArtifactEditor content={FORM_JSON} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: /json/i }));
+    const editor = screen.getByTestId('json-editor');
+    fireEvent.change(editor, { target: { value: '{ not valid json' } });
+    fireEvent.blur(editor);
+    expect(screen.getByText(/invalid json/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /форма|form/i }));
+    // Остались в JSON-режиме — переключение заблокировано.
+    expect(screen.getByTestId('json-editor')).toBeInTheDocument();
+  });
+
+  it('исправление JSON на blur снимает ошибку и разрешает переключение', () => {
+    render(<FormArtifactEditor content={FORM_JSON} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: /json/i }));
+    const editor = screen.getByTestId('json-editor');
+    fireEvent.change(editor, { target: { value: '{ bad' } });
+    fireEvent.blur(editor);
+    expect(screen.getByText(/invalid json/i)).toBeInTheDocument();
+    fireEvent.change(editor, { target: { value: FORM_JSON } });
+    fireEvent.blur(editor);
+    expect(screen.queryByText(/invalid json/i)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: /форма|form/i }));
+    expect(screen.getByText('Approval questionnaire')).toBeInTheDocument();
+  });
+
+  it('правка в JSON-режиме зовёт onChange со строкой (даже до blur)', () => {
+    const onChange = vi.fn();
+    render(<FormArtifactEditor content={FORM_JSON} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('radio', { name: /json/i }));
+    const editor = screen.getByTestId('json-editor');
+    fireEvent.change(editor, { target: { value: FORM_JSON.replace('Comment', 'Comment updated') } });
+    expect(onChange).toHaveBeenCalled();
+    expect(typeof onChange.mock.calls.at(-1)[0]).toBe('string');
   });
 });
