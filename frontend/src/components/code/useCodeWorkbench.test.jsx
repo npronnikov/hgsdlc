@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { useCodeWorkbench } from './useCodeWorkbench.js';
 
 function makeDataSource(overrides = {}) {
@@ -60,5 +60,14 @@ describe('useCodeWorkbench', () => {
     // содержимое файла с правкой не перезагружалось
     expect(ds.loadFile).not.toHaveBeenCalled();
     expect(result.current.editedContent).toBe('DIRTY');
+  });
+
+  it('в readonly режиме onEdit не помечает dirty и save — no-op', async () => {
+    const { result } = renderHook(() => useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'readonly' }));
+    await act(async () => { await result.current.openFile('README.md'); });
+    act(() => { result.current.onEdit('hello EDITED'); });
+    expect(result.current.isDirty).toBe(false);
+    await act(async () => { await result.current.save(); });
+    expect(ds.saveFile).not.toHaveBeenCalled();
   });
 });
