@@ -19,5 +19,11 @@ export function createRunCodeDataSource(runId) {
     loadFile(path) {
       return apiRequest(`/runs/${runId}/file?path=${enc(path)}`);
     },
+    saveFile(path, { content, baseHash }) {
+      return apiRequest(`/runs/${runId}/file?path=${enc(path)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ content, base_hash: baseHash }),
+      });
+    },
   };
 }

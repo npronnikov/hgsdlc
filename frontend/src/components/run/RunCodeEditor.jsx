@@ -6,8 +6,9 @@ const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'];
 const POLL_INTERVAL_MS = 4000;
 
 /**
- * Run-level, read-only code editor tab. Shows the lazy workspace tree, changed-file list and
- * per-file diff against the run base SHA, live-refreshed via polling while the run is active.
+ * Run-level code editor tab. Shows the lazy workspace tree, changed-file list and per-file
+ * diff against the run base SHA, live-refreshed via polling while the run is active. Files are
+ * directly editable (Save/Revert) while the run is active; terminal runs are read-only.
  */
 export default function RunCodeEditor({ runId, runStatus }) {
   const dataSource = useMemo(() => createRunCodeDataSource(runId), [runId]);
@@ -21,9 +22,11 @@ export default function RunCodeEditor({ runId, runStatus }) {
     return () => clearInterval(timer);
   }, [runStatus]);
 
+  const editMode = TERMINAL_STATUSES.includes(runStatus) ? 'readonly' : 'direct-save';
+
   return (
     <div style={{ height: '100%', minHeight: 0 }}>
-      <CodeChangesWorkbench dataSource={dataSource} refreshKey={refreshKey} showFullTree />
+      <CodeChangesWorkbench dataSource={dataSource} refreshKey={refreshKey} showFullTree editMode={editMode} />
     </div>
   );
 }
