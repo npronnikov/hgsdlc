@@ -36,6 +36,8 @@ export default function DiffViewer({
   binary = false,
   tooLarge = false,
   emptyText = 'Select a file to view',
+  readOnly = true,
+  onChange,
 }) {
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -58,7 +60,8 @@ export default function DiffViewer({
         theme={monacoTheme}
         language={language || 'plaintext'}
         value={content}
-        options={READONLY_OPTIONS}
+        onChange={onChange}
+        options={{ ...READONLY_OPTIONS, readOnly }}
       />
     );
   }
