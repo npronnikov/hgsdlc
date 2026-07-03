@@ -1,10 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Segmented, Space, Tag, Typography } from 'antd';
 import ChangedFilesList from './ChangedFilesList.jsx';
 import CodeFileTree from './CodeFileTree.jsx';
 import FileEditorPane from './FileEditorPane.jsx';
 import { useCodeWorkbench } from './useCodeWorkbench.js';
-import { diffBaseLabel } from '../../utils/codeReview.js';
+import { diffBaseLabel, matchesAnyEditablePath } from '../../utils/codeReview.js';
 
 const { Text } = Typography;
 
@@ -13,14 +13,66 @@ const { Text } = Typography;
  * and a Monaco diff / file viewer (optionally editable) on the right. Parameterized by a
  * `dataSource` adapter so the same component can back the run code editor and (potentially)
  * the human gate review. `editMode` controls whether the file viewer is editable and shows
- * Save/Revert ('readonly' | 'direct-save').
+ * Save/Revert ('readonly' | 'direct-save' | 'buffered').
+ *
+ * Gate capabilities (added in Phase 4, Task 3) are ALL opt-in and default to off, so the Code
+ * tab (RunCodeEditor → FileEditorPane) renders identically to before this change when none of
+ * them are passed:
+ *  - `filterPaths` — restrict the Changes list to editable paths (suffix-match, same semantics
+ *    as HumanGatePanel's original `matchesAnyEditablePath`, now shared via utils/codeReview.js).
+ *  - `viewedTracking` (+ `onViewedChange`) — track which in-scope files have been opened.
+ *  - `decorations` / `contextMenu` — passed through to `FileEditorPane` for Monaco glyph
+ *    decorations and the "add rework request" context menu (rendered there).
+ *  - `forms` — already supported by `FileEditorPane`/`FormArtifactEditor` (Phase 3); just
+ *    forwarded here.
+ *  - `onSelectPath` — notifies the parent (gate) when the selected file changes.
  */
-export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showFullTree = true, editMode = 'readonly', forms = false }) {
+export default function CodeChangesWorkbench({
+  dataSource, refreshKey = 0, showFullTree = true, editMode = 'readonly',
+  // gate capabilities (default: off — identical behavior to the Code tab):
+  filterPaths = null,
+  viewedTracking = false,
+  onViewedChange,
+  decorations,
+  contextMenu,
+  forms = false,
+  onSelectPath,
+}) {
   const [panel, setPanel] = useState('changes');
   const [diffMode, setDiffMode] = useState('side-by-side');
   const [leftWidth, setLeftWidth] = useState(320);
+  const [viewedPaths, setViewedPaths] = useState(() => new Set());
 
   const wb = useCodeWorkbench({ dataSource, refreshKey, editMode });
+
+  // Гейтовая фильтрация: без filterPaths — все файлы (обратная совместимость вкладки Code).
+  const visibleChanges = useMemo(() => {
+    if (!Array.isArray(filterPaths) || filterPaths.length === 0) return wb.changes;
+    return wb.changes.filter((c) => matchesAnyEditablePath(c.path, filterPaths));
+  }, [wb.changes, filterPaths]);
+
+  // viewed-tracking: помечаем выбранный (в скоупе видимых файлов) файл просмотренным.
+  useEffect(() => {
+    if (!viewedTracking || !wb.selectedPath) return;
+    const inScope = visibleChanges.some((c) => c.path === wb.selectedPath);
+    if (!inScope) return;
+    setViewedPaths((prev) => {
+      if (prev.has(wb.selectedPath)) return prev;
+      const next = new Set(prev);
+      next.add(wb.selectedPath);
+      return next;
+    });
+  }, [viewedTracking, wb.selectedPath, visibleChanges]);
+
+  useEffect(() => {
+    if (!viewedTracking || !onViewedChange) return;
+    onViewedChange(Array.from(viewedPaths), visibleChanges.length);
+  }, [viewedTracking, onViewedChange, viewedPaths, visibleChanges.length]);
+
+  // Уведомление наружу о смене выбранного файла (гейту нужно для decorations/submit-фокуса).
+  useEffect(() => {
+    if (onSelectPath && wb.selectedPath) onSelectPath(wb.selectedPath);
+  }, [onSelectPath, wb.selectedPath]);
 
   const startResize = useCallback((event) => {
     event.preventDefault();
@@ -44,11 +96,14 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
     if (changeStatus) wb.openDiff(path); else wb.openFile(path);
   }, [wb]);
 
+  const hasFilter = Array.isArray(filterPaths) && filterPaths.length > 0;
+  const changesCount = hasFilter ? visibleChanges.length : wb.summary.filesChanged;
+
   const panelOptions = useMemo(() => {
-    const opts = [{ label: `Changes (${wb.summary.filesChanged})`, value: 'changes' }];
+    const opts = [{ label: `Changes (${changesCount})`, value: 'changes' }];
     if (showFullTree) opts.push({ label: 'Files', value: 'tree' });
     return opts;
-  }, [wb.summary.filesChanged, showFullTree]);
+  }, [changesCount, showFullTree]);
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase);
 
@@ -65,7 +120,7 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
         </div>
         <div style={{ flex: 1, minHeight: 0 }}>
           {panel === 'changes' ? (
-            <ChangedFilesList changes={wb.changes} selectedPath={wb.selectedPath} onSelect={wb.openDiff} />
+            <ChangedFilesList changes={visibleChanges} selectedPath={wb.selectedPath} onSelect={wb.openDiff} />
           ) : (
             <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
           )}
@@ -86,6 +141,8 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
         dataSource={dataSource}
         hasChanges={wb.changes.some((c) => c.path === wb.selectedPath)}
         forms={forms}
+        decorations={decorations}
+        contextMenu={contextMenu}
       />
     </div>
   );

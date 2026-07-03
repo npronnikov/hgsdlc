@@ -52,3 +52,25 @@ export function baseName(path) {
   const idx = normalized.lastIndexOf('/');
   return idx >= 0 ? normalized.slice(idx + 1) : normalized;
 }
+
+// Path-matching helpers shared with the human gate: a git-relative path (e.g. from the run's
+// changed-files list) may be longer than the "editable path" declared by a gate artifact
+// (workspace-relative), so a match is either an exact string match or a path-suffix match in
+// either direction. Semantics kept identical to HumanGatePanel's original (pre-extraction) copy.
+export function normalizePath(path) {
+  return String(path || '').replaceAll('\\', '/');
+}
+
+export function matchesEditablePath(gitPath, editablePath) {
+  if (!gitPath || !editablePath) return false;
+  const g = normalizePath(gitPath).replace(/^\.\/+/, '');
+  const e = normalizePath(editablePath).replace(/^\.\/+/, '');
+  return g === e || g.endsWith(`/${e}`);
+}
+
+export function matchesAnyEditablePath(gitPath, editablePaths) {
+  if (!gitPath || !Array.isArray(editablePaths) || editablePaths.length === 0) return false;
+  return editablePaths.some((editablePath) => (
+    matchesEditablePath(gitPath, editablePath) || matchesEditablePath(editablePath, gitPath)
+  ));
+}

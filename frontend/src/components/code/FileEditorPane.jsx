@@ -29,6 +29,12 @@ export default function FileEditorPane({
   editMode = 'readonly', editedContent, isDirty = false,
   onEdit, onSave, onRevert, saving = false, saveError = '',
   dataSource, hasChanges = true, forms = false,
+  // Гейт-возможности (Фаза 4, Task 3): проброшены из CodeChangesWorkbench, но по умолчанию
+  // не заданы — Monaco glyph-декорации и контекстное меню "add rework request" подключаются
+  // здесь в отдельной задаче (гейт-тесты Task 5). Пока принимаются, чтобы верхний уровень
+  // мог их передавать без изменения поведения вкладки Code.
+  decorations,
+  contextMenu,
 }) {
   const editable = editMode !== 'readonly';
   const isFormRecord = forms && !!viewData?.isForm;
