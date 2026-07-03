@@ -94,6 +94,6 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
 
   return {
     changes, summary, selectedPath, viewMode, viewData,
-    openDiff, openFile, isDirty, editedContent, onEdit, save, revert, saving, saveError,
+    openDiff, openFile, isDirty, editedContent, editedByPath, onEdit, save, revert, saving, saveError,
   };
 }

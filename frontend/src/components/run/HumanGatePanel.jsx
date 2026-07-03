@@ -8,42 +8,32 @@ import {
   ConfigProvider,
   Drawer,
   Empty,
-  Grid,
   Input,
   Modal,
   Progress,
   Row,
-  Segmented,
   Select,
   Space,
   Switch,
   Tag,
-  Tabs,
-  Tree,
   Typography,
   message,
 } from 'antd';
 import {
   CommentOutlined,
   DeleteOutlined,
-  EditOutlined,
-  ExpandOutlined,
-  FullscreenExitOutlined,
-  LeftOutlined,
   ReloadOutlined,
-  RightOutlined,
   SendOutlined,
 } from '@ant-design/icons';
-import Editor, { DiffEditor } from '@monaco-editor/react';
 import HeaderBreadcrumbChipsPortal from '../HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../StatusTag.jsx';
-import MarkdownPreview from '../MarkdownPreview.jsx';
-import HumanFormViewer, { isHumanForm, validateHumanForm } from '../HumanFormViewer.jsx';
+import { isHumanForm, validateHumanForm } from '../HumanFormViewer.jsx';
+import CodeChangesWorkbench from '../code/CodeChangesWorkbench.jsx';
+import { createGateCodeDataSource } from '../code/gateCodeDataSource.js';
+import { matchesAnyEditablePath } from '../../utils/codeReview.js';
 import { apiRequest } from '../../api/request.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { isPlatformOperator } from '../../auth/roleModel.js';
-import { useThemeMode } from '../../theme/ThemeContext.jsx';
-import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 
 const { Title, Text } = Typography;
 const TAKEOVER_NO_NEW_COMMITS_CONFLICT = 'conflict: Takeover branch has no new commits to continue';
@@ -69,57 +59,6 @@ const TAKEOVER_PANEL_CONFIG = {
     showExpectedRemoteHeadSha: true,
   },
 };
-
-function encodeBase64(value) {
-  const bytes = new TextEncoder().encode(value);
-  let binary = '';
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary);
-}
-
-function pathSegments(path) {
-  return String(path || '')
-    .replaceAll('\\', '/')
-    .split('/')
-    .filter(Boolean);
-}
-
-function normalizePath(path) {
-  return String(path || '').replaceAll('\\', '/');
-}
-
-function truncateMiddle(value, maxLen) {
-  const text = String(value || '');
-  if (!text || text.length <= maxLen) {
-    return text;
-  }
-  const suffixLen = Math.max(8, Math.floor((maxLen - 3) * 0.55));
-  const prefixLen = Math.max(3, maxLen - 3 - suffixLen);
-  return `${text.slice(0, prefixLen)}...${text.slice(-suffixLen)}`;
-}
-
-function compactPathForHeader(path, maxLen = 60, compactMode = false) {
-  const normalized = normalizePath(path);
-  if (!normalized || normalized.length <= maxLen) {
-    return normalized;
-  }
-  const parts = normalized.split('/').filter(Boolean);
-  if (parts.length === 0) {
-    return truncateMiddle(normalized, maxLen);
-  }
-  if (compactMode) {
-    const head = parts[0].replace(/[-_]+/g, ' ');
-    const tail = parts[parts.length - 1];
-    return truncateMiddle(`${head}/.../${tail}`, maxLen);
-  }
-  if (parts.length <= 3) {
-    return truncateMiddle(normalized, maxLen);
-  }
-  const compact = `${parts[0]}/.../${parts.slice(-2).join('/')}`;
-  return truncateMiddle(compact.length < normalized.length ? compact : normalized, maxLen);
-}
 
 function shortSha(value) {
   if (!value) {
@@ -150,85 +89,10 @@ function isNoNewTakeoverCommitsConflict(error) {
     || messageText.includes('Takeover branch has no new commits to continue');
 }
 
-function buildTree(changesList) {
-  const root = new Map();
-  changesList.forEach((change) => {
-    const path = change.path;
-    const parts = pathSegments(path);
-    let level = root;
-    parts.forEach((part, idx) => {
-      const isLeaf = idx === parts.length - 1;
-      const rawPath = String(path || '');
-      const dirKey = `dir:${parts.slice(0, idx + 1).join('/')}`;
-      const nodeKey = isLeaf ? rawPath : dirKey;
-      if (!level.has(part)) {
-        level.set(part, { key: nodeKey, title: part, children: new Map(), leaf: false, path: null, change: null });
-      }
-      const node = level.get(part);
-      if (isLeaf) {
-        node.leaf = true;
-        node.key = rawPath;
-        node.path = rawPath;
-        node.change = change;
-      }
-      level = node.children;
-    });
-  });
-  const toTreeData = (map) => Array.from(map.values())
-    .sort((a, b) => Number(a.leaf) - Number(b.leaf) || a.title.localeCompare(b.title))
-    .map((item) => ({
-      key: item.key,
-      title: item.title,
-      path: item.path,
-      change: item.change,
-      isLeaf: item.leaf && item.children.size === 0,
-      selectable: item.leaf && item.children.size === 0,
-      children: toTreeData(item.children),
-    }));
-  return toTreeData(root);
-}
-
-const STATUS_LABELS = { modified: 'M', added: 'A', deleted: 'D', renamed: 'R', untracked: 'U' };
 const DISCARD_DESTRUCTIVE_WARNING = 'Discard rollback will reset to the target node checkpoint and remove all downstream changes and gate commits in the current cycle.';
-
-function matchesEditablePath(gitPath, editablePath) {
-  if (!gitPath || !editablePath) {
-    return false;
-  }
-  const g = normalizePath(gitPath).replace(/^\.\/+/, '');
-  const e = normalizePath(editablePath).replace(/^\.\/+/, '');
-  return g === e || g.endsWith(`/${e}`);
-}
-
-function matchesAnyEditablePath(gitPath, editablePaths) {
-  if (!gitPath || !Array.isArray(editablePaths) || editablePaths.length === 0) {
-    return false;
-  }
-  return editablePaths.some((editablePath) => (
-    matchesEditablePath(gitPath, editablePath) || matchesEditablePath(editablePath, gitPath)
-  ));
-}
 
 function artifactEditablePath(artifact) {
   return artifact?.workspace_path || artifact?.path || '';
-}
-
-function detectLanguage(path) {
-  const normalized = String(path || '').toLowerCase();
-  if (normalized.endsWith('.md') || normalized.endsWith('.markdown')) return 'markdown';
-  if (normalized.endsWith('.yml') || normalized.endsWith('.yaml')) return 'yaml';
-  if (normalized.endsWith('.json')) return 'json';
-  if (normalized.endsWith('.js') || normalized.endsWith('.jsx')) return 'javascript';
-  if (normalized.endsWith('.ts') || normalized.endsWith('.tsx')) return 'typescript';
-  if (normalized.endsWith('.java')) return 'java';
-  if (normalized.endsWith('.kt') || normalized.endsWith('.kts')) return 'kotlin';
-  if (normalized.endsWith('.py')) return 'python';
-  if (normalized.endsWith('.sh')) return 'shell';
-  if (normalized.endsWith('.xml')) return 'xml';
-  if (normalized.endsWith('.html') || normalized.endsWith('.htm')) return 'html';
-  if (normalized.endsWith('.css') || normalized.endsWith('.scss')) return 'css';
-  if (normalized.endsWith('.sql')) return 'sql';
-  return 'plaintext';
 }
 
 function formatRange(range) {
@@ -311,8 +175,6 @@ function resolvePortalContainer() {
 
 export default function HumanGatePanel({ runId, gateId, onResolved, compact = false }) {
   const { user, loading: authLoading } = useAuth();
-  const { isDark } = useThemeMode();
-  const monacoTheme = getMonacoThemeName(isDark);
 
   const [run, setRun] = useState(null);
   const [gate, setGate] = useState(null);
@@ -320,13 +182,12 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [summary, setSummary] = useState({ files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
   const [takeoverReview, setTakeoverReview] = useState({ baseHeadSha: '', headSha: '' });
   const [viewedFiles, setViewedFiles] = useState(new Set());
+  const [viewedTotal, setViewedTotal] = useState(0);
   const [selectedPath, setSelectedPath] = useState('');
-  const [originalContent, setOriginalContent] = useState('');
-  const [modifiedContent, setModifiedContent] = useState('');
-  const [loadingDiff, setLoadingDiff] = useState(false);
-  const [patchContent, setPatchContent] = useState('');
-  const [diffMode, setDiffMode] = useState('side-by-side');
+  const [gateBuffer, setGateBuffer] = useState({}); // path -> edited content (lifted from workbench)
   const [loading, setLoading] = useState(false);
+  // Гейт не поллит: workbench перечитывает changes/diff, когда бампаем refreshKey (после refresh()).
+  const [workbenchRefreshKey, setWorkbenchRefreshKey] = useState(0);
 
   const [approveComment, setApproveComment] = useState('');
   const [reworkComment, setReworkComment] = useState('');
@@ -335,7 +196,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [takeoverExpectedRemoteHeadSha, setTakeoverExpectedRemoteHeadSha] = useState('');
   const [takeoverPanelMode, setTakeoverPanelMode] = useState(null);
   const [submitting, setSubmitting] = useState(null);
-  const [editedByPath, setEditedByPath] = useState({});
 
   const [activeActionPanel, setActiveActionPanel] = useState(null);
   const [chatOpen, setChatOpen] = useState(false);
@@ -346,20 +206,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   const [reworkRequests, setReworkRequests] = useState([]);
   const [addRequestModalOpen, setAddRequestModalOpen] = useState(false);
   const [requestDraft, setRequestDraft] = useState(EMPTY_REQUEST_DRAFT);
-  const [contextMenuState, setContextMenuState] = useState({ open: false, x: 0, y: 0 });
-  const [markdownViewTab, setMarkdownViewTab] = useState('source');
-  const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false);
   const [keepChanges, setKeepChanges] = useState(true);
   const [reworkSessionPolicy, setReworkSessionPolicy] = useState('new_session');
   const [portalContainer, setPortalContainer] = useState(() => resolvePortalContainer());
-  const screens = Grid.useBreakpoint();
-
-  const diffEditorRef = useRef(null);
-  const modifiedEditorRef = useRef(null);
-  const reworkDecorationIdsRef = useRef([]);
-  const previewFullscreenRef = useRef(null);
-  const editorTitleRef = useRef(null);
-  const [editorTitleWidth, setEditorTitleWidth] = useState(null);
 
   const isInput = gate?.gate_kind === 'human_input';
   const isApproval = gate?.gate_kind === 'human_approval';
@@ -414,6 +263,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     [editableArtifacts],
   );
 
+  // Локальный список изменений нужен только для summary-карточки и takeover-empty-state:
+  // сам просмотр/список файлов теперь рендерит CodeChangesWorkbench (см. ниже) через свой
+  // dataSource. Для human_input фильтруем по editable-путям — так же, как workbench.filterPaths.
   const filteredChanges = useMemo(() => {
     const list = (changes || []).filter((item) => item.path);
     if (!isInput) {
@@ -422,94 +274,39 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     return list.filter((item) => matchesAnyEditablePath(item.path, editablePaths));
   }, [changes, editablePaths, isInput]);
   const showTakeoverEmptyDiffState = isTakeoverInProgress && filteredChanges.length === 0;
-  const viewFiles = useMemo(() => filteredChanges.map((item) => item.path), [filteredChanges]);
-  const treeData = useMemo(() => buildTree(filteredChanges), [filteredChanges]);
 
-  const viewedCount = useMemo(() => viewFiles.filter((f) => viewedFiles.has(f)).length, [viewFiles, viewedFiles]);
+  const viewedCount = viewedFiles.size;
+  const totalFiles = viewedTotal;
 
-  useEffect(() => {
-    if (!selectedPath) {
-      return;
-    }
-    const selectedExists = viewFiles.some((path) => normalizePath(path) === normalizePath(selectedPath));
-    if (!selectedExists) {
-      return;
-    }
-    setViewedFiles((prev) => {
-      if (prev.has(selectedPath)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.add(selectedPath);
-      return next;
-    });
-  }, [selectedPath, viewFiles]);
+  // Data source, привязывающий общий workbench к эндпоинтам гейта. Пересобираем по gateId и
+  // (для takeover-диффа) review head SHA. Бамп workbenchRefreshKey заставляет workbench
+  // перечитать changes/diff после ручного refresh().
+  const gateDataSource = useMemo(
+    () => createGateCodeDataSource(gateId, {
+      reviewHeadSha: isTakeoverInProgress ? takeoverReview.headSha : undefined,
+    }),
+    [gateId, isTakeoverInProgress, takeoverReview.headSha],
+  );
 
-  const currentFileIdx = useMemo(() => {
-    if (!selectedPath) return -1;
-    return viewFiles.indexOf(selectedPath);
-  }, [viewFiles, selectedPath]);
-  const totalFiles = viewFiles.length;
-  const goToFile = useCallback((idx) => {
-    if (idx >= 0 && idx < viewFiles.length) {
-      setSelectedPath(viewFiles[idx]);
-    }
-  }, [viewFiles]);
-  const goPrevFile = useCallback(() => goToFile(currentFileIdx - 1), [goToFile, currentFileIdx]);
-  const goNextFile = useCallback(() => goToFile(currentFileIdx + 1), [goToFile, currentFileIdx]);
+  const handleViewedChange = useCallback((viewedPathsArr, total) => {
+    setViewedFiles(new Set(viewedPathsArr));
+    setViewedTotal(total);
+  }, []);
 
-  useEffect(() => {
-    const handler = (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
-      if (e.key === '[' || (e.key === 'ArrowUp' && e.altKey)) { e.preventDefault(); goPrevFile(); }
-      if (e.key === ']' || (e.key === 'ArrowDown' && e.altKey)) { e.preventDefault(); goNextFile(); }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [goPrevFile, goNextFile]);
+  // Буфер правок поднимается из workbench (useCodeWorkbench.editedByPath) — submitInput
+  // собирает изменённые артефакты из него. Ключ буфера — selectedPath workbench'а (git-path),
+  // который для editable-артефактов совпадает (по matchesAnyEditablePath) с artifact.path.
+  const handleBufferChange = useCallback((buf) => setGateBuffer(buf || {}), []);
 
   const selectedEditable = useMemo(() => {
     if (!isInput || !selectedPath) {
       return null;
     }
-    return editableArtifacts.find((artifact) => {
-      const artifactPath = artifactEditablePath(artifact);
-      return matchesAnyEditablePath(selectedPath, [artifactPath]);
-    }) || null;
+    return editableArtifacts.find((artifact) => (
+      matchesAnyEditablePath(selectedPath, [artifactEditablePath(artifact)])
+    )) || null;
   }, [editableArtifacts, isInput, selectedPath]);
-  const selectedGitChange = useMemo(() => {
-    const selectedNormalized = normalizePath(selectedPath);
-    return changes.find((item) => normalizePath(item.path) === selectedNormalized) || null;
-  }, [changes, selectedPath]);
-  const selectedGitStatus = String(selectedGitChange?.status || 'modified').toLowerCase();
-  const selectedIsBinary = !!selectedGitChange?.is_binary;
-  const isNewFileChange = selectedGitStatus === 'added' || selectedGitStatus === 'untracked';
-  const renderSideBySideDiff = isApproval && !isNewFileChange && diffMode === 'side-by-side';
   const selectedIsEditable = !!selectedEditable;
-  const selectedLanguage = useMemo(() => detectLanguage(selectedPath), [selectedPath]);
-  const isCompactHeader = useMemo(() => {
-    if (typeof editorTitleWidth === 'number' && editorTitleWidth > 0) {
-      return editorTitleWidth < 760;
-    }
-    return !screens?.xl;
-  }, [editorTitleWidth, screens?.xl]);
-  const selectedPathForHeader = useMemo(
-    () => compactPathForHeader(selectedPath, isCompactHeader ? 30 : 60, isCompactHeader),
-    [selectedPath, isCompactHeader],
-  );
-  const showHeaderStatus = selectedGitStatus !== 'untracked';
-  const showCompactMarkdownSwitcher = isCompactHeader && isApproval && selectedLanguage === 'markdown';
-  const useRenderedMarkdownPreview = isApproval && selectedLanguage === 'markdown';
-  const showFloatingDiffModeControl = isApproval
-    && !selectedIsEditable
-    && !selectedIsBinary
-    && (!useRenderedMarkdownPreview || markdownViewTab === 'diff');
-  const diffLayoutMode = screens?.lg ? 'desktop' : 'mobile';
-  const diffEditorKey = `${gateId || 'gate'}:${selectedGitChange?.path || selectedPath || 'empty'}:${selectedLanguage}:${diffLayoutMode}`;
-  const currentEditableContent = selectedEditable
-    ? (editedByPath[selectedEditable.path] ?? selectedEditable.content ?? '')
-    : '';
-  const currentEditableFormJson = isHumanForm(currentEditableContent);
 
   const goBack = () => onResolved?.();
 
@@ -548,12 +345,8 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         baseHeadSha: changesData.review_base_head_sha || '',
         headSha: changesData.review_head_sha || '',
       });
-      if (!selectedPath) {
-        const first = changesData.focus_file_path
-          || (changesData.git_changes || [])[0]?.path
-          || '';
-        setSelectedPath(first);
-      }
+      // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
+      setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {
       message.error(err.message || 'Failed to load gate');
     } finally {
@@ -567,99 +360,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
   }, [runId, gateId]);
 
   useEffect(() => {
-    if (viewFiles.length === 0) {
-      if (selectedPath) {
-        setSelectedPath('');
-      }
-      return;
-    }
-    const selectedExists = viewFiles.some((path) => normalizePath(path) === normalizePath(selectedPath));
-    if (!selectedExists) {
-      setSelectedPath(viewFiles[0]);
-    }
-  }, [selectedPath, viewFiles]);
-
-  useEffect(() => {
-    const loadDiff = async () => {
-      if (isGateWaitingForAnotherRole || !selectedPath || !gateId) {
-        setOriginalContent('');
-        setModifiedContent('');
-        setPatchContent('');
-        return;
-      }
-      if (!selectedGitChange) {
-        setOriginalContent('');
-        setModifiedContent('');
-        setPatchContent('');
-        return;
-      }
-      setLoadingDiff(true);
-      try {
-        const pathForDiff = selectedGitChange?.path || selectedPath;
-        const params = new URLSearchParams({ path: pathForDiff });
-        if (isTakeoverInProgress && takeoverReview.headSha) {
-          params.set('review_head_sha', takeoverReview.headSha);
-        }
-        const data = await apiRequest(`/gates/${gateId}/diff?${params.toString()}`);
-        setOriginalContent(data.original_content || '');
-        setModifiedContent(data.modified_content || '');
-        setPatchContent(data.patch || '');
-      } catch (err) {
-        message.error(err.message || 'Failed to load diff');
-        setOriginalContent('');
-        setModifiedContent('');
-        setPatchContent('');
-      } finally {
-        setLoadingDiff(false);
-      }
-    };
-    loadDiff();
-  }, [selectedPath, selectedGitChange, gateId, isGateWaitingForAnotherRole, isTakeoverInProgress, takeoverReview.headSha]);
-
-  useEffect(() => {
-    const node = editorTitleRef.current;
-    if (!node) {
-      return undefined;
-    }
-    const updateWidth = () => {
-      const width = node.getBoundingClientRect().width;
-      setEditorTitleWidth(Number.isFinite(width) ? Math.round(width) : null);
-    };
-    updateWidth();
-    if (typeof ResizeObserver === 'function') {
-      const observer = new ResizeObserver(updateWidth);
-      observer.observe(node);
-      return () => observer.disconnect();
-    }
-    window.addEventListener('resize', updateWidth);
-    return () => window.removeEventListener('resize', updateWidth);
-  }, [selectedPath]);
-
-  useEffect(() => {
-    if (!contextMenuState.open) {
-      return undefined;
-    }
-    const close = () => setContextMenuState({ open: false, x: 0, y: 0 });
-    window.addEventListener('click', close);
-    window.addEventListener('scroll', close, true);
-    return () => {
-      window.removeEventListener('click', close);
-      window.removeEventListener('scroll', close, true);
-    };
-  }, [contextMenuState.open]);
-
-  useEffect(() => {
-    if (useRenderedMarkdownPreview) {
-      setMarkdownViewTab('source');
-    }
-  }, [selectedPath, useRenderedMarkdownPreview]);
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const target = previewFullscreenRef.current;
-      setIsPreviewFullscreen(Boolean(target) && document.fullscreenElement === target);
-      setPortalContainer(resolvePortalContainer());
-    };
+    const handleFullscreenChange = () => setPortalContainer(resolvePortalContainer());
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     handleFullscreenChange();
     return () => {
@@ -706,81 +407,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     setKeepChanges(checked);
   };
 
-  const togglePreviewFullscreen = async () => {
-    const target = previewFullscreenRef.current;
-    if (!target) {
-      return;
-    }
-    try {
-      if (document.fullscreenElement === target) {
-        await document.exitFullscreen();
-        return;
-      }
-      await target.requestFullscreen();
-    } catch (err) {
-      message.warning(err?.message || 'Failed to switch Preview fullscreen mode');
-    }
-  };
-
-  const applyReworkDecorations = useCallback(() => {
-    try {
-      const editor = modifiedEditorRef.current;
-      if (!editor) {
-        return;
-      }
-      const model = editor.getModel();
-      if (!model || (typeof model.isDisposed === 'function' && model.isDisposed())) {
-        return;
-      }
-      if (!canUseRework || !selectedPath) {
-        reworkDecorationIdsRef.current = editor.deltaDecorations(reworkDecorationIdsRef.current, []);
-        return;
-      }
-      const fileRequests = reworkRequests.filter((request) => {
-        const path = request?.path || '';
-        return matchesEditablePath(path, selectedPath) || matchesEditablePath(selectedPath, path);
-      });
-      const decorations = fileRequests.map((request, index) => {
-        const startLine = Number.isInteger(request?.range?.startLineNumber) && request.range.startLineNumber > 0
-          ? request.range.startLineNumber
-          : 1;
-        return {
-          range: {
-            startLineNumber: startLine,
-            startColumn: 1,
-            endLineNumber: startLine,
-            endColumn: 1,
-          },
-          options: {
-            isWholeLine: true,
-            linesDecorationsClassName: 'human-gate-rework-marker-line',
-            glyphMarginClassName: 'human-gate-rework-marker-glyph',
-            glyphMarginHoverMessage: { value: `Rework request #${index + 1}\n\n${request.instruction || ''}` },
-          },
-        };
-      });
-      reworkDecorationIdsRef.current = editor.deltaDecorations(reworkDecorationIdsRef.current, decorations);
-    } catch (_) {
-      // ignore Monaco transient dispose races during layout recalculation
-    }
-  }, [canUseRework, reworkRequests, selectedPath]);
-
-  useEffect(() => {
-    applyReworkDecorations();
-  }, [applyReworkDecorations, modifiedContent, originalContent]);
-
-  useEffect(() => () => {
-    const editor = modifiedEditorRef.current;
-    if (!editor) {
-      return;
-    }
-    const model = editor.getModel();
-    if (!model || (typeof model.isDisposed === 'function' && model.isDisposed())) {
-      return;
-    }
-    reworkDecorationIdsRef.current = editor.deltaDecorations(reworkDecorationIdsRef.current, []);
-  }, []);
-
   const openChat = async () => {
     setChatOpen(true);
     if (chatHistory.length === 0 && gateId) {
@@ -819,43 +445,9 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
   };
 
-  const openAddRequestModalFromSelection = () => {
-    if (!selectedPath) {
-      message.warning('Select a file first');
-      return;
-    }
-    const editor = modifiedEditorRef.current;
-    if (!editor) {
-      setRequestDraft({ ...EMPTY_REQUEST_DRAFT, scope: 'file', path: selectedPath });
-      setAddRequestModalOpen(true);
-      return;
-    }
-
-    const selection = editor.getSelection();
-    const model = editor.getModel();
-    const hasSelection = selection && !selection.isEmpty();
-    if (!hasSelection || !model) {
-      setRequestDraft({ ...EMPTY_REQUEST_DRAFT, scope: 'file', path: selectedPath });
-      setAddRequestModalOpen(true);
-      return;
-    }
-
-    const selectedText = model.getValueInRange(selection) || '';
-    setRequestDraft({
-      scope: 'selection',
-      path: selectedPath,
-      selectedText,
-      range: {
-        startLineNumber: selection.startLineNumber,
-        startColumn: selection.startColumn,
-        endLineNumber: selection.endLineNumber,
-        endColumn: selection.endColumn,
-      },
-      instruction: '',
-    });
-    setAddRequestModalOpen(true);
-  };
-
+  // NOTE: контекстное меню "Request Rework" в Monaco (заполняющее requestDraft из выделения)
+  // переносится в CodeChangesWorkbench/FileEditorPane в Task 5 через проп contextMenu. Пока
+  // decorations/contextMenu не заданы; модалка/список rework-запросов остаются функциональными.
   const addReworkRequest = () => {
     const instruction = (requestDraft.instruction || '').trim();
     if (!instruction) {
@@ -941,12 +533,26 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
   };
 
+  // Буфер workbench'а ключуется по git-path (например docs/spec.md), а artifact.path —
+  // workspace-relative. Находим правку артефакта, сверяя ключи буфера через matchesAnyEditablePath
+  // (та же суффикс-семантика, что и filterPaths). Возвращает undefined, если правки нет.
+  const bufferContentForArtifact = useCallback((artifact) => {
+    const editablePath = artifactEditablePath(artifact);
+    if (Object.prototype.hasOwnProperty.call(gateBuffer, artifact.path)) {
+      return gateBuffer[artifact.path];
+    }
+    const matchKey = Object.keys(gateBuffer).find((bufKey) => (
+      matchesAnyEditablePath(bufKey, [editablePath])
+    ));
+    return matchKey === undefined ? undefined : gateBuffer[matchKey];
+  }, [gateBuffer]);
+
   const submitInput = async () => {
     if (!gate) return;
     const changedArtifacts = editableArtifacts
       .map((artifact) => ({
         artifact,
-        content: editedByPath[artifact.path],
+        content: bufferContentForArtifact(artifact),
       }))
       .filter(({ content, artifact }) => content !== undefined && content !== (artifact.content || ''));
     if (changedArtifacts.length === 0) {
@@ -962,18 +568,15 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
     setSubmitting('submit');
     try {
-      await apiRequest(`/gates/${gate.gate_id}/submit-input`, {
-        method: 'POST',
-        body: JSON.stringify({
-          expected_gate_version: gate.resource_version,
-          artifacts: changedArtifacts.map(({ artifact, content }) => ({
-            artifact_key: artifact.artifact_key,
-            path: artifact.path,
-            scope: artifact.scope || 'run',
-            content_base64: encodeBase64(content),
-          })),
-          comment: 'submitted from unified human gate',
-        }),
+      await gateDataSource.submitBuffer({
+        expectedGateVersion: gate.resource_version,
+        comment: 'submitted from unified human gate',
+        edits: changedArtifacts.map(({ artifact, content }) => ({
+          artifactKey: artifact.artifact_key,
+          path: artifact.path,
+          scope: artifact.scope || 'run',
+          content,
+        })),
       });
       message.success('Input submitted');
       goBack();
@@ -1168,421 +771,53 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 {userInstructions || '—'}
               </pre>
             </Card>
-            <Card title="Changed Files" loading={loading} className="human-approval-file-list">
-              {treeData.length === 0 ? (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={<Text strong>No changes yet</Text>}
-                />
-              ) : (
-                <Tree
-                  showLine={{ showLeafIcon: false }}
-                  blockNode
-                  treeData={treeData}
-                  defaultExpandAll
-                  switcherIcon={({ isLeaf, expanded }) => (isLeaf ? null : (expanded ? '-' : '+'))}
-                  selectedKeys={selectedPath ? [selectedPath] : []}
-                  onSelect={(keys, info) => {
-                    if (!info?.node?.isLeaf) {
-                      return;
-                    }
-                    setSelectedPath(String(info?.node?.path || keys[0] || ''));
-                  }}
-                  titleRender={(node) => {
-                    const editable = node.isLeaf && matchesAnyEditablePath(node.path, editablePaths);
-                    const ch = node.change;
-                    const statusKey = String(ch?.status || '').toLowerCase();
-                    const statusLabel = STATUS_LABELS[statusKey];
-                    const isViewed = node.isLeaf && viewedFiles.has(node.path);
-                    return (
-                      <span className={`hg-tree-node${isViewed ? ' hg-tree-node--viewed' : ''}`}>
-                        <span className="hg-tree-node-name">{node.title}</span>
-                        {editable && <EditOutlined style={{ marginLeft: 4, opacity: 0.6, fontSize: 12 }} />}
-                        {ch && (
-                          <span className="hg-tree-node-meta">
-                            {statusLabel && <span className={`hg-tree-badge hg-tree-badge--${statusKey}`}>{statusLabel}</span>}
-                            {ch.is_binary ? (
-                              <span className="hg-tree-binary">binary</span>
-                            ) : (
-                              <>
-                                {ch.added > 0 && <span className="hg-tree-added">+{ch.added}</span>}
-                                {ch.removed > 0 && <span className="hg-tree-removed">-{ch.removed}</span>}
-                              </>
-                            )}
-                          </span>
-                        )}
-                      </span>
-                    );
-                  }}
-                />
-              )}
-            </Card>
           </div>
         </Col>
 
         <Col xs={24} lg={18} className="human-gate-main-col">
-          <Card
-            className="human-gate-main-card"
-            title={selectedPath ? (
-              <div className="human-gate-editor-title" ref={editorTitleRef}>
-                <div className="human-gate-editor-title-main">
-                  <Button size="small" icon={<LeftOutlined />} disabled={currentFileIdx <= 0} onClick={goPrevFile} title="Previous file ( [ )" />
-                  <span className="hg-file-counter">{currentFileIdx + 1} / {totalFiles}</span>
-                  <Button size="small" icon={<RightOutlined />} disabled={currentFileIdx >= totalFiles - 1} onClick={goNextFile} title="Next file ( ] )" />
-                  <span className="human-gate-editor-path" title={selectedPath}>{selectedPathForHeader}</span>
-                  {showHeaderStatus && <span className="human-gate-editor-status">{selectedGitStatus}</span>}
-                </div>
-                <div className="human-gate-editor-title-actions">
-                  {useRenderedMarkdownPreview && (
-                    showCompactMarkdownSwitcher ? (
-                      <Select
-                        size="small"
-                        value={markdownViewTab}
-                        onChange={setMarkdownViewTab}
-                        className="human-gate-header-view-select"
-                        options={[
-                          { value: 'source', label: 'Source' },
-                          { value: 'diff', label: 'Diff' },
-                          { value: 'preview', label: 'Preview' },
-                        ]}
-                      />
-                    ) : (
-                      <Tabs
-                        activeKey={markdownViewTab}
-                        onChange={setMarkdownViewTab}
-                        className="human-gate-header-tabs"
-                        items={[
-                          { key: 'source', label: 'Source' },
-                          { key: 'diff', label: 'Diff' },
-                          { key: 'preview', label: 'Preview' },
-                        ]}
-                      />
-                    )
-                  )}
-                </div>
+          <Card className="human-gate-main-card" styles={{ body: { padding: 0, height: '100%' } }}>
+            {isGateWaitingForAnotherRole ? (
+              <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+                <Alert
+                  type="error"
+                  showIcon
+                  message={gateRoleWarningText}
+                  description={`Only ${gateAssigneeRoleLabel} can continue this gate.`}
+                  style={{ maxWidth: 560 }}
+                />
               </div>
-            ) : 'Diff viewer'}
-            loading={loadingDiff}
-          >
-            <div className="human-gate-view-body">
-              {showFloatingDiffModeControl && (
-                <div className="human-gate-diff-mode-floating">
-                  <Segmented
-                    size="small"
-                    value={diffMode}
-                    onChange={setDiffMode}
-                    options={[
-                      { label: 'Split', value: 'side-by-side' },
-                      { label: 'Unified', value: 'unified' },
-                      { label: 'Patch', value: 'patch' },
-                    ]}
-                  />
-                </div>
-              )}
-              {isGateWaitingForAnotherRole ? (
-                <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
-                  <Alert
-                    type="error"
-                    showIcon
-                    message={gateRoleWarningText}
-                    description={`Only ${gateAssigneeRoleLabel} can continue this gate.`}
-                    style={{ maxWidth: 560 }}
-                  />
-                </div>
-              ) : selectedIsBinary ? (
-                <div className="hg-binary-placeholder">
-                  <Text type="secondary">Binary file changed. Cannot display diff.</Text>
-                </div>
-              ) : selectedIsEditable && currentEditableFormJson ? (
-                <div className="human-gate-fill-pane" style={{ overflow: 'auto', padding: 16 }}>
-                  <HumanFormViewer
-                    formJson={currentEditableFormJson}
-                    onChange={(updated) => {
-                      if (!selectedEditable) return;
-                      setEditedByPath((prev) => ({ ...prev, [selectedEditable.path]: updated }));
-                    }}
-                  />
-                </div>
-              ) : selectedIsEditable ? (
-                <div
-                  className="human-gate-fill-pane"
-                  onContextMenu={(event) => {
-                    if (!canUseRework) {
-                      return;
-                    }
-                    event.preventDefault();
-                    setContextMenuState({ open: true, x: event.clientX, y: event.clientY });
-                  }}
-                >
-                  <Editor
-                    height="100%"
-                    defaultLanguage="markdown"
-                    beforeMount={configureMonacoThemes}
-                    theme={monacoTheme}
-                    value={currentEditableContent}
-                    onMount={(editorInstance) => {
-                      diffEditorRef.current = null;
-                      modifiedEditorRef.current = editorInstance;
-                      applyReworkDecorations();
-                    }}
-                    onUnmount={() => {
-                      modifiedEditorRef.current = null;
-                      reworkDecorationIdsRef.current = [];
-                    }}
-                    onChange={(value) => {
-                      if (!selectedEditable) return;
-                      if (value === undefined) return;
-                      setEditedByPath((prev) => ({ ...prev, [selectedEditable.path]: value ?? '' }));
-                    }}
-                    options={{
-                      readOnly: false,
-                      contextmenu: false,
-                      glyphMargin: true,
-                      minimap: { enabled: false },
-                      wordWrap: 'off',
-                      quickSuggestions: false,
-                      suggestOnTriggerCharacters: false,
-                      wordBasedSuggestions: 'off',
-                      inlineSuggest: { enabled: false },
-                      parameterHints: { enabled: false },
-                      acceptSuggestionOnEnter: 'off',
-                      tabCompletion: 'off',
-                      snippetSuggestions: 'none',
-                      mouseWheelScrollSensitivity: 0.6,
-                      fastScrollSensitivity: 1,
-                      automaticLayout: true,
-                    }}
-                  />
-                  {contextMenuState.open && canUseRework && (
-                    <div
-                      style={{
-                        position: 'fixed',
-                        left: contextMenuState.x,
-                        top: contextMenuState.y,
-                        zIndex: 1500,
-                        background: 'var(--surface)',
-                        border: '1px solid var(--border)',
-                        borderRadius: 6,
-                        padding: 6,
-                        boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
-                      }}
-                    >
-                      <Button
-                        type="text"
-                        danger
-                        onClick={() => {
-                          setContextMenuState({ open: false, x: 0, y: 0 });
-                          openAddRequestModalFromSelection();
-                        }}
-                      >
-                        Request Rework
-                      </Button>
-                    </div>
+            ) : showTakeoverEmptyDiffState ? (
+              <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={(
+                    <Space direction="vertical" size={6} style={{ maxWidth: 520 }}>
+                      <Text strong>Diff is empty for now</Text>
+                      <Text type="secondary">
+                        Make changes in the remote repository, commit and push them, then click Pull Diff here to load the latest changes.
+                      </Text>
+                    </Space>
                   )}
-                </div>
-              ) : useRenderedMarkdownPreview ? (
-                <div
-                  className="human-gate-fill-pane"
-                  onContextMenu={(event) => {
-                    if (!canUseRework) {
-                      return;
-                    }
-                    event.preventDefault();
-                    setContextMenuState({ open: true, x: event.clientX, y: event.clientY });
-                  }}
-                >
-                  {markdownViewTab === 'source' && (
-                    <div className="human-gate-markdown-tab-body">
-                      <Editor
-                        height="100%"
-                        beforeMount={configureMonacoThemes}
-                        theme={monacoTheme}
-                        language={selectedLanguage}
-                        value={modifiedContent}
-                        onMount={(editorInstance) => {
-                          diffEditorRef.current = null;
-                          modifiedEditorRef.current = editorInstance;
-                          applyReworkDecorations();
-                        }}
-                        onUnmount={() => {
-                          modifiedEditorRef.current = null;
-                          reworkDecorationIdsRef.current = [];
-                        }}
-                        options={{
-                          readOnly: true,
-                          contextmenu: false,
-                          glyphMargin: true,
-                          minimap: { enabled: false },
-                          wordWrap: 'off',
-                          mouseWheelScrollSensitivity: 0.6,
-                          fastScrollSensitivity: 1,
-                          automaticLayout: true,
-                        }}
-                      />
-                    </div>
-                  )}
-                  {markdownViewTab === 'diff' && (
-                    <div className="human-gate-markdown-tab-body">
-                      <DiffEditor
-                        height="100%"
-                        beforeMount={configureMonacoThemes}
-                        theme={monacoTheme}
-                        original={originalContent}
-                        modified={modifiedContent}
-                        language="markdown"
-                        options={{
-                          readOnly: true,
-                          renderSideBySide: diffMode === 'side-by-side',
-                          useInlineViewWhenSpaceIsLimited: false,
-                          minimap: { enabled: false },
-                          wordWrap: 'off',
-                          automaticLayout: true,
-                        }}
-                      />
-                    </div>
-                  )}
-                  {markdownViewTab === 'preview' && (
-                    <div
-                      ref={previewFullscreenRef}
-                      className={`human-gate-markdown-tab-body human-gate-markdown-preview${isPreviewFullscreen ? ' is-browser-fullscreen' : ''}`}
-                    >
-                      <span
-                        className="human-gate-markdown-fullscreen-toggle"
-                        role="button"
-                        tabIndex={0}
-                        title={isPreviewFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                        aria-label={isPreviewFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                        onClick={togglePreviewFullscreen}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            void togglePreviewFullscreen();
-                          }
-                        }}
-                      >
-                        {isPreviewFullscreen ? <FullscreenExitOutlined /> : <ExpandOutlined />}
-                      </span>
-                      <div className="human-gate-markdown-preview-content">
-                        <MarkdownPreview markdown={modifiedContent || '*No content*'} />
-                      </div>
-                    </div>
-                  )}
-                  {contextMenuState.open && canUseRework && (
-                    <div
-                      style={{
-                        position: 'fixed',
-                        left: contextMenuState.x,
-                        top: contextMenuState.y,
-                        zIndex: 1500,
-                        background: 'var(--surface)',
-                        border: '1px solid var(--border)',
-                        borderRadius: 6,
-                        padding: 6,
-                        boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
-                      }}
-                    >
-                      <Button
-                        type="text"
-                        danger
-                        onClick={() => {
-                          setContextMenuState({ open: false, x: 0, y: 0 });
-                          openAddRequestModalFromSelection();
-                        }}
-                      >
-                        Request Rework
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ) : showTakeoverEmptyDiffState ? (
-                <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={(
-                      <Space direction="vertical" size={6} style={{ maxWidth: 520 }}>
-                        <Text strong>Diff is empty for now</Text>
-                        <Text type="secondary">
-                          Make changes in the remote repository, commit and push them, then click Pull Diff here to load the latest changes.
-                        </Text>
-                      </Space>
-                    )}
-                  />
-                </div>
-              ) : diffMode === 'patch' && patchContent ? (
-                <div className="human-gate-fill-pane hg-patch-view">
-                  <pre className="hg-patch-content">{patchContent}</pre>
-                </div>
-              ) : (
-                <div
-                  className="human-gate-fill-pane"
-                  onContextMenu={(event) => {
-                    if (!canUseRework) {
-                      return;
-                    }
-                    event.preventDefault();
-                    setContextMenuState({ open: true, x: event.clientX, y: event.clientY });
-                  }}
-                >
-                  <DiffEditor
-                    key={diffEditorKey}
-                    height="100%"
-                    beforeMount={configureMonacoThemes}
-                    theme={monacoTheme}
-                    original={originalContent}
-                    modified={modifiedContent}
-                    language={selectedLanguage}
-                    onMount={(editorInstance) => {
-                      diffEditorRef.current = editorInstance;
-                      modifiedEditorRef.current = editorInstance.getModifiedEditor();
-                      applyReworkDecorations();
-                    }}
-                    onUnmount={() => {
-                      diffEditorRef.current = null;
-                      modifiedEditorRef.current = null;
-                      reworkDecorationIdsRef.current = [];
-                    }}
-                    options={{
-                      readOnly: true,
-                      renderSideBySide: renderSideBySideDiff,
-                      useInlineViewWhenSpaceIsLimited: false,
-                      contextmenu: false,
-                      glyphMargin: true,
-                      minimap: { enabled: false },
-                      wordWrap: 'off',
-                      mouseWheelScrollSensitivity: 0.6,
-                      fastScrollSensitivity: 1,
-                      automaticLayout: true,
-                    }}
-                  />
-                  {contextMenuState.open && canUseRework && (
-                    <div
-                      style={{
-                        position: 'fixed',
-                        left: contextMenuState.x,
-                        top: contextMenuState.y,
-                        zIndex: 1500,
-                        background: 'var(--surface)',
-                        border: '1px solid var(--border)',
-                        borderRadius: 6,
-                        padding: 6,
-                        boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
-                      }}
-                    >
-                      <Button
-                        type="text"
-                        danger
-                        onClick={() => {
-                          setContextMenuState({ open: false, x: 0, y: 0 });
-                          openAddRequestModalFromSelection();
-                        }}
-                      >
-                        Request Rework
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                />
+              </div>
+            ) : (
+              <div style={{ height: '100%', minHeight: 0 }}>
+                <CodeChangesWorkbench
+                  dataSource={gateDataSource}
+                  refreshKey={workbenchRefreshKey}
+                  showFullTree={false}
+                  editMode="buffered"
+                  filterPaths={isInput ? editablePaths : null}
+                  viewedTracking
+                  onViewedChange={handleViewedChange}
+                  onSelectPath={setSelectedPath}
+                  onBufferChange={handleBufferChange}
+                  forms={isInput}
+                  decorations={undefined}
+                  contextMenu={undefined}
+                />
+              </div>
+            )}
           </Card>
         </Col>
       </Row>

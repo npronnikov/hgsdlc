@@ -37,6 +37,7 @@ export default function CodeChangesWorkbench({
   contextMenu,
   forms = false,
   onSelectPath,
+  onBufferChange,
 }) {
   const [panel, setPanel] = useState('changes');
   const [diffMode, setDiffMode] = useState('side-by-side');
@@ -73,6 +74,12 @@ export default function CodeChangesWorkbench({
   useEffect(() => {
     if (onSelectPath && wb.selectedPath) onSelectPath(wb.selectedPath);
   }, [onSelectPath, wb.selectedPath]);
+
+  // Lift-up dirty-буфера правок наружу (гейт собирает из него submit-input). По умолчанию
+  // onBufferChange не задан → вкладка Code не затронута.
+  useEffect(() => {
+    if (onBufferChange) onBufferChange(wb.editedByPath || {});
+  }, [onBufferChange, wb.editedByPath]);
 
   const startResize = useCallback((event) => {
     event.preventDefault();

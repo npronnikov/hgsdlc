@@ -1,6 +1,19 @@
 import { apiRequest } from '../../api/request.js';
 import { encodeBase64 } from './base64.js';
 
+// human-form артефакт распознаётся по JSON с "kind":"human-form" (та же семантика,
+// что и isHumanForm в HumanFormViewer). Помечаем viewData.isForm, чтобы FileEditorPane
+// (при forms=true) отрисовал FormArtifactEditor вместо обычного Monaco.
+function detectIsForm(content) {
+  if (typeof content !== 'string' || !content) return false;
+  try {
+    const parsed = JSON.parse(content);
+    return parsed?.kind === 'human-form';
+  } catch {
+    return false;
+  }
+}
+
 function detectLanguage(path) {
   const p = String(path || '').toLowerCase();
   if (p.endsWith('.md') || p.endsWith('.markdown')) return 'markdown';
@@ -56,6 +69,7 @@ export function createGateCodeDataSource(gateId, opts = {}) {
         is_binary: !!data.is_binary,
         too_large: !!data.too_large,
         language: detectLanguage(path),
+        isForm: detectIsForm(data.modified_content || ''),
       }));
     },
 
@@ -66,6 +80,7 @@ export function createGateCodeDataSource(gateId, opts = {}) {
         language: diff.language,
         is_binary: diff.is_binary,
         too_large: diff.too_large,
+        isForm: diff.isForm,
       }));
     },
 
