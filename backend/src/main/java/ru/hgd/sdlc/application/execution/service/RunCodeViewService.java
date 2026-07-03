@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult.RunCodeTreeNode;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
+import ru.hgd.sdlc.application.execution.support.ContentHashing;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -213,14 +214,16 @@ public class RunCodeViewService {
         long size = safeSize(resolved) == null ? 0L : safeSize(resolved);
         String language = languageFor(sanitized);
         if (size > MAX_CONTENT_BYTES) {
-            return new RunFileContentResult(runId, sanitized, null, size, false, true, language);
+            return new RunFileContentResult(runId, sanitized, null, size, false, true, language, null);
         }
         if (isBinary(resolved, size)) {
-            return new RunFileContentResult(runId, sanitized, null, size, true, false, language);
+            return new RunFileContentResult(runId, sanitized, null, size, true, false, language, null);
         }
         try {
             String content = workspacePort.readString(resolved, StandardCharsets.UTF_8);
-            return new RunFileContentResult(runId, sanitized, content, size, false, false, language);
+            return new RunFileContentResult(
+                    runId, sanitized, content, size, false, false, language,
+                    ContentHashing.sha256Hex(content));
         } catch (IOException ex) {
             throw new ValidationException("Failed to read file content for path: " + sanitized);
         }

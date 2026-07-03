@@ -211,6 +211,24 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
+    void fileReturnsSha256ContentHash() throws Exception {
+        String baseSha = initRepoWithChanges(repo("hash"));
+        RunEntity run = createRun(repo("hash"), baseSha);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
+        String hash = data.path("hash").asText();
+        // README.md после initRepoWithChanges содержит "line1\nline2\n".
+        Assertions.assertEquals(64, hash.length());
+        Assertions.assertTrue(hash.matches("[0-9a-f]{64}"));
+    }
+
+    @Test
     void pathTraversalIsRejected() throws Exception {
         String baseSha = initRepoWithChanges(repo("safety"));
         RunEntity run = createRun(repo("safety"), baseSha);

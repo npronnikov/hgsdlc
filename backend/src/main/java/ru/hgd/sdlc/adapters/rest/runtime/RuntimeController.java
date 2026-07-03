@@ -428,7 +428,7 @@ public class RuntimeController {
         RunFileContentResult result = executionQueryUseCase.findRunFileContent(runId, path, user);
         return new RunFileContentResponse(
                 result.runId(), result.path(), result.content(), result.sizeBytes(),
-                result.binary(), result.tooLarge(), result.language()
+                result.binary(), result.tooLarge(), result.language(), result.contentHash()
         );
     }
 
@@ -902,7 +902,8 @@ public class RuntimeController {
             @JsonProperty("size_bytes") long sizeBytes,
             @JsonProperty("is_binary") boolean binary,
             @JsonProperty("too_large") boolean tooLarge,
-            @JsonProperty("language") String language
+            @JsonProperty("language") String language,
+            @JsonProperty("hash") String hash
     ) {}
 
     public record ChatMessageResponse(
