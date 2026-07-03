@@ -444,11 +444,7 @@ public class RuntimeController {
         }
         SaveRunFileResult result = executionCommandUseCase.saveRunFile(
                 runId, path, request.content(), request.baseHash(), user);
-        return new SaveFileResponse(
-                result.contentHash(),
-                new GitChangeResponse(
-                        result.change().path(), result.change().status(),
-                        result.change().added(), result.change().removed(), result.change().binary()));
+        return new SaveFileResponse(result.contentHash());
     }
 
     public record RunCreateRequest(
@@ -931,8 +927,7 @@ public class RuntimeController {
     ) {}
 
     public record SaveFileResponse(
-            @JsonProperty("hash") String hash,
-            @JsonProperty("change") GitChangeResponse change
+            @JsonProperty("hash") String hash
     ) {}
 
     public record ChatMessageResponse(

@@ -9,7 +9,6 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -32,20 +31,17 @@ public class RunCodeEditService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
     private final RunGitReviewCore gitReviewCore;
-    private final RunCodeViewService runCodeViewService;
 
     public RunCodeEditService(
             ExecutionRunRepository runRepository,
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
-            RunGitReviewCore gitReviewCore,
-            RunCodeViewService runCodeViewService
+            RunGitReviewCore gitReviewCore
     ) {
         this.runRepository = runRepository;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspacePort = workspacePort;
         this.gitReviewCore = gitReviewCore;
-        this.runCodeViewService = runCodeViewService;
     }
 
     @Transactional
@@ -83,10 +79,6 @@ public class RunCodeEditService {
             throw new ValidationException("Failed to write file content for path: " + sanitized);
         }
         String newHash = ContentHashing.sha256Hex(content);
-        GitChangeEntry change = runCodeViewService.listChanges(runId).changes().stream()
-                .filter((c) -> c.path().equals(sanitized))
-                .findFirst()
-                .orElse(new GitChangeEntry(sanitized, "modified", 0, 0, false));
-        return new SaveRunFileResult(newHash, change);
+        return new SaveRunFileResult(newHash);
     }
 }

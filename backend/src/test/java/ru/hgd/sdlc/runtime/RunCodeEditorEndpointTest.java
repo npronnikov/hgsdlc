@@ -272,7 +272,7 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
-    void saveWritesFileAndReturnsNewHashAndChange() throws Exception {
+    void saveWritesFileAndReturnsNewHash() throws Exception {
         String baseSha = initRepoWithChanges(repo("save"));
         RunEntity run = createRunWithStatus(repo("save"), baseSha, RunStatus.WAITING_GATE);
 
