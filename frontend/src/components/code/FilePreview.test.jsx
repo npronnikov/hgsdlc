@@ -93,4 +93,10 @@ describe('FilePreview', () => {
     render(<FilePreview path="broken.dbml" dataSource={ds} />);
     await waitFor(() => expect(screen.getByText(/DBML parse error/i)).toBeInTheDocument());
   });
+
+  it('без dataSource показывает предупреждение и не вызывает loadFile/loadRaw', () => {
+    render(<FilePreview path="README.md" dataSource={undefined} />);
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+    expect(screen.getByText('No data source available')).toBeInTheDocument();
+  });
 });

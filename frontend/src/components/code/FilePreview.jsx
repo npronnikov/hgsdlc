@@ -116,6 +116,9 @@ function TextBasedPreview({ path, kind, dataSource }) {
  * erDiagram), and raster/vector images rendered via a blob-backed <img>.
  */
 export default function FilePreview({ path, dataSource }) {
+  if (!dataSource) {
+    return <Alert type="warning" showIcon message="Preview unavailable" description="No data source available" />;
+  }
   const kind = previewKindForPath(path);
   if (!kind) {
     return null;

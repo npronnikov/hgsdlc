@@ -83,6 +83,8 @@ export default function CodeChangesWorkbench({ dataSource, refreshKey = 0, showF
         editMode={editMode} editedContent={wb.editedContent} isDirty={wb.isDirty}
         onEdit={wb.onEdit} onSave={wb.save} onRevert={wb.revert}
         saving={wb.saving} saveError={wb.saveError}
+        dataSource={dataSource}
+        hasChanges={wb.changes.some((c) => c.path === wb.selectedPath)}
       />
     </div>
   );
