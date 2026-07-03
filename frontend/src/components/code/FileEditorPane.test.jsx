@@ -12,6 +12,16 @@ vi.mock('@monaco-editor/react', () => ({
 }));
 vi.mock('../../theme/ThemeContext.jsx', () => ({ useThemeMode: () => ({ isDark: false }) }));
 vi.mock('../../utils/monacoTheme.js', () => ({ configureMonacoThemes: () => {}, getMonacoThemeName: () => 'vs' }));
+vi.mock('./FilePreview.jsx', () => ({
+  __esModule: true,
+  default: ({ path }) => <div data-testid="file-preview">preview:{path}</div>,
+  previewKindForPath: (path) => {
+    if (!path) return null;
+    if (path.endsWith('.md')) return 'markdown';
+    if (path.endsWith('.png')) return 'image';
+    return null;
+  },
+}));
 
 const base = {
   selectedPath: 'README.md', viewMode: 'file',
@@ -19,6 +29,7 @@ const base = {
   diffMode: 'side-by-side', onDiffModeChange: () => {},
   editMode: 'direct-save', editedContent: 'hello', isDirty: false,
   onEdit: vi.fn(), onSave: vi.fn(), onRevert: vi.fn(), saving: false, saveError: '',
+  dataSource: {}, hasChanges: true,
 };
 
 describe('FileEditorPane', () => {
@@ -40,5 +51,23 @@ describe('FileEditorPane', () => {
     render(<FileEditorPane {...base} editMode="readonly" />);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
     expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+  });
+
+  it('показывает таб Preview для preview-форматов и рендерит FilePreview при выборе', () => {
+    render(<FileEditorPane {...base} selectedPath="README.md" dataSource={{}} />);
+    const previewTab = screen.getByRole('radio', { name: /preview/i });
+    expect(previewTab).toBeInTheDocument();
+    fireEvent.click(previewTab);
+    expect(screen.getByTestId('file-preview')).toHaveTextContent('preview:README.md');
+  });
+
+  it('не показывает таб Preview для файлов без поддержки preview', () => {
+    render(<FileEditorPane {...base} selectedPath="App.java" dataSource={{}} />);
+    expect(screen.queryByRole('radio', { name: /preview/i })).toBeNull();
+  });
+
+  it('не показывает таб Diff когда у файла нет изменений', () => {
+    render(<FileEditorPane {...base} selectedPath="README.md" dataSource={{}} hasChanges={false} />);
+    expect(screen.queryByRole('radio', { name: /^diff$/i })).toBeNull();
   });
 });

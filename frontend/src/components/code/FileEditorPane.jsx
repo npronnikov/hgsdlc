@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import { Button, Segmented, Space, Typography } from 'antd';
 import DiffViewer from './DiffViewer.jsx';
+import FilePreview, { previewKindForPath } from './FilePreview.jsx';
 
 const { Text } = Typography;
 
@@ -14,20 +16,54 @@ function languageFromPath(path) {
   return map[ext];
 }
 
-/** Правый пейн код-поверхности: заголовок с diff-режимом и Save/Revert + просмотрщик/редактор. */
+/**
+ * Правый пейн код-поверхности: тумблер Diff | Source | Preview, заголовок с diff-режимом
+ * и Save/Revert + просмотрщик/редактор/preview.
+ *
+ * `Diff` доступен только когда у файла есть изменения (`hasChanges`); `Preview` — только
+ * для форматов, распознаваемых `previewKindForPath` (markdown/mermaid/dbml/image).
+ */
 export default function FileEditorPane({
   selectedPath, viewMode, viewData, diffMode, onDiffModeChange,
   editMode = 'readonly', editedContent, isDirty = false,
   onEdit, onSave, onRevert, saving = false, saveError = '',
+  dataSource, hasChanges = true,
 }) {
   const editable = editMode !== 'readonly';
-  const showEditActions = editable && viewMode === 'file' && !!selectedPath;
+  const previewKind = previewKindForPath(selectedPath);
+  const canPreview = !!previewKind;
+  const canDiff = hasChanges && !!selectedPath;
+
+  const defaultTab = viewMode === 'diff' && canDiff ? 'diff' : 'source';
+  const [activeTab, setActiveTab] = useState(defaultTab);
+
+  // Reset to a sensible tab whenever the selected file (or its capabilities) changes.
+  useEffect(() => {
+    if (activeTab === 'diff' && !canDiff) {
+      setActiveTab('source');
+    } else if (activeTab === 'preview' && !canPreview) {
+      setActiveTab('source');
+    } else {
+      setActiveTab(viewMode === 'diff' && canDiff ? 'diff' : (activeTab === 'preview' ? 'preview' : 'source'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPath]);
+
+  const tabOptions = [];
+  if (canDiff) tabOptions.push({ label: 'Diff', value: 'diff' });
+  tabOptions.push({ label: 'Source', value: 'source' });
+  if (canPreview) tabOptions.push({ label: 'Preview', value: 'preview' });
+
+  const showSaveActions = editable && activeTab === 'source' && !!selectedPath;
 
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
       <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
         <Text className="mono" ellipsis style={{ flex: 1, fontSize: 12 }}>{selectedPath || '—'}</Text>
-        {viewMode === 'diff' && selectedPath && (
+        {selectedPath && tabOptions.length > 1 && (
+          <Segmented size="small" value={activeTab} onChange={setActiveTab} options={tabOptions} />
+        )}
+        {activeTab === 'diff' && selectedPath && (
           <Segmented
             size="small" value={diffMode} onChange={onDiffModeChange}
             options={[
@@ -37,7 +73,7 @@ export default function FileEditorPane({
             ]}
           />
         )}
-        {showEditActions && (
+        {showSaveActions && (
           <Space size={6}>
             {saveError && <Text type="danger" style={{ fontSize: 12 }}>{saveError}</Text>}
             <Button size="small" onClick={onRevert} disabled={!isDirty || saving}>Revert</Button>
@@ -45,10 +81,14 @@ export default function FileEditorPane({
           </Space>
         )}
       </div>
-      <div style={{ flex: 1, minHeight: 0 }}>
+      <div style={{ flex: 1, minHeight: 0, overflow: activeTab === 'preview' ? 'auto' : 'hidden' }}>
         {!selectedPath ? (
           <DiffViewer mode="file" content={null} emptyText="Select a file to view its changes" />
-        ) : viewMode === 'file' ? (
+        ) : activeTab === 'preview' ? (
+          <div style={{ padding: 12 }}>
+            <FilePreview path={selectedPath} dataSource={dataSource} />
+          </div>
+        ) : activeTab === 'source' ? (
           <DiffViewer
             mode="file"
             language={viewData?.language}
