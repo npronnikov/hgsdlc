@@ -19,6 +19,19 @@ export function createRunCodeDataSource(runId) {
     loadFile(path) {
       return apiRequest(`/runs/${runId}/file?path=${enc(path)}`);
     },
+    loadRaw(path) {
+      const token = localStorage.getItem('authToken');
+      const headers = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      return fetch(`/api/runs/${runId}/file/raw?path=${enc(path)}`, { headers })
+        .then(async (response) => {
+          if (!response.ok) {
+            const message = await response.text();
+            throw new Error(message || response.statusText);
+          }
+          return response.blob();
+        });
+    },
     saveFile(path, { content, baseHash }) {
       return apiRequest(`/runs/${runId}/file?path=${enc(path)}`, {
         method: 'PUT',
