@@ -135,4 +135,46 @@ describe('FileEditorPane', () => {
     rerender(<FileEditorPane {...base} saveError="" saving />);
     expect(screen.getByTestId('file-preview')).toBeInTheDocument();
   });
+
+  it('FF1: viewMode="diff" стабильно — ручной выбор Preview не затирается при изменении canDiff (напр. поллинг changes)', () => {
+    // Открыт изменённый preview-способный файл в режиме diff.
+    const diffProps = {
+      ...base,
+      selectedPath: 'README.md',
+      viewMode: 'diff',
+      hasChanges: true,
+      viewData: { ...base.viewData, original_content: 'old', modified_content: 'new' },
+    };
+    const { rerender } = render(<FileEditorPane {...diffProps} />);
+    expect(screen.getByTestId('diff-editor')).toBeInTheDocument();
+
+    // Пользователь вручную переключается на Preview.
+    const previewTab = screen.getByRole('radio', { name: /preview/i });
+    fireEvent.click(previewTab);
+    expect(screen.getByTestId('file-preview')).toBeInTheDocument();
+
+    // viewMode остаётся 'diff' (не меняется), но canDiff мигает false->true (например, поллинг
+    // на миг обнулил changes, затем снова заполнил). Это меняет зависимость эффекта, он
+    // перезапускается, при этом activeTab='preview' валиден (canPreview всё ещё true).
+    // БАГ: ветка `viewMode==='diff' && canDiff && activeTab!=='diff'` затирала ручной выбор.
+    rerender(<FileEditorPane {...diffProps} hasChanges={false} />);
+    rerender(<FileEditorPane {...diffProps} hasChanges />);
+    expect(screen.getByTestId('file-preview')).toBeInTheDocument();
+    expect(screen.queryByTestId('diff-editor')).toBeNull();
+  });
+
+  it('FF1: при реальном переходе viewMode на "diff" таб всё же следует за ним', () => {
+    const diffProps = {
+      ...base,
+      selectedPath: 'README.md',
+      hasChanges: true,
+      viewData: { ...base.viewData, original_content: 'old', modified_content: 'new' },
+    };
+    const { rerender } = render(<FileEditorPane {...diffProps} viewMode="file" />);
+    expect(screen.getByTestId('editor')).toBeInTheDocument();
+
+    rerender(<FileEditorPane {...diffProps} viewMode="diff" />);
+    expect(screen.getByTestId('diff-editor')).toBeInTheDocument();
+    expect(screen.queryByTestId('editor')).toBeNull();
+  });
 });

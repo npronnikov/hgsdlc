@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Segmented, Space, Typography } from 'antd';
 import DiffViewer from './DiffViewer.jsx';
 import FilePreview, { previewKindForPath } from './FilePreview.jsx';
@@ -39,19 +39,31 @@ export default function FileEditorPane({
   const defaultTab = viewMode === 'diff' && canDiff ? 'diff' : 'source';
   const [activeTab, setActiveTab] = useState(defaultTab);
 
-  // Reset to a sensible tab whenever the selected file changes, its capabilities change
-  // (canDiff/canPreview), or the parent-driven viewMode changes for the same file — otherwise
-  // activeTab can silently drift out of sync with viewMode on an unrelated re-render.
+  // Tracks the previous selectedPath/viewMode so the effect below can tell a real *transition*
+  // (new file opened, or parent explicitly flipped viewMode) apart from an unrelated re-render
+  // that merely recomputes canDiff/canPreview (e.g. polling refreshes `hasChanges`). Only a
+  // transition should pull activeTab onto viewMode; a stable viewMode must never override a
+  // manual Preview/Source selection made by the user.
+  const prevSelectedPathRef = useRef(selectedPath);
+  const prevViewModeRef = useRef(viewMode);
+
   useEffect(() => {
-    if (activeTab === 'diff' && !canDiff) {
+    const pathChanged = selectedPath !== prevSelectedPathRef.current;
+    const viewModeChanged = viewMode !== prevViewModeRef.current;
+
+    if (pathChanged || viewModeChanged) {
+      // Real transition (new file selected, and/or parent-driven viewMode changed): follow
+      // viewMode, same as the initial defaultTab computation.
+      setActiveTab(viewMode === 'diff' && canDiff ? 'diff' : 'source');
+    } else if (activeTab === 'diff' && !canDiff) {
+      // No transition — only invalidate the current tab if it became unavailable.
       setActiveTab('source');
     } else if (activeTab === 'preview' && !canPreview) {
       setActiveTab('source');
-    } else if (viewMode === 'diff' && canDiff && activeTab !== 'diff') {
-      setActiveTab('diff');
-    } else if (viewMode !== 'diff' && activeTab === 'diff') {
-      setActiveTab('source');
     }
+
+    prevSelectedPathRef.current = selectedPath;
+    prevViewModeRef.current = viewMode;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPath, viewMode, canDiff, canPreview]);
 
