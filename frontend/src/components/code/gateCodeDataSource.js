@@ -1,6 +1,7 @@
 import { apiRequest } from '../../api/request.js';
 import { encodeBase64 } from './base64.js';
 import { isHumanForm } from '../HumanFormViewer.jsx';
+import { matchesAnyEditablePath } from '../../utils/codeReview.js';
 
 function detectLanguage(path) {
   const p = String(path || '').toLowerCase();
@@ -19,19 +20,52 @@ function detectLanguage(path) {
  * Гейт НЕ пишет на диск напрямую: вместо saveFile есть submitBuffer → submit-input.
  *
  * @param {string} gateId
- * @param {{ reviewHeadSha?: string, runId?: string }} [opts] дополнительный SHA для
- *   takeover-диффа и runId для доступа к raw-байтам файлов workspace рана.
+ * @param {{ reviewHeadSha?: string, runId?: string, artifacts?: Array<{key: string, path: string}> }} [opts]
+ *   дополнительный SHA для takeover-диффа, runId для доступа к raw-байтам файлов workspace рана,
+ *   и artifacts — редактируемые артефакты гейта, которые роутятся на /artifact/* вместо git.
  */
 export function createGateCodeDataSource(gateId, opts = {}) {
-  const { reviewHeadSha, runId } = opts;
+  const { reviewHeadSha, runId, artifacts = [] } = opts;
+
+  // path -> artifact key (суффикс-матч, как везде в гейте)
+  const artifactKeyForPath = (path) => {
+    const hit = artifacts.find((a) => a && a.path && matchesAnyEditablePath(path, [a.path]));
+    return hit ? hit.key : null;
+  };
+
+  const loadArtifactDiff = (key) =>
+    apiRequest(`/gates/${gateId}/artifact/diff?key=${encodeURIComponent(key)}`).then((data) => ({
+      patch: '',
+      original_content: data.original_content || '',
+      modified_content: data.modified_content || '',
+      is_binary: !!data.is_binary,
+      too_large: !!data.too_large,
+      language: detectLanguage(''),
+      isForm: !!isHumanForm(data.modified_content || ''),
+    }));
+
   return {
     fullTree: false,
 
     loadChanges() {
       return apiRequest(`/gates/${gateId}/changes`).then((data) => {
         const summary = data.git_summary || {};
+        const gitChanges = data.git_changes || [];
+        const seen = new Set(gitChanges.map((c) => c.path));
+        // пометить git-changes, совпавшие с артефактом
+        const merged = gitChanges.map((c) => (
+          artifactKeyForPath(c.path) ? { ...c, is_artifact: true } : c
+        ));
+        // добавить артефакты, которых нет в git-changes (run-scoped) отдельной строкой
+        for (const a of artifacts) {
+          if (!a || !a.path) continue;
+          const already = merged.some((c) => matchesAnyEditablePath(c.path, [a.path]));
+          if (!already && !seen.has(a.path)) {
+            merged.push({ path: a.path, status: 'modified', added: 0, removed: 0, is_binary: false, is_artifact: true });
+          }
+        }
         return {
-          changes: data.git_changes || [],
+          changes: merged,
           files_changed: summary.files_changed || 0,
           added: summary.added_lines || 0,
           removed: summary.removed_lines || 0,
@@ -47,6 +81,10 @@ export function createGateCodeDataSource(gateId, opts = {}) {
     },
 
     loadDiff(path) {
+      const key = artifactKeyForPath(path);
+      if (key) {
+        return loadArtifactDiff(key).then((d) => ({ ...d, language: detectLanguage(path) }));
+      }
       const params = new URLSearchParams({ path });
       if (reviewHeadSha) {
         params.set('review_head_sha', reviewHeadSha);
@@ -64,8 +102,20 @@ export function createGateCodeDataSource(gateId, opts = {}) {
       }));
     },
 
-    // Гейт не имеет отдельного /file: source-режим показывает modified из диффа.
+    // Гейт не имеет отдельного /file для git-диффов: source-режим показывает modified из диффа.
+    // Для editable-артефактов есть отдельный /artifact/file эндпоинт (с hash для optimistic lock).
     loadFile(path) {
+      const key = artifactKeyForPath(path);
+      if (key) {
+        return apiRequest(`/gates/${gateId}/artifact/file?key=${encodeURIComponent(key)}`).then((data) => ({
+          content: data.content ?? '',
+          hash: data.hash,
+          language: data.language || detectLanguage(path),
+          is_binary: !!data.is_binary,
+          too_large: !!data.too_large,
+          isForm: !!isHumanForm(data.content || ''),
+        }));
+      }
       return this.loadDiff(path).then((diff) => ({
         content: diff.modified_content,
         language: diff.language,
@@ -75,21 +125,24 @@ export function createGateCodeDataSource(gateId, opts = {}) {
       }));
     },
 
-    // Raw-байты файла (изображения и т.п.) из workspace рана, который гейт ревьюит.
-    // Гейт не имеет собственного /raw эндпоинта — берём напрямую из run-эндпоинта Фазы 2,
-    // как и runCodeDataSource.loadRaw (apiRequest не умеет blob-ответы).
+    // Raw-байты файла (изображения и т.п.). Для editable-артефактов — /artifact/raw гейта,
+    // иначе — напрямую из run-эндпоинта Фазы 2, как и runCodeDataSource.loadRaw
+    // (apiRequest не умеет blob-ответы).
     loadRaw(path) {
+      const key = artifactKeyForPath(path);
       const token = localStorage.getItem('authToken');
       const headers = {};
       if (token) headers.Authorization = `Bearer ${token}`;
-      return fetch(`/api/runs/${runId}/file/raw?path=${encodeURIComponent(path)}`, { headers })
-        .then(async (response) => {
-          if (!response.ok) {
-            const message = await response.text();
-            throw new Error(message || response.statusText);
-          }
-          return response.blob();
-        });
+      const url = key
+        ? `/api/gates/${gateId}/artifact/raw?key=${encodeURIComponent(key)}`
+        : `/api/runs/${runId}/file/raw?path=${encodeURIComponent(path)}`;
+      return fetch(url, { headers }).then(async (response) => {
+        if (!response.ok) {
+          const message = await response.text();
+          throw new Error(message || response.statusText);
+        }
+        return response.blob();
+      });
     },
 
     // Буфер правок → submit-input. edits: [{ artifactKey, path, scope, content }].
