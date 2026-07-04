@@ -146,6 +146,15 @@ export function useGate({ runId, gateId, onResolved }) {
   const viewedCount = viewedFiles.size;
   const totalFiles = viewedTotal;
 
+  // Артефакты для роутинга data source: { key, path } по ЛОГИЧЕСКОМУ git-пути (artifact.path),
+  // а не workspace_path — воркбенч ключует буфер и строки изменений именно по git-пути.
+  const gateArtifacts = useMemo(
+    () => editableArtifacts
+      .filter((a) => a && a.path)
+      .map((a) => ({ key: a.artifact_key, path: a.path })),
+    [editableArtifacts],
+  );
+
   // Data source, привязывающий общий workbench к эндпоинтам гейта. Пересобираем по gateId и
   // (для takeover-диффа) review head SHA. Бамп workbenchRefreshKey заставляет workbench
   // перечитать changes/diff после ручного refresh().
@@ -153,8 +162,9 @@ export function useGate({ runId, gateId, onResolved }) {
     () => createGateCodeDataSource(gateId, {
       reviewHeadSha: isTakeoverInProgress ? takeoverReview.headSha : undefined,
       runId,
+      artifacts: gateArtifacts,
     }),
-    [gateId, isTakeoverInProgress, takeoverReview.headSha, runId],
+    [gateId, isTakeoverInProgress, takeoverReview.headSha, runId, gateArtifacts],
   );
 
   const handleViewedChange = useCallback((viewedPathsArr, total) => {
