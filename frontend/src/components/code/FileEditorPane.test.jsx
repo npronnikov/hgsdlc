@@ -70,6 +70,13 @@ describe('FileEditorPane', () => {
     expect(screen.getByText(/submit input/i)).toBeInTheDocument();
   });
 
+  it('fileEditable=false делает файл read-only даже в buffered-режиме (нет Save/Revert)', () => {
+    render(<FileEditorPane {...base} editMode="buffered" fileEditable={false} isDirty editedContent="x" />);
+    expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /revert/i })).toBeNull();
+  });
+
   it('в readonly-режиме нет кнопки Save и редактор read-only', () => {
     render(<FileEditorPane {...base} editMode="readonly" />);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();

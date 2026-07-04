@@ -34,6 +34,10 @@ export default function CodeChangesWorkbench({
   // gate capabilities (default: off — identical behavior to the Code tab):
   filterPaths = null,
   actionPaths = null,
+  // Ограничение редактируемости: если задан массив (даже пустой), редактировать можно только файлы,
+  // совпадающие с этими путями (объявленные modifiable-артефакты input-гейта); остальные — read-only.
+  // null (по умолчанию) — без ограничения (вкладка Code, approval/takeover).
+  editablePaths = null,
   viewedTracking = false,
   onViewedChange,
   decorations,
@@ -67,6 +71,13 @@ export default function CodeChangesWorkbench({
       visibleChanges.filter((c) => matchesAnyEditablePath(c.path, actionPaths)).map((c) => c.path),
     );
   }, [visibleChanges, actionPaths]);
+
+  // Редактируем ли выбранный файл: без ограничения — да; с ограничением — только если путь совпадает
+  // с объявленными editable-артефактами.
+  const selectedEditable = useMemo(() => {
+    if (!Array.isArray(editablePaths)) return true;
+    return !!wb.selectedPath && matchesAnyEditablePath(wb.selectedPath, editablePaths);
+  }, [editablePaths, wb.selectedPath]);
 
   // viewed-tracking: помечаем выбранный (в скоупе видимых файлов) файл просмотренным.
   useEffect(() => {
@@ -173,6 +184,7 @@ export default function CodeChangesWorkbench({
         decorations={decorations}
         contextMenu={contextMenu}
         isActionFile={!!actionPathSet && actionPathSet.has(wb.selectedPath)}
+        fileEditable={selectedEditable}
       />
     </div>
   );

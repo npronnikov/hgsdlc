@@ -69,6 +69,25 @@ describe('CodeChangesWorkbench gate capabilities', () => {
     expect(await screen.findByText('src/other.js')).toBeInTheDocument();
   });
 
+  it('editablePaths: объявленный артефакт редактируем, а не-объявленный файл read-only', async () => {
+    render(
+      <CodeChangesWorkbench
+        dataSource={ds}
+        editMode="buffered"
+        editablePaths={['docs/spec.md']}
+        actionPaths={['docs/spec.md']}
+      />
+    );
+    // action-файл из editablePaths открывается в Source и редактируем
+    fireEvent.click(await screen.findByText('docs/spec.md'));
+    await waitFor(() => expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false'));
+
+    // файл вне editablePaths — read-only (для ознакомления)
+    fireEvent.click(await screen.findByText('src/other.js'));
+    fireEvent.click(await screen.findByRole('radio', { name: /^source$/i }));
+    await waitFor(() => expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true'));
+  });
+
   it('viewedTracking: onViewedChange зовётся при выборе файла', async () => {
     const onViewedChange = vi.fn();
     render(

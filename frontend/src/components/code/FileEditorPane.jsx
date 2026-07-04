@@ -81,8 +81,12 @@ export default function FileEditorPane({
   // Такой файл открываем сразу в редактируемом Source, а не в Preview/Diff, чтобы правку можно было
   // внести без ручного переключения вкладки (иначе пользователь «редактирует» превью впустую).
   isActionFile = false,
+  // Можно ли редактировать ИМЕННО этот файл. По умолчанию true (вкладка Code, approval/takeover).
+  // Input-гейт передаёт false для не-объявленных артефактов: их показываем read-only (для
+  // ознакомления — спека, диаграммы), а править разрешено только объявленные modifiable-артефакты.
+  fileEditable = true,
 }) {
-  const editable = editMode !== 'readonly';
+  const editable = editMode !== 'readonly' && fileEditable;
   const isFormRecord = forms && !!viewData?.isForm;
   const previewKind = previewKindForPath(selectedPath);
   const canPreview = !isFormRecord && !!previewKind;
