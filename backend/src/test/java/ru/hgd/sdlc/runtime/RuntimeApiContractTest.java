@@ -139,6 +139,57 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void gateArtifactEndpointsServeEditableArtifact() throws Exception {
+        var flow = createPublishedFlow(
+                "input-artifact-contract-flow",
+                humanInputReworkContractFlowYaml("input-artifact-contract-flow"),
+                "draft-questions"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Human input artifact contract");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+
+        MvcResult runResult = mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.current_gate.gate_kind").value("human_input"))
+                .andExpect(jsonPath("$.data.current_gate.payload.human_input_artifacts[0].artifact_key").isString())
+                .andReturn();
+        JsonNode runJson = parseJson(readBody(runResult)).path("data");
+        String artifactKey = runJson.path("current_gate").path("payload")
+                .path("human_input_artifacts").get(0).path("artifact_key").asText();
+        assertEquals("questions", artifactKey);
+
+        mockMvc.perform(get("/api/gates/{gateId}/artifact/file", gate.getId())
+                        .param("key", artifactKey)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.artifact_key").value(artifactKey))
+                .andExpect(jsonPath("$.data.content").isString())
+                .andExpect(jsonPath("$.data.hash").isString())
+                .andExpect(jsonPath("$.data.is_binary").value(false))
+                .andExpect(jsonPath("$.data.too_large").value(false));
+
+        mockMvc.perform(get("/api/gates/{gateId}/artifact/diff", gate.getId())
+                        .param("key", artifactKey)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.artifact_key").value(artifactKey))
+                .andExpect(jsonPath("$.data.modified_content").isString())
+                .andExpect(jsonPath("$.data.original_content").isString())
+                .andExpect(jsonPath("$.data.is_binary").value(false))
+                .andExpect(jsonPath("$.data.too_large").value(false));
+
+        mockMvc.perform(get("/api/gates/{gateId}/artifact/raw", gate.getId())
+                        .param("key", artifactKey)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(result -> assertTrue(result.getResponse().getContentAsByteArray().length > 0))
+                .andExpect(result -> assertNotNull(result.getResponse().getContentType()));
+    }
+
+    @Test
     void auditArtifactAndLogPayloadContracts() throws Exception {
         var flow = createPublishedFlow("contract-flow-2", contractFlowYaml("contract-flow-2"), "implement-change");
 
