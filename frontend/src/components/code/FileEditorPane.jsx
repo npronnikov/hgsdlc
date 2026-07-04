@@ -29,10 +29,11 @@ export default function FileEditorPane({
   editMode = 'readonly', editedContent, isDirty = false,
   onEdit, onSave, onRevert, saving = false, saveError = '',
   dataSource, hasChanges = true, forms = false,
-  // Гейт-возможности (Фаза 4, Task 3): проброшены из CodeChangesWorkbench, но по умолчанию
-  // не заданы — Monaco glyph-декорации и контекстное меню "add rework request" подключаются
-  // здесь в отдельной задаче (гейт-тесты Task 5). Пока принимаются, чтобы верхний уровень
-  // мог их передавать без изменения поведения вкладки Code.
+  // Гейт-возможности (Фаза 4, Task 3/5): проброшены из CodeChangesWorkbench, по умолчанию не
+  // заданы — тогда поведение вкладки Code (Diff/Source/Preview) не меняется вовсе.
+  // `decorations` — массив { startLineNumber, message } — рендерится в Monaco как glyph/line
+  // маркеры (см. DiffViewer). `contextMenu(ctx)` — колбэк гейта: вызывается по правому клику на
+  // редакторе с выделением ({ selectedText, range, path }), рендерит пункт «Request Rework».
   decorations,
   contextMenu,
 }) {
@@ -41,6 +42,7 @@ export default function FileEditorPane({
   const previewKind = previewKindForPath(selectedPath);
   const canPreview = !isFormRecord && !!previewKind;
   const canDiff = !isFormRecord && hasChanges && !!selectedPath;
+  const [reworkMenu, setReworkMenu] = useState({ open: false, x: 0, y: 0, ctx: null });
 
   const defaultTab = viewMode === 'diff' && canDiff ? 'diff' : 'source';
   const [activeTab, setActiveTab] = useState(defaultTab);
@@ -119,15 +121,54 @@ export default function FileEditorPane({
             <FilePreview path={selectedPath} dataSource={dataSource} />
           </div>
         ) : activeTab === 'source' ? (
-          <DiffViewer
-            mode="file"
-            language={viewData?.language}
-            content={editable ? (editedContent ?? '') : (viewData?.content ?? null)}
-            readOnly={!editable}
-            onChange={editable ? onEdit : undefined}
-            binary={!!viewData?.is_binary}
-            tooLarge={!!viewData?.too_large}
-          />
+          <div style={{ position: 'relative', height: '100%' }}>
+            <DiffViewer
+              mode="file"
+              language={viewData?.language}
+              content={editable ? (editedContent ?? '') : (viewData?.content ?? null)}
+              readOnly={!editable}
+              onChange={editable ? onEdit : undefined}
+              binary={!!viewData?.is_binary}
+              tooLarge={!!viewData?.too_large}
+              decorations={decorations}
+              onContextMenu={contextMenu ? (ctx) => {
+                setReworkMenu({ open: true, x: ctx.x, y: ctx.y, ctx: { ...ctx, path: selectedPath } });
+              } : undefined}
+            />
+            {reworkMenu.open && contextMenu && (
+              <div
+                className="human-gate-rework-context-menu"
+                style={{
+                  position: 'fixed',
+                  left: reworkMenu.x,
+                  top: reworkMenu.y,
+                  zIndex: 1500,
+                  background: 'var(--surface)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 6,
+                  padding: 6,
+                  boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
+                }}
+              >
+                <Button
+                  type="text"
+                  danger
+                  onClick={() => {
+                    setReworkMenu({ open: false, x: 0, y: 0, ctx: null });
+                    contextMenu(reworkMenu.ctx);
+                  }}
+                >
+                  Request Rework
+                </Button>
+              </div>
+            )}
+            {reworkMenu.open && (
+              <div
+                onClick={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
+                style={{ position: 'fixed', inset: 0, zIndex: 1400 }}
+              />
+            )}
+          </div>
         ) : (
           <DiffViewer
             mode="diff" diffMode={diffMode} language={languageFromPath(selectedPath)}

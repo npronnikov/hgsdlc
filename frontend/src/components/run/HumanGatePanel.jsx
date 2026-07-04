@@ -30,7 +30,7 @@ import StatusTag from '../StatusTag.jsx';
 import { isHumanForm, validateHumanForm } from '../HumanFormViewer.jsx';
 import CodeChangesWorkbench from '../code/CodeChangesWorkbench.jsx';
 import { createGateCodeDataSource } from '../code/gateCodeDataSource.js';
-import { matchesAnyEditablePath } from '../../utils/codeReview.js';
+import { matchesAnyEditablePath, matchesEditablePath } from '../../utils/codeReview.js';
 import { apiRequest } from '../../api/request.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { isPlatformOperator } from '../../auth/roleModel.js';
@@ -448,9 +448,42 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     }
   };
 
-  // NOTE: контекстное меню "Request Rework" в Monaco (заполняющее requestDraft из выделения)
-  // переносится в CodeChangesWorkbench/FileEditorPane в Task 5 через проп contextMenu. Пока
-  // decorations/contextMenu не заданы; модалка/список rework-запросов остаются функциональными.
+  // Декорации для активного файла: glyph/line-маркеры на диапазонах уже добавленных
+  // rework-запросов текущего пути (совпадение по matchesEditablePath в обе стороны — та же
+  // суффикс-семантика, что и filterPaths/editablePaths ниже). Передаются в workbench как проп
+  // decorations и рендерятся Monaco-редактором внутри FileEditorPane/DiffViewer.
+  const reworkDecorations = useMemo(() => {
+    if (!canUseRework || !selectedPath) {
+      return [];
+    }
+    return reworkRequests
+      .filter((request) => {
+        const path = request?.path || '';
+        return matchesEditablePath(path, selectedPath) || matchesEditablePath(selectedPath, path);
+      })
+      .map((request, index) => ({
+        startLineNumber: Number.isInteger(request?.range?.startLineNumber) && request.range.startLineNumber > 0
+          ? request.range.startLineNumber
+          : 1,
+        message: `Rework request #${index + 1}\n\n${request.instruction || ''}`,
+      }));
+  }, [canUseRework, reworkRequests, selectedPath]);
+
+  // Контекстное меню "Request Rework": FileEditorPane зовёт это с выделением из Monaco
+  // ({ selectedText, range }) по правому клику на редакторе. Открывает ту же модалку добавления
+  // rework-запроса, что и обычная кнопка "+ Add request", предзаполняя scope/selection/path.
+  const openAddRequestFromContext = useCallback((ctx) => {
+    if (!selectedPath) {
+      message.warning('Select a file first');
+      return;
+    }
+    const hasSelection = !!(ctx?.selectedText && ctx?.range);
+    setRequestDraft(hasSelection
+      ? { scope: 'selection', path: selectedPath, selectedText: ctx.selectedText, range: ctx.range, instruction: '' }
+      : { ...EMPTY_REQUEST_DRAFT, scope: 'file', path: selectedPath });
+    setAddRequestModalOpen(true);
+  }, [selectedPath]);
+
   const addReworkRequest = () => {
     const instruction = (requestDraft.instruction || '').trim();
     if (!instruction) {
@@ -816,8 +849,8 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   onSelectPath={setSelectedPath}
                   onBufferChange={handleBufferChange}
                   forms={isInput}
-                  decorations={undefined}
-                  contextMenu={undefined}
+                  decorations={reworkDecorations}
+                  contextMenu={canUseRework ? openAddRequestFromContext : undefined}
                   focusPath={focusFilePath || undefined}
                 />
               </div>
