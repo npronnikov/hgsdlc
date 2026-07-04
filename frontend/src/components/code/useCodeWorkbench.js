@@ -103,9 +103,16 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
     if (!editable || !isDirty || typeof dataSource.saveFile !== 'function') return;
     const path = selectedPath;
     const content = editedByPath[path];
-    const baseHash = viewData?.hash;
     setSaving(true); setSaveError('');
     try {
+      // Оптимистичная блокировка требует base_hash = sha текущего файла. У файлов, открытых как
+      // ДИФФ (изменённые), viewData.hash отсутствует (diff-эндпоинт его не отдаёт) — тогда Save слал
+      // base_hash=null и бэкенд отвечал 409 stale. Дочитываем актуальный hash через loadFile.
+      let baseHash = viewData?.hash;
+      if (baseHash == null && typeof dataSource.loadFile === 'function') {
+        const fresh = await dataSource.loadFile(path);
+        baseHash = fresh?.hash;
+      }
       const res = await dataSource.saveFile(path, { content, baseHash });
       setViewData((prev) => ({ ...(prev || {}), content, hash: res.hash }));
       setEditedByPath((prev) => { const next = { ...prev }; delete next[path]; return next; });

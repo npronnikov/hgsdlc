@@ -39,6 +39,18 @@ describe('useCodeWorkbench', () => {
     expect(result.current.isDirty).toBe(false);
   });
 
+  it('БАГ: save для diff-открытого файла (без hash) дочитывает hash через loadFile, а не шлёт null', async () => {
+    const { result } = renderHook(() => useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'direct-save' }));
+    // Изменённый файл открывается как ДИФФ — ответ diff'а не содержит hash.
+    await act(async () => { await result.current.openDiff('README.md'); });
+    act(() => { result.current.onEdit('EDITED'); });
+    ds.loadFile.mockClear();
+    await act(async () => { await result.current.save(); });
+    expect(ds.loadFile).toHaveBeenCalledWith('README.md');
+    expect(ds.saveFile).toHaveBeenCalledWith('README.md', { content: 'EDITED', baseHash: 'H1' });
+    expect(result.current.isDirty).toBe(false);
+  });
+
   it('save-ошибка (stale) сохраняет буфер и выставляет saveError', async () => {
     ds.saveFile.mockRejectedValueOnce(new Error('conflict: stale'));
     const { result } = renderHook(() => useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'direct-save' }));
