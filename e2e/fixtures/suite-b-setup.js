@@ -72,14 +72,17 @@ async function importFlow(request, token) {
   if (res.ok()) {
     return;
   }
-  // Flow уже импортирован ранее (persistent-стенд) — конфликт версии не критичен,
+  // Flow уже импортирован ранее (persistent-стенд) — конфликт версии (409) не критичен,
   // существующая запись в каталоге пригодна для запуска.
-  if (res.status() === 409 || res.status() === 400) {
+  if (res.status() === 409) {
     const check = await request.get(`/api/flows/${FLOW_ID}`, { headers: authHeaders(token) });
     if (check.ok()) {
       return; // flow есть в каталоге — используем его как есть
     }
   }
+  // 400 — реальная ошибка валидации, а не конфликт версии. Маскировать её под
+  // «flow уже существует» нельзя: на свежем CI-стенде это настоящий сбой импорта,
+  // который должен быть громким и диагностируемым, а не проваливаться в GET-проверку.
   throw new Error(`Flow import failed: HTTP ${res.status()} ${await res.text()}`);
 }
 
