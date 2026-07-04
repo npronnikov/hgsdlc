@@ -72,3 +72,6 @@ jobs:
 
       - name: Build
         run: npm run build
+        # Prod-сборка (monaco/reactflow/antd) не влезает в дефолтный ~2GB heap Node на раннере.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
