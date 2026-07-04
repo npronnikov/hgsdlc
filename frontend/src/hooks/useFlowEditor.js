@@ -298,7 +298,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         .map((node) => {
           const data = node.data || {};
           const nextData = { ...data };
-          if (data.onSuccess === nodeId) nextData.onSuccess = '';
+          if (data.onSuccess === nodeId) {
+            nextData.onSuccess = '';
+            nextData.onSuccessMaxLoopCount = null;
+          }
           if (data.onFailure === nodeId) nextData.onFailure = '';
           if (data.onSubmit === nodeId) nextData.onSubmit = '';
           if (data.onApprove === nodeId) nextData.onApprove = '';
@@ -422,6 +425,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         const data = { ...node.data };
         if (label === 'on_success') {
           data.onSuccess = null;
+          data.onSuccessMaxLoopCount = null;
         } else if (label === 'on_submit') {
           data.onSubmit = null;
         } else if (label === 'on_approve') {
@@ -458,6 +462,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       producedArtifacts: [],
       expectedMutations: [],
       onSuccess: '',
+      onSuccessMaxLoopCount: null,
       onSubmit: '',
       onApprove: '',
       onRework: { ...DEFAULT_REWORK },
@@ -829,10 +834,16 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       if ((nodeKind === 'command' || (nodeKind === 'ai' && aiRoutingType === 'static')) && data.onSuccess) {
         lines.push('    on_success:');
         lines.push(`      transition: ${data.onSuccess}`);
+        if ((data.onSuccessMaxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onSuccessMaxLoopCount}`);
+        }
       }
       if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && data.onSuccess) {
         lines.push('    on_success:');
         lines.push(`      transition: ${data.onSuccess}`);
+        if ((data.onSuccessMaxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onSuccessMaxLoopCount}`);
+        }
       }
       if (data.onSubmit) {
         lines.push('    on_submit:');

@@ -83,6 +83,14 @@ function extractHandlerTransition(raw) {
   return '';
 }
 
+function extractHandlerMaxLoopCount(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rawMlc = raw.max_loop_count ?? raw.maxLoopCount;
+  if (rawMlc == null) return null;
+  const maxLoopCount = Number(rawMlc);
+  return Number.isInteger(maxLoopCount) && maxLoopCount > 0 ? maxLoopCount : null;
+}
+
 function normalizeHandlerName(name) {
   const raw = String(name || '').trim();
   if (!raw) return '';
@@ -228,6 +236,7 @@ export function toNodeData(node, isStart) {
       node_id: mutation?.node_id || mutation?.nodeId || '',
     })),
     onSuccess: extractHandlerTransition(node.on_success || node.onSuccess),
+    onSuccessMaxLoopCount: extractHandlerMaxLoopCount(node.on_success || node.onSuccess),
     onFailure: extractHandlerTransition(node.on_failure || node.onFailure),
     onSubmit: extractHandlerTransition(node.on_submit || node.onSubmit),
     onApprove: extractHandlerTransition(node.on_approve || node.onApprove),
