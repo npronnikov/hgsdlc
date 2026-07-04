@@ -12,5 +12,8 @@ export default defineConfig({
     include: ['src/**/*.test.jsx'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/*.test.mjs'],
     css: false,
+    // CI-раннеры сильно перегружены (collect ~60s); дефолтные 5s легко превышаются.
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 });

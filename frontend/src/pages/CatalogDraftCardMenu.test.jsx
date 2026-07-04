@@ -19,11 +19,6 @@ vi.mock('../components/HeaderActionsPortal.jsx', () => ({
   default: ({ children }) => <>{children}</>,
 }));
 
-// Эти тесты рендерят целую страницу каталога (Flows/Rules/Skills) с реальными таймерами и
-// 300ms debounce + antd Dropdown/Modal. Локально ~400ms, но на перегруженном CI-раннере
-// (сборка шла в ~80x медленнее) дефолтные 5s легко превышаются → флаки-таймаут. Даём запас.
-vi.setConfig({ testTimeout: 20000, hookTimeout: 20000 });
-
 function mountHeaderRoot() {
   const root = document.createElement('div');
   root.id = 'hg-header-actions-root';
