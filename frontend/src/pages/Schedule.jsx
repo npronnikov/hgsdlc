@@ -145,7 +145,7 @@ export default function Schedule() {
         apiRequest('/projects'),
         apiRequest('/flows'),
         listSchedules(),
-        apiRequest('/settings/runtime'),
+        apiRequest('/settings/runtime').catch(() => null),
       ]);
       const activeProjects = (projectData || []).filter(
         (project) => (project?.status || '').toLowerCase() === 'active'
