@@ -973,6 +973,37 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         );
     }
 
+    @Test
+    void submitInputWritesEditToRealWorkspaceFileWhenNodeProducedIt() throws Exception {
+        var flow = createPublishedFlow("gate-real-file", humanInputRealFileFlowYaml("gate-real-file"), "draft-questions");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Collect details");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+
+        // Команда реально записала questions.md в воркспейс → правка должна уйти именно туда.
+        Path realFile = Path.of(run.getWorkspaceRoot()).resolve("questions.md");
+        Assertions.assertTrue(Files.exists(realFile), "command should have written the real questions.md");
+
+        String edited = "Q1: my answer\n";
+        SubmitInputCommand command = new SubmitInputCommand(
+                gate.getResourceVersion(),
+                List.of(new SubmittedArtifact("questions", "questions.md", "run", encodeBase64(edited))),
+                "Answered"
+        );
+
+        gateDecisionService.submitInput(gate.getId(), command, flowConfigurator);
+
+        // Правка сохранена в РЕАЛЬНЫЙ файл воркспейса, а не в run-scope staged-манифест.
+        Assertions.assertEquals(edited, Files.readString(realFile, StandardCharsets.UTF_8));
+    }
+
+    // Вариант флоу, где command реально пишет questions.md в воркспейс (echo > file), а не только
+    // объявляет produced_artifact. Для проверки, что human_input submit правит РЕАЛЬНЫЙ файл.
+    private String humanInputRealFileFlowYaml(String flowId) {
+        return humanInputFlowYaml(flowId).replace("echo \"prepare questions\"", "echo 'Q1?' > questions.md");
+    }
+
     private String humanInputFlowYaml(String flowId) {
         return """
                 id: %s

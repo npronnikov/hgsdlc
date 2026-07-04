@@ -61,7 +61,7 @@ public class GateSubmissionValidator {
 
         Map<String, String> checksumBeforeEdit = new LinkedHashMap<>();
         for (HumanInputEditableArtifact allowed : allowedArtifacts) {
-            Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, allowed.scope(), allowed.path());
+            Path outputPath = resolveEditablePath(run, execution, allowed.path(), allowed.scope());
             checksumBeforeEdit.put(
                     artifactCompositeKey(allowed.artifactKey(), allowed.path(), allowed.scope()),
                     workspaceFs.fileChecksumOrNull(outputPath)
@@ -78,7 +78,7 @@ public class GateSubmissionValidator {
                         + artifact.artifactKey() + " (" + artifact.path() + ")");
             }
             byte[] content = decodeBase64(artifact.contentBase64());
-            Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, expected.scope(), expected.path());
+            Path path = resolveEditablePath(run, execution, expected.path(), expected.scope());
             workspaceFs.writeFile(path, content);
             recordArtifactVersion(
                     run,
@@ -104,7 +104,7 @@ public class GateSubmissionValidator {
             if (!artifact.required()) {
                 continue;
             }
-            Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, artifact.scope(), artifact.path());
+            Path path = resolveEditablePath(run, execution, artifact.path(), artifact.scope());
             if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
                 errors.add("Required human_input artifact missing: " + artifact.path());
                 continue;
@@ -122,6 +122,19 @@ public class GateSubmissionValidator {
             }
         }
         return errors;
+    }
+
+    // Куда читать/писать правку human_input. Если нода реально создала файл в воркспейсе
+    // (project-путь существует) — правим ЕГО: правка видна в диффе гейта и downstream-ноде,
+    // работающей в воркспейсе. Если реального файла нет (артефакт только ОБЪЯВЛЕН → ArtifactMaterializer
+    // положил манифест в run-scope стейджинг) — пишем в объявленный scope, сохраняя прежнее поведение
+    // и не ломая declaration-only флоу. Declared scope у артефакта остаётся run (требование FlowValidator).
+    private Path resolveEditablePath(RunEntity run, NodeExecutionEntity execution, String artifactPath, String declaredScope) {
+        Path real = artifactPathResolver.resolveProducedArtifactPath(run, execution, "project", artifactPath);
+        if (workspacePort.exists(real) && !workspacePort.isDirectory(real)) {
+            return real;
+        }
+        return artifactPathResolver.resolveProducedArtifactPath(run, execution, declaredScope, artifactPath);
     }
 
     public void validateSubmittedArtifact(SubmittedArtifact artifact) {
