@@ -1,6 +1,7 @@
 // Pure helpers for HumanGatePanel (no React/hooks/state). Extracted verbatim so the panel and
 // any future sub-panels can share them without duplicating logic. Behavior kept identical to the
 // original inline definitions in HumanGatePanel.jsx.
+import { matchesAnyEditablePath } from '../../../utils/codeReview.js';
 
 export const TAKEOVER_NO_NEW_COMMITS_CONFLICT = 'conflict: Takeover branch has no new commits to continue';
 export const TAKEOVER_PANEL_CONFIG = {
@@ -59,6 +60,16 @@ export const DISCARD_DESTRUCTIVE_WARNING = 'Discard rollback will reset to the t
 
 export function artifactEditablePath(artifact) {
   return artifact?.workspace_path || artifact?.path || '';
+}
+
+// Первый изменённый файл, совпадающий с editable-путями (файл, где гейт ждёт действия человека).
+// Используется как дефолтный focusPath, чтобы при открытии гейта сразу показать нужный артефакт.
+export function firstActionPath(changes, editablePaths) {
+  if (!Array.isArray(changes) || !Array.isArray(editablePaths) || editablePaths.length === 0) {
+    return '';
+  }
+  const hit = changes.find((c) => c && c.path && matchesAnyEditablePath(c.path, editablePaths));
+  return hit ? hit.path : '';
 }
 
 export function formatRange(range) {

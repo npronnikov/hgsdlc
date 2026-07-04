@@ -26,7 +26,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
     gate,
     summary,
     takeoverReview,
-    focusFilePath,
+    defaultFocusPath,
     loading,
     isInput,
     isApproval,
@@ -216,7 +216,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
                   refreshKey={workbenchRefreshKey}
                   showFullTree={false}
                   editMode="buffered"
-                  filterPaths={isInput ? editablePaths : null}
+                  actionPaths={isInput ? editablePaths : null}
                   viewedTracking
                   onViewedChange={handleViewedChange}
                   onSelectPath={setSelectedPath}
@@ -224,7 +224,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
                   forms={isInput}
                   decorations={reworkDecorations}
                   contextMenu={canUseRework ? openAddRequestFromContext : undefined}
-                  focusPath={focusFilePath || undefined}
+                  focusPath={defaultFocusPath || undefined}
                 />
               </div>
             )}

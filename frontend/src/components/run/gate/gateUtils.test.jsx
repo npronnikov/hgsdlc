@@ -13,6 +13,7 @@ import {
   TAKEOVER_PANEL_CONFIG,
   DISCARD_DESTRUCTIVE_WARNING,
   EMPTY_REQUEST_DRAFT,
+  firstActionPath,
 } from './gateUtils.js';
 
 describe('gateUtils', () => {
@@ -33,6 +34,22 @@ describe('gateUtils', () => {
     expect(isNoNewTakeoverCommitsConflict(new Error('conflict: Takeover branch has no new commits to continue'))).toBe(true);
     expect(isNoNewTakeoverCommitsConflict(new Error('some other error'))).toBe(false);
     expect(isNoNewTakeoverCommitsConflict(undefined)).toBe(false);
+  });
+
+  it('firstActionPath возвращает первый changed-файл, совпадающий с editablePaths', () => {
+    const changes = [
+      { path: '.gitignore' },
+      { path: 'src/demo/Sample.java' },
+      { path: 'input/questionnaire.json' },
+    ];
+    expect(firstActionPath(changes, ['input/questionnaire.json', 'src/demo/Sample.java']))
+      .toBe('src/demo/Sample.java');
+  });
+
+  it('firstActionPath возвращает пусто, если нет совпадений или пустые входы', () => {
+    expect(firstActionPath([{ path: 'a.js' }], ['b.js'])).toBe('');
+    expect(firstActionPath([{ path: 'a.js' }], [])).toBe('');
+    expect(firstActionPath(null, ['a.js'])).toBe('');
   });
 
   it('artifactEditablePath prefers workspace_path over path', () => {

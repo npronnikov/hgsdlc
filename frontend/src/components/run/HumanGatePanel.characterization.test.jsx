@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import HumanGatePanel from './HumanGatePanel.jsx';
 import { apiRequest } from '../../api/request.js';
 
@@ -76,13 +76,15 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   // Поэтому селекторы — полные пути ('docs/spec.md' вместо 'spec.md'); функциональные
   // проверки (фильтрация, тело submit, base64, no-op) сохранены без изменений.
 
-  it('human_input: показывает только editable-путь в списке файлов (filterPaths)', async () => {
+  it('human_input: показывает ВСЕ файлы, editable-путь подсвечен как ожидающий действия', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    // editable-файл присутствует (в списке файлов — кнопка с полным путём)
-    expect(await screen.findByTitle('docs/spec.md')).toBeInTheDocument();
-    // не-editable файл отфильтрован
-    expect(screen.queryByText('src/other.js')).not.toBeInTheDocument();
+    // теперь показываются все изменённые файлы (фильтр-до-editable убран)
+    const specRow = await screen.findByTitle('docs/spec.md');
+    const otherRow = await screen.findByTitle('src/other.js');
+    // editable-файл (ждём действия) помечен action-бейджем, не-editable — нет
+    expect(within(specRow).queryByTestId('action-badge')).toBeInTheDocument();
+    expect(within(otherRow).queryByTestId('action-badge')).toBeNull();
   });
 
   it('human_input: submit-input шлёт только изменённый артефакт с корректным base64', async () => {
@@ -126,10 +128,11 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     // focus_file_path ('docs/spec.md') авто-открывается на загрузке и сразу засчитывается
-    // как просмотренный — без единого клика пользователя прогресс должен быть "1/1".
+    // как просмотренный. Список теперь показывает все 2 файла (фильтр убран), поэтому прогресс
+    // просмотра — "1/2" (авто-открыт один из двух).
     await screen.findByTitle('docs/spec.md');
     await waitFor(() => {
-      expect(screen.getByText('1/1')).toBeInTheDocument();
+      expect(screen.getByText('1/2')).toBeInTheDocument();
     });
   });
 

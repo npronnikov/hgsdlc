@@ -33,6 +33,7 @@ export default function CodeChangesWorkbench({
   dataSource, refreshKey = 0, showFullTree = true, editMode = 'readonly',
   // gate capabilities (default: off — identical behavior to the Code tab):
   filterPaths = null,
+  actionPaths = null,
   viewedTracking = false,
   onViewedChange,
   decorations,
@@ -57,6 +58,15 @@ export default function CodeChangesWorkbench({
 
   // Файлы с несохранёнными правками в буфере — для точки-бейджа в списке изменений.
   const dirtyPaths = useMemo(() => new Set(Object.keys(wb.editedByPath || {})), [wb.editedByPath]);
+
+  // Файлы, где гейт ждёт действия (editable-артефакты). Матчим суффикс-семантикой (как filterPaths)
+  // против видимых изменений и передаём в список готовым Set точных путей для подсветки.
+  const actionPathSet = useMemo(() => {
+    if (!Array.isArray(actionPaths) || actionPaths.length === 0) return null;
+    return new Set(
+      visibleChanges.filter((c) => matchesAnyEditablePath(c.path, actionPaths)).map((c) => c.path),
+    );
+  }, [visibleChanges, actionPaths]);
 
   // viewed-tracking: помечаем выбранный (в скоупе видимых файлов) файл просмотренным.
   useEffect(() => {
@@ -138,6 +148,7 @@ export default function CodeChangesWorkbench({
               selectedPath={wb.selectedPath}
               onSelect={wb.openDiff}
               dirtyPaths={dirtyPaths}
+              actionPaths={actionPathSet}
             />
           ) : (
             <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />

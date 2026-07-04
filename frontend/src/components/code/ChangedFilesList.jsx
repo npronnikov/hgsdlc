@@ -3,7 +3,9 @@ import { changeStatusMeta, formatChangeStat } from '../../utils/codeReview.js';
 
 // Bitbucket-style list of changed files with status glyph and +/- stat badge.
 // `dirtyPaths` (optional Set) — файлы с несохранёнными правками в буфере; помечаются точкой.
-export default function ChangedFilesList({ changes, selectedPath, onSelect, dirtyPaths }) {
+// `actionPaths` (optional Set) — файлы, где гейт ждёт действия человека; подсвечиваются (акцентная
+// полоса + жирное имя + ведущий маркер), чтобы выделяться на фоне остальных изменений.
+export default function ChangedFilesList({ changes, selectedPath, onSelect, dirtyPaths, actionPaths }) {
   if (!changes || changes.length === 0) {
     return (
       <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
@@ -18,6 +20,7 @@ export default function ChangedFilesList({ changes, selectedPath, onSelect, dirt
         const stat = formatChangeStat(change);
         const active = change.path === selectedPath;
         const dirty = !!dirtyPaths && dirtyPaths.has(change.path);
+        const action = !!actionPaths && actionPaths.has(change.path);
         return (
           <button
             type="button"
@@ -30,14 +33,29 @@ export default function ChangedFilesList({ changes, selectedPath, onSelect, dirt
               gap: 8,
               width: '100%',
               border: 'none',
-              background: active ? 'var(--surface-hover, rgba(22,119,255,0.10))' : 'transparent',
-              borderLeft: active ? '2px solid #1677ff' : '2px solid transparent',
+              background: active
+                ? 'var(--surface-hover, rgba(22,119,255,0.10))'
+                : (action ? 'rgba(82,196,26,0.08)' : 'transparent'),
+              borderLeft: active
+                ? '2px solid #1677ff'
+                : (action ? '2px solid #52c41a' : '2px solid transparent'),
               padding: '4px 8px',
               cursor: 'pointer',
               textAlign: 'left',
               fontSize: 13,
             }}
           >
+            {action && (
+              <Tooltip title="Ожидает вашего действия">
+                <span
+                  data-testid="action-badge"
+                  style={{
+                    flexShrink: 0, width: 6, height: 6, borderRadius: '50%',
+                    background: '#52c41a', boxShadow: '0 0 0 2px rgba(82,196,26,0.25)',
+                  }}
+                />
+              </Tooltip>
+            )}
             <Tooltip title={meta?.label}>
               <span
                 style={{
@@ -59,6 +77,7 @@ export default function ChangedFilesList({ changes, selectedPath, onSelect, dirt
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
                 color: meta?.color,
+                fontWeight: action ? 600 : 400,
                 textDecoration: change.status === 'deleted' ? 'line-through' : 'none',
               }}
             >

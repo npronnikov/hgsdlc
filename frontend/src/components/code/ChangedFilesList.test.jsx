@@ -34,4 +34,24 @@ describe('ChangedFilesList', () => {
     render(<ChangedFilesList changes={changes} selectedPath={null} onSelect={() => {}} />);
     expect(screen.queryByTestId('dirty-badge')).toBeNull();
   });
+
+  it('подсвечивает файлы из actionPaths (маркер «ожидает действия») только у нужных', () => {
+    render(
+      <ChangedFilesList
+        changes={changes}
+        selectedPath={null}
+        onSelect={() => {}}
+        actionPaths={new Set(['a.js'])}
+      />
+    );
+    const rowA = screen.getByText('a.js').closest('button');
+    const rowB = screen.getByText('b.js').closest('button');
+    expect(within(rowA).queryByTestId('action-badge')).toBeInTheDocument();
+    expect(within(rowB).queryByTestId('action-badge')).toBeNull();
+  });
+
+  it('без actionPaths маркеров действия нет (обратная совместимость)', () => {
+    render(<ChangedFilesList changes={changes} selectedPath={null} onSelect={() => {}} />);
+    expect(screen.queryByTestId('action-badge')).toBeNull();
+  });
 });

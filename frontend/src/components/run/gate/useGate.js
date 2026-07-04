@@ -14,6 +14,7 @@ import {
   artifactEditablePath,
   composeReworkInstruction,
   resolveReworkDiscardBlockedReason,
+  firstActionPath,
 } from './gateUtils.js';
 
 // Хук со ВСЕЙ state-логикой гейта (загрузка run/gate/changes, submit/approve/rework/takeover/chat,
@@ -108,6 +109,13 @@ export function useGate({ runId, gateId, onResolved }) {
   const editablePaths = useMemo(
     () => editableArtifacts.map((artifact) => artifactEditablePath(artifact)).filter(Boolean),
     [editableArtifacts],
+  );
+
+  // Дефолтный файл при открытии гейта: сначала явный focus_file_path с бэкенда, иначе — первый
+  // изменённый файл, где ждём действия (editable-артефакт). Так гейт сразу открывает нужный файл.
+  const defaultFocusPath = useMemo(
+    () => focusFilePath || firstActionPath(changes, editablePaths),
+    [focusFilePath, changes, editablePaths],
   );
 
   // Локальный список изменений нужен только для summary-карточки и takeover-empty-state:
@@ -538,6 +546,7 @@ export function useGate({ runId, gateId, onResolved }) {
     summary,
     takeoverReview,
     focusFilePath,
+    defaultFocusPath,
     loading,
     // производные
     isInput,
