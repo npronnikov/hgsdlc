@@ -113,10 +113,15 @@ function buildSyncedExecutionContext(existingEntries, upstreamCandidates) {
   return (Array.isArray(upstreamCandidates) ? upstreamCandidates : []).map((candidate) => {
     const key = executionContextIdentityKey(candidate.node_id, candidate.scope, candidate.path);
     const existing = existingByKey.get(key);
+    // Синк подтягивает ВСЕ run-scoped produced_artifacts upstream-нод, но редактирование и
+    // обязательность — opt-in: артефакт становится modifiable/required только если пользователь
+    // ЯВНО объявил это в execution_context. Недекларированные (existing == null) приходят как
+    // read-only + необязательные, чтобы preview-артефакты не превращались автоматически в
+    // «ждёт действия». Явно объявленные флаги сохраняются как есть.
     return {
       ...candidate,
-      required: existing?.required === false ? false : true,
-      modifiable: typeof existing?.modifiable === 'boolean' ? existing.modifiable : true,
+      required: existing?.required === true,
+      modifiable: existing?.modifiable === true,
       transfer_mode: 'by_ref',
     };
   });
