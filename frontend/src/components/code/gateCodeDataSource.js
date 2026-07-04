@@ -19,10 +19,11 @@ function detectLanguage(path) {
  * Гейт НЕ пишет на диск напрямую: вместо saveFile есть submitBuffer → submit-input.
  *
  * @param {string} gateId
- * @param {{ reviewHeadSha?: string }} [opts] дополнительный SHA для takeover-диффа.
+ * @param {{ reviewHeadSha?: string, runId?: string }} [opts] дополнительный SHA для
+ *   takeover-диффа и runId для доступа к raw-байтам файлов workspace рана.
  */
 export function createGateCodeDataSource(gateId, opts = {}) {
-  const { reviewHeadSha } = opts;
+  const { reviewHeadSha, runId } = opts;
   return {
     fullTree: false,
 
@@ -72,6 +73,23 @@ export function createGateCodeDataSource(gateId, opts = {}) {
         too_large: diff.too_large,
         isForm: diff.isForm,
       }));
+    },
+
+    // Raw-байты файла (изображения и т.п.) из workspace рана, который гейт ревьюит.
+    // Гейт не имеет собственного /raw эндпоинта — берём напрямую из run-эндпоинта Фазы 2,
+    // как и runCodeDataSource.loadRaw (apiRequest не умеет blob-ответы).
+    loadRaw(path) {
+      const token = localStorage.getItem('authToken');
+      const headers = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      return fetch(`/api/runs/${runId}/file/raw?path=${encodeURIComponent(path)}`, { headers })
+        .then(async (response) => {
+          if (!response.ok) {
+            const message = await response.text();
+            throw new Error(message || response.statusText);
+          }
+          return response.blob();
+        });
     },
 
     // Буфер правок → submit-input. edits: [{ artifactKey, path, scope, content }].

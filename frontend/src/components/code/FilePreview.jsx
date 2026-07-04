@@ -36,7 +36,15 @@ function ImagePreview({ path, dataSource }) {
     let currentUrl = null;
     setError('');
     setBlobUrl(null);
-    dataSource.loadRaw(path).then((blob) => {
+    if (typeof dataSource?.loadRaw !== 'function') {
+      setError('Preview is not available for this data source (loadRaw is missing)');
+      return undefined;
+    }
+    // Оборачиваем вызов в Promise.resolve().then(...), чтобы синхронный throw внутри
+    // loadRaw (например, если он отсутствует/сломан) превращался в отклонённый промис
+    // и ловился .catch, а не падал синхронно в effect и не ронял всё приложение через
+    // top-level ErrorBoundary.
+    Promise.resolve().then(() => dataSource.loadRaw(path)).then((blob) => {
       if (cancelled) return;
       currentUrl = URL.createObjectURL(blob);
       setBlobUrl(currentUrl);

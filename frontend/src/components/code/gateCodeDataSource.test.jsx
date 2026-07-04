@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { apiRequest } from '../../api/request.js';
 import { createGateCodeDataSource } from './gateCodeDataSource.js';
 
@@ -6,6 +6,52 @@ vi.mock('../../api/request.js', () => ({ apiRequest: vi.fn() }));
 
 describe('createGateCodeDataSource', () => {
   beforeEach(() => apiRequest.mockReset());
+
+  describe('loadRaw', () => {
+    let fetchMock;
+
+    beforeEach(() => {
+      localStorage.setItem('authToken', 'TOKEN123');
+      fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+    });
+
+    afterEach(() => {
+      localStorage.removeItem('authToken');
+      vi.unstubAllGlobals();
+    });
+
+    it('делает прямой fetch на /runs/{runId}/file/raw с Bearer-токеном и возвращает blob', async () => {
+      const blob = new Blob(['<svg></svg>'], { type: 'image/svg+xml' });
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        blob: () => Promise.resolve(blob),
+      });
+
+      const ds = createGateCodeDataSource('gate-1', { runId: 'run-1' });
+      const result = await ds.loadRaw('docs/demo/logo.svg');
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/runs/run-1/file/raw?path=docs%2Fdemo%2Flogo.svg',
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: 'Bearer TOKEN123' }),
+        }),
+      );
+      expect(result).toBe(blob);
+    });
+
+    it('бросает ошибку при не-ok ответе', async () => {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: 404,
+        text: () => Promise.resolve('not_found: File not found'),
+      });
+
+      const ds = createGateCodeDataSource('gate-1', { runId: 'run-1' });
+      await expect(ds.loadRaw('missing.svg')).rejects.toThrow(/not_found/);
+    });
+  });
 
   it('loadChanges маппит git_changes/git_summary в общий контракт', async () => {
     apiRequest.mockResolvedValueOnce({

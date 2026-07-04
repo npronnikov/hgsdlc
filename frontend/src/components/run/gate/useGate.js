@@ -131,8 +131,9 @@ export function useGate({ runId, gateId, onResolved }) {
   const gateDataSource = useMemo(
     () => createGateCodeDataSource(gateId, {
       reviewHeadSha: isTakeoverInProgress ? takeoverReview.headSha : undefined,
+      runId,
     }),
-    [gateId, isTakeoverInProgress, takeoverReview.headSha],
+    [gateId, isTakeoverInProgress, takeoverReview.headSha, runId],
   );
 
   const handleViewedChange = useCallback((viewedPathsArr, total) => {

@@ -99,4 +99,11 @@ describe('FilePreview', () => {
     expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
     expect(screen.getByText('No data source available')).toBeInTheDocument();
   });
+
+  it('не падает и показывает локальную ошибку, когда dataSource без loadRaw (регресс краша гейта)', async () => {
+    const ds = { loadFile: vi.fn() }; // намеренно без loadRaw — воспроизводит баг гейта
+    expect(() => render(<FilePreview path="logo.svg" dataSource={ds} />)).not.toThrow();
+    await waitFor(() => expect(screen.getByText('Preview error')).toBeInTheDocument());
+    expect(ds.loadFile).not.toHaveBeenCalled();
+  });
 });
