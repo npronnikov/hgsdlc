@@ -2,13 +2,37 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import CodeChangesWorkbench from './CodeChangesWorkbench.jsx';
 
+// Мок DiffEditor "отражает" полученные onMount/options пропы в data-атрибуты, чтобы тест мог
+// поймать регресс, при котором decorations/onContextMenu не доходят до diff-режима DiffViewer
+// (см. CodeChangesWorkbench.gateCaps.test.jsx: "decorations/onContextMenu доходят до diff-режима").
+// Мок НЕ реализует реальный Monaco getModifiedEditor()/deltaDecorations — настоящая отрисовка
+// glyph'ов верифицируется в браузере, см. отчёт p4-diff-decorations-fix-report.md.
 vi.mock('@monaco-editor/react', () => ({
   __esModule: true,
   default: ({ value, onChange, options }) => (
     <textarea data-testid="editor" data-readonly={String(!!options?.readOnly)}
       value={value ?? ''} onChange={(e) => onChange && onChange(e.target.value)} />
   ),
-  DiffEditor: () => <div data-testid="diff-editor" />,
+  DiffEditor: ({ onMount, options }) => {
+    const hasGlyphMargin = !!options?.glyphMargin;
+    if (onMount) {
+      // Мок-инстанс диффа: getModifiedEditor() отдаёт минимальный фейковый редактор, чтобы
+      // производственный код мог применить декорации без падения (guard'ится наличием методов).
+      onMount({
+        getModifiedEditor: () => ({
+          getModel: () => null,
+          getSelection: () => null,
+          deltaDecorations: (_old, decos) => decos,
+        }),
+      });
+    }
+    return (
+      <div
+        data-testid="diff-editor"
+        data-has-decorations={String(hasGlyphMargin)}
+      />
+    );
+  },
 }));
 vi.mock('../../theme/ThemeContext.jsx', () => ({ useThemeMode: () => ({ isDark: false }) }));
 vi.mock('../../utils/monacoTheme.js', () => ({ configureMonacoThemes: () => {}, getMonacoThemeName: () => 'vs' }));
@@ -66,7 +90,9 @@ describe('CodeChangesWorkbench gate capabilities', () => {
   });
 
   it('decorations/contextMenu/forms прокидываются в FileEditorPane', async () => {
-    const decorations = [{ path: 'docs/spec.md', line: 1, message: 'rework' }];
+    // Реальная форма decorations (см. HumanGatePanel.reworkDecorations и DiffViewer.applyDecorations):
+    // { startLineNumber, message } — без path/line, DiffViewer сам фильтрует декорации по активному файлу.
+    const decorations = [{ startLineNumber: 1, message: 'rework' }];
     const contextMenu = vi.fn();
     render(
       <CodeChangesWorkbench
@@ -76,6 +102,33 @@ describe('CodeChangesWorkbench gate capabilities', () => {
     // Просто убеждаемся, что рендер не падает с новыми пропами и файл открывается штатно.
     fireEvent.click(await screen.findByText('docs/spec.md'));
     expect(await screen.findByTestId('diff-editor')).toBeInTheDocument();
+  });
+
+  it('decorations/onContextMenu доходят до diff-режима DiffViewer (регресс: было только в file-режиме)', async () => {
+    // Task 5 fix: гейт открывает файлы через openDiff → viewMode='diff' → дефолтная вкладка Diff.
+    // Мокаем DiffEditor так, чтобы он "отражал" полученные пропы в data-атрибуты — тест ловит
+    // регресс, при котором decorations/onContextMenu не прокидывались в mode="diff" ветку.
+    const decorations = [{ startLineNumber: 2, message: 'rework' }];
+    const contextMenu = vi.fn();
+    render(
+      <CodeChangesWorkbench
+        dataSource={ds} editMode="buffered" decorations={decorations} contextMenu={contextMenu}
+      />,
+    );
+    // Клик по файлу со статусом изменения → openDiff → viewMode='diff' → дефолтная вкладка Diff.
+    fireEvent.click(await screen.findByText('docs/spec.md'));
+    const diffEditor = await screen.findByTestId('diff-editor');
+    // glyphMargin:true в опциях DiffEditor — прокси того, что decorations реально долетели до
+    // diff-режима (DiffViewer включает glyphMargin только когда есть gate-возможности).
+    expect(diffEditor.getAttribute('data-has-decorations')).toBe('true');
+    // Правый клик на diff-обёртке должен открыть попап "Request Rework" (реальный обработчик
+    // FileEditorPane, а не просто наличие пропа) — доказывает, что right-click действительно
+    // доходит до UI гейта на diff-вкладке. contextMenu(гейта) вызывается только по клику на кнопку
+    // в попапе, поэтому здесь проверяем появление самого попапа.
+    fireEvent.contextMenu(diffEditor.parentElement);
+    const reworkButton = await screen.findByRole('button', { name: /request rework/i });
+    fireEvent.click(reworkButton);
+    expect(contextMenu).toHaveBeenCalled();
   });
 
   it('focusPath: авто-открывает файл на загрузке и засчитывает его просмотренным (viewedTracking)', async () => {

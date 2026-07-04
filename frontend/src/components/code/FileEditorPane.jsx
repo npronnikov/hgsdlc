@@ -18,6 +18,47 @@ function languageFromPath(path) {
 }
 
 /**
+ * "Request Rework" popup + click-outside backdrop — вынесено из JSX Source/Diff веток (DRY),
+ * т.к. обе вкладки теперь предоставляют идентичное контекстное меню поверх DiffViewer.
+ */
+function ReworkContextMenu({ reworkMenu, contextMenu, onClose }) {
+  if (!reworkMenu.open || !contextMenu) return null;
+  return (
+    <>
+      <div
+        className="human-gate-rework-context-menu"
+        style={{
+          position: 'fixed',
+          left: reworkMenu.x,
+          top: reworkMenu.y,
+          zIndex: 1500,
+          background: 'var(--surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 6,
+          padding: 6,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
+        }}
+      >
+        <Button
+          type="text"
+          danger
+          onClick={() => {
+            onClose();
+            contextMenu(reworkMenu.ctx);
+          }}
+        >
+          Request Rework
+        </Button>
+      </div>
+      <div
+        onClick={onClose}
+        style={{ position: 'fixed', inset: 0, zIndex: 1400 }}
+      />
+    </>
+  );
+}
+
+/**
  * Правый пейн код-поверхности: тумблер Diff | Source | Preview, заголовок с diff-режимом
  * и Save/Revert + просмотрщик/редактор/preview.
  *
@@ -149,47 +190,34 @@ export default function FileEditorPane({
                 setReworkMenu({ open: true, x: ctx.x, y: ctx.y, ctx: { ...ctx, path: selectedPath } });
               } : undefined}
             />
-            {reworkMenu.open && contextMenu && (
-              <div
-                className="human-gate-rework-context-menu"
-                style={{
-                  position: 'fixed',
-                  left: reworkMenu.x,
-                  top: reworkMenu.y,
-                  zIndex: 1500,
-                  background: 'var(--surface)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 6,
-                  padding: 6,
-                  boxShadow: '0 8px 24px rgba(0,0,0,0.16)',
-                }}
-              >
-                <Button
-                  type="text"
-                  danger
-                  onClick={() => {
-                    setReworkMenu({ open: false, x: 0, y: 0, ctx: null });
-                    contextMenu(reworkMenu.ctx);
-                  }}
-                >
-                  Request Rework
-                </Button>
-              </div>
-            )}
-            {reworkMenu.open && (
-              <div
-                onClick={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
-                style={{ position: 'fixed', inset: 0, zIndex: 1400 }}
-              />
-            )}
+            <ReworkContextMenu
+              reworkMenu={reworkMenu}
+              contextMenu={contextMenu}
+              onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
+            />
           </div>
         ) : (
-          <DiffViewer
-            mode="diff" diffMode={diffMode} language={languageFromPath(selectedPath)}
-            patch={viewData?.patch} originalContent={viewData?.original_content}
-            modifiedContent={viewData?.modified_content}
-            binary={!!viewData?.is_binary} tooLarge={!!viewData?.too_large}
-          />
+          // Diff-вкладка (гейт human_approval открывает файлы через openDiff → viewMode='diff' →
+          // эта вкладка активна ПО УМОЛЧАНИЮ) — декорации/контекстное меню должны быть доступны
+          // здесь так же, как на Source, иначе ревьюер на дефолтной вкладке не видит rework-маркеры
+          // и не может добавить rework-запрос без ручного переключения на Source (регресс).
+          <div style={{ position: 'relative', height: '100%' }}>
+            <DiffViewer
+              mode="diff" diffMode={diffMode} language={languageFromPath(selectedPath)}
+              patch={viewData?.patch} originalContent={viewData?.original_content}
+              modifiedContent={viewData?.modified_content}
+              binary={!!viewData?.is_binary} tooLarge={!!viewData?.too_large}
+              decorations={decorations}
+              onContextMenu={contextMenu ? (ctx) => {
+                setReworkMenu({ open: true, x: ctx.x, y: ctx.y, ctx: { ...ctx, path: selectedPath } });
+              } : undefined}
+            />
+            <ReworkContextMenu
+              reworkMenu={reworkMenu}
+              contextMenu={contextMenu}
+              onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
+            />
+          </div>
         )}
       </div>
     </div>

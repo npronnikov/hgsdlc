@@ -47,12 +47,20 @@ export default function DiffViewer({
 }) {
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
+  // file-режим (Editor) держит редактор напрямую в editorRef; diff-режим (DiffEditor) держит
+  // ту же ссылку, но указывающую на МОДИФИЦИРОВАННУЮ панель (getModifiedEditor()) — так декорации
+  // и right-click-выделение применяются к правой (modified) стороне диффа, паритет с удалённым
+  // монолитом HumanGatePanel (modifiedEditorRef.current = editorInstance.getModifiedEditor()).
   const editorRef = useRef(null);
   const decorationIdsRef = useRef([]);
 
+  // Общая логика применения декораций — переиспользуется file- и diff-режимом (DRY): единственная
+  // разница между режимами — ЧТО лежит в editorRef (сам Editor vs modified-панель DiffEditor).
   const applyDecorations = useCallback(() => {
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor || typeof editor.getModel !== 'function' || typeof editor.deltaDecorations !== 'function') {
+      return;
+    }
     try {
       const model = editor.getModel();
       if (!model || (typeof model.isDisposed === 'function' && model.isDisposed())) {
@@ -86,11 +94,13 @@ export default function DiffViewer({
 
   useEffect(() => {
     applyDecorations();
-  }, [applyDecorations, content]);
+  }, [applyDecorations, content, originalContent, modifiedContent]);
 
   useEffect(() => () => {
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor || typeof editor.getModel !== 'function' || typeof editor.deltaDecorations !== 'function') {
+      return;
+    }
     try {
       const model = editor.getModel();
       if (!model || (typeof model.isDisposed === 'function' && model.isDisposed())) {
@@ -102,13 +112,20 @@ export default function DiffViewer({
     }
   }, []);
 
+  // Общий обработчик right-click — переиспользуется file- и diff-режимом. Читает выделение из
+  // editorRef.current (в diff-режиме это modified-панель), паритет с удалённым монолитом
+  // (openAddRequestModalFromSelection читал selection из modifiedEditorRef).
   const handleEditorContextMenu = useCallback((event) => {
     if (!onContextMenu) return;
     const editor = editorRef.current;
-    if (!editor) return;
+    if (!editor || typeof editor.getSelection !== 'function') {
+      event.preventDefault();
+      onContextMenu({ selectedText: '', range: null, x: event.clientX, y: event.clientY });
+      return;
+    }
     event.preventDefault();
     const selection = editor.getSelection();
-    const model = editor.getModel();
+    const model = typeof editor.getModel === 'function' ? editor.getModel() : null;
     const hasSelection = selection && !selection.isEmpty();
     if (!hasSelection || !model) {
       onContextMenu({ selectedText: '', range: null, x: event.clientX, y: event.clientY });
@@ -135,11 +152,15 @@ export default function DiffViewer({
     return <Placeholder text="File is too large to display" />;
   }
 
+  // Гейт-возможности (декорации и/или контекстное меню) — общий флаг для file- и diff-режима,
+  // определяет glyphMargin/contextmenu-опции Monaco. По умолчанию (без пропов) — false, поведение
+  // вкладки Code (Diff/Preview/Patch, обычный Source) не меняется.
+  const hasGateCapabilities = !!onContextMenu || (Array.isArray(decorations) && decorations.length > 0);
+
   if (mode === 'file') {
     if (content == null) {
       return <Placeholder text={emptyText} />;
     }
-    const hasGateCapabilities = !!onContextMenu || (Array.isArray(decorations) && decorations.length > 0);
     return (
       <div
         style={{ height: '100%' }}
@@ -186,19 +207,40 @@ export default function DiffViewer({
     return <Placeholder text="No changes in this file" />;
   }
 
+  // Паритет с удалённым монолитом (HumanGatePanel): декорации/right-click-меню на diff-вкладке
+  // вешаются на МОДИФИЦИРОВАННУЮ панель DiffEditor (getModifiedEditor()), а не на сам DiffEditor
+  // instance — Monaco's DiffEditor не поддерживает deltaDecorations/getSelection напрямую.
   return (
-    <DiffEditor
-      height="100%"
-      beforeMount={configureMonacoThemes}
-      theme={monacoTheme}
-      original={originalContent || ''}
-      modified={modifiedContent || ''}
-      language={language || 'plaintext'}
-      options={{
-        ...READONLY_OPTIONS,
-        renderSideBySide: diffMode === 'side-by-side',
-        useInlineViewWhenSpaceIsLimited: false,
-      }}
-    />
+    <div
+      style={{ height: '100%' }}
+      {...(onContextMenu ? { onContextMenu: handleEditorContextMenu } : {})}
+    >
+      <DiffEditor
+        height="100%"
+        beforeMount={configureMonacoThemes}
+        theme={monacoTheme}
+        original={originalContent || ''}
+        modified={modifiedContent || ''}
+        language={language || 'plaintext'}
+        onMount={(diffEditorInstance) => {
+          const modifiedEditor = typeof diffEditorInstance?.getModifiedEditor === 'function'
+            ? diffEditorInstance.getModifiedEditor()
+            : null;
+          editorRef.current = modifiedEditor;
+          applyDecorations();
+        }}
+        onUnmount={() => {
+          editorRef.current = null;
+          decorationIdsRef.current = [];
+        }}
+        options={{
+          ...READONLY_OPTIONS,
+          renderSideBySide: diffMode === 'side-by-side',
+          useInlineViewWhenSpaceIsLimited: false,
+          contextmenu: onContextMenu ? false : READONLY_OPTIONS.contextmenu,
+          glyphMargin: hasGateCapabilities ? true : READONLY_OPTIONS.glyphMargin,
+        }}
+      />
+    </div>
   );
 }
