@@ -88,9 +88,15 @@ describe('CodeChangesWorkbench gate capabilities', () => {
     );
     // Без единого клика workbench уже загрузил дифф для focusPath.
     await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('docs/spec.md'));
-    await waitFor(() => expect(onViewedChange).toHaveBeenCalled());
-    const [viewedPaths] = onViewedChange.mock.calls.at(-1);
-    expect(viewedPaths).toContain('docs/spec.md');
+    // onViewedChange вызывается и на маунте (с пустым списком, до авто-открытия), и повторно
+    // после того, как auto-focus пометит focusPath просмотренным — ждём именно конечное
+    // состояние по СОДЕРЖИМОМУ последнего вызова, а не просто «был вызван хоть раз» (иначе
+    // ассерт может поймать промежуточный пустой вызов и упасть в гонке).
+    await waitFor(() => {
+      expect(onViewedChange).toHaveBeenCalled();
+      const [viewedPaths] = onViewedChange.mock.calls.at(-1);
+      expect(viewedPaths).toContain('docs/spec.md');
+    });
   });
 
   it('focusPath: повторная загрузка changes (refreshKey) не перевыбирает файл поверх ручного выбора', async () => {
