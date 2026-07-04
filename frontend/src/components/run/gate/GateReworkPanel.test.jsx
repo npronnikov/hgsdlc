@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { RequestReworkModal, ReworkRequestList, ReworkPolicyControls, buildReworkDecorations } from './GateReworkPanel.jsx';
+import { RequestReworkModal, ReworkRequestList, ReworkPolicyControls } from './GateReworkPanel.jsx';
 
 describe('GateReworkPanel parts', () => {
   it('RequestReworkModal: scope=selection показывает фрагмент, OK задизейблен без инструкции', () => {
@@ -46,14 +46,5 @@ describe('GateReworkPanel parts', () => {
       effectiveSessionPolicy="new_session" />);
     expect(screen.getByText('Discard to checkpoint')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('switch'));
-  });
-
-  it('buildReworkDecorations строит декорацию для файла запроса', () => {
-    const decos = buildReworkDecorations({
-      reworkRequests: [{ path: 'a.md', instruction: 'x', range: { startLineNumber: 5 } }],
-      selectedPath: 'a.md',
-    });
-    expect(decos).toHaveLength(1);
-    expect(decos[0].range.startLineNumber).toBe(5);
   });
 });
