@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { Modal } from 'antd';
 import CodeChangesWorkbench from './CodeChangesWorkbench.jsx';
 
@@ -31,6 +31,10 @@ function makeDs() {
 describe('CodeChangesWorkbench save-on-switch (direct-save)', () => {
   let confirmSpy;
   beforeEach(() => { confirmSpy = vi.spyOn(Modal, 'confirm'); });
+  // Modal.confirm рендерит в собственный root, приаттаченный к document.body — RTL's
+  // cleanup() его не трогает, поэтому модалки из предыдущих тестов остаются в DOM и ломают
+  // getByRole/findByRole в следующих (найдено несколько кнопок с одинаковым именем).
+  afterEach(() => { Modal.destroyAll(); });
 
   it('в direct-save при переходе с dirty-файлом показывает Modal.confirm', async () => {
     const ds = makeDs();
@@ -95,7 +99,7 @@ describe('CodeChangesWorkbench save-on-switch (direct-save)', () => {
     await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('b.js'));
   });
 
-  it('Отменить правки (discard): вызывает wb.revert(), затем открывает целевой файл без сохранения', async () => {
+  it('Отменить правки (discard): клик по реальной кнопке зовёт wb.revert(), затем открывает целевой файл без сохранения', async () => {
     const ds = makeDs();
     render(<CodeChangesWorkbench dataSource={ds} editMode="direct-save" showFullTree={false} />);
     fireEvent.click(await screen.findByText('a.js'));
@@ -104,16 +108,47 @@ describe('CodeChangesWorkbench save-on-switch (direct-save)', () => {
     fireEvent.click(await screen.findByText('b.js'));
     await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
 
-    const config = confirmSpy.mock.calls.at(-1)[0];
-    // Discard-обработчик передаётся через кастомный footer/`onCancel`-вариант реализации.
-    // Ищем его либо как выделенное поле (discard-подобное имя), либо как второй footer-button
-    // onClick — реализация подскажет форму; тест обращается к config.discard/onDiscard.
-    const discardFn = config.discard || config.onDiscard;
-    expect(typeof discardFn).toBe('function');
-    await discardFn();
+    // Modal.confirm рендерит контент (включая нашу кнопку "Отменить правки") в portal внутри
+    // document.body — testing-library `screen` его видит. Кликаем по РЕАЛЬНОЙ DOM-кнопке,
+    // а не programmatic-полю конфига (production-код больше не выставляет такое поле).
+    const discardButton = await screen.findByRole('button', { name: /отменить правки/i });
+    fireEvent.click(discardButton);
 
     // Никакого saveFile — правки отброшены, не сохранены.
-    expect(ds.saveFile).not.toHaveBeenCalled();
     await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('b.js'));
+    expect(ds.saveFile).not.toHaveBeenCalled();
+  });
+
+  it('save-failure: onOk НЕ переходит к target и не теряет буфер (модалка/dirty-файл остаются)', async () => {
+    // Клик по реальной DOM-кнопке "Сохранить" тоже сработал бы (проверено вручную), но заставил
+    // бы antd's ActionButton прогнать нашу reject-промису через собственный internal
+    // `.then(success, fail => ... return Promise.reject(e))` (см.
+    // node_modules/antd/lib/_util/ActionButton.js) — что рождает процесс-левел unhandled
+    // rejection (известный antd-паттерн, ссылка на issue #6183 в их же коде) и валит `vitest run`
+    // (exit code 1) даже когда все assertions зелёные. Вызываем config.onOk() напрямую — это
+    // реальный проп, который antd передаёт в кнопку (не тестовый hook), и это ровно то, что
+    // делает handlePromiseOnOk изнутри при клике.
+    const ds = makeDs();
+    ds.saveFile.mockRejectedValueOnce(new Error('conflict: stale'));
+    render(<CodeChangesWorkbench dataSource={ds} editMode="direct-save" showFullTree={false} />);
+    fireEvent.click(await screen.findByText('a.js'));
+    fireEvent.click(await screen.findByRole('radio', { name: /^source$/i }));
+    fireEvent.change(await screen.findByTestId('editor'), { target: { value: 'EDITED' } });
+    fireEvent.click(await screen.findByText('b.js'));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
+
+    ds.loadDiff.mockClear();
+    ds.loadFile.mockClear();
+
+    const config = confirmSpy.mock.calls.at(-1)[0];
+    await act(async () => {
+      await expect(config.onOk()).rejects.toBeUndefined();
+    });
+
+    // saveFile был вызван (попытка сохранить a.js), но упал — буфер и saveError остаются (не
+    // теряем правку), target не открывается (навигация абортится).
+    expect(ds.saveFile).toHaveBeenCalledWith('a.js', expect.objectContaining({ content: 'EDITED' }));
+    expect(ds.loadDiff).not.toHaveBeenCalledWith('b.js');
+    expect(ds.loadFile).not.toHaveBeenCalledWith('b.js');
   });
 });

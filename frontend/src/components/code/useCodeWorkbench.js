@@ -99,8 +99,11 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
     setSaveError('');
   }, [selectedPath]);
 
+  // Возвращает true при успешной записи, false при ошибке (buffer/saveError сохраняются в
+  // catch-ветке — вызывающий код, например save-on-switch guard в CodeChangesWorkbench, должен
+  // проверять результат и НЕ переходить к целевому файлу при false, чтобы не терять правку молча.
   const save = useCallback(async () => {
-    if (!editable || !isDirty || typeof dataSource.saveFile !== 'function') return;
+    if (!editable || !isDirty || typeof dataSource.saveFile !== 'function') return false;
     const path = selectedPath;
     const content = editedByPath[path];
     setSaving(true); setSaveError('');
@@ -118,8 +121,10 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
       setEditedByPath((prev) => { const next = { ...prev }; delete next[path]; return next; });
       // Обновить список изменений после записи.
       dataSource.loadChanges().then((data) => setChanges(data.changes || [])).catch(() => {});
+      return true;
     } catch (err) {
       setSaveError(err?.message || 'Save failed');
+      return false;
     } finally {
       setSaving(false);
     }

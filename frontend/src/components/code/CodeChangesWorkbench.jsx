@@ -136,8 +136,7 @@ export default function CodeChangesWorkbench({
     const fromPath = wb.selectedPath;
     // Третье действие («Отменить правки») не укладывается в стандартную пару OK/Cancel
     // antd Modal.confirm — добавляем его как кнопку внутри content и закрываем модалку
-    // вручную через возвращённый инстанс. `discard` также выставлен полем конфига, чтобы
-    // programmatic-вызовы (тесты) могли найти обработчик без похода в DOM.
+    // вручную через возвращённый инстанс.
     const discard = async () => { wb.revert(); opener(targetPath); modalRef.destroy(); };
     const modalRef = Modal.confirm({
       title: `Несохранённые изменения в ${fromPath}`,
@@ -149,8 +148,15 @@ export default function CodeChangesWorkbench({
       ),
       okText: 'Сохранить',
       cancelText: 'Отмена',
-      discard,
-      async onOk() { await wb.save(); opener(targetPath); },
+      // Навигация к target происходит ТОЛЬКО при успешном save — иначе (ошибка/409 stale)
+      // модалка остаётся открытой (reject держит antd Modal.confirm в состоянии ожидания),
+      // пользователь видит saveError в FileEditorPane под текущим (ещё не закрытым) файлом
+      // и может повторить Save или нажать Cancel/Отменить правки.
+      async onOk() {
+        const ok = await wb.save();
+        if (!ok) return Promise.reject();
+        opener(targetPath);
+      },
     });
   }, [editMode, wb]);
 
