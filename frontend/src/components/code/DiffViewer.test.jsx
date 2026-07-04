@@ -14,8 +14,13 @@ vi.mock('@monaco-editor/react', () => ({
       onChange={(e) => onChange && onChange(e.target.value)}
     />
   ),
-  DiffEditor: ({ options }) => (
-    <div data-testid="diff-editor" data-options={JSON.stringify(options ?? {})} />
+  DiffEditor: ({ options, keepCurrentOriginalModel, keepCurrentModifiedModel }) => (
+    <div
+      data-testid="diff-editor"
+      data-options={JSON.stringify(options ?? {})}
+      data-keep-original={String(!!keepCurrentOriginalModel)}
+      data-keep-modified={String(!!keepCurrentModifiedModel)}
+    />
   ),
 }));
 
@@ -49,5 +54,14 @@ describe('DiffViewer diff mode whitespace handling', () => {
     const diffEditor = screen.getByTestId('diff-editor');
     const options = JSON.parse(diffEditor.getAttribute('data-options'));
     expect(options.ignoreTrimWhitespace).toBe(false);
+  });
+
+  it('держит модели за собой (keepCurrentModel), чтобы обойти dispose-order баг @monaco-editor/react при размонтировании DiffEditor', () => {
+    render(
+      <DiffViewer mode="diff" diffMode="side-by-side" originalContent="a" modifiedContent="b" />
+    );
+    const diffEditor = screen.getByTestId('diff-editor');
+    expect(diffEditor.getAttribute('data-keep-original')).toBe('true');
+    expect(diffEditor.getAttribute('data-keep-modified')).toBe('true');
   });
 });

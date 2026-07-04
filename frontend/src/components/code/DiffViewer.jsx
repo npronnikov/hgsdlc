@@ -222,6 +222,15 @@ export default function DiffViewer({
         original={originalContent || ''}
         modified={modifiedContent || ''}
         language={language || 'plaintext'}
+        // @monaco-editor/react@4.7 в своём cleanup диспозит TextModel'и ДО диспоза виджета
+        // (original.dispose(); modified.dispose(); затем diffEditor.dispose()), из-за чего Monaco
+        // кидает "TextModel got disposed before DiffEditorWidget model got reset" при каждом
+        // размонтировании DiffEditor (переключение с diff-файла на форму/preview/пустой выбор).
+        // keepCurrentModel заставляет библиотеку НЕ диспозить модели — виджет закрывается штатно,
+        // ошибка исчезает. Модели создаются заново на каждый маунт (контент всегда актуален), так что
+        // единственная плата — их удержание в реестре Monaco до перезагрузки страницы.
+        keepCurrentOriginalModel
+        keepCurrentModifiedModel
         onMount={(diffEditorInstance) => {
           const modifiedEditor = typeof diffEditorInstance?.getModifiedEditor === 'function'
             ? diffEditorInstance.getModifiedEditor()
