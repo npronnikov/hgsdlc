@@ -57,6 +57,17 @@ describe('FileEditorPane', () => {
     expect(onSave).toHaveBeenCalled();
   });
 
+  it('в buffered-режиме нет кнопки Save (правки уходят на Submit input), Revert доступен', () => {
+    render(<FileEditorPane {...base} editMode="buffered" isDirty editedContent="hello EDITED" />);
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /revert/i })).toBeInTheDocument();
+  });
+
+  it('в buffered-режиме при наличии правок показывает подсказку про Submit input', () => {
+    render(<FileEditorPane {...base} editMode="buffered" isDirty editedContent="hello EDITED" />);
+    expect(screen.getByText(/submit input/i)).toBeInTheDocument();
+  });
+
   it('в readonly-режиме нет кнопки Save и редактор read-only', () => {
     render(<FileEditorPane {...base} editMode="readonly" />);
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();

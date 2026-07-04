@@ -121,7 +121,11 @@ export default function FileEditorPane({
   tabOptions.push({ label: 'Source', value: 'source' });
   if (canPreview) tabOptions.push({ label: 'Preview', value: 'preview' });
 
-  const showSaveActions = editable && (isFormRecord || activeTab === 'source') && !!selectedPath;
+  const showEditActions = editable && (isFormRecord || activeTab === 'source') && !!selectedPath;
+  // Save имеет смысл только когда data source умеет писать на диск (direct-save). В buffered-режиме
+  // (гейт) правки авто-копятся в буфере и уходят на «Submit input» — отдельная кнопка Save там
+  // ничего не делала и только путала; оставляем Revert (сброс правок файла) + подсказку.
+  const canSave = editMode === 'direct-save';
 
   // Паритет с удалённым монолитом (HumanGatePanel): контекстное меню "Request Rework" должно
   // закрываться не только по клику на overlay, но и по скроллу где угодно на странице (capture),
@@ -154,11 +158,16 @@ export default function FileEditorPane({
             ]}
           />
         )}
-        {showSaveActions && (
+        {showEditActions && (
           <Space size={6}>
             {saveError && <Text type="danger" style={{ fontSize: 12 }}>{saveError}</Text>}
+            {!canSave && isDirty && (
+              <Text type="secondary" style={{ fontSize: 12 }}>Правки применятся при «Submit input»</Text>
+            )}
             <Button size="small" onClick={onRevert} disabled={!isDirty || saving}>Revert</Button>
-            <Button size="small" type="primary" onClick={onSave} disabled={!isDirty} loading={saving}>Save</Button>
+            {canSave && (
+              <Button size="small" type="primary" onClick={onSave} disabled={!isDirty} loading={saving}>Save</Button>
+            )}
           </Space>
         )}
       </div>

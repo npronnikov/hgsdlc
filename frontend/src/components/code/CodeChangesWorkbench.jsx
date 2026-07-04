@@ -55,6 +55,9 @@ export default function CodeChangesWorkbench({
     return wb.changes.filter((c) => matchesAnyEditablePath(c.path, filterPaths));
   }, [wb.changes, filterPaths]);
 
+  // Файлы с несохранёнными правками в буфере — для точки-бейджа в списке изменений.
+  const dirtyPaths = useMemo(() => new Set(Object.keys(wb.editedByPath || {})), [wb.editedByPath]);
+
   // viewed-tracking: помечаем выбранный (в скоупе видимых файлов) файл просмотренным.
   useEffect(() => {
     if (!viewedTracking || !wb.selectedPath) return;
@@ -130,7 +133,12 @@ export default function CodeChangesWorkbench({
         </div>
         <div style={{ flex: 1, minHeight: 0 }}>
           {panel === 'changes' ? (
-            <ChangedFilesList changes={visibleChanges} selectedPath={wb.selectedPath} onSelect={wb.openDiff} />
+            <ChangedFilesList
+              changes={visibleChanges}
+              selectedPath={wb.selectedPath}
+              onSelect={wb.openDiff}
+              dirtyPaths={dirtyPaths}
+            />
           ) : (
             <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
           )}

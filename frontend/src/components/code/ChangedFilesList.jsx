@@ -2,7 +2,8 @@ import { Empty, Tooltip } from 'antd';
 import { changeStatusMeta, formatChangeStat } from '../../utils/codeReview.js';
 
 // Bitbucket-style list of changed files with status glyph and +/- stat badge.
-export default function ChangedFilesList({ changes, selectedPath, onSelect }) {
+// `dirtyPaths` (optional Set) — файлы с несохранёнными правками в буфере; помечаются точкой.
+export default function ChangedFilesList({ changes, selectedPath, onSelect, dirtyPaths }) {
   if (!changes || changes.length === 0) {
     return (
       <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
@@ -16,6 +17,7 @@ export default function ChangedFilesList({ changes, selectedPath, onSelect }) {
         const meta = changeStatusMeta(change.status);
         const stat = formatChangeStat(change);
         const active = change.path === selectedPath;
+        const dirty = !!dirtyPaths && dirtyPaths.has(change.path);
         return (
           <button
             type="button"
@@ -62,6 +64,14 @@ export default function ChangedFilesList({ changes, selectedPath, onSelect }) {
             >
               {change.path}
             </span>
+            {dirty && (
+              <Tooltip title="Несохранённые правки — уйдут при Submit input">
+                <span
+                  data-testid="dirty-badge"
+                  style={{ flexShrink: 0, width: 8, height: 8, borderRadius: '50%', background: '#faad14' }}
+                />
+              </Tooltip>
+            )}
             {stat && (
               <span style={{ flexShrink: 0, fontSize: 11, color: 'var(--text-secondary, #8c8c8c)' }}>
                 {stat}
