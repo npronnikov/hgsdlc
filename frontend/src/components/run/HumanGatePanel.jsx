@@ -4,22 +4,17 @@ import {
   Button,
   Card,
   Col,
-  Collapse,
   ConfigProvider,
   Drawer,
   Input,
-  Modal,
   Progress,
   Row,
-  Select,
   Space,
-  Switch,
   Tag,
   Typography,
 } from 'antd';
 import {
   CommentOutlined,
-  DeleteOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
 import HeaderBreadcrumbChipsPortal from '../HeaderBreadcrumbChipsPortal.jsx';
@@ -27,13 +22,9 @@ import StatusTag from '../StatusTag.jsx';
 import CodeChangesWorkbench from '../code/CodeChangesWorkbench.jsx';
 import GateChat from './gate/GateChat.jsx';
 import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './gate/GateTakeoverPanel.jsx';
+import { RequestReworkModal, ReworkRequestList, ReworkPolicyControls } from './gate/GateReworkPanel.jsx';
 import { useGate } from './gate/useGate.js';
-import {
-  DISCARD_DESTRUCTIVE_WARNING,
-  EMPTY_REQUEST_DRAFT,
-  formatRange,
-  resolvePortalContainer,
-} from './gate/gateUtils.js';
+import { EMPTY_REQUEST_DRAFT, resolvePortalContainer } from './gate/gateUtils.js';
 
 const { Title, Text } = Typography;
 
@@ -62,7 +53,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
     canSubmitRework,
     showSessionPolicySelector,
     isSharedRunSessionMode,
-    isDiscardPolicy,
+    reworkMode,
     reworkDiscardBlocked,
     reworkDiscardBlockedReason,
     userInstructions,
@@ -129,32 +120,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
   }, []);
-
-  const reworkItems = reworkRequests.map((request, idx) => ({
-    key: request.id,
-    label: `#${idx + 1} • ${request.path} • ${request.scope}`,
-    extra: (
-      <Button
-        type="text"
-        danger
-        size="small"
-        icon={<DeleteOutlined />}
-        onClick={(event) => {
-          event.stopPropagation();
-          removeReworkRequest(request.id);
-        }}
-      />
-    ),
-    children: (
-      <Space direction="vertical" size={8} style={{ width: '100%' }}>
-        {request.range && <Text type="secondary">Range: {formatRange(request.range)}</Text>}
-        <Text><Text strong>Instruction:</Text> {request.instruction}</Text>
-        {request.selectedText && (
-          <pre className="code-block" style={{ margin: 0, maxHeight: 220, overflow: 'auto' }}>{request.selectedText}</pre>
-        )}
-      </Space>
-    ),
-  }));
 
   return (
     <ConfigProvider getPopupContainer={() => portalContainer || document.body}>
@@ -285,41 +250,17 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         </Col>
       </Row>
 
-      <Modal
-        title="Request Rework"
+      <RequestReworkModal
         open={addRequestModalOpen}
-        getContainer={portalContainer || document.body}
+        draft={requestDraft}
+        onDraftChange={setRequestDraft}
+        onOk={addReworkRequest}
         onCancel={() => {
           setAddRequestModalOpen(false);
           setRequestDraft(EMPTY_REQUEST_DRAFT);
         }}
-        onOk={addReworkRequest}
-        okText="Add request"
-        okButtonProps={{ disabled: !(requestDraft.instruction || '').trim() }}
-      >
-        {requestDraft.scope === 'selection' ? (
-          <Space direction="vertical" size={10} style={{ width: '100%' }}>
-            <Text>Rework will be requested only for the selected code fragment.</Text>
-            <pre className="code-block" style={{ margin: 0, maxHeight: 220, overflow: 'auto' }}>{requestDraft.selectedText || '—'}</pre>
-            <Input.TextArea
-              rows={4}
-              value={requestDraft.instruction}
-              onChange={(event) => setRequestDraft((prev) => ({ ...prev, instruction: event.target.value }))}
-              placeholder="Describe what should be reworked in this fragment"
-            />
-          </Space>
-        ) : (
-          <Space direction="vertical" size={10} style={{ width: '100%' }}>
-            <Text>Rework will be requested for the whole file.</Text>
-            <Input.TextArea
-              rows={4}
-              value={requestDraft.instruction}
-              onChange={(event) => setRequestDraft((prev) => ({ ...prev, instruction: event.target.value }))}
-              placeholder="Describe what should be reworked in the file"
-            />
-          </Space>
-        )}
-      </Modal>
+        getContainer={portalContainer || document.body}
+      />
 
       <Drawer
         title={activeActionPanel === 'approve' ? 'Approve Project Changes' : 'Request Project Rework'}
@@ -366,11 +307,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 {canUseRework && (
                   <>
                     <Text className="muted">Rework requests</Text>
-                    {reworkRequests.length === 0 ? (
-                      <Text type="secondary">No rework requests added yet.</Text>
-                    ) : (
-                      <Collapse items={reworkItems} />
-                    )}
+                    <ReworkRequestList requests={reworkRequests} onRemove={removeReworkRequest} />
                   </>
                 )}
 
@@ -381,48 +318,19 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                   onChange={(event) => setReworkInstruction(event.target.value)}
                 />
 
-                <Text className="muted">Changes handling policy</Text>
-                <div style={{ display: 'grid', gap: 6 }}>
-                  <Tag color={isDiscardPolicy ? 'orange' : 'blue'} style={{ width: 'fit-content' }}>
-                    {isDiscardPolicy ? 'Discard to checkpoint' : 'Keep changes'}
-                  </Tag>
-                  <Switch
-                    checked={keepChanges}
-                    onChange={handleKeepChangesToggle}
-                    disabled={submitting !== null}
-                    checkedChildren="Keep"
-                    unCheckedChildren="Discard"
-                    style={{ width: 'fit-content' }}
-                  />
-                  {reworkDiscardBlocked && (
-                    <Text type="danger">{reworkDiscardBlockedReason}</Text>
-                  )}
-                  {!reworkDiscardBlocked && isDiscardPolicy && (
-                    <Text type="warning">{DISCARD_DESTRUCTIVE_WARNING}</Text>
-                  )}
-                </div>
-
-                <Text className="muted">Session policy</Text>
-                {showSessionPolicySelector ? (
-                  <Select
-                    value={reworkSessionPolicy}
-                    onChange={setReworkSessionPolicy}
-                    disabled={submitting !== null}
-                    options={[
-                      { value: 'resume_previous_session', label: 'Resume Previous Session' },
-                      { value: 'new_session', label: 'Start New Session' },
-                    ]}
-                  />
-                ) : (
-                  <div style={{ display: 'grid', gap: 6 }}>
-                    <Tag style={{ width: 'fit-content' }}>
-                      {effectiveSessionPolicy === 'new_session' ? 'Start New Session' : 'Resume Previous Session'}
-                    </Tag>
-                    {keepChanges && isSharedRunSessionMode && (
-                      <Text type="secondary">Session mode is fixed at run level.</Text>
-                    )}
-                  </div>
-                )}
+                <ReworkPolicyControls
+                  keepChanges={keepChanges}
+                  onKeepChangesToggle={handleKeepChangesToggle}
+                  submitting={submitting}
+                  reworkMode={reworkMode}
+                  reworkDiscardBlocked={reworkDiscardBlocked}
+                  reworkDiscardBlockedReason={reworkDiscardBlockedReason}
+                  showSessionPolicySelector={showSessionPolicySelector}
+                  reworkSessionPolicy={reworkSessionPolicy}
+                  onSessionPolicyChange={setReworkSessionPolicy}
+                  effectiveSessionPolicy={effectiveSessionPolicy}
+                  isSharedRunSessionMode={isSharedRunSessionMode}
+                />
 
                 <Text className="muted">Comment</Text>
                 <Input.TextArea
