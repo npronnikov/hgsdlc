@@ -2,8 +2,10 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
 
-// findBy/waitFor дефолтно ждут 1000ms — под нагрузкой CI этого мало. Поднимаем глобально.
-configure({ asyncUtilTimeout: 5000 });
+// findBy/waitFor дефолтно ждут 1000ms — на слабых/перегруженных CI-раннерах (collect ~60s,
+// весь прогон >140s) этого не хватает даже при 5s. Поднимаем до 20s глобально. Локально это
+// не замедляет: ожидание завершается сразу, как только условие выполнено.
+configure({ asyncUtilTimeout: 20000 });
 
 afterEach(() => {
   cleanup();

@@ -2,7 +2,7 @@ import {
   describe, it, expect, vi, beforeEach, afterEach,
 } from 'vitest';
 import {
-  render, screen, act, waitFor, within,
+  render, screen, waitFor, within,
 } from '@testing-library/react';
 import { fireEvent } from '@testing-library/dom';
 import { MemoryRouter } from 'react-router-dom';
@@ -23,14 +23,6 @@ function mountHeaderRoot() {
   const root = document.createElement('div');
   root.id = 'hg-header-actions-root';
   document.body.appendChild(root);
-}
-
-async function loadDebouncedList() {
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 300);
-    });
-  });
 }
 
 describe('catalog draft card menu', () => {
@@ -88,7 +80,9 @@ describe('catalog draft card menu', () => {
       </MemoryRouter>,
     );
 
-    await loadDebouncedList();
+    // Ждём карточку по условию (findBy опрашивает до asyncUtilTimeout), а не фиксированным
+    // sleep'ом на дебаунс — устойчиво к медленному/перегруженному CI-раннеру.
+    await screen.findByText('Draft Flow');
     fireEvent.click(container.querySelector('.resource-card-menu'));
     fireEvent.click(await screen.findByText('Remove'));
 
@@ -139,7 +133,7 @@ describe('catalog draft card menu', () => {
       </MemoryRouter>,
     );
 
-    await loadDebouncedList();
+    await screen.findByText('Draft Rule');
     fireEvent.click(container.querySelector('.resource-card-menu'));
     fireEvent.click(await screen.findByText('Remove'));
 
@@ -190,7 +184,7 @@ describe('catalog draft card menu', () => {
       </MemoryRouter>,
     );
 
-    await loadDebouncedList();
+    await screen.findByText('Draft Skill');
     fireEvent.click(container.querySelector('.resource-card-menu'));
     fireEvent.click(await screen.findByText('Remove'));
 
