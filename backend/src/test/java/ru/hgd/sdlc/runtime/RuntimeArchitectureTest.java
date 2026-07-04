@@ -54,7 +54,8 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.service")) {
                     return "RuntimeCommandService".equals(simpleName)
                             || "RuntimeQueryService".equals(simpleName)
-                            || "RunScheduleService".equals(simpleName);
+                            || "RunScheduleService".equals(simpleName)
+                            || "GateArtifactViewService".equals(simpleName);
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.domain.auth")
                         || packageName.startsWith("ru.hgd.sdlc.domain.shared")

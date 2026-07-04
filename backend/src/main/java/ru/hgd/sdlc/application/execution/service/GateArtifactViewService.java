@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -46,7 +45,6 @@ public class GateArtifactViewService {
     private final ArtifactPathResolver artifactPathResolver;
     private final GateDecisionPolicyService gateDecisionPolicyService;
     private final WorkspacePort workspacePort;
-    private final ObjectMapper objectMapper;
 
     public GateArtifactViewService(
             ExecutionGateInstanceRepository gateRepository,
@@ -56,8 +54,7 @@ public class GateArtifactViewService {
             HumanInputArtifactResolver humanInputArtifactResolver,
             ArtifactPathResolver artifactPathResolver,
             GateDecisionPolicyService gateDecisionPolicyService,
-            WorkspacePort workspacePort,
-            ObjectMapper objectMapper
+            WorkspacePort workspacePort
     ) {
         this.gateRepository = gateRepository;
         this.runRepository = runRepository;
@@ -67,7 +64,6 @@ public class GateArtifactViewService {
         this.artifactPathResolver = artifactPathResolver;
         this.gateDecisionPolicyService = gateDecisionPolicyService;
         this.workspacePort = workspacePort;
-        this.objectMapper = objectMapper;
     }
 
     private record Ctx(RunEntity run, NodeExecutionEntity execution, HumanInputEditableArtifact artifact) {}

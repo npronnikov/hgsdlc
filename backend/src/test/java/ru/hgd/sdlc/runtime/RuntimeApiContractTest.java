@@ -129,6 +129,16 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void gateArtifactEndpointsRequireAuth() throws Exception {
+        mockMvc.perform(get("/api/gates/{id}/artifact/diff", java.util.UUID.randomUUID()).param("key", "design"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/gates/{id}/artifact/file", java.util.UUID.randomUUID()).param("key", "design"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/gates/{id}/artifact/raw", java.util.UUID.randomUUID()).param("key", "design"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void auditArtifactAndLogPayloadContracts() throws Exception {
         var flow = createPublishedFlow("contract-flow-2", contractFlowYaml("contract-flow-2"), "implement-change");
 

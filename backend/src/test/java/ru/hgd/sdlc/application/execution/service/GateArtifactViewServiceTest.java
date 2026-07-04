@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -67,8 +66,7 @@ class GateArtifactViewServiceTest {
         WorkspacePort workspace = Mockito.mock(WorkspacePort.class);
 
         GateArtifactViewService service = new GateArtifactViewService(
-                gates, runs, execs, versions, resolver, pathResolver, policy, workspace,
-                new ObjectMapper());
+                gates, runs, execs, versions, resolver, pathResolver, policy, workspace);
 
         RunEntity run = RunEntity.builder().id(runId).workspaceRoot("/tmp/ws/" + runId).build();
         NodeExecutionEntity exec = NodeExecutionEntity.builder().id(execId).build();
