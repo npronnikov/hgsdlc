@@ -135,17 +135,13 @@ export default function CodeChangesWorkbench({
     if (!dirtySwitch) { opener(targetPath); return; }
     const fromPath = wb.selectedPath;
     // Третье действие («Отменить правки») не укладывается в стандартную пару OK/Cancel
-    // antd Modal.confirm — добавляем его как кнопку внутри content и закрываем модалку
-    // вручную через возвращённый инстанс.
+    // antd Modal.confirm — рендерим все три кнопки в одном footer-ряду через render-prop
+    // footer, сохраняя штатные OkBtn/CancelBtn (и их onOk/onCancel-проводку) и добавляя
+    // рядом обычную antd-кнопку для discard.
     const discard = async () => { wb.revert(); opener(targetPath); modalRef.destroy(); };
     const modalRef = Modal.confirm({
       title: `Несохранённые изменения в ${fromPath}`,
-      content: (
-        <div>
-          <p>Сохранить перед переходом или отменить правки?</p>
-          <Button size="small" danger onClick={discard}>Отменить правки</Button>
-        </div>
-      ),
+      content: 'Сохранить перед переходом или отменить правки?',
       okText: 'Сохранить',
       cancelText: 'Отмена',
       // Навигация к target происходит ТОЛЬКО при успешном save — иначе (ошибка/409 stale)
@@ -157,6 +153,13 @@ export default function CodeChangesWorkbench({
         if (!ok) return Promise.reject();
         opener(targetPath);
       },
+      footer: (_, { OkBtn, CancelBtn }) => (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+          <CancelBtn />
+          <Button danger onClick={discard}>Отменить правки</Button>
+          <OkBtn />
+        </div>
+      ),
     });
   }, [editMode, wb]);
 
