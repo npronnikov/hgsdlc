@@ -13,31 +13,26 @@ vi.mock('../../HumanFormViewer.jsx', () => ({ isHumanForm: () => null, validateH
 // SYNC-POINT (Фаза 4): гейт сабмитит через gateDataSource.submitBuffer, а не raw apiRequest.
 // Мок фабрики повторяет контракт реального createGateCodeDataSource: submitBuffer шлёт
 // POST /gates/{id}/submit-input с base64-контентом — так тест проверяет реальный endpoint-контракт.
-// lastOpts фиксирует 2-й аргумент фабрики (opts), чтобы проверить, что useGate передаёт artifacts.
-let lastOpts;
 vi.mock('../../code/gateCodeDataSource.js', () => ({
-  createGateCodeDataSource: (gateId, opts) => {
-    lastOpts = opts;
-    return {
-      fullTree: false,
-      loadChanges: vi.fn().mockResolvedValue({ changes: [], files_changed: 0 }),
-      loadDiff: vi.fn(),
-      loadFile: vi.fn(),
-      submitBuffer: ({ expectedGateVersion, comment, edits }) => apiRequest(`/gates/${gateId}/submit-input`, {
-        method: 'POST',
-        body: JSON.stringify({
-          expected_gate_version: expectedGateVersion,
-          artifacts: (edits || []).map((edit) => ({
-            artifact_key: edit.artifactKey,
-            path: edit.path,
-            scope: edit.scope || 'run',
-            content_base64: btoa(unescape(encodeURIComponent(edit.content))),
-          })),
-          comment: comment ?? '',
-        }),
+  createGateCodeDataSource: (gateId) => ({
+    fullTree: false,
+    loadChanges: vi.fn().mockResolvedValue({ changes: [], files_changed: 0 }),
+    loadDiff: vi.fn(),
+    loadFile: vi.fn(),
+    submitBuffer: ({ expectedGateVersion, comment, edits }) => apiRequest(`/gates/${gateId}/submit-input`, {
+      method: 'POST',
+      body: JSON.stringify({
+        expected_gate_version: expectedGateVersion,
+        artifacts: (edits || []).map((edit) => ({
+          artifact_key: edit.artifactKey,
+          path: edit.path,
+          scope: edit.scope || 'run',
+          content_base64: btoa(unescape(encodeURIComponent(edit.content))),
+        })),
+        comment: comment ?? '',
       }),
-    };
-  },
+    }),
+  }),
 }));
 
 const APPROVAL_GATE = {
@@ -62,7 +57,7 @@ function mockApi(gate = APPROVAL_GATE, runOverrides = {}) {
 }
 
 describe('useGate', () => {
-  beforeEach(() => { apiRequest.mockReset(); lastOpts = undefined; });
+  beforeEach(() => { apiRequest.mockReset(); });
 
   it('refresh грузит run и gate, вычисляет isApproval', async () => {
     mockApi();
@@ -204,23 +199,5 @@ describe('useGate', () => {
     act(() => { result.current.setChatInput('why?'); });
     await act(async () => { await result.current.sendChatMessage(); });
     expect(result.current.chatHistory.some((m) => m.role === 'agent' && m.content === 'A')).toBe(true);
-  });
-
-  it('gateDataSource получает editable-артефакты { key, path } из payload', async () => {
-    const inputGate = {
-      gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',
-      status: 'awaiting_input', assignee_role: '', resource_version: 1,
-      payload: { user_instructions: 'x', human_input_artifacts: [
-        { artifact_key: 'design', path: 'docs/design.md', scope: 'run', workspace_path: '.hgsdlc/n/a/docs/design.md' },
-      ] },
-    };
-    apiRequest.mockImplementation(async (path) => {
-      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: inputGate };
-      if (path === '/gates/gate-1/changes') return { git_changes: [], git_summary: { files_changed: 0 } };
-      return {};
-    });
-    renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
-    await waitFor(() => expect(lastOpts?.artifacts).toBeTruthy());
-    expect(lastOpts.artifacts).toEqual([{ key: 'design', path: 'docs/design.md' }]);
   });
 });

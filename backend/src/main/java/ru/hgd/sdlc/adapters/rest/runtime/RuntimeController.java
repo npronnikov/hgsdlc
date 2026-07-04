@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -12,7 +11,6 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
-import ru.hgd.sdlc.application.execution.service.GateArtifactViewService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -32,20 +30,17 @@ public class RuntimeController {
     private final ExecutionQueryUseCase executionQueryUseCase;
     private final RuntimeRestMapper mapper;
     private final AuthorizationService authorizationService;
-    private final GateArtifactViewService gateArtifactViewService;
 
     public RuntimeController(
             ExecutionCommandUseCase executionCommandUseCase,
             ExecutionQueryUseCase executionQueryUseCase,
             RuntimeRestMapper mapper,
-            AuthorizationService authorizationService,
-            GateArtifactViewService gateArtifactViewService
+            AuthorizationService authorizationService
     ) {
         this.executionCommandUseCase = executionCommandUseCase;
         this.executionQueryUseCase = executionQueryUseCase;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
-        this.gateArtifactViewService = gateArtifactViewService;
     }
 
     @PostMapping("/runs")
@@ -298,60 +293,6 @@ public class RuntimeController {
         GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, reviewHeadSha, user);
         return mapper.toGateDiffResponse(result);
     }
-
-    @GetMapping("/gates/{gateId}/artifact/diff")
-    public GateArtifactDiffResponse gateArtifactDiff(
-            @PathVariable UUID gateId,
-            @RequestParam("key") String key,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireGateRespond(gateId, user);
-        var r = gateArtifactViewService.artifactDiff(gateId, key);
-        return new GateArtifactDiffResponse(
-                r.artifactKey(), r.originalContent(), r.modifiedContent(), r.binary(), r.tooLarge());
-    }
-
-    @GetMapping("/gates/{gateId}/artifact/file")
-    public GateArtifactFileResponse gateArtifactFile(
-            @PathVariable UUID gateId,
-            @RequestParam("key") String key,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireGateRespond(gateId, user);
-        var r = gateArtifactViewService.artifactContent(gateId, key);
-        return new GateArtifactFileResponse(
-                r.artifactKey(), r.content(), r.contentHash(), r.language(), r.binary(), r.tooLarge());
-    }
-
-    @GetMapping("/gates/{gateId}/artifact/raw")
-    public ResponseEntity<byte[]> gateArtifactRaw(
-            @PathVariable UUID gateId,
-            @RequestParam("key") String key,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requireGateRespond(gateId, user);
-        var r = gateArtifactViewService.artifactRaw(gateId, key);
-        return ResponseEntity.ok()
-                .header(org.springframework.http.HttpHeaders.CONTENT_TYPE, r.contentType())
-                .body(r.bytes());
-    }
-
-    public record GateArtifactDiffResponse(
-            @JsonProperty("artifact_key") String artifactKey,
-            @JsonProperty("original_content") String originalContent,
-            @JsonProperty("modified_content") String modifiedContent,
-            @JsonProperty("is_binary") boolean isBinary,
-            @JsonProperty("too_large") boolean tooLarge
-    ) {}
-
-    public record GateArtifactFileResponse(
-            @JsonProperty("artifact_key") String artifactKey,
-            @JsonProperty("content") String content,
-            @JsonProperty("hash") String hash,
-            @JsonProperty("language") String language,
-            @JsonProperty("is_binary") boolean isBinary,
-            @JsonProperty("too_large") boolean tooLarge
-    ) {}
 
     @GetMapping("/gates/{gateId}/chat")
     public List<ChatMessageResponse> getGateChat(

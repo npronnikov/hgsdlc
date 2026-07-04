@@ -5,7 +5,7 @@ import { createGateCodeDataSource } from './gateCodeDataSource.js';
 vi.mock('../../api/request.js', () => ({ apiRequest: vi.fn() }));
 
 describe('createGateCodeDataSource', () => {
-  beforeEach(() => { apiRequest.mockReset(); });
+  beforeEach(() => apiRequest.mockReset());
 
   describe('loadRaw', () => {
     let fetchMock;
@@ -119,50 +119,5 @@ describe('createGateCodeDataSource', () => {
     expect(body.comment).toBe('from workbench');
     expect(body.artifacts[0]).toMatchObject({ artifact_key: 'spec', path: 'docs/spec.md', scope: 'run' });
     expect(atob(body.artifacts[0].content_base64)).toBe('EDITED\n');
-  });
-
-  it('loadDiff роутит editable-артефакт на /artifact/diff (original=source, modified=current)', async () => {
-    apiRequest.mockImplementation(async (path) => {
-      if (path.startsWith('/gates/g1/artifact/diff')) {
-        return { artifact_key: 'design', original_content: 'ORIG', modified_content: 'CUR', is_binary: false, too_large: false };
-      }
-      throw new Error(`unexpected ${path}`);
-    });
-    const ds = createGateCodeDataSource('g1', { runId: 'r1', artifacts: [{ key: 'design', path: 'docs/design.md' }] });
-    const diff = await ds.loadDiff('docs/design.md');
-    expect(apiRequest).toHaveBeenCalledWith(expect.stringContaining('/gates/g1/artifact/diff?key=design'));
-    expect(diff.original_content).toBe('ORIG');
-    expect(diff.modified_content).toBe('CUR');
-  });
-
-  it('loadDiff для НЕ-артефакта идёт в git /gates/{id}/diff', async () => {
-    apiRequest.mockImplementation(async (path) => {
-      if (path.startsWith('/gates/g1/diff')) {
-        return { patch: '', original_content: 'a', modified_content: 'b', is_binary: false, too_large: false };
-      }
-      throw new Error(`unexpected ${path}`);
-    });
-    const ds = createGateCodeDataSource('g1', { runId: 'r1', artifacts: [{ key: 'design', path: 'docs/design.md' }] });
-    await ds.loadDiff('src/other.js');
-    expect(apiRequest).toHaveBeenCalledWith(expect.stringContaining('/gates/g1/diff?'));
-  });
-
-  it('loadChanges делает union git_changes + артефакты с флагом is_artifact и дедупом', async () => {
-    apiRequest.mockResolvedValue({
-      git_changes: [{ path: 'docs/design.md', status: 'modified' }, { path: 'src/other.js', status: 'modified' }],
-      git_summary: { files_changed: 2 },
-    });
-    const ds = createGateCodeDataSource('g1', {
-      runId: 'r1',
-      artifacts: [{ key: 'design', path: 'docs/design.md' }, { key: 'spec', path: 'run/spec.md' }],
-    });
-    const { changes } = await ds.loadChanges();
-    const design = changes.find((c) => c.path === 'docs/design.md');
-    const spec = changes.find((c) => c.path === 'run/spec.md');
-    const other = changes.find((c) => c.path === 'src/other.js');
-    expect(design.is_artifact).toBe(true);       // git-change совпал с артефактом → помечен
-    expect(spec.is_artifact).toBe(true);          // run-артефакт добавлен отдельной строкой
-    expect(other.is_artifact).toBeFalsy();        // обычный git-change
-    expect(changes.filter((c) => c.path === 'docs/design.md')).toHaveLength(1); // дедуп
   });
 });
