@@ -1,0 +1,276 @@
+import { useEffect, useState } from 'react';
+import {
+  Alert,
+  Card,
+  Col,
+  ConfigProvider,
+  Row,
+  Tag,
+  Typography,
+} from 'antd';
+import HeaderBreadcrumbChipsPortal from '../../HeaderBreadcrumbChipsPortal.jsx';
+import StatusTag from '../../StatusTag.jsx';
+import CodeChangesWorkbench from '../../code/CodeChangesWorkbench.jsx';
+import GateChat from './GateChat.jsx';
+import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel.jsx';
+import { RequestReworkModal } from './GateReworkPanel.jsx';
+import GateActionRail from './GateActionRail.jsx';
+import { useGate } from './useGate.js';
+import { EMPTY_REQUEST_DRAFT, resolvePortalContainer } from './gateUtils.js';
+
+const { Title } = Typography;
+
+export default function GatePanel({ runId, gateId, onResolved, compact = false }) {
+  const g = useGate({ runId, gateId, onResolved });
+  const {
+    gate,
+    summary,
+    takeoverReview,
+    focusFilePath,
+    loading,
+    isInput,
+    isApproval,
+    canUseRework,
+    isTakeoverInProgress,
+    canStartTakeover,
+    canContinueTakeover,
+    isGateWaitingForAnotherRole,
+    gateRoleWarningText,
+    gateAssigneeRoleLabel,
+    editablePaths,
+    viewedCount,
+    totalFiles,
+    showTakeoverEmptyDiffState,
+    effectiveSessionPolicy,
+    canSubmitRework,
+    showSessionPolicySelector,
+    isSharedRunSessionMode,
+    reworkMode,
+    reworkDiscardBlocked,
+    reworkDiscardBlockedReason,
+    userInstructions,
+    takeoverPayload,
+    takeoverPanelConfig,
+    selectedIsEditable,
+    reworkDecorations,
+    dataSource: gateDataSource,
+    workbenchRefreshKey,
+    setSelectedPath,
+    handleViewedChange,
+    handleBufferChange,
+    refresh,
+    approve,
+    requestRework,
+    submitInput,
+    startTakeover,
+    continueTakeover,
+    reworkRequests,
+    addReworkRequest,
+    removeReworkRequest,
+    requestDraft,
+    setRequestDraft,
+    addRequestModalOpen,
+    setAddRequestModalOpen,
+    openAddRequestFromContext,
+    approveComment,
+    setApproveComment,
+    reworkComment,
+    setReworkComment,
+    reworkInstruction,
+    setReworkInstruction,
+    keepChanges,
+    handleKeepChangesToggle,
+    reworkSessionPolicy,
+    setReworkSessionPolicy,
+    takeoverComment,
+    setTakeoverComment,
+    takeoverExpectedRemoteHeadSha,
+    setTakeoverExpectedRemoteHeadSha,
+    takeoverPanelMode,
+    setTakeoverPanelMode,
+    chatOpen,
+    setChatOpen,
+    chatHistory,
+    chatInput,
+    setChatInput,
+    chatLoading,
+    openChat,
+    sendChatMessage,
+    chatBottomRef,
+    submitting,
+    activeActionPanel,
+    setActiveActionPanel,
+  } = g;
+
+  const [portalContainer, setPortalContainer] = useState(() => resolvePortalContainer());
+
+  useEffect(() => {
+    const handleFullscreenChange = () => setPortalContainer(resolvePortalContainer());
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    handleFullscreenChange();
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, []);
+
+  return (
+    <ConfigProvider getPopupContainer={() => portalContainer || document.body}>
+      <div className={compact ? 'human-approval-gate-compact' : 'human-approval-gate-page'}>
+      {!compact && (
+        <HeaderBreadcrumbChipsPortal>
+          <StatusTag value={gate?.status || 'awaiting'} />
+          {selectedIsEditable && <Tag color="green">Editable</Tag>}
+        </HeaderBreadcrumbChipsPortal>
+      )}
+      {!compact && (
+        <div className="page-header">
+          <div>
+            <Title level={3} style={{ margin: 0 }}>Human Gate</Title>
+          </div>
+        </div>
+      )}
+
+      <GateActionRail
+        summary={summary}
+        viewedCount={viewedCount}
+        totalFiles={totalFiles}
+        isGateWaitingForAnotherRole={isGateWaitingForAnotherRole}
+        isApproval={isApproval}
+        isInput={isInput}
+        canUseRework={canUseRework}
+        isTakeoverInProgress={isTakeoverInProgress}
+        canStartTakeover={canStartTakeover}
+        canContinueTakeover={canContinueTakeover}
+        submitting={submitting}
+        loading={loading}
+        onAskAgent={openChat}
+        onPullDiff={refresh}
+        onApproveOpen={() => setActiveActionPanel('approve')}
+        onReworkOpen={() => setActiveActionPanel('rework')}
+        onSubmitInput={submitInput}
+        onTakeoverStart={() => setTakeoverPanelMode('start')}
+        onTakeoverEnd={() => setTakeoverPanelMode('continue')}
+        activeActionPanel={activeActionPanel}
+        onActionPanelClose={() => setActiveActionPanel(null)}
+        approveComment={approveComment}
+        onApproveCommentChange={setApproveComment}
+        onApprove={async () => {
+          const ok = await approve();
+          if (!ok) return;
+          setActiveActionPanel(null);
+        }}
+        reworkComment={reworkComment}
+        onReworkCommentChange={setReworkComment}
+        reworkInstruction={reworkInstruction}
+        onReworkInstructionChange={setReworkInstruction}
+        reworkRequests={reworkRequests}
+        onRemoveReworkRequest={removeReworkRequest}
+        canSubmitRework={canSubmitRework}
+        onRequestRework={async () => {
+          const ok = await requestRework();
+          if (!ok) return;
+          setActiveActionPanel(null);
+        }}
+        keepChanges={keepChanges}
+        onKeepChangesToggle={handleKeepChangesToggle}
+        reworkMode={reworkMode}
+        reworkDiscardBlocked={reworkDiscardBlocked}
+        reworkDiscardBlockedReason={reworkDiscardBlockedReason}
+        showSessionPolicySelector={showSessionPolicySelector}
+        reworkSessionPolicy={reworkSessionPolicy}
+        onSessionPolicyChange={setReworkSessionPolicy}
+        effectiveSessionPolicy={effectiveSessionPolicy}
+        isSharedRunSessionMode={isSharedRunSessionMode}
+        getContainer={portalContainer || document.body}
+      />
+
+      <Row gutter={[16, 16]} className="human-gate-main-row">
+        <Col xs={24} lg={6} className="human-gate-sidebar-col">
+          <div className="human-gate-sidebar-stack">
+            <Card title="Node instruction" className="human-gate-node-instruction-card">
+              <pre className="human-gate-main-instruction-content">
+                {userInstructions || '—'}
+              </pre>
+            </Card>
+          </div>
+        </Col>
+
+        <Col xs={24} lg={18} className="human-gate-main-col">
+          <Card className="human-gate-main-card" styles={{ body: { padding: 0, height: '100%' } }}>
+            {isGateWaitingForAnotherRole ? (
+              <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
+                <Alert
+                  type="error"
+                  showIcon
+                  message={gateRoleWarningText}
+                  description={`Only ${gateAssigneeRoleLabel} can continue this gate.`}
+                  style={{ maxWidth: 560 }}
+                />
+              </div>
+            ) : showTakeoverEmptyDiffState ? (
+              <GateTakeoverEmptyDiff />
+            ) : (
+              <div style={{ height: '100%', minHeight: 0 }}>
+                <CodeChangesWorkbench
+                  dataSource={gateDataSource}
+                  refreshKey={workbenchRefreshKey}
+                  showFullTree={false}
+                  editMode="buffered"
+                  filterPaths={isInput ? editablePaths : null}
+                  viewedTracking
+                  onViewedChange={handleViewedChange}
+                  onSelectPath={setSelectedPath}
+                  onBufferChange={handleBufferChange}
+                  forms={isInput}
+                  decorations={reworkDecorations}
+                  contextMenu={canUseRework ? openAddRequestFromContext : undefined}
+                  focusPath={focusFilePath || undefined}
+                />
+              </div>
+            )}
+          </Card>
+        </Col>
+      </Row>
+
+      <RequestReworkModal
+        open={addRequestModalOpen}
+        draft={requestDraft}
+        onDraftChange={setRequestDraft}
+        onOk={addReworkRequest}
+        onCancel={() => {
+          setAddRequestModalOpen(false);
+          setRequestDraft(EMPTY_REQUEST_DRAFT);
+        }}
+        getContainer={portalContainer || document.body}
+      />
+
+      <GateTakeoverPanel
+        mode={takeoverPanelMode}
+        config={takeoverPanelConfig}
+        payload={takeoverPayload}
+        takeoverReview={takeoverReview}
+        comment={takeoverComment}
+        onCommentChange={setTakeoverComment}
+        expectedRemoteHeadSha={takeoverExpectedRemoteHeadSha}
+        onExpectedRemoteHeadShaChange={setTakeoverExpectedRemoteHeadSha}
+        submitting={submitting}
+        onClose={() => setTakeoverPanelMode(null)}
+        onSubmit={() => (takeoverPanelMode === 'continue' ? continueTakeover() : startTakeover())}
+        getContainer={portalContainer || document.body}
+      />
+
+      <GateChat
+        open={chatOpen}
+        onClose={() => setChatOpen(false)}
+        history={chatHistory}
+        input={chatInput}
+        onInputChange={setChatInput}
+        loading={chatLoading}
+        onSend={sendChatMessage}
+        bottomRef={chatBottomRef}
+        getContainer={portalContainer || document.body}
+      />
+      </div>
+    </ConfigProvider>
+  );
+}
