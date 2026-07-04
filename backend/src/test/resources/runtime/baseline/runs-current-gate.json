@@ -20,16 +20,10 @@
         "path" : ".gitignore",
         "removed" : 0,
         "status" : "untracked"
-      }, {
-        "added" : 22,
-        "is_binary" : false,
-        "path" : ".hgsdlc/nodes/implement-change/attempt-1/summary.md",
-        "removed" : 0,
-        "status" : "untracked"
       } ],
       "git_summary" : {
-        "added_lines" : 30,
-        "files_changed" : 3,
+        "added_lines" : 8,
+        "files_changed" : 2,
         "removed_lines" : 0,
         "status_label" : "Ready for review"
       },

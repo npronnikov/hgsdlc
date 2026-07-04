@@ -125,6 +125,95 @@ class GitReviewServicePortTest {
     }
 
     @Test
+    void collectGateChangesExcludesRuntimeInternalHgsdlcPaths() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        RunGitReviewCore gitReviewCore = new RunGitReviewCore(
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                objectMapper
+        );
+        GitReviewService service = new GitReviewService(
+                runRepository,
+                gateInstanceRepository,
+                objectMapper,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                runBranchSyncService,
+                artifactVersionRepository,
+                gitReviewCore
+        );
+
+        String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
+                "nodes", List.of(Map.of("id", "review-node"))
+        ));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-review-" + runId)
+                .flowSnapshotJson(flowSnapshotJson)
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeId("review-node")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.AWAITING_DECISION)
+                .openedAt(Instant.now())
+                .build();
+        User admin = User.builder()
+                .id(UUID.randomUUID())
+                .username("admin")
+                .displayName("Admin")
+                .globalRole(GlobalRole.ADMIN)
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+
+        Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
+        // tracked name-status: реальный файл + внутренний .hgsdlc-снапшот ноды
+        Mockito.when(processExecutionPort.execute(Mockito.any()))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "M\tdocs/demo/diagram.mmd\n"
+                                + "A\t.hgsdlc/nodes/human-input-review/attempt-1/docs/demo/diagram.mmd\n",
+                        "", "tracked.out", "tracked.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "5\t0\tdocs/demo/diagram.mmd\n"
+                                + "144\t0\t.hgsdlc/nodes/human-input-review/attempt-1/docs/demo/diagram.mmd\n",
+                        "", "numstat.out", "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0, "", "", "untracked.out", "untracked.err"
+                ));
+
+        GateChangesResult result = service.collectGateChanges(gateId, admin);
+
+        // .hgsdlc/** — приватная директория рантайма, не должна попадать в ревью-список
+        Assertions.assertEquals(1, result.filesChanged());
+        Assertions.assertEquals("docs/demo/diagram.mmd", result.gitChanges().get(0).path());
+        Assertions.assertTrue(
+                result.gitChanges().stream().noneMatch((c) -> c.path().startsWith(".hgsdlc/")),
+                "runtime .hgsdlc paths must be excluded from gate changes");
+    }
+
+    @Test
     void collectGateChangesUsesGitAndWorkspacePorts() throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();

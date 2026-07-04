@@ -77,10 +77,24 @@ public class RunGitReviewCore {
     public record FileDiff(String path, String patch, String originalContent, String modifiedContent) {}
 
     public List<GitChangeEntry> listChanges(RunEntity run, DiffBase base) {
-        if (base instanceof RangeBase range) {
-            return listRangeChanges(run, range.baseRef(), range.headRef());
+        List<GitChangeEntry> changes = base instanceof RangeBase range
+                ? listRangeChanges(run, range.baseRef(), range.headRef())
+                : listWorkingTreeChanges(run, ((WorkingTreeBase) base).ref());
+        return changes.stream()
+                .filter((change) -> !isRuntimeInternalPath(change.path()))
+                .toList();
+    }
+
+    // .hgsdlc/** — приватная директория рантайма (промпт-контекст нод, снапшоты step-summary и т.п.).
+    // Она исключается из коммитов (":(top,exclude).hgsdlc/**") и не должна попадать ни в один список
+    // изменений для ревью: в гейте её файлы засоряют список, ломают preview (диаграммы/изображения —
+    // это на самом деле prompt-context) и ложно подсвечиваются как editable по суффикс-матчингу.
+    private static boolean isRuntimeInternalPath(String path) {
+        if (path == null) {
+            return false;
         }
-        return listWorkingTreeChanges(run, ((WorkingTreeBase) base).ref());
+        String normalized = path.replace('\\', '/');
+        return normalized.equals(".hgsdlc") || normalized.startsWith(".hgsdlc/");
     }
 
     public FileDiff buildFileDiff(RunEntity run, DiffBase base, String path) {
