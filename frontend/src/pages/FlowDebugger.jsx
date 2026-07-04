@@ -1428,7 +1428,7 @@ export default function FlowDebugger() {
           setRunDraftModalOpen(false);
           setRunDraftRequiredEnvVars([]);
         }}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={runDraftForm} layout="vertical">
           <Row gutter={12}>

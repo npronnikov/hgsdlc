@@ -620,7 +620,7 @@ export default function Benchmark() {
         okText="Create"
         cancelText="Cancel"
         confirmLoading={creating}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form
           form={caseForm}
@@ -727,7 +727,7 @@ export default function Benchmark() {
           : 'Start Run'}
         onCancel={() => { setRunModalOpen(false); runForm.resetFields(); }}
         footer={null}
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={runForm} layout="vertical" onFinish={handleStartRun} style={{ marginTop: 16 }}>
           <Row gutter={12}>
