@@ -8,7 +8,9 @@ vi.mock('@monaco-editor/react', () => ({
     <textarea data-testid="editor" data-readonly={String(!!options?.readOnly)}
       value={value ?? ''} onChange={(e) => onChange && onChange(e.target.value)} />
   ),
-  DiffEditor: () => <div data-testid="diff-editor" />,
+  DiffEditor: ({ original, modified }) => (
+    <div data-testid="diff-editor" data-original={original ?? ''} data-modified={modified ?? ''} />
+  ),
 }));
 vi.mock('../../theme/ThemeContext.jsx', () => ({ useThemeMode: () => ({ isDark: false }) }));
 vi.mock('../../utils/monacoTheme.js', () => ({ configureMonacoThemes: () => {}, getMonacoThemeName: () => 'vs' }));
@@ -173,6 +175,41 @@ describe('FileEditorPane', () => {
       />
     );
     expect(screen.getByTestId('editor')).toHaveValue('hello MODIFIED');
+  });
+
+  it('БАГ: Diff-таб показывает отредактированный буфер как modified (diff = base vs правки), а не серверный modified_content', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        editMode="buffered"
+        selectedPath="src/demo/Sample.java"
+        viewMode="diff"
+        hasChanges
+        isDirty
+        editedContent="return a * b + 2;"
+        viewData={{ patch: 'stale', original_content: 'return a * b;', modified_content: 'return a * b;' }}
+      />
+    );
+    const diff = screen.getByTestId('diff-editor');
+    expect(diff.getAttribute('data-modified')).toBe('return a * b + 2;');
+    expect(diff.getAttribute('data-original')).toBe('return a * b;');
+  });
+
+  it('Diff-таб в readonly показывает серверный modified_content (правок нет)', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        editMode="readonly"
+        selectedPath="src/demo/Sample.java"
+        viewMode="diff"
+        hasChanges
+        isDirty={false}
+        viewData={{ patch: 'p', original_content: 'old', modified_content: 'new' }}
+      />
+    );
+    const diff = screen.getByTestId('diff-editor');
+    expect(diff.getAttribute('data-modified')).toBe('new');
+    expect(diff.getAttribute('data-original')).toBe('old');
   });
 
   it('FF1: при реальном переходе viewMode на "diff" таб всё же следует за ним', () => {

@@ -204,8 +204,13 @@ export default function FileEditorPane({
           <div style={{ position: 'relative', height: '100%' }}>
             <DiffViewer
               mode="diff" diffMode={diffMode} language={languageFromPath(selectedPath)}
-              patch={viewData?.patch} originalContent={viewData?.original_content}
-              modifiedContent={viewData?.modified_content}
+              // Когда есть несохранённые правки (buffered/direct-save), дифф должен считаться от
+              // отредактированного буфера, а не от серверного modified_content — иначе Diff-вкладка
+              // расходится с тем, что показывает Source. Серверный patch при этом устаревает, поэтому
+              // в patch-режиме его не показываем (side-by-side/inline пересчитываются Monaco сами).
+              patch={editable && isDirty ? undefined : viewData?.patch}
+              originalContent={viewData?.original_content}
+              modifiedContent={editable && isDirty ? (editedContent ?? '') : viewData?.modified_content}
               binary={!!viewData?.is_binary} tooLarge={!!viewData?.too_large}
               decorations={decorations}
               onContextMenu={contextMenu ? (ctx) => {
