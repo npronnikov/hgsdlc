@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
+import ru.hgd.sdlc.application.execution.support.RuntimeRulesGitExclude;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
@@ -33,10 +33,18 @@ public abstract class CodingAgentPort {
     private final CatalogContentResolver catalogContentResolver;
     private final WorkspacePort workspacePort;
     private final SettingsService settingsService;
-    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
 
     public abstract String codingAgent();
     public abstract String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId);
+
+    /**
+     * Markdown file the agent CLI actually reads its rules from. Defaults to
+     * {@code <AGENT>.md}; agents whose CLI uses a different convention (Codex reads
+     * {@code AGENTS.md}, never {@code CODEX.md}) must override.
+     */
+    public String rulesFileName() {
+        return codingAgent().toUpperCase(Locale.ROOT) + ".md";
+    }
 
     public record MaterializationRequest(
         RunEntity run,
@@ -49,7 +57,8 @@ public abstract class CodingAgentPort {
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
         AgentSessionCommandMode sessionCommandMode,
         String sessionId,
-        String model
+        String model,
+        String rulesPolicy
     ) {}
 
     public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
@@ -60,7 +69,7 @@ public abstract class CodingAgentPort {
         Path nodeExecutionRoot = request.nodeExecutionRoot();
 
         Path root = projectRoot.resolve("." + codingAgent());
-        Path rulesPath = projectRoot.resolve(codingAgent().toUpperCase() + ".md");
+        Path rulesPath = projectRoot.resolve(rulesFileName());
         Path skillsRoot = root.resolve("skills");
         Path promptPath = nodeExecutionRoot.resolve("prompt.md");
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
@@ -72,14 +81,16 @@ public abstract class CodingAgentPort {
 
         List<RuleVersion> rules = resolveFlowRules(flowModel);
         List<SkillVersion> skills = resolveNodeSkills(flowModel, node);
-        String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(codingAgent());
+        // The policy is resolved once per node entry by the caller and carried in the request,
+        // so quarantine and materialization always see the same value even if an admin edits
+        // the setting mid-node.
+        String rulesPolicy = request.rulesPolicy();
         boolean hasFlowRules = !rules.isEmpty();
         boolean hasProjectRules = hasProjectRules(projectRoot);
         String rulesSource = "none";
         boolean runInitBeforeLaunch = false;
 
         if ("flow_only".equals(rulesPolicy)) {
-            ensureGitIgnoreContains(projectRoot, codingAgent().toUpperCase() + ".md");
             if (hasFlowRules) {
                 rulesSource = "flow";
             }
@@ -87,7 +98,6 @@ public abstract class CodingAgentPort {
             rulesSource = hasProjectRules ? "project" : "none";
         } else if ("smart".equals(rulesPolicy)) {
             if (hasFlowRules) {
-                ensureGitIgnoreContains(projectRoot, codingAgent().toUpperCase() + ".md");
                 rulesSource = "flow";
             } else if (hasProjectRules) {
                 rulesSource = "project";
@@ -99,13 +109,13 @@ public abstract class CodingAgentPort {
             throw new CodingAgentException("RULES_POLICY_INVALID", "Unsupported rules policy: " + rulesPolicy);
         }
 
-        registerRuntimeOwnedPaths(
-                request.run(),
-                projectRoot,
-                "flow".equals(rulesSource) || "init".equals(rulesSource)
-        );
-
         if ("flow".equals(rulesSource)) {
+            // The runtime rules file must never leak into git snapshots. Exclude it via a
+            // managed block in .git/info/exclude (local-only) instead of the project
+            // .gitignore, which is user-owned and would carry the mutation into the final
+            // publish commit. The block is removed on every project-view restore — a
+            // permanent entry would hide a later legitimate rules file at the same path.
+            ensureRuntimeRulesExcluded(projectRoot);
             writeFileOrThrow(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
         }
         auditTxService.appendAudit(
@@ -120,7 +130,7 @@ public abstract class CodingAgentPort {
                 "rule_refs", flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs(),
                 "rules_policy", rulesPolicy,
                 "rules_source", rulesSource,
-                "checked_paths", List.of("AGENT.md", codingAgent().toUpperCase() + ".md")
+                "checked_paths", List.of("AGENT.md", rulesFileName())
             )
         );
 
@@ -261,7 +271,7 @@ public abstract class CodingAgentPort {
         if (projectRoot == null) {
             return false;
         }
-        Path agentRulesPath = projectRoot.resolve(codingAgent().toUpperCase() + ".md");
+        Path agentRulesPath = projectRoot.resolve(rulesFileName());
         Path commonRulesPath = projectRoot.resolve("AGENT.md");
         return workspacePort.exists(agentRulesPath) || workspacePort.exists(commonRulesPath);
     }
@@ -277,22 +287,6 @@ public abstract class CodingAgentPort {
         }
     }
 
-    private void registerRuntimeOwnedPaths(RunEntity run, Path projectRoot, boolean includeRuleMarkdownPaths) throws CodingAgentException {
-        try {
-            agentWorkspaceQuarantineService.registerRuntimeOwnedPaths(
-                    run,
-                    projectRoot,
-                    codingAgent(),
-                    includeRuleMarkdownPaths
-            );
-        } catch (RuntimeException ex) {
-            throw new CodingAgentException(
-                    "AGENT_WORKSPACE_FAILED",
-                    "Failed to register quarantine runtime-owned paths for " + codingAgent()
-            );
-        }
-    }
-
     private void writeFileOrThrow(Path path, byte[] content) throws CodingAgentException {
         try {
             if (path.getParent() != null) {
@@ -304,41 +298,15 @@ public abstract class CodingAgentPort {
         }
     }
 
-    private void ensureGitIgnoreContains(Path projectRoot, String entry) throws CodingAgentException {
-        if (projectRoot == null || entry == null || entry.isBlank()) {
-            return;
-        }
-        Path gitIgnorePath = projectRoot.resolve(".gitignore");
+    private void ensureRuntimeRulesExcluded(Path projectRoot) throws CodingAgentException {
         try {
-            String content = workspacePort.exists(gitIgnorePath)
-                ? workspacePort.readString(gitIgnorePath, StandardCharsets.UTF_8)
-                : "";
-            if (hasGitIgnoreEntry(content, entry)) {
-                return;
-            }
-            StringBuilder updated = new StringBuilder(content == null ? "" : content);
-            if (!updated.isEmpty() && updated.charAt(updated.length() - 1) != '\n') {
-                updated.append('\n');
-            }
-            updated.append(entry).append('\n');
-            workspacePort.writeString(gitIgnorePath, updated.toString(), StandardCharsets.UTF_8);
+            RuntimeRulesGitExclude.ensureExcluded(workspacePort, projectRoot, rulesFileName());
         } catch (IOException ex) {
-            throw new CodingAgentException("AGENT_WORKSPACE_FAILED", "Failed to update .gitignore: " + gitIgnorePath);
+            throw new CodingAgentException(
+                    "AGENT_WORKSPACE_FAILED",
+                    "Failed to update git exclude file for runtime rules: " + rulesFileName()
+            );
         }
-    }
-
-    private boolean hasGitIgnoreEntry(String content, String entry) {
-        if (content == null || content.isBlank()) {
-            return false;
-        }
-        String[] lines = content.split("\\R");
-        for (String line : lines) {
-            String normalized = line == null ? "" : line.trim();
-            if (normalized.equals(entry) || normalized.equals("/" + entry)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void setExecutable(Path path) throws CodingAgentException {
@@ -379,10 +347,10 @@ public abstract class CodingAgentPort {
     ) {
         String initCommand = resolveInitCommand(prompt, promptPath, projectRoot, model);
         String sharedRulesPath = shellQuote("AGENTS.md");
-        String agentRulesPath = shellQuote(codingAgent().toUpperCase() + ".md");
+        String agentRulesPath = shellQuote(rulesFileName());
         String guardScript = "if [ -f " + sharedRulesPath + " ] || [ -f " + agentRulesPath + " ]; then true; "
                 + "else echo 'RULES_NOT_FOUND_AFTER_INIT: agent rules are missing after init (checked AGENTS.md and "
-                + codingAgent().toUpperCase() + ".md)' >&2; exit 42; fi";
+                + rulesFileName() + ")' >&2; exit 42; fi";
         return initCommand + " && " + guardScript + " && " + launchCommand;
     }
 

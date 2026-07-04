@@ -17,7 +17,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 @Component
@@ -85,26 +84,6 @@ public class AgentWorkspaceQuarantineService {
         }
     }
 
-    public void registerRuntimeOwnedPaths(RunEntity run, Path projectRoot, String requestedAgent) {
-        // Runtime-owned agent files are disposable per-node artifacts.
-        // Registration is intentionally a no-op in the project-view/runtime-view model.
-    }
-
-    public void registerRuntimeOwnedPaths(
-            RunEntity run,
-            Path projectRoot,
-            String requestedAgent,
-            boolean includeMarkdownRules
-    ) {
-        // Runtime-owned agent files are disposable per-node artifacts.
-        // Registration is intentionally a no-op in the project-view/runtime-view model.
-    }
-
-    public void registerRuntimeOwnedPath(RunEntity run, Path projectRoot, Path relativePath) {
-        // Runtime-owned agent files are disposable per-node artifacts.
-        // Registration is intentionally a no-op in the project-view/runtime-view model.
-    }
-
     public void prepareGitCleanView(RunEntity run, Path projectRoot) {
         String agent = resolveRunCodingAgent(run);
         if (agent == null) {
@@ -114,11 +93,6 @@ public class AgentWorkspaceQuarantineService {
         String rulesPolicy = normalizeRulesPolicy(settingsService.getRuntimeAgentRulesPolicy(agent));
         boolean includeMarkdownRules = shouldQuarantineMarkdownRules(rulesPolicy, hasFlowRules(run));
         assertAgentPathsCleanForGit(projectRoot, agent, includeMarkdownRules);
-    }
-
-    public void prepareRuntimeView(RunEntity run, Path projectRoot) {
-        // Project-owned files are already moved into quarantine by quarantineCurrentAgentWorkspace(...).
-        // No additional state transition is needed before runtime materialization.
     }
 
     public void restoreForPublish(RunEntity run, Path projectRoot) {
@@ -157,8 +131,24 @@ public class AgentWorkspaceQuarantineService {
         // their initial — absent — state, independent of rules_policy. Otherwise the
         // flow would leave its own changes in the agent config dir at commit time.
         changed |= deleteRuntimeOwnedPaths(projectRoot, manifest, agent);
+        // The runtime-rules exclusion in .git/info/exclude must not outlive the runtime
+        // view: a leftover entry would hide a later legitimate rules file at the same
+        // path from git status and drop it from publish's `git add -A`.
+        clearRuntimeRulesExclude(projectRoot, strict);
         if (changed) {
             writeManifest(projectRoot, manifest);
+        }
+    }
+
+    private void clearRuntimeRulesExclude(Path projectRoot, boolean strict) {
+        try {
+            RuntimeRulesGitExclude.clear(workspacePort, projectRoot);
+        } catch (IOException ex) {
+            if (strict) {
+                throw new ValidationException(
+                        "Failed to remove runtime rules exclusion from .git/info/exclude in " + projectRoot);
+            }
+            log.warn("Best-effort restore: failed to clear runtime rules git exclude in {}", projectRoot, ex);
         }
     }
 
@@ -376,34 +366,6 @@ public class AgentWorkspaceQuarantineService {
         return changed;
     }
 
-    private boolean moveTrackedOriginalsBackToQuarantine(Path projectRoot, Manifest manifest, String agent) {
-        boolean changed = false;
-        for (ManifestEntry entry : findEntries(manifest, agent, KIND_TRACKED_ORIGINAL)) {
-            if (!STATE_RESTORED.equals(entry.state)) {
-                continue;
-            }
-            Path target = projectRoot.resolve(entry.path).normalize();
-            Path source = projectRoot.resolve(entry.quarantinePath).normalize();
-            if (workspacePort.exists(target)) {
-                // target may hold the agent's modified version. Always preserve it into the
-                // quarantine slot, replacing any stale content there, instead of discarding it.
-                if (workspacePort.exists(source)) {
-                    deleteRecursively(source);
-                }
-                movePath(target, source);
-                entry.state = STATE_QUARANTINED;
-                changed = true;
-                continue;
-            }
-            if (workspacePort.exists(source)) {
-                // Nothing at the project path; the quarantine slot already holds the content.
-                entry.state = STATE_QUARANTINED;
-                changed = true;
-            }
-        }
-        return changed;
-    }
-
     private void assertAgentPathsCleanForGit(Path projectRoot, String agent, boolean includeMarkdownRules) {
         if (!workspacePort.exists(projectRoot.resolve(".git"))) {
             return;
@@ -450,9 +412,17 @@ public class AgentWorkspaceQuarantineService {
         try {
             Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
             try (InputStream inputStream = process.getInputStream()) {
-                int exitCode = process.waitFor();
+                // Drain the output before waiting: waitFor() first would deadlock once the
+                // process fills the OS pipe buffer with output nobody is reading.
                 String output = new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
+                int exitCode = process.waitFor();
                 if (exitCode != 0) {
+                    log.warn(
+                            "Quarantine git command failed with exit code {}: {} — output: {}",
+                            exitCode,
+                            String.join(" ", command),
+                            TextUtil.truncate(output, 2000)
+                    );
                     return "";
                 }
                 return output;

@@ -27,7 +27,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.List;
-import java.util.Set;
 
 @Component
 public class GateDecisionPolicyService {
