@@ -1,0 +1,37 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel.jsx';
+import { TAKEOVER_PANEL_CONFIG } from './gateUtils.js';
+
+const base = {
+  mode: 'start', config: TAKEOVER_PANEL_CONFIG.start, payload: {},
+  takeoverReview: { baseHeadSha: '', headSha: '' },
+  comment: '', onCommentChange: vi.fn(),
+  expectedRemoteHeadSha: '', onExpectedRemoteHeadShaChange: vi.fn(),
+  submitting: null, onClose: vi.fn(), onSubmit: vi.fn(),
+};
+
+describe('GateTakeoverPanel', () => {
+  it('start-режим показывает Start takeover и зовёт onSubmit', () => {
+    const onSubmit = vi.fn();
+    render(<GateTakeoverPanel {...base} onSubmit={onSubmit} />);
+    fireEvent.click(screen.getByRole('button', { name: /Start takeover/i }));
+    expect(onSubmit).toHaveBeenCalled();
+  });
+
+  it('continue-режим показывает поле expected remote HEAD SHA', () => {
+    render(<GateTakeoverPanel {...base} mode="continue" config={TAKEOVER_PANEL_CONFIG.continue} />);
+    expect(screen.getByText(/Expected remote HEAD SHA/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /End Takeover/i })).toBeInTheDocument();
+  });
+
+  it('start-режим НЕ показывает expected remote HEAD SHA', () => {
+    render(<GateTakeoverPanel {...base} />);
+    expect(screen.queryByText(/Expected remote HEAD SHA/i)).toBeNull();
+  });
+
+  it('GateTakeoverEmptyDiff рендерит подсказку про Pull Diff', () => {
+    render(<GateTakeoverEmptyDiff />);
+    expect(screen.getByText(/Pull Diff/i)).toBeInTheDocument();
+  });
+});

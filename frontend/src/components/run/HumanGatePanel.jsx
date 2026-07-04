@@ -7,7 +7,6 @@ import {
   Collapse,
   ConfigProvider,
   Drawer,
-  Empty,
   Input,
   Modal,
   Progress,
@@ -27,11 +26,11 @@ import HeaderBreadcrumbChipsPortal from '../HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../StatusTag.jsx';
 import CodeChangesWorkbench from '../code/CodeChangesWorkbench.jsx';
 import GateChat from './gate/GateChat.jsx';
+import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './gate/GateTakeoverPanel.jsx';
 import { useGate } from './gate/useGate.js';
 import {
   DISCARD_DESTRUCTIVE_WARNING,
   EMPTY_REQUEST_DRAFT,
-  shortSha,
   formatRange,
   resolvePortalContainer,
 } from './gate/gateUtils.js';
@@ -262,19 +261,7 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
                 />
               </div>
             ) : showTakeoverEmptyDiffState ? (
-              <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description={(
-                    <Space direction="vertical" size={6} style={{ maxWidth: 520 }}>
-                      <Text strong>Diff is empty for now</Text>
-                      <Text type="secondary">
-                        Make changes in the remote repository, commit and push them, then click Pull Diff here to load the latest changes.
-                      </Text>
-                    </Space>
-                  )}
-                />
-              </div>
+              <GateTakeoverEmptyDiff />
             ) : (
               <div style={{ height: '100%', minHeight: 0 }}>
                 <CodeChangesWorkbench
@@ -479,87 +466,20 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         </div>
       </Drawer>
 
-      <Drawer
-        title={takeoverPanelConfig?.drawerTitle || 'Human Takeover'}
-        placement="right"
-        width={460}
-        getContainer={portalContainer || document.body}
-        open={takeoverPanelMode !== null}
+      <GateTakeoverPanel
+        mode={takeoverPanelMode}
+        config={takeoverPanelConfig}
+        payload={takeoverPayload}
+        takeoverReview={takeoverReview}
+        comment={takeoverComment}
+        onCommentChange={setTakeoverComment}
+        expectedRemoteHeadSha={takeoverExpectedRemoteHeadSha}
+        onExpectedRemoteHeadShaChange={setTakeoverExpectedRemoteHeadSha}
+        submitting={submitting}
         onClose={() => setTakeoverPanelMode(null)}
-      >
-        <div className="human-gate-drawer-content">
-          <div className="human-gate-drawer-body">
-            <div className="human-gate-drawer-hero">
-              <Text className="human-gate-drawer-kicker">{takeoverPanelConfig?.kicker || 'Current action'}</Text>
-              <Text className="human-gate-drawer-title">{takeoverPanelConfig?.title || 'Human takeover action'}</Text>
-              {takeoverPanelConfig?.description && (
-                <Text className="human-gate-drawer-copy">{takeoverPanelConfig.description}</Text>
-              )}
-              {takeoverPanelConfig?.followUp && (
-                <Text className="human-gate-drawer-copy">{takeoverPanelConfig.followUp}</Text>
-              )}
-            </div>
-
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>
-              {takeoverPayload.takeover_branch && (
-                <>
-                  <Text className="muted">Takeover branch</Text>
-                  <Tag className="mono" style={{ width: 'fit-content' }}>{takeoverPayload.takeover_branch}</Tag>
-                </>
-              )}
-
-              {(takeoverPayload.takeover_base_head_sha || takeoverReview.baseHeadSha) && (
-                <>
-                  <Text className="muted">Base HEAD</Text>
-                  <Tag className="mono" style={{ width: 'fit-content' }}>
-                    {shortSha(takeoverPayload.takeover_base_head_sha || takeoverReview.baseHeadSha)}
-                  </Tag>
-                </>
-              )}
-
-              {takeoverPanelConfig?.showExpectedRemoteHeadSha && (
-                <>
-                  <Text className="muted">Expected remote HEAD SHA</Text>
-                  <Input
-                    value={takeoverExpectedRemoteHeadSha}
-                    onChange={(event) => setTakeoverExpectedRemoteHeadSha(event.target.value)}
-                    placeholder={takeoverReview.headSha || 'Optional verification SHA'}
-                  />
-                  <Text type="secondary">
-                    Optional. Use this to verify that the remote branch still points to the commit you reviewed.
-                  </Text>
-                </>
-              )}
-
-              <Text className="muted">Comment</Text>
-              <Input.TextArea
-                value={takeoverComment}
-                onChange={(event) => setTakeoverComment(event.target.value)}
-                placeholder="Comment for takeover audit trail"
-                autoSize={{ minRows: 2, maxRows: 4 }}
-              />
-            </Space>
-          </div>
-
-          <div className="human-gate-drawer-footer">
-            <Button
-              type="primary"
-              onClick={async () => {
-                const ok = takeoverPanelMode === 'continue'
-                  ? await continueTakeover()
-                  : await startTakeover();
-                if (!ok) {
-                  return;
-                }
-                setTakeoverPanelMode(null);
-              }}
-              loading={submitting === takeoverPanelConfig?.submitAction}
-            >
-              {takeoverPanelConfig?.submitText || 'Confirm'}
-            </Button>
-          </div>
-        </div>
-      </Drawer>
+        onSubmit={() => (takeoverPanelMode === 'continue' ? continueTakeover() : startTakeover())}
+        getContainer={portalContainer || document.body}
+      />
 
       <GateChat
         open={chatOpen}
