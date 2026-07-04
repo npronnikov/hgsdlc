@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Segmented, Space, Tag, Typography } from 'antd';
+import { Button, Modal, Segmented, Space, Tag, Typography } from 'antd';
 import ChangedFilesList from './ChangedFilesList.jsx';
 import CodeFileTree from './CodeFileTree.jsx';
 import FileEditorPane from './FileEditorPane.jsx';
@@ -126,9 +126,42 @@ export default function CodeChangesWorkbench({
     window.addEventListener('mouseup', onUp);
   }, [leftWidth]);
 
+  // Save-on-switch guard: только для direct-save (вкладка Code). В buffered-режиме (гейт) правки
+  // копятся в буфере построчно и никогда не «теряются» при переключении файла — гейт собирает их
+  // из editedByPath на Submit input, так что подтверждение там не нужно и не должно показываться.
+  const guardedSelect = useCallback((targetPath, opener) => {
+    const dirtySwitch = editMode === 'direct-save' && wb.isDirty
+      && wb.selectedPath && targetPath !== wb.selectedPath;
+    if (!dirtySwitch) { opener(targetPath); return; }
+    const fromPath = wb.selectedPath;
+    // Третье действие («Отменить правки») не укладывается в стандартную пару OK/Cancel
+    // antd Modal.confirm — добавляем его как кнопку внутри content и закрываем модалку
+    // вручную через возвращённый инстанс. `discard` также выставлен полем конфига, чтобы
+    // programmatic-вызовы (тесты) могли найти обработчик без похода в DOM.
+    const discard = async () => { wb.revert(); opener(targetPath); modalRef.destroy(); };
+    const modalRef = Modal.confirm({
+      title: `Несохранённые изменения в ${fromPath}`,
+      content: (
+        <div>
+          <p>Сохранить перед переходом или отменить правки?</p>
+          <Button size="small" danger onClick={discard}>Отменить правки</Button>
+        </div>
+      ),
+      okText: 'Сохранить',
+      cancelText: 'Отмена',
+      discard,
+      async onOk() { await wb.save(); opener(targetPath); },
+    });
+  }, [editMode, wb]);
+
+  const onSelectChange = useCallback(
+    (path) => guardedSelect(path, wb.openDiff),
+    [guardedSelect, wb.openDiff],
+  );
+
   const handleTreeSelect = useCallback(({ path, changeStatus }) => {
-    if (changeStatus) wb.openDiff(path); else wb.openFile(path);
-  }, [wb]);
+    guardedSelect(path, changeStatus ? wb.openDiff : wb.openFile);
+  }, [guardedSelect, wb.openDiff, wb.openFile]);
 
   const hasFilter = Array.isArray(filterPaths) && filterPaths.length > 0;
   const changesCount = hasFilter ? visibleChanges.length : wb.summary.filesChanged;
@@ -157,7 +190,7 @@ export default function CodeChangesWorkbench({
             <ChangedFilesList
               changes={visibleChanges}
               selectedPath={wb.selectedPath}
-              onSelect={wb.openDiff}
+              onSelect={onSelectChange}
               dirtyPaths={dirtyPaths}
               actionPaths={actionPathSet}
             />
