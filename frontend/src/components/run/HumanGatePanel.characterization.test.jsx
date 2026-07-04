@@ -132,4 +132,58 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
       expect(screen.getByText('1/1')).toBeInTheDocument();
     });
   });
+
+  // Regression (баг починен в c86a6c2): файл открытый через openDiff (viewData из /gates/:id/diff
+  // содержит patch/original_content/modified_content, но НИКОГДА content) — переключение на вкладку
+  // Source внутри FileEditorPane не перезагружает файл (activeTab чисто локальный), поэтому Source
+  // обязан фолбэчиться на modified_content. До фикса Source рендерил viewData.content (undefined)
+  // → DiffViewer(mode="file", content=null) показывал плейсхолдер "Select a file to view" вместо
+  // содержимого. Гейт human_approval — самый прямой путь: показывает ВСЕ changes (filterPaths=null)
+  // и авто-фокусирует focus_file_path через openDiff (viewMode='diff', Diff-таб активен по умолчанию).
+  it('human_approval: вкладка Source после авто-открытия через diff показывает modified_content, а не пусто (regression c86a6c2)', async () => {
+    const run = {
+      run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
+      current_gate: {
+        gate_id: 'gate-1', run_id: 'run-1', node_id: 'review', gate_kind: 'human_approval',
+        status: 'awaiting_decision', assignee_role: '', resource_version: 1,
+        payload: { user_instructions: 'Review the change.' },
+      },
+    };
+    const changes = {
+      gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_approval',
+      status_label: 'Awaiting decision',
+      git_changes: [
+        { path: 'src/app.js', status: 'modified', added: 1, removed: 1, is_binary: false },
+      ],
+      git_summary: { files_changed: 1, added_lines: 1, removed_lines: 1, status_label: 'Awaiting decision' },
+      focus_file_path: 'src/app.js', review_base_head_sha: 'base', review_head_sha: 'head',
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return run;
+      if (path === '/gates/gate-1/changes') return changes;
+      if (path.startsWith('/gates/gate-1/diff')) {
+        // Реальный контракт createGateCodeDataSource.loadDiff: НЕТ поля content.
+        return { original_content: 'old\n', modified_content: 'CURRENT CONTENT LINE', patch: '@@ diff @@' };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+
+    // focus_file_path авто-открывается через openDiff → viewMode='diff' → вкладка Diff активна
+    // по умолчанию (тумблер Diff/Source появляется в шапке редактора рядом с путём файла).
+    // Пока Diff активен, Monaco DiffEditor (мок) в DOM, а textarea Source-редактора — ещё нет.
+    await screen.findByText('src/app.js');
+    expect(await screen.findByTestId('monaco-diff-editor')).toBeInTheDocument();
+    expect(screen.queryByTestId('monaco-editor')).not.toBeInTheDocument();
+    const sourceTab = await screen.findByRole('radio', { name: /^source$/i });
+
+    // Переключаемся на Source — локальный activeTab, файл НЕ перезапрашивается.
+    fireEvent.click(sourceTab);
+
+    // Замоканный Monaco Editor рендерит value в textarea (data-testid="monaco-editor").
+    const editor = await screen.findByTestId('monaco-editor');
+    expect(editor.value).toBe('CURRENT CONTENT LINE');
+    expect(editor.value).not.toBe('');
+  });
 });
