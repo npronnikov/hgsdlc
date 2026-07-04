@@ -22,11 +22,11 @@ import {
   CommentOutlined,
   DeleteOutlined,
   ReloadOutlined,
-  SendOutlined,
 } from '@ant-design/icons';
 import HeaderBreadcrumbChipsPortal from '../HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../StatusTag.jsx';
 import CodeChangesWorkbench from '../code/CodeChangesWorkbench.jsx';
+import GateChat from './gate/GateChat.jsx';
 import { useGate } from './gate/useGate.js';
 import {
   DISCARD_DESTRUCTIVE_WARNING,
@@ -561,79 +561,17 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         </div>
       </Drawer>
 
-      <Drawer
-        title="Ask agent"
-        placement="right"
-        width={480}
-        getContainer={portalContainer || document.body}
+      <GateChat
         open={chatOpen}
         onClose={() => setChatOpen(false)}
-        styles={{ body: { display: 'flex', flexDirection: 'column', padding: 0, height: '100%' } }}
-      >
-        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 16px 0' }}>
-          {chatHistory.length === 0 && !chatLoading && (
-            <Text type="secondary">Ask any question about the changes made by the agent.</Text>
-          )}
-          {chatHistory.map((msg) => (
-            <div
-              key={msg.id}
-              style={{
-                marginBottom: 12,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
-              }}
-            >
-              <div
-                style={{
-                  maxWidth: '85%',
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  background: msg.role === 'user' ? 'var(--primary)' : 'var(--surface-2)',
-                  color: msg.role === 'user' ? 'var(--btn-primary-text)' : 'var(--text)',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  fontSize: 13,
-                }}
-              >
-                {msg.content}
-              </div>
-            </div>
-          ))}
-          {chatLoading && (
-            <div style={{ marginBottom: 12 }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>Agent is thinking…</Text>
-            </div>
-          )}
-          <div ref={chatBottomRef} />
-        </div>
-        <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
-          <Input.TextArea
-            rows={3}
-            value={chatInput}
-            onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Ask about the changes…"
-            disabled={chatLoading}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                sendChatMessage();
-              }
-            }}
-            style={{ marginBottom: 8 }}
-          />
-          <Button
-            type="primary"
-            icon={<SendOutlined />}
-            onClick={sendChatMessage}
-            loading={chatLoading}
-            disabled={!chatInput.trim()}
-            block
-          >
-            Send
-          </Button>
-        </div>
-      </Drawer>
+        history={chatHistory}
+        input={chatInput}
+        onInputChange={setChatInput}
+        loading={chatLoading}
+        onSend={sendChatMessage}
+        bottomRef={chatBottomRef}
+        getContainer={portalContainer || document.body}
+      />
       </div>
     </ConfigProvider>
   );

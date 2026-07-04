@@ -1,0 +1,38 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import GateChat from './GateChat.jsx';
+
+const base = {
+  open: true, onClose: vi.fn(), history: [], input: '', onInputChange: vi.fn(),
+  loading: false, onSend: vi.fn(), bottomRef: { current: null },
+};
+
+describe('GateChat', () => {
+  it('рендерит историю сообщений', () => {
+    render(<GateChat {...base} history={[
+      { id: '1', role: 'user', content: 'Q?' },
+      { id: '2', role: 'agent', content: 'A.' },
+    ]} />);
+    expect(screen.getByText('Q?')).toBeInTheDocument();
+    expect(screen.getByText('A.')).toBeInTheDocument();
+  });
+
+  it('Send зовёт onSend когда есть непустой ввод', () => {
+    const onSend = vi.fn();
+    render(<GateChat {...base} input="hi" onSend={onSend} />);
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    expect(onSend).toHaveBeenCalled();
+  });
+
+  it('Send задизейблен на пустом вводе', () => {
+    render(<GateChat {...base} input="" />);
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
+  });
+
+  it('Ctrl+Enter вызывает onSend', () => {
+    const onSend = vi.fn();
+    render(<GateChat {...base} input="hi" onSend={onSend} />);
+    fireEvent.keyDown(screen.getByPlaceholderText(/Ask about the changes/i), { key: 'Enter', ctrlKey: true });
+    expect(onSend).toHaveBeenCalled();
+  });
+});
