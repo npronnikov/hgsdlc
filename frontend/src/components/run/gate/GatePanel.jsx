@@ -37,7 +37,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
     isGateWaitingForAnotherRole,
     gateRoleWarningText,
     gateAssigneeRoleLabel,
-    editablePaths,
+    requiredPaths,
     viewedCount,
     totalFiles,
     showTakeoverEmptyDiffState,
@@ -216,7 +216,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
                   refreshKey={workbenchRefreshKey}
                   showFullTree={false}
                   editMode="buffered"
-                  actionPaths={isInput ? editablePaths : null}
+                  actionPaths={isInput ? requiredPaths : null}
                   viewedTracking
                   onViewedChange={handleViewedChange}
                   onSelectPath={setSelectedPath}

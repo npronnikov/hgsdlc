@@ -38,7 +38,7 @@ function mockInputGate({ artifactContent = 'hello world\n' } = {}) {
       payload: {
         user_instructions: 'Fill in the spec.',
         human_input_artifacts: [
-          { artifact_key: 'spec', path: 'docs/spec.md', scope: 'run', content: artifactContent, workspace_path: 'docs/spec.md' },
+          { artifact_key: 'spec', path: 'docs/spec.md', scope: 'run', required: true, content: artifactContent, workspace_path: 'docs/spec.md' },
         ],
       },
     },

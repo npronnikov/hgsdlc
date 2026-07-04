@@ -111,11 +111,24 @@ export function useGate({ runId, gateId, onResolved }) {
     [editableArtifacts],
   );
 
-  // Дефолтный файл при открытии гейта: сначала явный focus_file_path с бэкенда, иначе — первый
-  // изменённый файл, где ждём действия (editable-артефакт). Так гейт сразу открывает нужный файл.
+  // «Ждём действия пользователя» = ОБЯЗАТЕЛЬНЫЕ (required) editable-артефакты, а не все, что можно
+  // редактировать. Только их подсвечиваем и авто-открываем — редактируемое-но-опциональное не
+  // считается ожидающим действия.
+  const requiredPaths = useMemo(
+    () => editableArtifacts
+      .filter((artifact) => artifact && artifact.required)
+      .map((artifact) => artifactEditablePath(artifact))
+      .filter(Boolean),
+    [editableArtifacts],
+  );
+
+  // Дефолтный файл при открытии гейта: первый обязательный артефакт (где реально ждём действия);
+  // если обязательных нет — явный focus_file_path с бэкенда, иначе первый editable.
   const defaultFocusPath = useMemo(
-    () => focusFilePath || firstActionPath(changes, editablePaths),
-    [focusFilePath, changes, editablePaths],
+    () => firstActionPath(changes, requiredPaths)
+      || focusFilePath
+      || firstActionPath(changes, editablePaths),
+    [changes, requiredPaths, focusFilePath, editablePaths],
   );
 
   // Локальный список изменений нужен только для summary-карточки и takeover-empty-state:
@@ -560,6 +573,7 @@ export function useGate({ runId, gateId, onResolved }) {
     gateAssigneeRoleLabel,
     editableArtifacts,
     editablePaths,
+    requiredPaths,
     viewedCount,
     totalFiles,
     showTakeoverEmptyDiffState,

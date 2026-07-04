@@ -66,6 +66,39 @@ describe('useGate', () => {
     expect(result.current.isInput).toBe(false);
   });
 
+  it('requiredPaths/defaultFocusPath учитывают только обязательные артефакты, а не все editable', async () => {
+    const inputGate = {
+      gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',
+      status: 'awaiting_input', assignee_role: '', resource_version: 1,
+      payload: {
+        user_instructions: 'fill',
+        human_input_artifacts: [
+          { artifact_key: 'diagram', path: 'docs/demo/diagram.mmd', scope: 'run', required: false, workspace_path: 'docs/demo/diagram.mmd' },
+          { artifact_key: 'q', path: 'input/questionnaire.json', scope: 'run', required: true, workspace_path: 'input/questionnaire.json' },
+        ],
+      },
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: inputGate };
+      if (path === '/gates/gate-1/changes') return {
+        git_changes: [
+          { path: '.gitignore', status: 'modified' },
+          { path: 'docs/demo/diagram.mmd', status: 'untracked' },
+          { path: 'input/questionnaire.json', status: 'untracked' },
+        ],
+        git_summary: { files_changed: 3, added_lines: 0, removed_lines: 0 },
+        focus_file_path: '.gitignore',
+      };
+      return {};
+    });
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate?.gate_id).toBe('gate-1'));
+    // только обязательный опросник — не опциональный diagram.mmd
+    await waitFor(() => expect(result.current.requiredPaths).toEqual(['input/questionnaire.json']));
+    // авто-открывается обязательный артефакт, а не backend-фокус '.gitignore' и не первый editable
+    expect(result.current.defaultFocusPath).toBe('input/questionnaire.json');
+  });
+
   it('approve шлёт POST с expected_gate_version и зовёт onResolved', async () => {
     mockApi();
     const onResolved = vi.fn();
