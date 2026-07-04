@@ -82,6 +82,20 @@ export default function FileEditorPane({
 
   const showSaveActions = editable && (isFormRecord || activeTab === 'source') && !!selectedPath;
 
+  // Паритет с удалённым монолитом (HumanGatePanel): контекстное меню "Request Rework" должно
+  // закрываться не только по клику на overlay, но и по скроллу где угодно на странице (capture),
+  // иначе меню "плавает" оторванным от курсора при скролле списка файлов/диффа.
+  useEffect(() => {
+    if (!reworkMenu.open) {
+      return undefined;
+    }
+    const close = () => setReworkMenu({ open: false, x: 0, y: 0, ctx: null });
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [reworkMenu.open]);
+
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
       <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
