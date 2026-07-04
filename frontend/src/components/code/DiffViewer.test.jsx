@@ -2,7 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import DiffViewer from './DiffViewer.jsx';
 
-// Мокаем monaco: <Editor> → textarea, дергающая onChange; <DiffEditor> → div.
+// Мокаем monaco: <Editor> → textarea, дергающая onChange; <DiffEditor> → div, отражающая
+// полученные options в data-options (JSON), чтобы тесты могли проверить переданные пропы.
 vi.mock('@monaco-editor/react', () => ({
   __esModule: true,
   default: ({ value, onChange, options }) => (
@@ -13,7 +14,9 @@ vi.mock('@monaco-editor/react', () => ({
       onChange={(e) => onChange && onChange(e.target.value)}
     />
   ),
-  DiffEditor: () => <div data-testid="diff-editor" />,
+  DiffEditor: ({ options }) => (
+    <div data-testid="diff-editor" data-options={JSON.stringify(options ?? {})} />
+  ),
 }));
 
 // ThemeContext-хук используется внутри DiffViewer.
@@ -35,5 +38,16 @@ describe('DiffViewer file mode editing', () => {
   it('по умолчанию read-only', () => {
     render(<DiffViewer mode="file" content="hello" />);
     expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true');
+  });
+});
+
+describe('DiffViewer diff mode whitespace handling', () => {
+  it('БАГ 2: передаёт ignoreTrimWhitespace=false в DiffEditor, чтобы пробельные изменения подсвечивались', () => {
+    render(
+      <DiffViewer mode="diff" diffMode="side-by-side" originalContent="a" modifiedContent="a " />
+    );
+    const diffEditor = screen.getByTestId('diff-editor');
+    const options = JSON.parse(diffEditor.getAttribute('data-options'));
+    expect(options.ignoreTrimWhitespace).toBe(false);
   });
 });

@@ -237,6 +237,7 @@ export default function DiffViewer({
           ...READONLY_OPTIONS,
           renderSideBySide: diffMode === 'side-by-side',
           useInlineViewWhenSpaceIsLimited: false,
+          ignoreTrimWhitespace: false,
           contextmenu: onContextMenu ? false : READONLY_OPTIONS.contextmenu,
           glyphMargin: hasGateCapabilities ? true : READONLY_OPTIONS.glyphMargin,
         }}

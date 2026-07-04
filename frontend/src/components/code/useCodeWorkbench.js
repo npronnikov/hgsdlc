@@ -29,7 +29,9 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
   const editable = editMode !== 'readonly';
   const isDirty = editable && selectedPath != null
     && Object.prototype.hasOwnProperty.call(editedByPath, selectedPath);
-  const editedContent = isDirty ? editedByPath[selectedPath] : (viewData?.content ?? '');
+  const editedContent = isDirty
+    ? editedByPath[selectedPath]
+    : (viewData?.content ?? viewData?.modified_content ?? '');
 
   // Список изменений: грузим на маунте и на каждый refreshKey.
   useEffect(() => {

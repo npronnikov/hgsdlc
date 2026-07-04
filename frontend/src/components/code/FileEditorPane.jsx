@@ -180,7 +180,7 @@ export default function FileEditorPane({
             <DiffViewer
               mode="file"
               language={viewData?.language}
-              content={editable ? (editedContent ?? '') : (viewData?.content ?? null)}
+              content={editable ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
               readOnly={!editable}
               onChange={editable ? onEdit : undefined}
               binary={!!viewData?.is_binary}

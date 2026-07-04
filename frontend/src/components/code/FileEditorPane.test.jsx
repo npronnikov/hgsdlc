@@ -163,6 +163,18 @@ describe('FileEditorPane', () => {
     expect(screen.queryByTestId('diff-editor')).toBeNull();
   });
 
+  it('БАГ 1: Source-таб в readonly-режиме показывает modified_content, когда content отсутствует (файл открыт через openDiff)', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        editMode="readonly"
+        editedContent=""
+        viewData={{ patch: '', original_content: 'a', modified_content: 'hello MODIFIED', language: 'markdown' }}
+      />
+    );
+    expect(screen.getByTestId('editor')).toHaveValue('hello MODIFIED');
+  });
+
   it('FF1: при реальном переходе viewMode на "diff" таб всё же следует за ним', () => {
     const diffProps = {
       ...base,

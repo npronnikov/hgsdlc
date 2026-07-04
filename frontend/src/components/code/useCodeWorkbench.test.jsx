@@ -70,4 +70,14 @@ describe('useCodeWorkbench', () => {
     await act(async () => { await result.current.save(); });
     expect(ds.saveFile).not.toHaveBeenCalled();
   });
+
+  it('БАГ 1: openDiff без content в ответе — editedContent берётся из modified_content (Source tab не пустой)', async () => {
+    ds.loadDiff.mockResolvedValueOnce({
+      patch: '', original_content: 'a', modified_content: 'hello MODIFIED', isForm: false,
+    });
+    const { result } = renderHook(() => useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'buffered' }));
+    await act(async () => { await result.current.openDiff('README.md'); });
+    expect(result.current.editedContent).toBe('hello MODIFIED');
+    expect(result.current.isDirty).toBe(false);
+  });
 });
