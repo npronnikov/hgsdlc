@@ -1,7 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 
 // findBy/waitFor дефолтно ждут 1000ms — под нагрузкой CI этого мало. Поднимаем глобально.
 configure({ asyncUtilTimeout: 5000 });
