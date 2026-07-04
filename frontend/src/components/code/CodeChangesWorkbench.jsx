@@ -172,6 +172,7 @@ export default function CodeChangesWorkbench({
         forms={forms}
         decorations={decorations}
         contextMenu={contextMenu}
+        isActionFile={!!actionPathSet && actionPathSet.has(wb.selectedPath)}
       />
     </div>
   );

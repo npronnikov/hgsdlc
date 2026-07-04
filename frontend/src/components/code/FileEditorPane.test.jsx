@@ -100,6 +100,23 @@ describe('FileEditorPane', () => {
     }
   });
 
+  it('editable action-файл открывается сразу в Source (редактируемым), а не в Preview', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        editMode="buffered"
+        selectedPath="docs/demo/diagram.mmd"
+        isActionFile
+        viewMode="diff"
+        hasChanges
+        viewData={{ original_content: 'a', modified_content: 'seq' }}
+      />
+    );
+    expect(screen.getByTestId('editor')).toBeInTheDocument();
+    expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false');
+    expect(screen.queryByTestId('file-preview')).toBeNull();
+  });
+
   it('markdown НЕ открывается в Preview по умолчанию (остаётся diff/source)', () => {
     render(
       <FileEditorPane

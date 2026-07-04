@@ -442,16 +442,31 @@ export function useGate({ runId, gateId, onResolved }) {
     return matchKey === undefined ? undefined : gateBuffer[matchKey];
   }, [gateBuffer]);
 
+  // Артефакт считается изменённым, если в буфере есть контент, отличный от исходного.
+  const isArtifactChanged = useCallback((artifact) => {
+    const content = bufferContentForArtifact(artifact);
+    return content !== undefined && content !== (artifact.content || '');
+  }, [bufferContentForArtifact]);
+
   const submitInput = async () => {
     if (!gate) return;
     const changedArtifacts = editableArtifacts
-      .map((artifact) => ({
-        artifact,
-        content: bufferContentForArtifact(artifact),
-      }))
-      .filter(({ content, artifact }) => content !== undefined && content !== (artifact.content || ''));
+      .filter(isArtifactChanged)
+      .map((artifact) => ({ artifact, content: bufferContentForArtifact(artifact) }));
+
+    // Pre-submit guard: обязательные (required) артефакты, которые ещё не изменены. Показываем
+    // явно, ЧТО нужно отредактировать, вместо сырого 422 «Required human_input artifact was not
+    // modified» от бэкенда.
+    const unmodifiedRequired = editableArtifacts.filter(
+      (artifact) => artifact && artifact.required && !isArtifactChanged(artifact),
+    );
+    if (unmodifiedRequired.length > 0) {
+      const names = unmodifiedRequired.map((artifact) => artifact.path).join(', ');
+      message.warning(`Перед отправкой нужно изменить обязательные файлы: ${names}`);
+      return;
+    }
     if (changedArtifacts.length === 0) {
-      message.warning('No editable artifacts changed');
+      message.warning('Нет изменённых артефактов для отправки');
       return;
     }
     for (const { content } of changedArtifacts) {

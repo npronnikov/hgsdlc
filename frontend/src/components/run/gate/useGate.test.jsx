@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
+import { message } from 'antd';
 import { apiRequest } from '../../../api/request.js';
 import { useGate } from './useGate.js';
 
@@ -97,6 +98,34 @@ describe('useGate', () => {
     await waitFor(() => expect(result.current.requiredPaths).toEqual(['input/questionnaire.json']));
     // авто-открывается обязательный артефакт, а не backend-фокус '.gitignore' и не первый editable
     expect(result.current.defaultFocusPath).toBe('input/questionnaire.json');
+  });
+
+  it('submitInput блокирует отправку и называет необизменённые обязательные файлы', async () => {
+    const inputGate = {
+      gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',
+      status: 'awaiting_input', assignee_role: '', resource_version: 1,
+      payload: {
+        user_instructions: 'fill',
+        human_input_artifacts: [
+          { artifact_key: 'diagram', path: 'docs/demo/diagram.mmd', scope: 'run', required: true, content: 'seq', workspace_path: 'docs/demo/diagram.mmd' },
+        ],
+      },
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: inputGate };
+      if (path === '/gates/gate-1/changes') return { git_changes: [{ path: 'docs/demo/diagram.mmd', status: 'untracked' }], git_summary: { files_changed: 1, added_lines: 0, removed_lines: 0 } };
+      return {};
+    });
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate?.gate_id).toBe('gate-1'));
+
+    await act(async () => { await result.current.submitInput(); });
+
+    // отправки не было + предупреждение назвало файл
+    expect(apiRequest.mock.calls.some(([p]) => p === '/gates/gate-1/submit-input')).toBe(false);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('docs/demo/diagram.mmd'));
+    warnSpy.mockRestore();
   });
 
   it('approve шлёт POST с expected_gate_version и зовёт onResolved', async () => {

@@ -77,6 +77,10 @@ export default function FileEditorPane({
   // редакторе с выделением ({ selectedText, range, path }), рендерит пункт «Request Rework».
   decorations,
   contextMenu,
+  // Текущий файл — тот, где ждём действия пользователя (обязательный editable-артефакт input-гейта).
+  // Такой файл открываем сразу в редактируемом Source, а не в Preview/Diff, чтобы правку можно было
+  // внести без ручного переключения вкладки (иначе пользователь «редактирует» превью впустую).
+  isActionFile = false,
 }) {
   const editable = editMode !== 'readonly';
   const isFormRecord = forms && !!viewData?.isForm;
@@ -85,11 +89,16 @@ export default function FileEditorPane({
   const canDiff = !isFormRecord && hasChanges && !!selectedPath;
   const [reworkMenu, setReworkMenu] = useState({ open: false, x: 0, y: 0, ctx: null });
 
+  // Файл, ждущий действия и редактируемый, всегда открываем в Source (чтобы сразу редактировать).
+  const openEditable = editable && isActionFile && !isFormRecord;
   // Визуальные форматы (mermaid .mmd, .dbml, изображения svg/png/jpeg) открываем сразу в Preview —
-  // их редко смотрят как исходник/дифф. Markdown исключён: его чаще читают как текст/дифф.
-  const previewFirst = canPreview && previewKind !== 'markdown';
+  // их редко смотрят как исходник/дифф. Markdown исключён: его чаще читают как текст/дифф. Для
+  // action-файла Preview не навязываем (нужно редактировать).
+  const previewFirst = canPreview && previewKind !== 'markdown' && !openEditable;
 
-  const defaultTab = previewFirst ? 'preview' : (viewMode === 'diff' && canDiff ? 'diff' : 'source');
+  const defaultTab = openEditable
+    ? 'source'
+    : (previewFirst ? 'preview' : (viewMode === 'diff' && canDiff ? 'diff' : 'source'));
   const [activeTab, setActiveTab] = useState(defaultTab);
 
   // Tracks the previous selectedPath/viewMode so the effect below can tell a real *transition*
