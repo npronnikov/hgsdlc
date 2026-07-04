@@ -1,32 +1,24 @@
 import { useEffect, useState } from 'react';
 import {
   Alert,
-  Button,
   Card,
   Col,
   ConfigProvider,
-  Drawer,
-  Input,
-  Progress,
   Row,
-  Space,
   Tag,
   Typography,
 } from 'antd';
-import {
-  CommentOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
 import HeaderBreadcrumbChipsPortal from '../HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../StatusTag.jsx';
 import CodeChangesWorkbench from '../code/CodeChangesWorkbench.jsx';
 import GateChat from './gate/GateChat.jsx';
 import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './gate/GateTakeoverPanel.jsx';
-import { RequestReworkModal, ReworkRequestList, ReworkPolicyControls } from './gate/GateReworkPanel.jsx';
+import { RequestReworkModal } from './gate/GateReworkPanel.jsx';
+import GateActionRail from './gate/GateActionRail.jsx';
 import { useGate } from './gate/useGate.js';
 import { EMPTY_REQUEST_DRAFT, resolvePortalContainer } from './gate/gateUtils.js';
 
-const { Title, Text } = Typography;
+const { Title } = Typography;
 
 export default function HumanGatePanel({ runId, gateId, onResolved, compact = false }) {
   const g = useGate({ runId, gateId, onResolved });
@@ -138,69 +130,59 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         </div>
       )}
 
-      <Card className="human-approval-summary">
-        <div className="human-approval-summary-row">
-          <Space size={16} wrap>
-            <Text strong>{summary.files_changed || 0} files changed</Text>
-            <Text style={{ color: '#16a34a' }}>+{summary.added_lines || 0}</Text>
-            <Text style={{ color: '#dc2626' }}>-{summary.removed_lines || 0}</Text>
-            <Tag>{summary.status_label || (isInput ? 'Awaiting input' : 'Ready for review')}</Tag>
-            {totalFiles > 0 && (
-              <span className="hg-viewed-progress">
-                <Progress
-                  percent={Math.round((viewedCount / totalFiles) * 100)}
-                  size="small"
-                  style={{ width: 100, marginBottom: 0 }}
-                  format={() => `${viewedCount}/${totalFiles}`}
-                />
-              </span>
-            )}
-          </Space>
-          {!isGateWaitingForAnotherRole && (
-            <Space className="human-approval-summary-actions">
-              <Button size="small" type="primary" icon={<CommentOutlined />} onClick={openChat}>Ask Agent</Button>
-              {isTakeoverInProgress && (
-                <Button size="small" icon={<ReloadOutlined />} onClick={refresh} loading={loading}>
-                  Pull Diff
-                </Button>
-              )}
-              {isApproval && !isTakeoverInProgress && (
-                <Button size="small" type="primary" onClick={() => setActiveActionPanel('approve')}>Approve</Button>
-              )}
-              {isInput && (
-                <Button
-                  size="small"
-                  onClick={submitInput}
-                  loading={submitting === 'submit'}
-                  type="primary"
-                >
-                  Submit input
-                </Button>
-              )}
-              {canUseRework && !isTakeoverInProgress && (
-                <Button size="small" type="default" danger onClick={() => setActiveActionPanel('rework')}>Rework</Button>
-              )}
-              {canStartTakeover && (
-                <Button
-                  size="small"
-                  onClick={() => setTakeoverPanelMode('start')}
-                >
-                  Human Takeover
-                </Button>
-              )}
-              {canContinueTakeover && (
-                <Button
-                  size="small"
-                  type="primary"
-                  onClick={() => setTakeoverPanelMode('continue')}
-                >
-                  End Takeover
-                </Button>
-              )}
-            </Space>
-          )}
-        </div>
-      </Card>
+      <GateActionRail
+        summary={summary}
+        viewedCount={viewedCount}
+        totalFiles={totalFiles}
+        isGateWaitingForAnotherRole={isGateWaitingForAnotherRole}
+        isApproval={isApproval}
+        isInput={isInput}
+        canUseRework={canUseRework}
+        isTakeoverInProgress={isTakeoverInProgress}
+        canStartTakeover={canStartTakeover}
+        canContinueTakeover={canContinueTakeover}
+        submitting={submitting}
+        loading={loading}
+        onAskAgent={openChat}
+        onPullDiff={refresh}
+        onApproveOpen={() => setActiveActionPanel('approve')}
+        onReworkOpen={() => setActiveActionPanel('rework')}
+        onSubmitInput={submitInput}
+        onTakeoverStart={() => setTakeoverPanelMode('start')}
+        onTakeoverEnd={() => setTakeoverPanelMode('continue')}
+        activeActionPanel={activeActionPanel}
+        onActionPanelClose={() => setActiveActionPanel(null)}
+        approveComment={approveComment}
+        onApproveCommentChange={setApproveComment}
+        onApprove={async () => {
+          const ok = await approve();
+          if (!ok) return;
+          setActiveActionPanel(null);
+        }}
+        reworkComment={reworkComment}
+        onReworkCommentChange={setReworkComment}
+        reworkInstruction={reworkInstruction}
+        onReworkInstructionChange={setReworkInstruction}
+        reworkRequests={reworkRequests}
+        onRemoveReworkRequest={removeReworkRequest}
+        canSubmitRework={canSubmitRework}
+        onRequestRework={async () => {
+          const ok = await requestRework();
+          if (!ok) return;
+          setActiveActionPanel(null);
+        }}
+        keepChanges={keepChanges}
+        onKeepChangesToggle={handleKeepChangesToggle}
+        reworkMode={reworkMode}
+        reworkDiscardBlocked={reworkDiscardBlocked}
+        reworkDiscardBlockedReason={reworkDiscardBlockedReason}
+        showSessionPolicySelector={showSessionPolicySelector}
+        reworkSessionPolicy={reworkSessionPolicy}
+        onSessionPolicyChange={setReworkSessionPolicy}
+        effectiveSessionPolicy={effectiveSessionPolicy}
+        isSharedRunSessionMode={isSharedRunSessionMode}
+        getContainer={portalContainer || document.body}
+      />
 
       <Row gutter={[16, 16]} className="human-gate-main-row">
         <Col xs={24} lg={6} className="human-gate-sidebar-col">
@@ -261,118 +243,6 @@ export default function HumanGatePanel({ runId, gateId, onResolved, compact = fa
         }}
         getContainer={portalContainer || document.body}
       />
-
-      <Drawer
-        title={activeActionPanel === 'approve' ? 'Approve Project Changes' : 'Request Project Rework'}
-        placement="right"
-        width={460}
-        getContainer={portalContainer || document.body}
-        open={activeActionPanel !== null}
-        onClose={() => setActiveActionPanel(null)}
-      >
-        <div className="human-gate-drawer-content">
-          <div className="human-gate-drawer-body">
-            <div className="human-gate-drawer-hero">
-              <Text className="human-gate-drawer-kicker">Current action</Text>
-              <Text className="human-gate-drawer-title">
-                {activeActionPanel === 'approve'
-                  ? 'You are approving this human gate.'
-                  : 'You are requesting rework for this human gate.'}
-              </Text>
-              {activeActionPanel === 'rework' && keepChanges && (
-                <Text className="human-gate-drawer-alert is-danger">
-                  Attention! All current changes will be committed; next gates will show only requested modifications.
-                </Text>
-              )}
-              {activeActionPanel === 'rework' && !keepChanges && (
-                <Text className="human-gate-drawer-alert is-warning">
-                  Attention! Changes will be rolled back to the latest checkpoint before rework.
-                </Text>
-              )}
-            </div>
-
-            {activeActionPanel === 'approve' && (
-              <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                <Text className="muted">Comment</Text>
-                <Input.TextArea
-                  rows={4}
-                  value={approveComment}
-                  onChange={(event) => setApproveComment(event.target.value)}
-                />
-              </Space>
-            )}
-
-            {activeActionPanel === 'rework' && (
-              <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                {canUseRework && (
-                  <>
-                    <Text className="muted">Rework requests</Text>
-                    <ReworkRequestList requests={reworkRequests} onRemove={removeReworkRequest} />
-                  </>
-                )}
-
-                <Text className="muted">Instruction</Text>
-                <Input.TextArea
-                  rows={3}
-                  value={reworkInstruction}
-                  onChange={(event) => setReworkInstruction(event.target.value)}
-                />
-
-                <ReworkPolicyControls
-                  keepChanges={keepChanges}
-                  onKeepChangesToggle={handleKeepChangesToggle}
-                  submitting={submitting}
-                  reworkMode={reworkMode}
-                  reworkDiscardBlocked={reworkDiscardBlocked}
-                  reworkDiscardBlockedReason={reworkDiscardBlockedReason}
-                  showSessionPolicySelector={showSessionPolicySelector}
-                  reworkSessionPolicy={reworkSessionPolicy}
-                  onSessionPolicyChange={setReworkSessionPolicy}
-                  effectiveSessionPolicy={effectiveSessionPolicy}
-                  isSharedRunSessionMode={isSharedRunSessionMode}
-                />
-
-                <Text className="muted">Comment</Text>
-                <Input.TextArea
-                  rows={2}
-                  value={reworkComment}
-                  onChange={(event) => setReworkComment(event.target.value)}
-                />
-              </Space>
-            )}
-          </div>
-
-          <div className="human-gate-drawer-footer">
-            {activeActionPanel === 'approve' && (
-              <Button
-                type="primary"
-                onClick={async () => {
-                  const ok = await approve();
-                  if (!ok) return;
-                  setActiveActionPanel(null);
-                }}
-                loading={submitting === 'approve'}
-              >
-                Approve
-              </Button>
-            )}
-            {activeActionPanel === 'rework' && (
-              <Button
-                type="default"
-                onClick={async () => {
-                  const ok = await requestRework();
-                  if (!ok) return;
-                  setActiveActionPanel(null);
-                }}
-                loading={submitting === 'rework'}
-                disabled={!canSubmitRework}
-              >
-                Request rework
-              </Button>
-            )}
-          </div>
-        </div>
-      </Drawer>
 
       <GateTakeoverPanel
         mode={takeoverPanelMode}
