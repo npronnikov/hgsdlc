@@ -450,6 +450,13 @@ export function useGate({ runId, gateId, onResolved }) {
 
   const submitInput = async () => {
     if (!gate) return;
+    // У гейта вообще нет редактируемых артефактов → редактировать/отправлять нечего. Частая причина —
+    // input-нода не объявила артефакты как modifiable в execution_context (или они не сматериализовались).
+    // Файлы в списке всё равно можно править (buffered), но submit их не учитывает — поясняем явно.
+    if (editableArtifacts.length === 0) {
+      message.warning('У этого гейта нет редактируемых артефактов. Проверь input-ноду: артефакты в execution_context должны быть modifiable: true и производиться исходной нодой.');
+      return;
+    }
     const changedArtifacts = editableArtifacts
       .filter(isArtifactChanged)
       .map((artifact) => ({ artifact, content: bufferContentForArtifact(artifact) }));

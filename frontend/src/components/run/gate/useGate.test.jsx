@@ -128,6 +128,28 @@ describe('useGate', () => {
     warnSpy.mockRestore();
   });
 
+  it('submitInput поясняет, что у гейта нет редактируемых артефактов', async () => {
+    const inputGate = {
+      gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',
+      status: 'awaiting_input', assignee_role: '', resource_version: 1,
+      payload: { user_instructions: 'fill', human_input_artifacts: [] },
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: inputGate };
+      if (path === '/gates/gate-1/changes') return { git_changes: [{ path: 'src/demo/Sample.java', status: 'modified' }], git_summary: { files_changed: 1, added_lines: 0, removed_lines: 0 } };
+      return {};
+    });
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate?.gate_id).toBe('gate-1'));
+
+    await act(async () => { await result.current.submitInput(); });
+
+    expect(apiRequest.mock.calls.some(([p]) => p === '/gates/gate-1/submit-input')).toBe(false);
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('нет редактируемых артефактов'));
+    warnSpy.mockRestore();
+  });
+
   it('approve шлёт POST с expected_gate_version и зовёт onResolved', async () => {
     mockApi();
     const onResolved = vi.fn();
