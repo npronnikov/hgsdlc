@@ -20,7 +20,9 @@ vi.mock('./FilePreview.jsx', () => ({
   previewKindForPath: (path) => {
     if (!path) return null;
     if (path.endsWith('.md')) return 'markdown';
-    if (path.endsWith('.png')) return 'image';
+    if (path.endsWith('.mmd')) return 'mermaid';
+    if (path.endsWith('.dbml')) return 'dbml';
+    if (/\.(png|jpe?g|gif|webp|svg)$/.test(path)) return 'image';
     return null;
   },
 }));
@@ -80,6 +82,36 @@ describe('FileEditorPane', () => {
     expect(previewTab).toBeInTheDocument();
     fireEvent.click(previewTab);
     expect(screen.getByTestId('file-preview')).toHaveTextContent('preview:README.md');
+  });
+
+  it('визуальные форматы (mmd/dbml/svg/jpeg) открываются сразу в Preview, даже при наличии диффа', () => {
+    for (const p of ['docs/demo/diagram.mmd', 'docs/demo/schema.dbml', 'docs/demo/logo.svg', 'img/photo.jpeg']) {
+      const { unmount } = render(
+        <FileEditorPane
+          {...base}
+          selectedPath={p}
+          viewMode="diff"
+          hasChanges
+          viewData={{ original_content: 'a', modified_content: 'b' }}
+        />
+      );
+      expect(screen.getByTestId('file-preview')).toHaveTextContent(`preview:${p}`);
+      unmount();
+    }
+  });
+
+  it('markdown НЕ открывается в Preview по умолчанию (остаётся diff/source)', () => {
+    render(
+      <FileEditorPane
+        {...base}
+        selectedPath="README.md"
+        viewMode="diff"
+        hasChanges
+        viewData={{ original_content: 'a', modified_content: 'b' }}
+      />
+    );
+    expect(screen.queryByTestId('file-preview')).toBeNull();
+    expect(screen.getByTestId('diff-editor')).toBeInTheDocument();
   });
 
   it('не показывает таб Preview для файлов без поддержки preview', () => {

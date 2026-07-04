@@ -85,7 +85,11 @@ export default function FileEditorPane({
   const canDiff = !isFormRecord && hasChanges && !!selectedPath;
   const [reworkMenu, setReworkMenu] = useState({ open: false, x: 0, y: 0, ctx: null });
 
-  const defaultTab = viewMode === 'diff' && canDiff ? 'diff' : 'source';
+  // Визуальные форматы (mermaid .mmd, .dbml, изображения svg/png/jpeg) открываем сразу в Preview —
+  // их редко смотрят как исходник/дифф. Markdown исключён: его чаще читают как текст/дифф.
+  const previewFirst = canPreview && previewKind !== 'markdown';
+
+  const defaultTab = previewFirst ? 'preview' : (viewMode === 'diff' && canDiff ? 'diff' : 'source');
   const [activeTab, setActiveTab] = useState(defaultTab);
 
   // Tracks the previous selectedPath/viewMode so the effect below can tell a real *transition*
@@ -101,9 +105,9 @@ export default function FileEditorPane({
     const viewModeChanged = viewMode !== prevViewModeRef.current;
 
     if (pathChanged || viewModeChanged) {
-      // Real transition (new file selected, and/or parent-driven viewMode changed): follow
-      // viewMode, same as the initial defaultTab computation.
-      setActiveTab(viewMode === 'diff' && canDiff ? 'diff' : 'source');
+      // Real transition (new file selected, and/or parent-driven viewMode changed): follow the
+      // same default-tab rule as initial mount (preview-first for visual formats, else viewMode).
+      setActiveTab(defaultTab);
     } else if (activeTab === 'diff' && !canDiff) {
       // No transition — only invalidate the current tab if it became unavailable.
       setActiveTab('source');
