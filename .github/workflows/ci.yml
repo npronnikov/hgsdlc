@@ -85,6 +85,8 @@ jobs:
   e2e:
     name: E2E (Playwright)
     runs-on: ubuntu-latest
+    # Фоновый bootRun + preview + Playwright — страхуемся от зависаний (иначе дефолт 6ч).
+    timeout-minutes: 30
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_e2e }}
     needs: [backend, frontend]
     steps:
@@ -116,6 +118,10 @@ jobs:
       # Собрать фронт и поднять vite preview в фоне.
       - name: Build & preview frontend
         working-directory: frontend
+        # Prod-сборка (monaco/reactflow/antd) не влезает в дефолтный ~2GB heap Node на раннере
+        # (как и в job frontend) — иначе OOM-kill и preview на :4173 не поднимется.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           npm ci
           npm run build
