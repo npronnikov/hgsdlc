@@ -124,7 +124,10 @@ test.describe.serial('Suite E: rule publication', () => {
 
     // 4) Браузерная проверка на /#/rules: карточка правила показывает published-статус.
     // Список по умолчанию фильтрует lifecycleStatus=active — наше правило активно, видно.
-    await page.goto('/#/rules');
+    // ВАЖНО: агент прибиваем в URL (?codingAgent=claude). Иначе страница авто-подставляет
+    // дефолтного агента стенда из /settings/runtime (напр. qwen), и наше claude-правило
+    // отфильтровывается → "No rules found". Правило всегда создаётся как claude (ruleSaveBody).
+    await page.goto('/#/rules?codingAgent=claude');
     const searchInput = page.getByPlaceholder(/search/i).first();
     await searchInput.fill(teamRuleId);
     const card = page.locator('.resource-card.rule-card', { hasText: teamRuleId });
