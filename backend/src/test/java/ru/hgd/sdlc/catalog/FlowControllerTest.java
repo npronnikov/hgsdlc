@@ -6,17 +6,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.User;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -28,6 +34,12 @@ class FlowControllerTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     @Test
     void unauthenticatedGetFlowsReturns401() throws Exception {
@@ -111,6 +123,28 @@ class FlowControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void deprecateFlowReturns403ForTeamMember() throws Exception {
+        String username = "team-member-" + UUID.randomUUID().toString().substring(0, 8);
+        userRepository.save(User.builder()
+                .id(UUID.randomUUID())
+                .username(username)
+                .displayName(username)
+                .role(Role.TEAM_MEMBER)
+                .roles(Set.of(Role.TEAM_MEMBER))
+                .passwordHash(passwordEncoder.encode("secret"))
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build());
+        String token = login(username, "secret");
+        String flowId = "flow-ctrl-forbidden";
+
+        mockMvc.perform(post("/api/flows/{flowId}/deprecate", flowId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("forbidden"));
+    }
+
     private String minimalFlowYaml(String flowId) {
         return """
                 id: %s
@@ -136,9 +170,13 @@ class FlowControllerTest {
     }
 
     private String loginAsTestUser() throws Exception {
+        return login("test", "test");
+    }
+
+    private String login(String username, String password) throws Exception {
         String payload = objectMapper.writeValueAsString(Map.of(
-                "username", "test",
-                "password", "test"
+                "username", username,
+                "password", password
         ));
         String response = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
