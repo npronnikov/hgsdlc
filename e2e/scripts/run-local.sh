@@ -110,10 +110,14 @@ trap cleanup EXIT INT TERM
 # --- backend (H2, дефолтный профиль) ---
 if [[ "$SKIP_BACKEND" -eq 0 ]]; then
   echo "--- старт backend на :$BACKEND_PORT ---"
+  # ВАЖНО: порт/лог передаём через env, а НЕ через --args. Приложение использует
+  # Spring Shell, чей NonInteractiveShellRunner трактует program arguments как
+  # shell-команду ("No command found for '--server.port=...'"). Env-переменные
+  # Spring Boot биндит в server.port / logging.file.name, а Spring Shell их не видит.
   (
     cd "$REPO_ROOT/backend"
-    exec ./gradlew bootRun --no-daemon \
-      --args="--server.port=$BACKEND_PORT --logging.file.name=$RUN_DIR/backend-app.log"
+    exec env SERVER_PORT="$BACKEND_PORT" LOGGING_FILE_NAME="$RUN_DIR/backend-app.log" \
+      ./gradlew bootRun --no-daemon
   ) > "$RUN_DIR/backend.log" 2>&1 &
   PIDS+=("$!")
 fi
