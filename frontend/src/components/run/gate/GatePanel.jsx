@@ -219,6 +219,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
                   editMode="buffered"
                   actionPaths={isInput ? requiredPaths : null}
                   editablePaths={isInput ? editablePaths : null}
+                  editableTab={isInput}
                   viewedTracking
                   onViewedChange={handleViewedChange}
                   onSelectPath={setSelectedPath}

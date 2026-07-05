@@ -38,6 +38,10 @@ export default function CodeChangesWorkbench({
   // совпадающие с этими путями (объявленные modifiable-артефакты input-гейта); остальные — read-only.
   // null (по умолчанию) — без ограничения (вкладка Code, approval/takeover).
   editablePaths = null,
+  // human_input-гейт: показать переключатель списков [Editable | Changes] (Editable — первая
+  // опция и активна по умолчанию, показывает только editablePaths; Changes — полный wb.changes
+  // без editable-фильтра). По умолчанию false — human_approval и вкладка Code не затронуты.
+  editableTab = false,
   viewedTracking = false,
   onViewedChange,
   decorations,
@@ -47,7 +51,8 @@ export default function CodeChangesWorkbench({
   onBufferChange,
   focusPath,
 }) {
-  const [panel, setPanel] = useState('changes');
+  const hasEditableTab = editableTab && Array.isArray(editablePaths) && editablePaths.length > 0;
+  const [panel, setPanel] = useState(() => (hasEditableTab ? 'editable' : 'changes'));
   const [diffMode, setDiffMode] = useState('side-by-side');
   const [leftWidth, setLeftWidth] = useState(320);
   const [viewedPaths, setViewedPaths] = useState(() => new Set());
@@ -175,11 +180,23 @@ export default function CodeChangesWorkbench({
   const hasFilter = Array.isArray(filterPaths) && filterPaths.length > 0;
   const changesCount = hasFilter ? visibleChanges.length : wb.summary.filesChanged;
 
+  // Editable-панель (human_input): подмножество visibleChanges, совпадающее с декларированными
+  // editable-артефактами ноды. Считается независимо от текущего выбранного panel, т.к. нужна и
+  // для лейбла счётчика, и для самого списка при panel === 'editable'.
+  const editableChanges = useMemo(() => {
+    if (!hasEditableTab) return [];
+    return visibleChanges.filter((c) => matchesAnyEditablePath(c.path, editablePaths));
+  }, [hasEditableTab, visibleChanges, editablePaths]);
+
   const panelOptions = useMemo(() => {
-    const opts = [{ label: `Changes (${changesCount})`, value: 'changes' }];
+    const opts = [];
+    if (hasEditableTab) opts.push({ label: `Editable (${editableChanges.length})`, value: 'editable' });
+    opts.push({ label: `Changes (${changesCount})`, value: 'changes' });
     if (showFullTree) opts.push({ label: 'Files', value: 'tree' });
     return opts;
-  }, [changesCount, showFullTree]);
+  }, [hasEditableTab, editableChanges.length, changesCount, showFullTree]);
+
+  const listChanges = panel === 'editable' ? editableChanges : visibleChanges;
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase);
 
@@ -195,16 +212,16 @@ export default function CodeChangesWorkbench({
           </Space>
         </div>
         <div style={{ flex: 1, minHeight: 0 }}>
-          {panel === 'changes' ? (
+          {panel === 'tree' ? (
+            <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
+          ) : (
             <ChangedFilesList
-              changes={visibleChanges}
+              changes={listChanges}
               selectedPath={wb.selectedPath}
               onSelect={onSelectChange}
               dirtyPaths={dirtyPaths}
               actionPaths={actionPathSet}
             />
-          ) : (
-            <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
           )}
         </div>
       </div>
