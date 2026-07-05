@@ -49,9 +49,6 @@
       "Edit(./.env)",
       "Edit(./.env.*)",
       "Edit(./secrets/**)",
-      "Bash(curl *)",
-      "Bash(wget *)",
-      "Bash(psql *)",
       "Bash(dropdb *)",
       "Bash(git push *)",
       "Bash(rm -rf *)"

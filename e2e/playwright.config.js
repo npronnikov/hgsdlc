@@ -10,7 +10,7 @@ export default defineConfig({
   globalSetup: './global-setup.js',
   use: {
     baseURL: process.env.E2E_BASE_URL || 'http://localhost:4173',
-    storageState: 'storageState.json',
+    storageState: process.env.E2E_STORAGE_STATE || 'storageState.json',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',

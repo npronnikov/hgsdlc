@@ -6,8 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const AUTH_DIR = resolve(__dirname, '../.auth');
-const STORAGE_STATE_PATH = resolve(__dirname, '../storageState.json');
+// Пути можно переопределить через env (parallel e2e — каждый прогон в своём каталоге),
+// иначе — исторические дефолты в каталоге e2e/.
+const AUTH_DIR = process.env.E2E_AUTH_DIR
+  ? resolve(process.env.E2E_AUTH_DIR)
+  : resolve(__dirname, '../.auth');
+const STORAGE_STATE_PATH = process.env.E2E_STORAGE_STATE
+  ? resolve(process.env.E2E_STORAGE_STATE)
+  : resolve(__dirname, '../storageState.json');
 
 function adminToken() {
   const state = JSON.parse(readFileSync(STORAGE_STATE_PATH, 'utf8'));
