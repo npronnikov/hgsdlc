@@ -1,6 +1,6 @@
 {
   "data" : {
-    "focus_file_path" : "README.md",
+    "focus_file_path" : ".hgsdlc/nodes/implement-change/attempt-1/summary.md",
     "gate_id" : "<uuid>",
     "gate_kind" : "human_approval",
     "gate_status" : "awaiting_decision",
@@ -8,18 +8,27 @@
       "added" : 1,
       "is_binary" : false,
       "path" : "README.md",
+      "produced" : false,
       "removed" : 0,
       "status" : "modified"
     }, {
       "added" : 7,
       "is_binary" : false,
       "path" : ".gitignore",
+      "produced" : false,
+      "removed" : 0,
+      "status" : "untracked"
+    }, {
+      "added" : 22,
+      "is_binary" : false,
+      "path" : ".hgsdlc/nodes/implement-change/attempt-1/summary.md",
+      "produced" : true,
       "removed" : 0,
       "status" : "untracked"
     } ],
     "git_summary" : {
-      "added_lines" : 8,
-      "files_changed" : 2,
+      "added_lines" : 30,
+      "files_changed" : 3,
       "removed_lines" : 0,
       "status_label" : "Ready for review"
     },

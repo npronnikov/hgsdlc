@@ -198,7 +198,8 @@ public class RuntimeRestMapper {
                                 item.status(),
                                 item.added(),
                                 item.removed(),
-                                item.binary()
+                                item.binary(),
+                                item.produced()
                         ))
                         .toList(),
                 new RuntimeController.GitSummaryResponse(

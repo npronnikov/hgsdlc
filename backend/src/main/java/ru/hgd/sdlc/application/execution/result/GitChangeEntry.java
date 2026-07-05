@@ -5,6 +5,7 @@ public record GitChangeEntry(
         String status,
         int added,
         int removed,
-        boolean binary
+        boolean binary,
+        boolean produced
 ) {}
 

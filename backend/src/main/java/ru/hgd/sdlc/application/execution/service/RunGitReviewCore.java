@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -23,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Reusable, gate-agnostic git review operations for a run workspace.
@@ -49,19 +51,22 @@ public class RunGitReviewCore {
     private final ProcessExecutionPort processExecutionPort;
     private final WorkspacePort workspacePort;
     private final ObjectMapper objectMapper;
+    private final ProducedArtifactPaths producedArtifactPaths;
 
     public RunGitReviewCore(
             SettingsService settingsService,
             RunWorkspacePaths runWorkspacePaths,
             ProcessExecutionPort processExecutionPort,
             WorkspacePort workspacePort,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ProducedArtifactPaths producedArtifactPaths
     ) {
         this.settingsService = settingsService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.processExecutionPort = processExecutionPort;
         this.workspacePort = workspacePort;
         this.objectMapper = objectMapper;
+        this.producedArtifactPaths = producedArtifactPaths;
     }
 
     /** Comparison baseline for change listing and diffing. */
@@ -76,25 +81,80 @@ public class RunGitReviewCore {
     /** Diff of a single file: sanitized path, unified patch, and both sides' content. */
     public record FileDiff(String path, String patch, String originalContent, String modifiedContent) {}
 
+    // .hgsdlc/** — приватная директория рантайма (промпт-контекст нод, снапшоты step-summary и т.п.).
+    // Она по-прежнему исключается из КОММИТОВ (":(top,exclude).hgsdlc/**" в RunBranchSyncService,
+    // CheckpointService, GateApproveCommitService, RunPublishService), но начиная с этой задачи
+    // display != commit: список изменений гейта/code-редактора её больше не скрывает — пользователь
+    // должен видеть рантайм-артефакты в ревью, просто они не попадут в его репозиторий на approve
+    // (см. docs/superpowers/specs/2026-07-05-hgsdlc-visibility-produced-artifacts-design.md).
     public List<GitChangeEntry> listChanges(RunEntity run, DiffBase base) {
-        List<GitChangeEntry> changes = base instanceof RangeBase range
-                ? listRangeChanges(run, range.baseRef(), range.headRef())
-                : listWorkingTreeChanges(run, ((WorkingTreeBase) base).ref());
-        return changes.stream()
-                .filter((change) -> !isRuntimeInternalPath(change.path()))
-                .toList();
+        Set<String> producedSet = producedArtifactPaths.declaredForRun(run);
+        return base instanceof RangeBase range
+                ? listRangeChanges(run, range.baseRef(), range.headRef(), producedSet)
+                : listWorkingTreeChanges(run, ((WorkingTreeBase) base).ref(), producedSet);
     }
 
-    // .hgsdlc/** — приватная директория рантайма (промпт-контекст нод, снапшоты step-summary и т.п.).
-    // Она исключается из коммитов (":(top,exclude).hgsdlc/**") и не должна попадать ни в один список
-    // изменений для ревью: в гейте её файлы засоряют список, ломают preview (диаграммы/изображения —
-    // это на самом деле prompt-context) и ложно подсвечиваются как editable по суффикс-матчингу.
-    private static boolean isRuntimeInternalPath(String path) {
-        if (path == null) {
+    /**
+     * Whether a change path matches the run's declared {@code produced_artifacts} union.
+     *
+     * <p>Matching rules:
+     * <ul>
+     *   <li>exact string equality — covers {@code scope=project} entries, which are already
+     *       workspace-root-relative and match the change path as-is.</li>
+     *   <li>run-scope prefix/suffix match — {@link ProducedArtifactPaths} returns {@code scope=run}
+     *       entries as the attempt-agnostic {@code .hgsdlc/nodes/<nodeId>/<path>} (the attempt number
+     *       is only known per node-execution, not for a statically declared node), while the actual
+     *       materialized file lives at {@code .hgsdlc/nodes/<nodeId>/attempt-<n>/<path>}. A declared
+     *       entry therefore matches a change path when the change path starts with the declared
+     *       entry's {@code .hgsdlc/nodes/<nodeId>/} prefix and ends with the declared entry's
+     *       {@code <path>} suffix (with an attempt segment — {@code attempt-<n>} — in between).</li>
+     * </ul>
+     */
+    private static boolean isProduced(String changePath, Set<String> producedSet) {
+        if (changePath == null || producedSet.isEmpty()) {
             return false;
         }
-        String normalized = path.replace('\\', '/');
-        return normalized.equals(".hgsdlc") || normalized.startsWith(".hgsdlc/");
+        if (producedSet.contains(changePath)) {
+            return true;
+        }
+        for (String declared : producedSet) {
+            if (matchesRunScopeArtifact(changePath, declared)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesRunScopeArtifact(String changePath, String declared) {
+        if (!declared.startsWith(".hgsdlc/nodes/")) {
+            return false;
+        }
+        // declared = ".hgsdlc/nodes/<nodeId>/<path>" — split into the node prefix
+        // (".hgsdlc/nodes/<nodeId>/") and the declared artifact's relative <path> suffix.
+        String remainder = declared.substring(".hgsdlc/nodes/".length());
+        int slashIndex = remainder.indexOf('/');
+        if (slashIndex < 0) {
+            return false;
+        }
+        String nodeId = remainder.substring(0, slashIndex);
+        String declaredRelativePath = remainder.substring(slashIndex + 1);
+        if (declaredRelativePath.isEmpty()) {
+            return false;
+        }
+        String nodePrefix = ".hgsdlc/nodes/" + nodeId + "/";
+        if (!changePath.startsWith(nodePrefix)) {
+            return false;
+        }
+        // changePath = ".hgsdlc/nodes/<nodeId>/attempt-<n>/<path>" — strip the node prefix, then
+        // require the remaining segment to be "attempt-<n>/<declaredRelativePath>".
+        String afterNodePrefix = changePath.substring(nodePrefix.length());
+        int attemptSlashIndex = afterNodePrefix.indexOf('/');
+        if (attemptSlashIndex < 0) {
+            return false;
+        }
+        String attemptSegment = afterNodePrefix.substring(0, attemptSlashIndex);
+        String afterAttemptSegment = afterNodePrefix.substring(attemptSlashIndex + 1);
+        return attemptSegment.startsWith("attempt-") && afterAttemptSegment.equals(declaredRelativePath);
     }
 
     public FileDiff buildFileDiff(RunEntity run, DiffBase base, String path) {
@@ -149,7 +209,7 @@ public class RunGitReviewCore {
         );
     }
 
-    private List<GitChangeEntry> listWorkingTreeChanges(RunEntity run, String ref) {
+    private List<GitChangeEntry> listWorkingTreeChanges(RunEntity run, String ref, Set<String> producedSet) {
         CommandResult trackedResult = runGitQuery(
                 run,
                 List.of("git", "diff", "--name-status", "--find-renames", ref, "--")
@@ -180,7 +240,10 @@ public class RunGitReviewCore {
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
-            result.add(new GitChangeEntry(trackedChange.path(), trackedChange.status(), added, removed, binary));
+            result.add(new GitChangeEntry(
+                    trackedChange.path(), trackedChange.status(), added, removed, binary,
+                    isProduced(trackedChange.path(), producedSet)
+            ));
         }
 
         CommandResult untrackedResult = runGitQuery(run, List.of("git", "ls-files", "--others", "--exclude-standard"));
@@ -201,13 +264,15 @@ public class RunGitReviewCore {
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
-            result.add(new GitChangeEntry(path, "untracked", added, removed, binary));
+            result.add(new GitChangeEntry(path, "untracked", added, removed, binary, isProduced(path, producedSet)));
         }
 
         return result;
     }
 
-    private List<GitChangeEntry> listRangeChanges(RunEntity run, String baseRevision, String headRevision) {
+    private List<GitChangeEntry> listRangeChanges(
+            RunEntity run, String baseRevision, String headRevision, Set<String> producedSet
+    ) {
         String revisionRange = baseRevision + ".." + headRevision;
         CommandResult trackedResult = runGitQuery(
                 run,
@@ -232,7 +297,10 @@ public class RunGitReviewCore {
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
-            result.add(new GitChangeEntry(trackedChange.path(), trackedChange.status(), added, removed, binary));
+            result.add(new GitChangeEntry(
+                    trackedChange.path(), trackedChange.status(), added, removed, binary,
+                    isProduced(trackedChange.path(), producedSet)
+            ));
         }
         return result;
     }

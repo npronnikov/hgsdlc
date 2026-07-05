@@ -397,7 +397,7 @@ public class RuntimeController {
                 result.diffBase(),
                 result.workspaceReady(),
                 result.changes().stream()
-                        .map((c) -> new GitChangeResponse(c.path(), c.status(), c.added(), c.removed(), c.binary()))
+                        .map((c) -> new GitChangeResponse(c.path(), c.status(), c.added(), c.removed(), c.binary(), c.produced()))
                         .toList(),
                 result.filesChanged(),
                 result.added(),
@@ -855,7 +855,8 @@ public class RuntimeController {
             @JsonProperty("status") String status,
             @JsonProperty("added") int added,
             @JsonProperty("removed") int removed,
-            @JsonProperty("is_binary") boolean binary
+            @JsonProperty("is_binary") boolean binary,
+            @JsonProperty("produced") boolean produced
     ) {}
 
     public record GitSummaryResponse(

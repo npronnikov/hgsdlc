@@ -54,7 +54,7 @@ class RunCodeViewServiceTest {
         RunEntity run = readyRun("base-sha");
         List<GitChangeEntry> many = new ArrayList<>();
         for (int i = 0; i < RunCodeViewService.MAX_CHANGES + 25; i++) {
-            many.add(new GitChangeEntry("file-" + i + ".txt", "modified", 1, 0, false));
+            many.add(new GitChangeEntry("file-" + i + ".txt", "modified", 1, 0, false, false));
         }
         when(core.listChanges(eq(run), any())).thenReturn(many);
 
