@@ -380,7 +380,7 @@ public class RuntimeController {
                 result.nodes().stream()
                         .map((node) -> new RunTreeNodeResponse(
                                 node.name(), node.path(), node.kind(), node.expandable(),
-                                node.sizeBytes(), node.binary(), node.changeStatus()
+                                node.sizeBytes(), node.binary(), node.changeStatus(), node.produced()
                         ))
                         .toList()
         );
@@ -901,7 +901,8 @@ public class RuntimeController {
             @JsonProperty("expandable") boolean expandable,
             @JsonProperty("size_bytes") Long sizeBytes,
             @JsonProperty("is_binary") Boolean binary,
-            @JsonProperty("change_status") String changeStatus
+            @JsonProperty("change_status") String changeStatus,
+            @JsonProperty("produced") boolean produced
     ) {}
 
     public record RunChangesResponse(

@@ -65,7 +65,7 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
-    void treeListsWorkspaceFilesAndExcludesInternalDirs() throws Exception {
+    void treeListsWorkspaceFilesAndAlwaysHidesGit() throws Exception {
         String baseSha = initRepoWithChanges(repo("tree"));
         RunEntity run = createRun(repo("tree"), baseSha);
 
@@ -83,12 +83,121 @@ class RunCodeEditorEndpointTest {
         Assertions.assertTrue(byName.containsKey("README.md"), "README.md present");
         Assertions.assertTrue(byName.containsKey("src"), "src dir present");
         Assertions.assertTrue(byName.containsKey("newfile.txt"), "untracked file present");
-        Assertions.assertFalse(byName.containsKey(".git"), ".git hidden");
-        Assertions.assertFalse(byName.containsKey(".hgsdlc"), ".hgsdlc hidden");
+        Assertions.assertFalse(byName.containsKey(".git"), ".git always hidden");
         Assertions.assertEquals("dir", byName.get("src").path("kind").asText());
         Assertions.assertEquals("file", byName.get("README.md").path("kind").asText());
         Assertions.assertEquals("modified", byName.get("README.md").path("change_status").asText());
         Assertions.assertEquals("untracked", byName.get("newfile.txt").path("change_status").asText());
+    }
+
+    @Test
+    void treeShowsHgsdlcWhenNotGitIgnored() throws Exception {
+        // initRepoWithChanges() adds ".hgsdlc/" to .git/info/exclude, mirroring production
+        // bootstrap. Display != commit-exclusion (see
+        // docs/superpowers/specs/2026-07-05-hgsdlc-visibility-produced-artifacts-design.md): since
+        // .hgsdlc IS gitignored here, it stays hidden from the tree in this scenario.
+        Path repo = repo("hgsdlc-ignored");
+        String baseSha = initRepoWithChanges(repo);
+        Files.createDirectories(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1"));
+        Files.writeString(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1/step-summary.json"), "{}\n",
+                StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, baseSha);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+        Assertions.assertFalse(byName.containsKey(".hgsdlc"), ".hgsdlc still hidden while gitignored");
+    }
+
+    @Test
+    void treeShowsHgsdlcWhenGitignoreDoesNotExcludeIt() throws Exception {
+        // A workspace where .hgsdlc is NOT covered by any gitignore mechanism: it must now be
+        // visible in the tree (the hardcoded ALWAYS_HIDDEN entry for .hgsdlc was removed).
+        Path repo = repo("hgsdlc-visible");
+        Files.createDirectories(repo);
+        runGit(repo, "init");
+        runGit(repo, "config", "user.email", "code-editor-test@example.com");
+        runGit(repo, "config", "user.name", "Code Editor Test");
+        Files.writeString(repo.resolve("README.md"), "line1\n", StandardCharsets.UTF_8);
+        runGit(repo, "add", ".");
+        runGit(repo, "commit", "-m", "baseline");
+        String baseSha = runGit(repo, "rev-parse", "HEAD").trim();
+        Files.createDirectories(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1"));
+        Files.writeString(repo.resolve(".hgsdlc/nodes/demo-node/attempt-1/step-summary.json"), "{}\n",
+                StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, baseSha);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+        Assertions.assertTrue(byName.containsKey(".hgsdlc"), ".hgsdlc visible when not gitignored");
+        Assertions.assertFalse(byName.containsKey(".git"), ".git still always hidden");
+    }
+
+    @Test
+    void treeHidesGitignoredPath() throws Exception {
+        Path repo = repo("gitignore");
+        String baseSha = initRepoWithChanges(repo);
+        Files.writeString(repo.resolve(".gitignore"), "build.log\n", StandardCharsets.UTF_8);
+        Files.writeString(repo.resolve("build.log"), "noise\n", StandardCharsets.UTF_8);
+        RunEntity run = createRun(repo, baseSha);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+        Assertions.assertFalse(byName.containsKey("build.log"), "gitignored file hidden from tree");
+        Assertions.assertTrue(byName.containsKey("README.md"), "non-ignored file still present");
+    }
+
+    @Test
+    void treeMarksProducedArtifactNode() throws Exception {
+        Path repo = repo("produced");
+        String baseSha = initRepoWithChanges(repo);
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .workBranch("codex/test")
+                .flowCanonicalName("test-flow@1.0")
+                .flowSnapshotJson("""
+                        {"nodes":[{"id":"node-1","produced_artifacts":[{"scope":"project","path":"README.md"}]}]}""")
+                .status(RunStatus.RUNNING)
+                .currentNodeId("node-1")
+                .featureRequest("editor test")
+                .workspaceRoot(repo.toAbsolutePath().toString())
+                .baseHeadSha(baseSha)
+                .createdBy("test")
+                .createdAt(Instant.now())
+                .build();
+        run = runRepository.save(run);
+
+        MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        JsonNode nodes = objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+        Assertions.assertTrue(byName.get("README.md").path("produced").asBoolean(),
+                "declared produced_artifacts path flagged in tree");
+        Assertions.assertFalse(byName.get("newfile.txt").path("produced").asBoolean(),
+                "non-produced path not flagged");
     }
 
     @Test

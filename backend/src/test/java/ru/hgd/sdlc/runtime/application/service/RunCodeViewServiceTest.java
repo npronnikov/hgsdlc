@@ -5,8 +5,10 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
+import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
+import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -14,7 +16,9 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,9 +35,11 @@ class RunCodeViewServiceTest {
     private final RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
     private final WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
     private final RunGitReviewCore core = Mockito.mock(RunGitReviewCore.class);
+    private final ProducedArtifactPaths producedArtifactPaths = Mockito.mock(ProducedArtifactPaths.class);
 
     private final RunCodeViewService service = new RunCodeViewService(
-            runRepository, runWorkspacePaths, workspacePort, core, new com.fasterxml.jackson.databind.ObjectMapper());
+            runRepository, runWorkspacePaths, workspacePort, core,
+            new com.fasterxml.jackson.databind.ObjectMapper(), producedArtifactPaths);
 
     private final Path projectRoot = Path.of("/ws").toAbsolutePath();
 
@@ -46,7 +52,117 @@ class RunCodeViewServiceTest {
         when(runWorkspacePaths.resolveRunScopeRoot(projectRoot)).thenReturn(projectRoot.resolve(".hgsdlc"));
         when(workspacePort.exists(projectRoot)).thenReturn(true);
         when(workspacePort.exists(projectRoot.resolve(".git"))).thenReturn(true);
+        when(core.listChanges(eq(run), any())).thenReturn(List.of());
+        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
+        when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
         return run;
+    }
+
+    /** Registers a flat (non-directory) set of files as the direct children of the project root. */
+    private void withRootChildren(RunEntity run, String... names) {
+        List<Path> children = new ArrayList<>();
+        for (String name : names) {
+            Path child = projectRoot.resolve(name);
+            children.add(child);
+            when(workspacePort.isDirectory(child)).thenReturn(false);
+        }
+        try {
+            when(workspacePort.listDirectChildren(projectRoot)).thenReturn(children);
+        } catch (java.io.IOException ex) {
+            throw new RuntimeException(ex);
+        }
+    }
+
+    @Test
+    void treeShowsHgsdlcWhenNotGitIgnored() {
+        RunEntity run = readyRun("base-sha");
+        when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
+        withRootChildren(run, ".hgsdlc", "README.md");
+        when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
+
+        RunCodeTreeResult result = service.listTree(run.getId(), null);
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertTrue(byName.containsKey(".hgsdlc"), ".hgsdlc must be visible when not gitignored");
+    }
+
+    @Test
+    void treeHidesGitIgnoredPath() {
+        RunEntity run = readyRun("base-sha");
+        when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
+        withRootChildren(run, "build.log", "README.md");
+        when(core.listGitIgnoredPaths(run)).thenReturn(Set.of("build.log"));
+
+        RunCodeTreeResult result = service.listTree(run.getId(), null);
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertFalse(byName.containsKey("build.log"), "gitignored file must be hidden from tree");
+        assertTrue(byName.containsKey("README.md"));
+    }
+
+    @Test
+    void treeAlwaysHidesGit() {
+        RunEntity run = readyRun("base-sha");
+        when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
+        withRootChildren(run, ".git", "README.md");
+        when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
+
+        RunCodeTreeResult result = service.listTree(run.getId(), null);
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertFalse(byName.containsKey(".git"), ".git must always be hidden");
+    }
+
+    @Test
+    void treeMarksProducedArtifactNode() {
+        RunEntity run = readyRun("base-sha");
+        when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
+        withRootChildren(run, "Sample.java", "README.md");
+        when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of("Sample.java"));
+
+        RunCodeTreeResult result = service.listTree(run.getId(), null);
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertTrue(byName.get("Sample.java").produced(), "declared produced_artifacts path must be flagged");
+        assertFalse(byName.get("README.md").produced(), "non-produced path must not be flagged");
+    }
+
+    @Test
+    void treeMarksRunScopeProducedArtifactUnderAttemptDirectory() {
+        RunEntity run = readyRun("base-sha");
+        when(workspacePort.isDirectory(projectRoot)).thenReturn(true);
+        String attemptRelPath = ".hgsdlc/nodes/review-node/attempt-1/step-summary.json";
+        Path attemptDir = projectRoot.resolve(".hgsdlc/nodes/review-node/attempt-1");
+        Path attemptFile = attemptDir.resolve("step-summary.json");
+        try {
+            when(workspacePort.listDirectChildren(projectRoot)).thenReturn(List.of(attemptDir.getParent().getParent()));
+        } catch (java.io.IOException ex) {
+            throw new RuntimeException(ex);
+        }
+        // Simplify: query listTree directly on the attempt directory instead of walking down from root.
+        when(workspacePort.exists(projectRoot.resolve(".hgsdlc/nodes/review-node/attempt-1"))).thenReturn(true);
+        when(workspacePort.isDirectory(attemptDir)).thenReturn(true);
+        when(workspacePort.isDirectory(attemptFile)).thenReturn(false);
+        try {
+            when(workspacePort.listDirectChildren(attemptDir)).thenReturn(List.of(attemptFile));
+        } catch (java.io.IOException ex) {
+            throw new RuntimeException(ex);
+        }
+        // Task 1 declares run-scope entries without the attempt-<n> segment.
+        when(producedArtifactPaths.declaredForRun(run))
+                .thenReturn(Set.of(".hgsdlc/nodes/review-node/step-summary.json"));
+
+        RunCodeTreeResult result = service.listTree(run.getId(), ".hgsdlc/nodes/review-node/attempt-1");
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertTrue(byName.get("step-summary.json").produced(), "run-scope attempt-N path must match declared path");
+        assertEquals(attemptRelPath, byName.get("step-summary.json").path());
     }
 
     @Test

@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
+import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -45,7 +46,7 @@ public class RunCodeViewService {
     static final long MAX_CONTENT_BYTES = 1_000_000L;
     static final int MAX_CHANGES = 2000;
     private static final int BINARY_PROBE_BYTES = 8000;
-    private static final Set<String> ALWAYS_HIDDEN = Set.of(".git", ".hgsdlc");
+    private static final Set<String> ALWAYS_HIDDEN = Set.of(".git");
 
     private static final Map<String, String> LANGUAGE_BY_EXTENSION = Map.ofEntries(
             Map.entry("java", "java"), Map.entry("kt", "kotlin"), Map.entry("js", "javascript"),
@@ -65,19 +66,22 @@ public class RunCodeViewService {
     private final WorkspacePort workspacePort;
     private final RunGitReviewCore gitReviewCore;
     private final ObjectMapper objectMapper;
+    private final ProducedArtifactPaths producedArtifactPaths;
 
     public RunCodeViewService(
             ExecutionRunRepository runRepository,
             RunWorkspacePaths runWorkspacePaths,
             WorkspacePort workspacePort,
             RunGitReviewCore gitReviewCore,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ProducedArtifactPaths producedArtifactPaths
     ) {
         this.runRepository = runRepository;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspacePort = workspacePort;
         this.gitReviewCore = gitReviewCore;
         this.objectMapper = objectMapper;
+        this.producedArtifactPaths = producedArtifactPaths;
     }
 
     @Transactional(readOnly = true)
@@ -123,6 +127,10 @@ public class RunCodeViewService {
         }
         String agentDir = gitReviewCore.excludedAgentDir(run);
         Set<String> managed = runtimeManagedPaths(run);
+        // Single batched git-ignore query per tree build (not per file) — see
+        // RunGitReviewCore#listGitIgnoredPaths.
+        Set<String> gitIgnored = gitReviewCore.listGitIgnoredPaths(run);
+        Set<String> produced = producedArtifactPaths.declaredForRun(run);
 
         List<Path> children;
         try {
@@ -141,17 +149,22 @@ public class RunCodeViewService {
             if (isRuntimeManaged(childRel, managed)) {
                 continue;
             }
-            String relPath = projectRoot.relativize(child).toString().replace('\\', '/');
             boolean directory = workspacePort.isDirectory(child);
+            if (isGitIgnored(childRel, directory, gitIgnored)) {
+                continue;
+            }
+            String relPath = childRel;
             if (directory) {
-                nodes.add(collapseDirectory(child, projectRoot, agentDir));
+                nodes.add(collapseDirectory(child, projectRoot, agentDir, gitIgnored));
                 continue;
             }
             Long size = safeSize(child);
             Boolean binary = size == null ? null : isBinary(child, size);
             GitChangeEntry change = changeByPath.get(relPath);
             nodes.add(new RunCodeTreeNode(
-                    name, relPath, "file", false, size, binary, change == null ? null : change.status()
+                    name, relPath, "file", false, size, binary,
+                    change == null ? null : change.status(),
+                    RunGitReviewCore.isProduced(relPath, produced)
             ));
         }
         nodes.sort(
@@ -159,6 +172,19 @@ public class RunCodeViewService {
                         .thenComparing(n -> n.name().toLowerCase(Locale.ROOT))
         );
         return new RunCodeTreeResult(true, relativeDir, nodes);
+    }
+
+    /**
+     * Whether a workspace-relative path is hidden by {@code .gitignore} (per the batched
+     * {@link RunGitReviewCore#listGitIgnoredPaths} query for this tree build). Directory entries in
+     * that set carry a trailing {@code /} (git's {@code --directory} collapsing), so a directory
+     * child matches on {@code path + "/"} while a file child matches on the exact path.
+     */
+    private boolean isGitIgnored(String relPath, boolean directory, Set<String> gitIgnored) {
+        if (gitIgnored.isEmpty()) {
+            return false;
+        }
+        return directory ? gitIgnored.contains(relPath + "/") : gitIgnored.contains(relPath);
     }
 
     @Transactional(readOnly = true)
@@ -279,11 +305,13 @@ public class RunCodeViewService {
      * stops as soon as a level has anything other than exactly one sub-directory. The node's path
      * points at the deepest directory, so expanding it lists that directory's children.
      */
-    private RunCodeTreeNode collapseDirectory(Path startDir, Path projectRoot, String agentDir) {
+    private RunCodeTreeNode collapseDirectory(
+            Path startDir, Path projectRoot, String agentDir, Set<String> gitIgnored
+    ) {
         Path current = startDir;
         StringBuilder name = new StringBuilder(current.getFileName().toString());
         for (int depth = 0; depth < 64; depth++) {
-            List<Path> visible = visibleChildren(current, agentDir);
+            List<Path> visible = visibleChildren(current, projectRoot, agentDir, gitIgnored);
             if (visible.size() != 1 || !workspacePort.isDirectory(visible.get(0))) {
                 break;
             }
@@ -291,15 +319,19 @@ public class RunCodeViewService {
             name.append('/').append(current.getFileName().toString());
         }
         String relPath = projectRoot.relativize(current).toString().replace('\\', '/');
-        return new RunCodeTreeNode(name.toString(), relPath, "dir", true, null, null, null);
+        return new RunCodeTreeNode(name.toString(), relPath, "dir", true, null, null, null, false);
     }
 
-    private List<Path> visibleChildren(Path dir, String agentDir) {
+    private List<Path> visibleChildren(Path dir, Path projectRoot, String agentDir, Set<String> gitIgnored) {
         try {
             List<Path> result = new ArrayList<>();
             for (Path child : workspacePort.listDirectChildren(dir)) {
                 String name = child.getFileName().toString();
                 if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
+                    continue;
+                }
+                String childRel = projectRoot.relativize(child).toString().replace('\\', '/');
+                if (isGitIgnored(childRel, workspacePort.isDirectory(child), gitIgnored)) {
                     continue;
                 }
                 result.add(child);

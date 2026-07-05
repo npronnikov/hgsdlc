@@ -109,8 +109,11 @@ public class RunGitReviewCore {
      *       entry's {@code .hgsdlc/nodes/<nodeId>/} prefix and ends with the declared entry's
      *       {@code <path>} suffix (with an attempt segment — {@code attempt-<n>} — in between).</li>
      * </ul>
+     *
+     * <p>Package-private (not {@code private}) so {@link RunCodeViewService} can reuse the identical
+     * matching semantics for the code tree's {@code produced} flag instead of duplicating this logic.
      */
-    private static boolean isProduced(String changePath, Set<String> producedSet) {
+    static boolean isProduced(String changePath, Set<String> producedSet) {
         if (changePath == null || producedSet.isEmpty()) {
             return false;
         }
@@ -311,6 +314,28 @@ public class RunGitReviewCore {
             return false;
         }
         return parseUntrackedPaths(result.stdout()).contains(path);
+    }
+
+    /**
+     * Workspace-relative paths hidden by {@code .gitignore} (or other standard git exclude
+     * mechanisms — {@code .git/info/exclude}, global excludes), as a single batched query per tree
+     * build (avoids calling git once per file). Directory entries are returned with a trailing
+     * {@code /} (git's {@code --directory} flag collapses an entirely-ignored directory into one
+     * entry instead of listing every file inside it), so callers should match a child directory by
+     * {@code name + "/"} and a child file by its exact path.
+     *
+     * <p>Used to hide git-ignored paths from the run code tree ({@link RunCodeViewService}) instead
+     * of hardcoding {@code .hgsdlc} — see
+     * {@code docs/superpowers/specs/2026-07-05-hgsdlc-visibility-produced-artifacts-design.md}.
+     */
+    public Set<String> listGitIgnoredPaths(RunEntity run) {
+        CommandResult result = runGitQuery(
+                run, List.of("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+        );
+        if (result.exitCode() != 0) {
+            return Set.of();
+        }
+        return new java.util.LinkedHashSet<>(parseUntrackedPaths(result.stdout()));
     }
 
     /**

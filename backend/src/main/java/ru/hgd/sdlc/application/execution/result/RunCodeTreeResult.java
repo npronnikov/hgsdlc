@@ -21,6 +21,7 @@ public record RunCodeTreeResult(
             boolean expandable,
             Long sizeBytes,
             Boolean binary,
-            String changeStatus   // added | modified | deleted | renamed | untracked | null
+            String changeStatus,  // added | modified | deleted | renamed | untracked | null
+            boolean produced      // true when path is a declared produced_artifacts path of the run's flow
     ) {}
 }
