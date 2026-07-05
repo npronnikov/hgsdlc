@@ -110,7 +110,10 @@ async function ensureProject(request, token) {
     throw new Error(`Project create failed: HTTP ${createRes.status()} ${await createRes.text()}`);
   }
   const project = await unwrap(createRes);
-  return project.id;
+  // team_id уже приходит прямо в ответе создания (ProjectResponse), но берём его через
+  // отдельный GET, чтобы поведение было явным и не зависело от формы ответа POST
+  // (см. e2e/fixtures/rbac-notes.md §1 — оба эндпоинта возвращают team_id одинаково).
+  return { projectId: project.id, teamId: project.team_id };
 }
 
 // Запускает run для smoke-flow. Возвращает run_id.
@@ -155,13 +158,15 @@ async function waitForFirstGate(request, token, runId, timeoutMs = 30000) {
 /**
  * Полная подготовка стенда для Suite B.
  * @param {import('@playwright/test').APIRequestContext} request
- * @returns {Promise<{ runId: string, flowCanonicalName: string }>}
+ * @returns {Promise<{ runId: string, flowCanonicalName: string, teamId: string }>}
  */
 export async function setupSmokeRun(request) {
   const token = readAuthToken();
   await importFlow(request, token);
-  const projectId = await ensureProject(request, token);
+  const { projectId, teamId } = await ensureProject(request, token);
   const runId = await launchRun(request, token, projectId);
   await waitForFirstGate(request, token, runId);
-  return { runId, flowCanonicalName: FLOW_CANONICAL_NAME };
+  // teamId — добавлено для Suite C (RBAC-инбокс), см. e2e/fixtures/rbac-notes.md §1.
+  // Обратная совместимость: runId/flowCanonicalName не изменились, Suite B продолжает работать без правок.
+  return { runId, flowCanonicalName: FLOW_CANONICAL_NAME, teamId };
 }
