@@ -4,6 +4,8 @@ import { ApartmentOutlined, AppstoreOutlined, CaretRightOutlined, CloseCircleFil
 import { useSearchParams } from 'react-router-dom';
 import { parse as parseYaml } from 'yaml';
 import { apiRequest } from '../api/request.js';
+import { useAuth } from '../auth/AuthContext.jsx';
+import { isPlatformOperator } from '../auth/roleModel.js';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../components/HumanFormViewer.jsx';
 import { v4 as uuidv4 } from 'uuid';
 import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
@@ -297,6 +299,7 @@ function ProductOwnerApprovalGatePanel({ gate, onDone }) {
 
 export default function ProductPipeline() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const { user } = useAuth();
   const shellRef = useRef(null);
   const centerZoneRef = useRef(null);
   const composerRef = useRef(null);
@@ -812,8 +815,15 @@ export default function ProductPipeline() {
   const hasHumanInputGate = hasHumanGate && currentGate.gate_kind === 'human_input';
   const currentGateAssigneeRole = String(currentGate?.assignee_role || 'TEAM_MEMBER');
   const currentGateAssigneeRoleCopy = formatGateAssigneeRoleCopy(currentGateAssigneeRole);
-  const isCurrentGateForProductOwner = hasHumanGate && currentGateAssigneeRole === 'PRODUCT_OWNER';
-  const nonProductOwnerGateStatusText = hasHumanGate && !isCurrentGateForProductOwner
+  // Кто может действовать на текущем гейте — та же логика, что в useGate: платформенный оператор
+  // ИЛИ пользователь держит роль-назначенца гейта. Не завязываемся на литерал PRODUCT_OWNER:
+  // assignee_role = первая из allowed_roles ноды, и любой авторизованный пользователь (в т.ч. ВП
+  // с несколькими ролями) должен видеть форму, а не пустой «Waiting …».
+  const userRoles = Array.isArray(user?.roles) ? user.roles : [];
+  const gateAssigneeRoleRaw = String(currentGate?.assignee_role || '').trim();
+  const canActOnCurrentGate = hasHumanGate
+    && (isPlatformOperator(user) || !gateAssigneeRoleRaw || userRoles.includes(gateAssigneeRoleRaw));
+  const nonProductOwnerGateStatusText = hasHumanGate && !canActOnCurrentGate
     ? `Waiting for ${currentGateAssigneeRoleCopy} ${resolveGateActionLabel(currentGate.gate_kind)} to continue`
     : null;
   const statusText = useMemo(() => {
@@ -884,13 +894,13 @@ export default function ProductPipeline() {
           </div>
         )}
 
-        {hasHumanGate && isCurrentGateForProductOwner && currentGate.gate_kind === 'human_input' && (
+        {hasHumanGate && canActOnCurrentGate && currentGate.gate_kind === 'human_input' && (
           <ProductOwnerInputGatePanel
             gate={currentGate}
             onDone={() => loadRunRuntime(activeRunId)}
           />
         )}
-        {hasHumanGate && isCurrentGateForProductOwner && currentGate.gate_kind === 'human_approval' && (
+        {hasHumanGate && canActOnCurrentGate && currentGate.gate_kind === 'human_approval' && (
           <ProductOwnerApprovalGatePanel
             gate={currentGate}
             onDone={() => loadRunRuntime(activeRunId)}
