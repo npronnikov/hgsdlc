@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Segmented, Space, Tag, Typography } from 'antd';
 import ChangedFilesList from './ChangedFilesList.jsx';
 import CodeFileTree from './CodeFileTree.jsx';
@@ -68,6 +68,20 @@ export default function CodeChangesWorkbench({
     if (defaultPanel === 'tree' && showFullTree) return 'tree';
     return 'changes';
   });
+  // Пользователь мог выбрать панель вручную — тогда авто-дефолт больше не навязываем.
+  const userSelectedPanelRef = useRef(false);
+  const handlePanelChange = useCallback((value) => {
+    userSelectedPanelRef.current = true;
+    setPanel(value);
+  }, []);
+  // editablePaths часто приходят async (после монтирования гейта). Ленивый useState-инициализатор
+  // отрабатывает один раз и мог зафиксировать 'changes', пока набор был пуст. Как только Editable
+  // становится доступен — делаем его дефолтом (если пользователь сам не переключился).
+  useEffect(() => {
+    if (hasEditableTab && !userSelectedPanelRef.current) {
+      setPanel('editable');
+    }
+  }, [hasEditableTab]);
   const [diffMode, setDiffMode] = useState('side-by-side');
   const [leftWidth, setLeftWidth] = useState(320);
   const [viewedPaths, setViewedPaths] = useState(() => new Set());
@@ -219,7 +233,7 @@ export default function CodeChangesWorkbench({
     <div style={{ display: 'flex', height: '100%', minHeight: 0 }}>
       <div style={{ width: leftWidth, flexShrink: 0, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <div style={{ padding: 8, borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <Segmented size="small" options={panelOptions} value={panel} onChange={setPanel} block />
+          <Segmented size="small" options={panelOptions} value={panel} onChange={handlePanelChange} block />
           <Space size={6} wrap>
             {baseLabel && <Tag color="blue" style={{ marginInlineEnd: 0 }}>{baseLabel}</Tag>}
             <Text type="secondary" style={{ fontSize: 12 }}>+{wb.summary.added} −{wb.summary.removed}</Text>

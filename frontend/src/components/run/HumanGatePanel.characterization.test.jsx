@@ -76,15 +76,19 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   // Поэтому селекторы — полные пути ('docs/spec.md' вместо 'spec.md'); функциональные
   // проверки (фильтрация, тело submit, base64, no-op) сохранены без изменений.
 
-  it('human_input: показывает ВСЕ файлы, editable-путь подсвечен как ожидающий действия', async () => {
+  it('human_input: по умолчанию вкладка Editable (editable-файл с action-бейджем); Changes показывает все', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    // теперь показываются все изменённые файлы (фильтр-до-editable убран)
+    // По умолчанию активна вкладка Editable: виден только editable-файл (ждёт действия),
+    // не-editable файл скрыт (он доступен на вкладке Changes).
     const specRow = await screen.findByTitle('docs/spec.md');
-    const otherRow = await screen.findByTitle('src/other.js');
-    // editable-файл (ждём действия) помечен action-бейджем, не-editable — нет
     expect(within(specRow).queryByTestId('action-badge')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTitle('src/other.js')).toBeNull());
+    // Переключение на Changes показывает все файлы; action-бейдж только на editable.
+    fireEvent.click(screen.getByText(/^Changes/));
+    const otherRow = await screen.findByTitle('src/other.js');
     expect(within(otherRow).queryByTestId('action-badge')).toBeNull();
+    expect(within(await screen.findByTitle('docs/spec.md')).queryByTestId('action-badge')).toBeInTheDocument();
   });
 
   it('human_input: submit-input шлёт только изменённый артефакт с корректным base64', async () => {
