@@ -765,6 +765,7 @@ export default function RunDetailView({ runId }) {
                             load({ silent: true });
                             setCenterTab('graph');
                           }}
+                          onOpenCodeTab={() => setCenterTab('code')}
                           compact
                         />
                       </div>

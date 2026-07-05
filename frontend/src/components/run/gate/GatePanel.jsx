@@ -20,7 +20,7 @@ import { EMPTY_REQUEST_DRAFT, resolvePortalContainer } from './gateUtils.js';
 
 const { Title } = Typography;
 
-export default function GatePanel({ runId, gateId, onResolved, compact = false }) {
+export default function GatePanel({ runId, gateId, onResolved, compact = false, onOpenCodeTab }) {
   const g = useGate({ runId, gateId, onResolved });
   const {
     gate,
@@ -198,7 +198,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
                 />
               </div>
             ) : showTakeoverEmptyDiffState ? (
-              <GateTakeoverEmptyDiff />
+              <GateTakeoverEmptyDiff onOpenCodeTab={onOpenCodeTab} />
             ) : (
               <div style={{ height: '100%', minHeight: 0 }}>
                 <CodeChangesWorkbench

@@ -11,6 +11,23 @@ const base = {
   submitting: null, onClose: vi.fn(), onSubmit: vi.fn(),
 };
 
+describe('GateTakeoverEmptyDiff', () => {
+  it('показывает кликабельную подсказку про Code-вкладку и зовёт onOpenCodeTab', () => {
+    const onOpenCodeTab = vi.fn();
+    render(<GateTakeoverEmptyDiff onOpenCodeTab={onOpenCodeTab} />);
+    expect(screen.getByText('Diff is empty for now')).toBeInTheDocument();
+    const codeLink = screen.getByRole('button', { name: /Code tab/i });
+    fireEvent.click(codeLink);
+    expect(onOpenCodeTab).toHaveBeenCalledTimes(1);
+  });
+
+  it('без onOpenCodeTab не падает (подсказка про Code остаётся текстом)', () => {
+    render(<GateTakeoverEmptyDiff />);
+    expect(screen.getByText('Diff is empty for now')).toBeInTheDocument();
+    expect(screen.getByText(/Code tab/i)).toBeInTheDocument();
+  });
+});
+
 describe('GateTakeoverPanel', () => {
   it('start-режим показывает Start takeover и зовёт onSubmit', () => {
     const onSubmit = vi.fn();

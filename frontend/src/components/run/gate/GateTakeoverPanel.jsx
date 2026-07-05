@@ -106,7 +106,7 @@ export default function GateTakeoverPanel({
 
 // Empty-diff состояние во время takeover (когда changes пустые) — вынесено 1:1 из
 // HumanGatePanel.jsx (условная ветка showTakeoverEmptyDiffState в основной панели).
-export function GateTakeoverEmptyDiff() {
+export function GateTakeoverEmptyDiff({ onOpenCodeTab }) {
   return (
     <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
       <Empty
@@ -116,6 +116,24 @@ export function GateTakeoverEmptyDiff() {
             <Text strong>Diff is empty for now</Text>
             <Text type="secondary">
               Make changes in the remote repository, commit and push them, then click Pull Diff here to load the latest changes.
+            </Text>
+            <Text type="secondary">
+              Or edit files directly in the
+              {' '}
+              {onOpenCodeTab ? (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0, height: 'auto' }}
+                  onClick={onOpenCodeTab}
+                >
+                  Code tab
+                </Button>
+              ) : (
+                <Text strong>Code tab</Text>
+              )}
+              {' '}
+              — no push needed during takeover.
             </Text>
           </Space>
         )}
