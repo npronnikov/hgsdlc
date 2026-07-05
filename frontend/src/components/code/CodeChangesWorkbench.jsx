@@ -40,10 +40,14 @@ export default function CodeChangesWorkbench({
   // gate capabilities (default: off — identical behavior to the Code tab):
   filterPaths = null,
   actionPaths = null,
-  // Ограничение редактируемости: если задан массив (даже пустой), редактировать можно только файлы,
-  // совпадающие с этими путями (объявленные modifiable-артефакты input-гейта); остальные — read-only.
-  // null (по умолчанию) — без ограничения (вкладка Code, approval/takeover).
+  // Путь editable-артефактов (human_input). Используется для вкладки Editable и, при
+  // editPolicy="editable-only", для ограничения редактируемости только этими файлами.
   editablePaths = null,
+  // Явная политика редактирования:
+  // all           — любой выбранный файл можно редактировать (если editMode !== readonly)
+  // editable-only — редактируем только editablePaths
+  // none          — все файлы read-only независимо от editMode
+  editPolicy = 'all',
   // human_input-гейт: показать переключатель списков [Editable | Changes] (Editable — первая
   // опция и активна по умолчанию, показывает только editablePaths; Changes — полный wb.changes
   // без editable-фильтра). По умолчанию false — human_approval и вкладка Code не затронуты.
@@ -56,6 +60,7 @@ export default function CodeChangesWorkbench({
   onSelectPath,
   onBufferChange,
   focusPath,
+  resolveChangeOpenMode,
   // Начальная панель, когда editableTab не применим (Code-вкладка передаёт 'tree', чтобы
   // открываться на полном дереве файлов, а не на списке изменений). Порядок приоритета:
   // hasEditableTab → 'editable' (Task 1, human_input) переопределяет defaultPanel; иначе
@@ -86,7 +91,27 @@ export default function CodeChangesWorkbench({
   const [leftWidth, setLeftWidth] = useState(320);
   const [viewedPaths, setViewedPaths] = useState(() => new Set());
 
-  const wb = useCodeWorkbench({ dataSource, refreshKey, editMode, focusPath });
+  const resolveOpenMode = useCallback(({ path, change, panel: sourcePanel }) => {
+    if (typeof resolveChangeOpenMode === 'function') {
+      const mode = resolveChangeOpenMode({ path, change, panel: sourcePanel });
+      if (mode === 'file' || mode === 'diff') {
+        return mode;
+      }
+    }
+    return change ? 'diff' : 'file';
+  }, [resolveChangeOpenMode]);
+
+  const wb = useCodeWorkbench({
+    dataSource,
+    refreshKey,
+    editMode,
+    focusPath,
+    resolveFocusOpenMode: ({ path, change }) => resolveOpenMode({
+      path,
+      change,
+      panel: hasEditableTab ? 'editable' : 'changes',
+    }),
+  });
 
   // Гейтовая фильтрация: без filterPaths — все файлы (обратная совместимость вкладки Code).
   const visibleChanges = useMemo(() => {
@@ -106,12 +131,19 @@ export default function CodeChangesWorkbench({
     );
   }, [visibleChanges, actionPaths]);
 
-  // Редактируем ли выбранный файл: без ограничения — да; с ограничением — только если путь совпадает
-  // с объявленными editable-артефактами.
+  // Редактируем ли выбранный файл: политика задаётся явно, а editablePaths лишь предоставляет
+  // список разрешённых путей для editable-only.
   const selectedEditable = useMemo(() => {
-    if (!Array.isArray(editablePaths)) return true;
-    return !!wb.selectedPath && matchesAnyEditablePath(wb.selectedPath, editablePaths);
-  }, [editablePaths, wb.selectedPath]);
+    if (editPolicy === 'none') {
+      return false;
+    }
+    if (editPolicy === 'editable-only') {
+      return Array.isArray(editablePaths)
+        && !!wb.selectedPath
+        && matchesAnyEditablePath(wb.selectedPath, editablePaths);
+    }
+    return true;
+  }, [editPolicy, editablePaths, wb.selectedPath]);
 
   // viewed-tracking: помечаем выбранный (в скоупе видимых файлов) файл просмотренным.
   useEffect(() => {
@@ -197,10 +229,9 @@ export default function CodeChangesWorkbench({
     });
   }, [editMode, wb]);
 
-  const onSelectChange = useCallback(
-    (path) => guardedSelect(path, wb.openDiff),
-    [guardedSelect, wb.openDiff],
-  );
+  const openSelectedPath = useCallback((path, mode) => {
+    guardedSelect(path, mode === 'file' ? wb.openFile : wb.openDiff);
+  }, [guardedSelect, wb.openDiff, wb.openFile]);
 
   const handleTreeSelect = useCallback(({ path, changeStatus }) => {
     guardedSelect(path, changeStatus ? wb.openDiff : wb.openFile);
@@ -217,6 +248,11 @@ export default function CodeChangesWorkbench({
     return visibleChanges.filter((c) => matchesAnyEditablePath(c.path, editablePaths));
   }, [hasEditableTab, visibleChanges, editablePaths]);
 
+  const nonEditableChanges = useMemo(() => {
+    if (!hasEditableTab) return visibleChanges;
+    return visibleChanges.filter((c) => !matchesAnyEditablePath(c.path, editablePaths));
+  }, [hasEditableTab, visibleChanges, editablePaths]);
+
   const panelOptions = useMemo(() => {
     const opts = [];
     if (hasEditableTab) opts.push({ label: `Editable (${editableChanges.length})`, value: 'editable' });
@@ -225,7 +261,15 @@ export default function CodeChangesWorkbench({
     return opts;
   }, [hasEditableTab, editableChanges.length, changesCount, showFullTree]);
 
-  const listChanges = panel === 'editable' ? editableChanges : visibleChanges;
+  const listChanges = panel === 'editable' ? editableChanges : nonEditableChanges;
+
+  const onSelectChange = useCallback((path) => {
+    const change = listChanges.find((item) => item.path === path)
+      || visibleChanges.find((item) => item.path === path)
+      || wb.changes.find((item) => item.path === path)
+      || null;
+    openSelectedPath(path, resolveOpenMode({ path, change, panel }));
+  }, [listChanges, openSelectedPath, panel, resolveOpenMode, visibleChanges, wb.changes]);
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase);
 

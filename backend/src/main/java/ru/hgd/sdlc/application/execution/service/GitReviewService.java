@@ -73,6 +73,9 @@ public class GitReviewService {
             return collectTakeoverGateChanges(gate, run);
         }
         List<GitChangeEntry> changes = listGitChanges(run);
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            changes = excludeCurrentHumanInputEditableArtifacts(gate, changes);
+        }
         String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
@@ -91,6 +94,46 @@ public class GitReviewService {
                 null,
                 null
         );
+    }
+
+    private List<GitChangeEntry> excludeCurrentHumanInputEditableArtifacts(
+            GateInstanceEntity gate,
+            List<GitChangeEntry> changes
+    ) {
+        if (changes.isEmpty()) {
+            return changes;
+        }
+        Set<String> editablePaths = extractHumanInputEditableWorkspacePaths(gate.getPayloadJson());
+        if (editablePaths.isEmpty()) {
+            return changes;
+        }
+        return changes.stream()
+                .filter((change) -> change != null && !editablePaths.contains(TextUtil.trimToNull(change.path())))
+                .toList();
+    }
+
+    private Set<String> extractHumanInputEditableWorkspacePaths(String payloadJson) {
+        String normalizedPayload = TextUtil.trimToNull(payloadJson);
+        if (normalizedPayload == null) {
+            return Set.of();
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(normalizedPayload);
+            JsonNode artifacts = payload.get("human_input_artifacts");
+            if (artifacts == null || !artifacts.isArray() || artifacts.isEmpty()) {
+                return Set.of();
+            }
+            Set<String> result = new LinkedHashSet<>();
+            for (JsonNode artifact : artifacts) {
+                String workspacePath = TextUtil.trimToNull(artifact.path("workspace_path").asText(null));
+                if (workspacePath != null) {
+                    result.add(workspacePath);
+                }
+            }
+            return result;
+        } catch (Exception ex) {
+            return Set.of();
+        }
     }
 
     private String resolveFocusFilePath(GateInstanceEntity gate, RunEntity run, List<GitChangeEntry> changes) {

@@ -76,7 +76,7 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   // Поэтому селекторы — полные пути ('docs/spec.md' вместо 'spec.md'); функциональные
   // проверки (фильтрация, тело submit, base64, no-op) сохранены без изменений.
 
-  it('human_input: по умолчанию вкладка Editable (editable-файл с action-бейджем); Changes показывает все', async () => {
+  it('human_input: по умолчанию вкладка Editable; Changes показывает только non-editable, action-бейдж остаётся только у editable', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     // По умолчанию активна вкладка Editable: виден только editable-файл (ждёт действия),
@@ -84,11 +84,12 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     const specRow = await screen.findByTitle('docs/spec.md');
     expect(within(specRow).queryByTestId('action-badge')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTitle('src/other.js')).toBeNull());
-    // Переключение на Changes показывает все файлы; action-бейдж только на editable.
+    // Переключение на Changes показывает только прочие изменения; editable-файл остаётся
+    // отдельным action-target на вкладке Editable и не дублируется в Changes.
     fireEvent.click(screen.getByText(/^Changes/));
     const otherRow = await screen.findByTitle('src/other.js');
     expect(within(otherRow).queryByTestId('action-badge')).toBeNull();
-    expect(within(await screen.findByTitle('docs/spec.md')).queryByTestId('action-badge')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTitle('docs/spec.md')).toBeNull());
   });
 
   it('human_input: submit-input шлёт только изменённый артефакт с корректным base64', async () => {
@@ -192,6 +193,40 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     const editor = await screen.findByTestId('monaco-editor');
     expect(editor.value).toBe('CURRENT CONTENT LINE');
     expect(editor.value).not.toBe('');
+  });
+
+  it('human_approval: untracked focus_file_path открывается сразу в Source, а не в Diff', async () => {
+    const run = {
+      run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
+      current_gate: {
+        gate_id: 'gate-1', run_id: 'run-1', node_id: 'review', gate_kind: 'human_approval',
+        status: 'awaiting_decision', assignee_role: '', resource_version: 1,
+        payload: { user_instructions: 'Review the new file.' },
+      },
+    };
+    const changes = {
+      gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_approval',
+      status_label: 'Awaiting decision',
+      git_changes: [
+        { path: 'docs/new-spec.md', status: 'untracked', added: 12, removed: 0, is_binary: false },
+      ],
+      git_summary: { files_changed: 1, added_lines: 12, removed_lines: 0, status_label: 'Awaiting decision' },
+      focus_file_path: 'docs/new-spec.md', review_base_head_sha: 'base', review_head_sha: 'head',
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return run;
+      if (path === '/gates/gate-1/changes') return changes;
+      if (path.startsWith('/gates/gate-1/diff')) {
+        return { original_content: '', modified_content: '# New spec\n', patch: '' };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+
+    await screen.findByText('docs/new-spec.md');
+    expect(await screen.findByTestId('monaco-editor')).toBeInTheDocument();
+    expect(screen.queryByTestId('monaco-diff-editor')).not.toBeInTheDocument();
   });
 
   // Часть C дизайна run-console gate UX: карточка «Node instruction» дублировала

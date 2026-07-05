@@ -115,6 +115,11 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
 
   return (
     <ConfigProvider getPopupContainer={() => portalContainer || document.body}>
+      {/*
+        human_approval никогда не редактирует workspace из Source; human_input редактирует только
+        объявленные editable-артефакты. Делаем это явной политикой workbench, а не побочным
+        эффектом null/[] в editablePaths.
+      */}
       <div className={compact ? 'human-approval-gate-compact' : 'human-approval-gate-page'}>
       {!compact && (
         <HeaderBreadcrumbChipsPortal>
@@ -205,9 +210,10 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
                   dataSource={gateDataSource}
                   refreshKey={workbenchRefreshKey}
                   showFullTree={false}
-                  editMode="buffered"
+                  editMode={isInput ? 'buffered' : 'readonly'}
                   actionPaths={isInput ? requiredPaths : null}
-                  editablePaths={isInput ? editablePaths : null}
+                  editablePaths={isInput ? editablePaths : []}
+                  editPolicy={isInput ? 'editable-only' : 'none'}
                   editableTab={isInput}
                   viewedTracking
                   onViewedChange={handleViewedChange}
@@ -217,6 +223,12 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
                   decorations={reworkDecorations}
                   contextMenu={canUseRework ? openAddRequestFromContext : undefined}
                   focusPath={defaultFocusPath || undefined}
+                  resolveChangeOpenMode={({ change, panel }) => {
+                    if (panel === 'editable') {
+                      return 'file';
+                    }
+                    return change?.status === 'modified' ? 'diff' : 'file';
+                  }}
                 />
               </div>
             )}

@@ -23,6 +23,11 @@ describe('matchesAnyEditablePath — .hgsdlc staged copies are never editable', 
     expect(matchesAnyEditablePath('.hgsdlc/x.json', ['.hgsdlc/x.json'])).toBe(false);
   });
 
+  it('точное совпадение текущего editable-артефакта под .hgsdlc допускается', () => {
+    const currentEditable = '.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md';
+    expect(matchesAnyEditablePath(currentEditable, [currentEditable])).toBe(true);
+  });
+
   it('обычные пути без .hgsdlc не затронуты (regression)', () => {
     // суффикс-матч для монорепо-префикса продолжает работать
     expect(matchesEditablePath('repo/pkg/src/App.java', 'src/App.java')).toBe(true);

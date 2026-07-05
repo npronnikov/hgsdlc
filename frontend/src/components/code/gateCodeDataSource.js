@@ -19,19 +19,36 @@ function detectLanguage(path) {
  * Гейт НЕ пишет на диск напрямую: вместо saveFile есть submitBuffer → submit-input.
  *
  * @param {string} gateId
- * @param {{ reviewHeadSha?: string, runId?: string }} [opts] дополнительный SHA для
+ * @param {{ reviewHeadSha?: string, runId?: string, artifacts?: Array<{key?: string, path: string}> }} [opts] дополнительный SHA для
  *   takeover-диффа и runId для доступа к raw-байтам файлов workspace рана.
  */
 export function createGateCodeDataSource(gateId, opts = {}) {
-  const { reviewHeadSha, runId } = opts;
+  const { reviewHeadSha, runId, artifacts = [] } = opts;
   return {
     fullTree: false,
 
     loadChanges() {
       return apiRequest(`/gates/${gateId}/changes`).then((data) => {
         const summary = data.git_summary || {};
+        const baseChanges = Array.isArray(data.git_changes) ? data.git_changes : [];
+        const byPath = new Map(baseChanges.map((change) => [change.path, change]));
+        for (const artifact of artifacts) {
+          const path = String(artifact?.path || '').trim();
+          if (!path || byPath.has(path)) {
+            continue;
+          }
+          byPath.set(path, {
+            path,
+            status: 'artifact',
+            added: 0,
+            removed: 0,
+            is_binary: false,
+            is_artifact: true,
+            artifact_key: artifact?.key || '',
+          });
+        }
         return {
-          changes: data.git_changes || [],
+          changes: Array.from(byPath.values()),
           files_changed: summary.files_changed || 0,
           added: summary.added_lines || 0,
           removed: summary.removed_lines || 0,

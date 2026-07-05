@@ -11,7 +11,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * Ручной выбор пользователя никогда не перетирается — авто-выбор срабатывает только пока
  * selectedPath ещё null.
  */
-export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'readonly', focusPath }) {
+export function useCodeWorkbench({
+  dataSource,
+  refreshKey = 0,
+  editMode = 'readonly',
+  focusPath,
+  resolveFocusOpenMode,
+}) {
   const [changes, setChanges] = useState([]);
   const [summary, setSummary] = useState({ diffBase: '', filesChanged: 0, added: 0, removed: 0, truncated: false });
   const [selectedPath, setSelectedPath] = useState(null);
@@ -81,10 +87,13 @@ export function useCodeWorkbench({ dataSource, refreshKey = 0, editMode = 'reado
   useEffect(() => {
     if (!focusPath || !changesLoaded || autoFocusedRef.current || selectedPath) return;
     autoFocusedRef.current = true;
-    const inChanges = changes.some((c) => c.path === focusPath);
-    if (inChanges) openDiff(focusPath); else openFile(focusPath);
+    const focusChange = changes.find((c) => c.path === focusPath) || null;
+    const mode = typeof resolveFocusOpenMode === 'function'
+      ? resolveFocusOpenMode({ path: focusPath, change: focusChange, reason: 'focus' })
+      : (focusChange ? 'diff' : 'file');
+    if (mode === 'file') openFile(focusPath); else openDiff(focusPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [changes, changesLoaded, focusPath]);
+  }, [changes, changesLoaded, focusPath, resolveFocusOpenMode]);
 
   const onEdit = useCallback((value) => {
     if (!editable || selectedPath == null) return;

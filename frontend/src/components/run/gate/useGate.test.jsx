@@ -85,7 +85,6 @@ describe('useGate', () => {
         git_changes: [
           { path: '.gitignore', status: 'modified' },
           { path: 'docs/demo/diagram.mmd', status: 'untracked' },
-          { path: 'input/questionnaire.json', status: 'untracked' },
         ],
         git_summary: { files_changed: 3, added_lines: 0, removed_lines: 0 },
         focus_file_path: '.gitignore',

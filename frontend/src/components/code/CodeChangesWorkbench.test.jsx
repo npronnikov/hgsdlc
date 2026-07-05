@@ -35,7 +35,7 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     ]);
   });
 
-  it('human_input: Editable по умолчанию показывает только editable-файлы, Changes — все', async () => {
+  it('human_input: Editable по умолчанию показывает только editable-файлы, Changes — только non-editable', async () => {
     render(
       <CodeChangesWorkbench
         dataSource={ds}
@@ -47,10 +47,10 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     expect(await screen.findByText('input/questionnaire.json')).toBeInTheDocument();
     expect(screen.queryByText('src/other.java')).not.toBeInTheDocument();
 
-    // переключаемся на Changes → видны оба
+    // переключаемся на Changes → editable скрыт, остаются только прочие изменения
     fireEvent.click(screen.getByText(/^Changes/));
     expect(await screen.findByText('src/other.java')).toBeInTheDocument();
-    expect(await screen.findByText('input/questionnaire.json')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('input/questionnaire.json')).not.toBeInTheDocument());
   });
 
   it('editable становится дефолтом, даже если editablePaths подгрузились async (после mount)', async () => {
@@ -89,5 +89,26 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     render(<CodeChangesWorkbench dataSource={single} />);
     await screen.findByText('a.js');
     expect(screen.queryByText(/^Editable/)).not.toBeInTheDocument();
+  });
+
+  it('human_input с .hgsdlc-артефактом: Editable показывает только текущий gate artifact, Changes — sibling changes', async () => {
+    const hgsdlcDs = makeDataSource([
+      { path: '.hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md', status: 'untracked', added: 114, removed: 0, binary: false },
+      { path: '.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md', status: 'artifact', added: 0, removed: 0, binary: false, is_artifact: true },
+    ]);
+    render(
+      <CodeChangesWorkbench
+        dataSource={hgsdlcDs}
+        editableTab
+        editablePaths={['.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md']}
+      />,
+    );
+
+    expect(await screen.findByText('.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md')).toBeInTheDocument();
+    expect(screen.queryByText('.hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/^Changes/));
+    expect(await screen.findByText('.hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md')).not.toBeInTheDocument());
   });
 });

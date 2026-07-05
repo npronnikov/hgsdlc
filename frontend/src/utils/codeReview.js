@@ -74,7 +74,10 @@ export function matchesAnyEditablePath(gitPath, editablePaths) {
   // но НЕ являются целью редактирования: submit пишет реальный файл workspace. Иначе staged-копия
   // ложно суффикс-совпадает с editable-путём и дублирует реальный артефакт в списке Editable.
   const g0 = normalizePath(gitPath).replace(/^\.\/+/, '');
-  if (g0 === '.hgsdlc' || g0.startsWith('.hgsdlc/')) return false;
+  if (g0 === '.hgsdlc' || g0.startsWith('.hgsdlc/')) {
+    if (g0 === '.hgsdlc' || !g0.startsWith('.hgsdlc/nodes/')) return false;
+    return editablePaths.some((editablePath) => normalizePath(editablePath).replace(/^\.\/+/, '') === g0);
+  }
   return editablePaths.some((editablePath) => (
     matchesEditablePath(gitPath, editablePath) || matchesEditablePath(editablePath, gitPath)
   ));

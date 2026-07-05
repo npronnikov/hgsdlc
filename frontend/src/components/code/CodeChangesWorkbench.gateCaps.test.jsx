@@ -69,11 +69,19 @@ describe('CodeChangesWorkbench gate capabilities', () => {
     expect(await screen.findByText('src/other.js')).toBeInTheDocument();
   });
 
+  it('по умолчанию editPolicy=all: buffered-редактор остаётся редактируемым без editable-ограничений', async () => {
+    render(<CodeChangesWorkbench dataSource={ds} editMode="buffered" />);
+    fireEvent.click(await screen.findByText('src/other.js'));
+    fireEvent.click(await screen.findByRole('radio', { name: /^source$/i }));
+    await waitFor(() => expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false'));
+  });
+
   it('editablePaths: объявленный артефакт редактируем, а не-объявленный файл read-only', async () => {
     render(
       <CodeChangesWorkbench
         dataSource={ds}
         editMode="buffered"
+        editPolicy="editable-only"
         editablePaths={['docs/spec.md']}
         actionPaths={['docs/spec.md']}
       />
@@ -84,6 +92,20 @@ describe('CodeChangesWorkbench gate capabilities', () => {
 
     // файл вне editablePaths — read-only (для ознакомления)
     fireEvent.click(await screen.findByText('src/other.js'));
+    fireEvent.click(await screen.findByRole('radio', { name: /^source$/i }));
+    await waitFor(() => expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true'));
+  });
+
+  it('editPolicy=none делает approval/source read-only даже в buffered-режиме', async () => {
+    render(
+      <CodeChangesWorkbench
+        dataSource={ds}
+        editMode="buffered"
+        editPolicy="none"
+      />
+    );
+
+    fireEvent.click(await screen.findByText('docs/spec.md'));
     fireEvent.click(await screen.findByRole('radio', { name: /^source$/i }));
     await waitFor(() => expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true'));
   });
@@ -193,5 +215,51 @@ describe('CodeChangesWorkbench gate capabilities', () => {
     await screen.findByText('docs/spec.md');
     expect(ds.loadDiff).not.toHaveBeenCalled();
     expect(ds.loadFile).not.toHaveBeenCalled();
+  });
+
+  it('human gates: untracked change opens Source, while modified keeps Diff', async () => {
+    ds.loadChanges.mockResolvedValueOnce({
+      changes: [
+        { path: 'docs/new-spec.md', status: 'untracked', added: 12, removed: 0, binary: false },
+        { path: 'src/other.js', status: 'modified', added: 2, removed: 1, binary: false },
+      ],
+      files_changed: 2, added: 14, removed: 1, diff_base: 'HEAD', truncated: false,
+    });
+    render(
+      <CodeChangesWorkbench
+        dataSource={ds}
+        editMode="buffered"
+        resolveChangeOpenMode={({ change, panel }) => {
+          if (panel === 'editable') return 'file';
+          return change?.status === 'modified' ? 'diff' : 'file';
+        }}
+      />,
+    );
+
+    fireEvent.click(await screen.findByText('docs/new-spec.md'));
+    await waitFor(() => expect(ds.loadFile).toHaveBeenCalledWith('docs/new-spec.md'));
+    expect(ds.loadDiff).not.toHaveBeenCalledWith('docs/new-spec.md');
+
+    fireEvent.click(await screen.findByText('src/other.js'));
+    await waitFor(() => expect(ds.loadDiff).toHaveBeenCalledWith('src/other.js'));
+  });
+
+  it('human_input: Editable section opens Source immediately even for modified editable file', async () => {
+    render(
+      <CodeChangesWorkbench
+        dataSource={ds}
+        editMode="buffered"
+        editableTab
+        editablePaths={['docs/spec.md']}
+        resolveChangeOpenMode={({ panel, change }) => {
+          if (panel === 'editable') return 'file';
+          return change?.status === 'modified' ? 'diff' : 'file';
+        }}
+      />,
+    );
+
+    fireEvent.click(await screen.findByText('docs/spec.md'));
+    await waitFor(() => expect(ds.loadFile).toHaveBeenCalledWith('docs/spec.md'));
+    expect(ds.loadDiff).not.toHaveBeenCalledWith('docs/spec.md');
   });
 });

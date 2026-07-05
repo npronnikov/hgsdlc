@@ -72,6 +72,26 @@ describe('createGateCodeDataSource', () => {
     expect(res.statusLabel).toBe('Ready');
   });
 
+  it('loadChanges добавляет editable artifacts отдельно от git_changes', async () => {
+    apiRequest.mockResolvedValueOnce({
+      git_changes: [{ path: 'src/a.js', status: 'modified', added: 1, removed: 0, is_binary: false }],
+      git_summary: { files_changed: 1, added_lines: 1, removed_lines: 0, status_label: 'Ready' },
+    });
+    const ds = createGateCodeDataSource('gate-1', {
+      artifacts: [{ path: '.hgsdlc/nodes/human-input/attempt-1/questions.md', key: 'questions' }],
+    });
+    const res = await ds.loadChanges();
+    expect(res.files_changed).toBe(1);
+    expect(res.changes.map((item) => item.path)).toEqual([
+      'src/a.js',
+      '.hgsdlc/nodes/human-input/attempt-1/questions.md',
+    ]);
+    expect(res.changes[1]).toMatchObject({
+      path: '.hgsdlc/nodes/human-input/attempt-1/questions.md',
+      is_artifact: true,
+    });
+  });
+
   it('loadDiff проксирует /gates/{id}/diff с path', async () => {
     apiRequest.mockResolvedValueOnce({ patch: 'p', original_content: 'o', modified_content: 'm' });
     const ds = createGateCodeDataSource('gate-1');

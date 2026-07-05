@@ -226,6 +226,127 @@ class GitReviewServicePortTest {
     }
 
     @Test
+    void collectGateChangesExcludesOnlyCurrentHumanInputEditableArtifactsFromChanges() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        ObjectMapper objectMapper = new ObjectMapper();
+        ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths producedArtifactPaths =
+                Mockito.mock(ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths.class);
+        Mockito.when(producedArtifactPaths.declaredForRun(Mockito.any())).thenReturn(Set.of());
+        RunGitReviewCore gitReviewCore = new RunGitReviewCore(
+                settingsService,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                processExecutionPort,
+                workspacePort,
+                objectMapper,
+                producedArtifactPaths
+        );
+        GitReviewService service = new GitReviewService(
+                runRepository,
+                gateInstanceRepository,
+                objectMapper,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                runBranchSyncService,
+                artifactVersionRepository,
+                gitReviewCore
+        );
+
+        String editablePath = ".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md";
+        String siblingProducedPath = ".hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md";
+        String payloadJson = objectMapper.writeValueAsString(Map.of(
+                "human_input_artifacts", List.of(Map.of(
+                        "artifact_key", "questions",
+                        "workspace_path", editablePath,
+                        "required", true
+                ))
+        ));
+        String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
+                "nodes", List.of(Map.of("id", "human-answer-questions"))
+        ));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-review-" + runId)
+                .flowSnapshotJson(flowSnapshotJson)
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeId("human-answer-questions")
+                .gateKind(GateKind.HUMAN_INPUT)
+                .status(GateStatus.AWAITING_INPUT)
+                .payloadJson(payloadJson)
+                .openedAt(Instant.now())
+                .build();
+        User reviewer = User.builder()
+                .id(UUID.randomUUID())
+                .username("reviewer")
+                .displayName("Reviewer")
+                .role(Role.TEAM_MEMBER)
+                .roles(Set.of(Role.TEAM_MEMBER))
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+
+        Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId)).thenReturn(List.of());
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(workspacePort.isDirectory(Mockito.any())).thenReturn(false);
+        Mockito.when(processExecutionPort.execute(Mockito.any()))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "M\t.gitignore\n",
+                        "",
+                        "tracked.out",
+                        "tracked.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        "8\t0\t.gitignore\n",
+                        "",
+                        "numstat.out",
+                        "numstat.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        0,
+                        editablePath + "\n" + siblingProducedPath + "\n",
+                        "",
+                        "untracked.out",
+                        "untracked.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        1,
+                        "114\t0\t" + editablePath + "\n",
+                        "",
+                        "untracked-numstat-1.out",
+                        "untracked-numstat-1.err"
+                ))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(
+                        1,
+                        "114\t0\t" + siblingProducedPath + "\n",
+                        "",
+                        "untracked-numstat-2.out",
+                        "untracked-numstat-2.err"
+                ));
+
+        GateChangesResult result = service.collectGateChanges(gateId, reviewer);
+
+        Assertions.assertEquals(2, result.filesChanged());
+        Assertions.assertTrue(result.gitChanges().stream().anyMatch((c) -> ".gitignore".equals(c.path())));
+        Assertions.assertTrue(result.gitChanges().stream().anyMatch((c) -> siblingProducedPath.equals(c.path())));
+        Assertions.assertFalse(result.gitChanges().stream().anyMatch((c) -> editablePath.equals(c.path())));
+    }
+
+    @Test
     void collectGateChangesUsesGitAndWorkspacePorts() throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();

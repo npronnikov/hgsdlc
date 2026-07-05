@@ -126,7 +126,9 @@ export function useGate({ runId, gateId, onResolved }) {
   // если обязательных нет — явный focus_file_path с бэкенда, иначе первый editable.
   const defaultFocusPath = useMemo(
     () => firstActionPath(changes, requiredPaths)
+      || requiredPaths[0]
       || focusFilePath
+      || editablePaths[0]
       || firstActionPath(changes, editablePaths),
     [changes, requiredPaths, focusFilePath, editablePaths],
   );
@@ -153,8 +155,12 @@ export function useGate({ runId, gateId, onResolved }) {
     () => createGateCodeDataSource(gateId, {
       reviewHeadSha: isTakeoverInProgress ? takeoverReview.headSha : undefined,
       runId,
+      artifacts: editableArtifacts.map((artifact) => ({
+        key: artifact.artifact_key,
+        path: artifactEditablePath(artifact),
+      })).filter((artifact) => artifact.path),
     }),
-    [gateId, isTakeoverInProgress, takeoverReview.headSha, runId],
+    [editableArtifacts, gateId, isTakeoverInProgress, takeoverReview.headSha, runId],
   );
 
   const handleViewedChange = useCallback((viewedPathsArr, total) => {

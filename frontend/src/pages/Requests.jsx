@@ -179,7 +179,7 @@ export default function Requests() {
     }
   };
 
-  if (!canModerateRequests(user?.role)) {
+  if (!canModerateRequests(user)) {
     return (
       <div className="cards-page requests-page">
         <Alert
