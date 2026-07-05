@@ -147,6 +147,9 @@ public class GatePayloadBuilder {
         List<GitChangeEntry> changes = gitReviewService.listGitChanges(run);
         int addedLines = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removedLines = changes.stream().mapToInt(GitChangeEntry::removed).sum();
+        // Намеренно без ключа "produced": это persisted summary-payload гейта (счётчики inbox/run-detail),
+        // а бейдж produced_artifacts рисуется по живому эндпоинту /gates/{id}/changes (RuntimeRestMapper).
+        // Не добавлять сюда produced, чтобы не расходить два источника git-changes.
         payload.put("git_changes", changes.stream().map(entry -> jsonPayloads.mapOf(
                 "path", entry.path(),
                 "status", entry.status(),
