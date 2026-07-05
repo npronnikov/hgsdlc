@@ -208,6 +208,13 @@ public class GateDecisionPolicyService {
         if (command == null || command.expectedGateVersion() == null) {
             throw new ValidationException("expected_gate_version is required");
         }
+        String takeoverMode = TextUtil.trimToNull(command.takeoverMode());
+        if (takeoverMode == null) {
+            throw new ValidationException("takeover_mode is required");
+        }
+        if (!"local".equals(takeoverMode) && !"ide".equals(takeoverMode)) {
+            throw new ValidationException("takeover_mode must be one of: local, ide");
+        }
     }
 
     public void validateStartTakeoverGateState(GateInstanceEntity gate, Long expectedVersion) {

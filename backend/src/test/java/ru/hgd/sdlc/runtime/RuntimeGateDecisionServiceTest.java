@@ -191,7 +191,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         GateActionResult result = gateDecisionService.startTakeover(
                 gate.getId(),
-                new StartTakeoverCommand(gate.getResourceVersion(), "Take over locally"),
+                new StartTakeoverCommand(gate.getResourceVersion(), "Take over in IDE", "ide"),
                 flowConfigurator
         );
 
@@ -223,7 +223,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         gateDecisionService.startTakeover(
                 gate.getId(),
-                new StartTakeoverCommand(gate.getResourceVersion(), "Take over locally"),
+                new StartTakeoverCommand(gate.getResourceVersion(), "Take over in IDE", "ide"),
                 flowConfigurator
         );
 
@@ -261,7 +261,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         gateDecisionService.startTakeover(
                 gate.getId(),
-                new StartTakeoverCommand(gate.getResourceVersion(), "Take over locally"),
+                new StartTakeoverCommand(gate.getResourceVersion(), "Take over locally", "local"),
                 flowConfigurator
         );
 

@@ -1284,7 +1284,11 @@ export default function FlowDebugger() {
 
                       {centerTab === 'code' && selectedRunId && (
                         <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                          <RunCodeEditor runId={selectedRunId} runStatus={run?.status} />
+                          <RunCodeEditor
+                            runId={selectedRunId}
+                            runStatus={run?.status}
+                            takeoverMode={run?.current_gate?.payload?.takeover_mode || null}
+                          />
                         </div>
                       )}
 

@@ -25,7 +25,10 @@ describe('RunCodeEditor read-only gating + default panel', () => {
     const { rerender } = render(<RunCodeEditor runId="r1" runStatus="running" />);
     expect(lastWorkbenchProps.editMode).toBe('readonly');
 
-    rerender(<RunCodeEditor runId="r1" runStatus="human_takeover" />);
+    rerender(<RunCodeEditor runId="r1" runStatus="human_takeover" takeoverMode="ide" />);
+    expect(lastWorkbenchProps.editMode).toBe('readonly');
+
+    rerender(<RunCodeEditor runId="r1" runStatus="human_takeover" takeoverMode="local" />);
     expect(lastWorkbenchProps.editMode).toBe('direct-save');
   });
 

@@ -161,10 +161,13 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     expect(screen.queryByRole('button', { name: /^End Takeover$/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Human Takeover' }));
+    expect(await screen.findByText('Browser Editor')).toBeInTheDocument();
+    expect(screen.getByText('External IDE')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Browser Editor'));
     fireEvent.click(await screen.findByRole('button', { name: 'Start takeover' }));
 
     await waitFor(() => expect(state.takeoverStart).toBeTruthy());
-    expect(state.takeoverStart).toEqual({ expected_gate_version: 3, comment: null });
+    expect(state.takeoverStart).toEqual({ expected_gate_version: 3, comment: null, takeover_mode: 'local' });
   });
 
   it('isTakeoverInProgress (gate.status takeover_in_progress): End Takeover -> continue шлёт POST /takeover/continue', async () => {

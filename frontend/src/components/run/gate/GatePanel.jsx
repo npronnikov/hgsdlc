@@ -50,7 +50,10 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
     reworkDiscardBlocked,
     reworkDiscardBlockedReason,
     takeoverPayload,
+    activeTakeoverMode,
     takeoverPanelConfig,
+    takeoverStartMode,
+    setTakeoverStartMode,
     selectedIsEditable,
     reworkDecorations,
     dataSource: gateDataSource,
@@ -153,7 +156,10 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
         onApproveOpen={() => setActiveActionPanel('approve')}
         onReworkOpen={() => setActiveActionPanel('rework')}
         onSubmitInput={submitInput}
-        onTakeoverStart={() => setTakeoverPanelMode('start')}
+        onTakeoverStart={(mode) => {
+          setTakeoverStartMode(mode);
+          setTakeoverPanelMode('start');
+        }}
         onTakeoverEnd={() => setTakeoverPanelMode('continue')}
         activeActionPanel={activeActionPanel}
         onActionPanelClose={() => setActiveActionPanel(null)}
@@ -203,7 +209,10 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
                 />
               </div>
             ) : showTakeoverEmptyDiffState ? (
-              <GateTakeoverEmptyDiff onOpenCodeTab={onOpenCodeTab} />
+              <GateTakeoverEmptyDiff
+                onOpenCodeTab={onOpenCodeTab}
+                takeoverMode={activeTakeoverMode}
+              />
             ) : (
               <div style={{ height: '100%', minHeight: 0 }}>
                 <CodeChangesWorkbench
@@ -252,6 +261,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
         mode={takeoverPanelMode}
         config={takeoverPanelConfig}
         payload={takeoverPayload}
+        takeoverMode={takeoverPanelMode === 'start' ? takeoverStartMode : activeTakeoverMode}
         takeoverReview={takeoverReview}
         comment={takeoverComment}
         onCommentChange={setTakeoverComment}
@@ -259,7 +269,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
         onExpectedRemoteHeadShaChange={setTakeoverExpectedRemoteHeadSha}
         submitting={submitting}
         onClose={() => setTakeoverPanelMode(null)}
-        onSubmit={() => (takeoverPanelMode === 'continue' ? continueTakeover() : startTakeover())}
+        onSubmit={() => (takeoverPanelMode === 'continue' ? continueTakeover() : startTakeover(takeoverStartMode))}
         getContainer={portalContainer || document.body}
       />
 

@@ -9,8 +9,8 @@ export const TAKEOVER_PANEL_CONFIG = {
     drawerTitle: 'Human Takeover',
     kicker: 'Current action',
     title: 'You are starting human takeover for this gate.',
-    description: 'Runtime will freeze this gate, snapshot and push the current work branch, then hand control to you so you can continue in the remote repository or edit files directly in the Code tab here.',
-    followUp: 'Next: make changes in the remote repository (or in the Code tab), commit and push them, then come back here and click Pull Diff.',
+    description: 'Choose how you want to take over this gate before starting.',
+    followUp: 'Browser Editor keeps changes inside the run workspace. External IDE expects changes to be committed and pushed on the takeover branch.',
     submitText: 'Start takeover',
     submitAction: 'takeover-start',
     showExpectedRemoteHeadSha: false,
@@ -26,6 +26,10 @@ export const TAKEOVER_PANEL_CONFIG = {
     showExpectedRemoteHeadSha: true,
   },
 };
+
+export function takeoverModeLabel(mode) {
+  return mode === 'local' ? 'Browser Editor' : 'External IDE';
+}
 
 export function shortSha(value) {
   if (!value) {

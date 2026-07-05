@@ -1,6 +1,7 @@
 import {
   Button,
   Card,
+  Dropdown,
   Drawer,
   Input,
   Progress,
@@ -109,12 +110,22 @@ export default function GateActionRail({
                 <Button size="small" type="default" danger onClick={onReworkOpen}>Rework</Button>
               )}
               {canStartTakeover && (
-                <Button
-                  size="small"
-                  onClick={onTakeoverStart}
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: [
+                      { key: 'local', label: 'Browser Editor' },
+                      { key: 'ide', label: 'External IDE' },
+                    ],
+                    onClick: ({ key }) => onTakeoverStart(key),
+                  }}
                 >
-                  Human Takeover
-                </Button>
+                  <Button
+                    size="small"
+                  >
+                    Human Takeover
+                  </Button>
+                </Dropdown>
               )}
               {canContinueTakeover && (
                 <Button

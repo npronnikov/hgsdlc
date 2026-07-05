@@ -95,6 +95,7 @@ public class HumanTakeoverService {
             throw new ConflictException("Run is not waiting at a gate");
         }
 
+        String takeoverMode = normalizeTakeoverMode(command.takeoverMode());
         String actorId = identityPort.resolveActorId(user);
         Instant now = clockPort.now();
         runBranchSyncService.ensureOnWorkBranch(ctx.run());
@@ -102,7 +103,9 @@ public class HumanTakeoverService {
         String snapshotCommitSha = runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
                 ctx.run(), ctx.gate(), command.comment(), user == null ? null : user.getUsername()
         );
-        runBranchSyncService.pushWorkBranch(ctx.run(), "origin");
+        if (isIdeMode(takeoverMode)) {
+            runBranchSyncService.pushWorkBranch(ctx.run(), "origin");
+        }
         String baseHeadSha = runBranchSyncService.resolveHead(ctx.run());
 
         // Flip the run guard status (WAITING_GATE -> HUMAN_TAKEOVER) only after the gate is
@@ -122,7 +125,8 @@ public class HumanTakeoverService {
                         actorId,
                         now,
                         snapshotCommitSha,
-                        command.comment()
+                        command.comment(),
+                        takeoverMode
                 )
         );
         runStateTxService.startHumanTakeover(ctx.run().getId());
@@ -137,6 +141,7 @@ public class HumanTakeoverService {
                         "takeover_branch", ctx.run().getWorkBranch(),
                         "takeover_base_head_sha", baseHeadSha,
                         "takeover_remote_name", "origin",
+                        "takeover_mode", takeoverMode,
                         "takeover_snapshot_commit_sha", snapshotCommitSha,
                         "comment", TextUtil.trimToNull(command.comment())
                 )
@@ -169,71 +174,73 @@ public class HumanTakeoverService {
                 )
         );
 
-        String remoteHeadSha;
-        try {
-            remoteHeadSha = runBranchSyncService.fetchBranch(ctx.run(), metadata.remoteName(), metadata.branch());
-        } catch (RuntimeException ex) {
-            auditTxService.appendAudit(
-                    ctx.run().getId(),
-                    ctx.gate().getNodeExecutionId(),
-                    ctx.gate().getId(),
-                    AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED,
-                    ActorType.HUMAN,
-                    actorId,
-                    jsonPayloads.mapOf(
-                            "takeover_branch", metadata.branch(),
-                            "takeover_base_head_sha", metadata.baseHeadSha(),
-                            "error_message", ex.getMessage()
-                    )
-            );
-            throw ex;
-        }
+        String remoteHeadSha = null;
+        if (isIdeMode(metadata.takeoverMode())) {
+            try {
+                remoteHeadSha = runBranchSyncService.fetchBranch(ctx.run(), metadata.remoteName(), metadata.branch());
+            } catch (RuntimeException ex) {
+                auditTxService.appendAudit(
+                        ctx.run().getId(),
+                        ctx.gate().getNodeExecutionId(),
+                        ctx.gate().getId(),
+                        AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED,
+                        ActorType.HUMAN,
+                        actorId,
+                        jsonPayloads.mapOf(
+                                "takeover_branch", metadata.branch(),
+                                "takeover_base_head_sha", metadata.baseHeadSha(),
+                                "error_message", ex.getMessage()
+                        )
+                );
+                throw ex;
+            }
 
-        try {
-            if (command.expectedRemoteHeadSha() != null
-                    && !command.expectedRemoteHeadSha().equalsIgnoreCase(remoteHeadSha)) {
-                throw new ConflictException("expected_remote_head_sha mismatch");
+            try {
+                if (command.expectedRemoteHeadSha() != null
+                        && !command.expectedRemoteHeadSha().equalsIgnoreCase(remoteHeadSha)) {
+                    throw new ConflictException("expected_remote_head_sha mismatch");
+                }
+                if (metadata.baseHeadSha().equalsIgnoreCase(remoteHeadSha) && !command.allowUnchangedTakeover()) {
+                    throw new ConflictException("Takeover branch has no new commits to continue");
+                }
+                if (!runBranchSyncService.isAncestor(ctx.run(), metadata.baseHeadSha(), remoteHeadSha)) {
+                    throw new ConflictException("Takeover branch diverged from the stored baseline head");
+                }
+                runBranchSyncService.resetWorkBranchToCommit(ctx.run(), metadata.branch(), remoteHeadSha);
+            } catch (ConflictException ex) {
+                auditTxService.appendAudit(
+                        ctx.run().getId(),
+                        ctx.gate().getNodeExecutionId(),
+                        ctx.gate().getId(),
+                        AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED,
+                        ActorType.HUMAN,
+                        actorId,
+                        jsonPayloads.mapOf(
+                                "takeover_branch", metadata.branch(),
+                                "takeover_base_head_sha", metadata.baseHeadSha(),
+                                "takeover_remote_head_sha", remoteHeadSha,
+                                "allow_unchanged_takeover", command.allowUnchangedTakeover(),
+                                "error_message", ex.getMessage()
+                        )
+                );
+                throw ex;
+            } catch (RuntimeException ex) {
+                auditTxService.appendAudit(
+                        ctx.run().getId(),
+                        ctx.gate().getNodeExecutionId(),
+                        ctx.gate().getId(),
+                        AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED,
+                        ActorType.HUMAN,
+                        actorId,
+                        jsonPayloads.mapOf(
+                                "takeover_branch", metadata.branch(),
+                                "takeover_base_head_sha", metadata.baseHeadSha(),
+                                "takeover_remote_head_sha", remoteHeadSha,
+                                "error_message", ex.getMessage()
+                        )
+                );
+                throw ex;
             }
-            if (metadata.baseHeadSha().equalsIgnoreCase(remoteHeadSha) && !command.allowUnchangedTakeover()) {
-                throw new ConflictException("Takeover branch has no new commits to continue");
-            }
-            if (!runBranchSyncService.isAncestor(ctx.run(), metadata.baseHeadSha(), remoteHeadSha)) {
-                throw new ConflictException("Takeover branch diverged from the stored baseline head");
-            }
-            runBranchSyncService.resetWorkBranchToCommit(ctx.run(), metadata.branch(), remoteHeadSha);
-        } catch (ConflictException ex) {
-            auditTxService.appendAudit(
-                    ctx.run().getId(),
-                    ctx.gate().getNodeExecutionId(),
-                    ctx.gate().getId(),
-                    AuditEvent.HUMAN_TAKEOVER_VALIDATION_FAILED,
-                    ActorType.HUMAN,
-                    actorId,
-                    jsonPayloads.mapOf(
-                            "takeover_branch", metadata.branch(),
-                            "takeover_base_head_sha", metadata.baseHeadSha(),
-                            "takeover_remote_head_sha", remoteHeadSha,
-                            "allow_unchanged_takeover", command.allowUnchangedTakeover(),
-                            "error_message", ex.getMessage()
-                    )
-            );
-            throw ex;
-        } catch (RuntimeException ex) {
-            auditTxService.appendAudit(
-                    ctx.run().getId(),
-                    ctx.gate().getNodeExecutionId(),
-                    ctx.gate().getId(),
-                    AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED,
-                    ActorType.HUMAN,
-                    actorId,
-                    jsonPayloads.mapOf(
-                            "takeover_branch", metadata.branch(),
-                            "takeover_base_head_sha", metadata.baseHeadSha(),
-                            "takeover_remote_head_sha", remoteHeadSha,
-                            "error_message", ex.getMessage()
-                    )
-            );
-            throw ex;
         }
 
         // The workspace reset above is destructive but idempotent (reset --hard to the same
@@ -308,12 +315,14 @@ public class HumanTakeoverService {
             String actorId,
             Instant startedAt,
             String snapshotCommitSha,
-            String comment
+            String comment,
+            String takeoverMode
     ) {
         Map<String, Object> payload = jsonPayloads.parseMap(existingPayloadJson);
         payload.put("takeover_branch", branch);
         payload.put("takeover_base_head_sha", baseHeadSha);
         payload.put("takeover_remote_name", remoteName);
+        payload.put("takeover_mode", takeoverMode);
         payload.put("takeover_started_by", actorId);
         payload.put("takeover_started_at", startedAt);
         if (snapshotCommitSha != null) {
@@ -341,10 +350,19 @@ public class HumanTakeoverService {
         String branch = asString(payload.get("takeover_branch"));
         String baseHeadSha = asString(payload.get("takeover_base_head_sha"));
         String remoteName = asString(payload.get("takeover_remote_name"));
+        String takeoverMode = normalizeTakeoverMode(asString(payload.get("takeover_mode")));
         if (branch == null || baseHeadSha == null || remoteName == null) {
             throw new ValidationException("Gate takeover payload is incomplete");
         }
-        return new TakeoverMetadata(branch, baseHeadSha, remoteName);
+        return new TakeoverMetadata(branch, baseHeadSha, remoteName, takeoverMode);
+    }
+
+    private boolean isIdeMode(String takeoverMode) {
+        return "ide".equals(normalizeTakeoverMode(takeoverMode));
+    }
+
+    private String normalizeTakeoverMode(String takeoverMode) {
+        return "local".equals(TextUtil.trimToNull(takeoverMode)) ? "local" : "ide";
     }
 
     private String asString(Object value) {
@@ -375,6 +393,7 @@ public class HumanTakeoverService {
     private record TakeoverMetadata(
             String branch,
             String baseHeadSha,
-            String remoteName
+            String remoteName,
+            String takeoverMode
     ) {}
 }

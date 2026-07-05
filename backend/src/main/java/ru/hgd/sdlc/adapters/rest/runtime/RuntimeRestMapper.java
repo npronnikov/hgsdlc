@@ -168,7 +168,8 @@ public class RuntimeRestMapper {
     public StartTakeoverCommand toStartTakeoverCommand(RuntimeController.GateTakeoverStartRequest request) {
         return new StartTakeoverCommand(
                 request.expectedGateVersion(),
-                request.comment()
+                request.comment(),
+                request.takeoverMode()
         );
     }
 

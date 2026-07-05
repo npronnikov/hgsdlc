@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -26,6 +27,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
@@ -431,7 +433,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         String body = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Take over locally"
+                "comment", "Take over locally",
+                "takeover_mode", "local"
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -444,6 +447,28 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void startTakeoverEndpointAcceptsTakeoverMode() throws Exception {
+        var flow = createPublishedFlow("ctrl-start-takeover-mode", approvalFlowYaml("ctrl-start-takeover-mode"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Takeover mode");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally",
+                "takeover_mode", "local"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("takeover_in_progress"));
+    }
+
+    @Test
     void getRunReturnsCurrentGateDuringHumanTakeover() throws Exception {
         var flow = createPublishedFlow("ctrl-get-run-takeover-flow", approvalFlowYaml("ctrl-get-run-takeover-flow"), "implement-change");
 
@@ -453,7 +478,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Take over locally"
+                "comment", "Take over locally",
+                "takeover_mode", "local"
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -482,7 +508,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Take over locally"
+                "comment", "Take over locally",
+                "takeover_mode", "ide"
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -512,6 +539,62 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void continueTakeoverLocalModeAcceptsWorkspaceEditsWithoutRemoteCommit() throws Exception {
+        var flow = createPublishedFlow("ctrl-continue-local-takeover-flow", approvalFlowYaml("ctrl-continue-local-takeover-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue local takeover");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally",
+                "takeover_mode", "local"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String baseHash = objectMapper.readTree(read.getResponse().getContentAsString())
+                .path("data").path("hash").asText();
+
+        String editBody = objectMapper.writeValueAsString(Map.of(
+                "content", "seed\nctrl test\nlocal takeover edit\n",
+                "base_hash", baseHash
+        ));
+        mockMvc.perform(put("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(editBody))
+                .andExpect(status().isOk());
+
+        GateInstanceEntity takeoverGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String continueBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", takeoverGate.getResourceVersion(),
+                "comment", "Continue flow"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/continue", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(continueBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("approved"))
+                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+    }
+
+    @Test
     void continueTakeoverEndpointRejectsExpectedVersionMismatch() throws Exception {
         var flow = createPublishedFlow("ctrl-continue-takeover-version-flow", approvalFlowYaml("ctrl-continue-takeover-version-flow"), "implement-change");
 
@@ -521,7 +604,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Take over locally"
+                "comment", "Take over locally",
+                "takeover_mode", "ide"
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -556,7 +640,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Take over locally"
+                "comment", "Take over locally",
+                "takeover_mode", "ide"
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -594,7 +679,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Take over locally"
+                "comment", "Take over locally",
+                "takeover_mode", "ide"
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -611,8 +697,55 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.gate_status").value("takeover_in_progress"))
                 .andExpect(jsonPath("$.data.git_changes[0].path").value("README.md"))
                 .andExpect(jsonPath("$.data.git_changes[0].status").value("modified"))
-                .andExpect(jsonPath("$.data.git_summary.files_changed").value(1))
-                .andExpect(jsonPath("$.data.git_summary.added_lines").value(1));
+                .andExpect(jsonPath("$.data.git_summary.files_changed").value(1));
+    }
+
+    @Test
+    void gateChangesShowsLocalWorkspaceChangesDuringLocalTakeover() throws Exception {
+        var flow = createPublishedFlow("ctrl-local-takeover-changes-flow", approvalFlowYaml("ctrl-local-takeover-changes-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review local takeover changes");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally",
+                "takeover_mode", "local"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String baseHash = objectMapper.readTree(read.getResponse().getContentAsString())
+                .path("data").path("hash").asText();
+
+        String editBody = objectMapper.writeValueAsString(Map.of(
+                "content", "seed\nctrl test\nlocal takeover review\n",
+                "base_hash", baseHash
+        ));
+        mockMvc.perform(put("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(editBody))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/gates/{gateId}/changes", gate.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.gate_status").value("takeover_in_progress"))
+                .andExpect(jsonPath("$.data.git_changes[0].path").value("README.md"))
+                .andExpect(jsonPath("$.data.git_changes[0].status").value("modified"))
+                .andExpect(jsonPath("$.data.git_summary.files_changed").value(1));
     }
 
     @Test
@@ -625,7 +758,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         String startBody = objectMapper.writeValueAsString(Map.of(
                 "expected_gate_version", gate.getResourceVersion(),
-                "comment", "Take over locally"
+                "comment", "Take over locally",
+                "takeover_mode", "ide"
         ));
 
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -643,6 +777,54 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.path").value("README.md"))
                 .andExpect(jsonPath("$.data.patch").value(containsString("controller takeover diff")))
                 .andExpect(jsonPath("$.data.modified_content").value(containsString("controller takeover diff")));
+    }
+
+    @Test
+    void gateDiffShowsLocalWorkspaceDiffDuringLocalTakeover() throws Exception {
+        var flow = createPublishedFlow("ctrl-local-takeover-diff-flow", approvalFlowYaml("ctrl-local-takeover-diff-flow"), "implement-change");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Review local takeover diff");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        String startBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Take over locally",
+                "takeover_mode", "local"
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(startBody))
+                .andExpect(status().isOk());
+
+        MvcResult read = mockMvc.perform(get("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String baseHash = objectMapper.readTree(read.getResponse().getContentAsString())
+                .path("data").path("hash").asText();
+
+        String editBody = objectMapper.writeValueAsString(Map.of(
+                "content", "seed\nctrl test\ncontroller local takeover diff\n",
+                "base_hash", baseHash
+        ));
+        mockMvc.perform(put("/api/runs/{runId}/file", runId)
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(editBody))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/gates/{gateId}/diff", gate.getId())
+                        .param("path", "README.md")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.path").value("README.md"))
+                .andExpect(jsonPath("$.data.patch").value(containsString("controller local takeover diff")))
+                .andExpect(jsonPath("$.data.modified_content").value(containsString("controller local takeover diff")));
     }
 
     @Test

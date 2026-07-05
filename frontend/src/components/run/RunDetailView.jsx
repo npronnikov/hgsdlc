@@ -753,7 +753,11 @@ export default function RunDetailView({ runId }) {
                     )}
                     {centerTab === 'code' && (
                       <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                        <RunCodeEditor runId={runId} runStatus={run.status} />
+                        <RunCodeEditor
+                          runId={runId}
+                          runStatus={run.status}
+                          takeoverMode={run.current_gate?.payload?.takeover_mode || null}
+                        />
                       </div>
                     )}
                     {centerTab === 'gate' && shouldShowRunConsoleGate(run) && run.current_gate && (

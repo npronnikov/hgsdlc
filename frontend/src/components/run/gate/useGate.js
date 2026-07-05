@@ -11,6 +11,7 @@ import {
   EMPTY_REQUEST_DRAFT,
   formatGateAssigneeRoleLabel,
   isNoNewTakeoverCommitsConflict,
+  takeoverModeLabel,
   artifactEditablePath,
   composeReworkInstruction,
   resolveReworkDiscardBlockedReason,
@@ -44,6 +45,7 @@ export function useGate({ runId, gateId, onResolved }) {
   const [takeoverComment, setTakeoverComment] = useState('');
   const [takeoverExpectedRemoteHeadSha, setTakeoverExpectedRemoteHeadSha] = useState('');
   const [takeoverPanelMode, setTakeoverPanelMode] = useState(null);
+  const [takeoverStartMode, setTakeoverStartMode] = useState('local');
   const [submitting, setSubmitting] = useState(null);
 
   const [activeActionPanel, setActiveActionPanel] = useState(null);
@@ -96,6 +98,8 @@ export function useGate({ runId, gateId, onResolved }) {
   const takeoverPayload = gate?.payload && typeof gate.payload === 'object' && !Array.isArray(gate.payload)
     ? gate.payload
     : {};
+  const activeTakeoverMode = String(takeoverPayload.takeover_mode || '').trim() || 'ide';
+  const activeTakeoverModeLabel = takeoverModeLabel(activeTakeoverMode);
   const isTakeoverInProgress = gate?.status === 'takeover_in_progress' || run?.status === 'human_takeover';
   const canStartTakeover = isApproval && gate?.status === 'awaiting_decision' && run?.status === 'waiting_gate';
   const canContinueTakeover = isApproval && isTakeoverInProgress;
@@ -248,6 +252,7 @@ export function useGate({ runId, gateId, onResolved }) {
     setTakeoverComment('');
     setTakeoverExpectedRemoteHeadSha('');
     setTakeoverPanelMode(null);
+    setTakeoverStartMode('local');
   }, [gate?.gate_id, gate?.resource_version]);
 
   useEffect(() => {
@@ -511,7 +516,7 @@ export function useGate({ runId, gateId, onResolved }) {
     }
   };
 
-  const startTakeover = async () => {
+  const startTakeover = async (mode = takeoverStartMode) => {
     if (!gate) {
       return false;
     }
@@ -522,6 +527,7 @@ export function useGate({ runId, gateId, onResolved }) {
         body: JSON.stringify({
           expected_gate_version: gate.resource_version,
           comment: takeoverComment || null,
+          takeover_mode: mode,
         }),
       });
       message.success('Human takeover started');
@@ -617,7 +623,11 @@ export function useGate({ runId, gateId, onResolved }) {
     forceKeepChanges,
     userInstructions,
     takeoverPayload,
+    activeTakeoverMode,
+    activeTakeoverModeLabel,
     takeoverPanelConfig,
+    takeoverStartMode,
+    setTakeoverStartMode,
     selectedIsEditable,
     reworkDecorations,
     // workbench

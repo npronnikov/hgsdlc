@@ -4,7 +4,7 @@ import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel.js
 import { TAKEOVER_PANEL_CONFIG } from './gateUtils.js';
 
 const base = {
-  mode: 'start', config: TAKEOVER_PANEL_CONFIG.start, payload: {},
+  mode: 'start', config: TAKEOVER_PANEL_CONFIG.start, payload: { takeover_mode: 'local' },
   takeoverReview: { baseHeadSha: '', headSha: '' },
   comment: '', onCommentChange: vi.fn(),
   expectedRemoteHeadSha: '', onExpectedRemoteHeadShaChange: vi.fn(),
@@ -45,6 +45,11 @@ describe('GateTakeoverPanel', () => {
   it('start-режим НЕ показывает expected remote HEAD SHA', () => {
     render(<GateTakeoverPanel {...base} />);
     expect(screen.queryByText(/Expected remote HEAD SHA/i)).toBeNull();
+  });
+
+  it('показывает текущий takeover mode', () => {
+    render(<GateTakeoverPanel {...base} />);
+    expect(screen.getAllByText(/Browser Editor/i).some((node) => node.textContent === 'Browser Editor')).toBe(true);
   });
 
   it('GateTakeoverEmptyDiff рендерит подсказку про Pull Diff', () => {

@@ -12,7 +12,7 @@ const POLL_INTERVAL_MS = 4000;
  * only state where a human is expected to be directly editing the workspace. Defaults to the
  * full file tree view rather than the changes list.
  */
-export default function RunCodeEditor({ runId, runStatus }) {
+export default function RunCodeEditor({ runId, runStatus, takeoverMode = null }) {
   const dataSource = useMemo(() => createRunCodeDataSource(runId), [runId]);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -24,7 +24,9 @@ export default function RunCodeEditor({ runId, runStatus }) {
     return () => clearInterval(timer);
   }, [runStatus]);
 
-  const editMode = runStatus === 'human_takeover' ? 'direct-save' : 'readonly';
+  const editMode = runStatus === 'human_takeover' && takeoverMode === 'local'
+    ? 'direct-save'
+    : 'readonly';
 
   return (
     <div style={{ height: '100%', minHeight: 0 }}>

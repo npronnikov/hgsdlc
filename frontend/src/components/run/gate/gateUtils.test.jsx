@@ -14,6 +14,7 @@ import {
   DISCARD_DESTRUCTIVE_WARNING,
   EMPTY_REQUEST_DRAFT,
   firstActionPath,
+  takeoverModeLabel,
 } from './gateUtils.js';
 
 describe('gateUtils', () => {
@@ -21,6 +22,12 @@ describe('gateUtils', () => {
     expect(shortSha('abcdef0123456789')).toBe('abcdef0123');
     expect(shortSha('')).toBe('—');
     expect(shortSha(null)).toBe('—');
+  });
+
+  it('takeoverModeLabel maps local and ide labels', () => {
+    expect(takeoverModeLabel('local')).toBe('Browser Editor');
+    expect(takeoverModeLabel('ide')).toBe('External IDE');
+    expect(takeoverModeLabel('')).toBe('External IDE');
   });
 
   it('formatGateAssigneeRoleLabel maps known roles and title-cases unknown ones', () => {

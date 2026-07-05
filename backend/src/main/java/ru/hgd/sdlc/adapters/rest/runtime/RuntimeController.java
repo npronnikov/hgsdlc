@@ -808,7 +808,8 @@ public class RuntimeController {
 
     public record GateTakeoverStartRequest(
             @JsonProperty("expected_gate_version") Long expectedGateVersion,
-            @JsonProperty("comment") String comment
+            @JsonProperty("comment") String comment,
+            @JsonProperty("takeover_mode") String takeoverMode
     ) {}
 
     public record GateTakeoverContinueRequest(

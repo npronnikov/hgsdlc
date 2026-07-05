@@ -252,11 +252,30 @@ public class GitReviewService {
     }
 
     private GateChangesResult collectTakeoverGateChanges(GateInstanceEntity gate, RunEntity run) {
+        TakeoverMetadata metadata = parseTakeoverMetadata(gate);
+        if (metadata.localMode()) {
+            List<GitChangeEntry> changes = gitReviewCore.listChanges(
+                    run,
+                    new RunGitReviewCore.WorkingTreeBase(metadata.baseHeadSha())
+            );
+            return buildTakeoverChangesResult(gate, run, changes, metadata.baseHeadSha(), null, "Review local takeover changes");
+        }
         TakeoverReviewState reviewState = fetchTakeoverReviewState(gate, run);
         List<GitChangeEntry> changes = gitReviewCore.listChanges(
                 run,
                 new RunGitReviewCore.RangeBase(reviewState.baseHeadSha(), reviewState.reviewHeadSha())
         );
+        return buildTakeoverChangesResult(gate, run, changes, reviewState.baseHeadSha(), reviewState.reviewHeadSha(), "Review human changes");
+    }
+
+    private GateChangesResult buildTakeoverChangesResult(
+            GateInstanceEntity gate,
+            RunEntity run,
+            List<GitChangeEntry> changes,
+            String baseHeadSha,
+            String reviewHeadSha,
+            String nonEmptyStatusLabel
+    ) {
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
         String focusFilePath = changes.stream()
@@ -264,7 +283,7 @@ public class GitReviewService {
                 .map(GitChangeEntry::path)
                 .findFirst()
                 .orElse(changes.isEmpty() ? null : changes.get(0).path());
-        String statusLabel = changes.isEmpty() ? "No human commits pushed yet" : "Review human changes";
+        String statusLabel = changes.isEmpty() ? "Diff is empty for now" : nonEmptyStatusLabel;
         return new GateChangesResult(
                 gate.getId(),
                 run.getId(),
@@ -276,18 +295,28 @@ public class GitReviewService {
                 added,
                 removed,
                 focusFilePath,
-                reviewState.baseHeadSha(),
-                reviewState.reviewHeadSha()
+                baseHeadSha,
+                reviewHeadSha
         );
     }
 
     private GateDiffResult buildTakeoverGateDiff(GateInstanceEntity gate, RunEntity run, String path, String reviewHeadSha) {
-        TakeoverReviewState reviewState = resolveTakeoverReviewState(gate, run, reviewHeadSha);
-        RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
-                run,
-                new RunGitReviewCore.RangeBase(reviewState.baseHeadSha(), reviewState.reviewHeadSha()),
-                path
-        );
+        TakeoverMetadata metadata = parseTakeoverMetadata(gate);
+        RunGitReviewCore.FileDiff fileDiff;
+        if (metadata.localMode()) {
+            fileDiff = gitReviewCore.buildFileDiff(
+                    run,
+                    new RunGitReviewCore.WorkingTreeBase(metadata.baseHeadSha()),
+                    path
+            );
+        } else {
+            TakeoverReviewState reviewState = resolveTakeoverReviewState(gate, run, reviewHeadSha);
+            fileDiff = gitReviewCore.buildFileDiff(
+                    run,
+                    new RunGitReviewCore.RangeBase(reviewState.baseHeadSha(), reviewState.reviewHeadSha()),
+                    path
+            );
+        }
         return new GateDiffResult(
                 gate.getId(),
                 run.getId(),
@@ -383,10 +412,16 @@ public class GitReviewService {
             String branch = TextUtil.trimToNull(payload.path("takeover_branch").asText(null));
             String baseHeadSha = TextUtil.trimToNull(payload.path("takeover_base_head_sha").asText(null));
             String remoteName = TextUtil.trimToNull(payload.path("takeover_remote_name").asText(null));
+            String takeoverMode = TextUtil.trimToNull(payload.path("takeover_mode").asText(null));
             if (branch == null || baseHeadSha == null) {
                 throw new ValidationException("Takeover payload is incomplete");
             }
-            return new TakeoverMetadata(branch, baseHeadSha, remoteName == null ? "origin" : remoteName);
+            return new TakeoverMetadata(
+                    branch,
+                    baseHeadSha,
+                    remoteName == null ? "origin" : remoteName,
+                    "local".equals(takeoverMode)
+            );
         } catch (JsonProcessingException ex) {
             throw new ValidationException("Takeover payload is invalid");
         }
@@ -395,7 +430,8 @@ public class GitReviewService {
     private record TakeoverMetadata(
             String branch,
             String baseHeadSha,
-            String remoteName
+            String remoteName,
+            boolean localMode
     ) {}
 
     private record TakeoverReviewState(

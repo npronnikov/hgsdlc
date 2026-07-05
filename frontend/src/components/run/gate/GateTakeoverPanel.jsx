@@ -1,5 +1,5 @@
 import { Button, Drawer, Empty, Input, Space, Tag, Typography } from 'antd';
-import { shortSha } from './gateUtils.js';
+import { shortSha, takeoverModeLabel } from './gateUtils.js';
 
 const { Text } = Typography;
 
@@ -11,6 +11,7 @@ export default function GateTakeoverPanel({
   mode,
   config,
   payload,
+  takeoverMode,
   takeoverReview,
   comment,
   onCommentChange,
@@ -21,6 +22,7 @@ export default function GateTakeoverPanel({
   onSubmit,
   getContainer,
 }) {
+  const effectiveTakeoverMode = takeoverMode || payload?.takeover_mode || '';
   return (
     <Drawer
       title={config?.drawerTitle || 'Human Takeover'}
@@ -57,6 +59,13 @@ export default function GateTakeoverPanel({
                 <Tag className="mono" style={{ width: 'fit-content' }}>
                   {shortSha(payload.takeover_base_head_sha || takeoverReview.baseHeadSha)}
                 </Tag>
+              </>
+            )}
+
+            {effectiveTakeoverMode && (
+              <>
+                <Text className="muted">Mode</Text>
+                <Tag style={{ width: 'fit-content' }}>{takeoverModeLabel(effectiveTakeoverMode)}</Tag>
               </>
             )}
 
@@ -106,7 +115,21 @@ export default function GateTakeoverPanel({
 
 // Empty-diff состояние во время takeover (когда changes пустые) — вынесено 1:1 из
 // HumanGatePanel.jsx (условная ветка showTakeoverEmptyDiffState в основной панели).
-export function GateTakeoverEmptyDiff({ onOpenCodeTab }) {
+export function GateTakeoverEmptyDiff({ onOpenCodeTab, takeoverMode }) {
+  const isLocalTakeover = takeoverMode === 'local';
+  const codeTabLabel = onOpenCodeTab ? (
+    <Button
+      type="link"
+      size="small"
+      style={{ padding: 0, height: 'auto' }}
+      onClick={onOpenCodeTab}
+    >
+      Code tab
+    </Button>
+  ) : (
+    <Text strong>Code tab</Text>
+  );
+
   return (
     <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
       <Empty
@@ -114,27 +137,19 @@ export function GateTakeoverEmptyDiff({ onOpenCodeTab }) {
         description={(
           <Space direction="vertical" size={6} style={{ maxWidth: 520 }}>
             <Text strong>Diff is empty for now</Text>
-            <Text type="secondary">
-              Make changes in the remote repository, commit and push them, then click Pull Diff here to load the latest changes.
-            </Text>
-            <Text type="secondary">
-              Or edit files directly in the
-              {' '}
-              {onOpenCodeTab ? (
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ padding: 0, height: 'auto' }}
-                  onClick={onOpenCodeTab}
-                >
-                  Code tab
-                </Button>
-              ) : (
-                <Text strong>Code tab</Text>
-              )}
-              {' '}
-              — no push needed during takeover.
-            </Text>
+            {isLocalTakeover ? (
+              <Text type="secondary">
+                Edit files directly in the
+                {' '}
+                {codeTabLabel}
+                {' '}
+                to start making changes. No commit or push is needed during Browser Editor takeover.
+              </Text>
+            ) : (
+              <Text type="secondary">
+                Make changes in the remote repository, commit and push them, then click Pull Diff here to load the latest changes.
+              </Text>
+            )}
           </Space>
         )}
       />
