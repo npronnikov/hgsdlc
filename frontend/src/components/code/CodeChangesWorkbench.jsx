@@ -28,6 +28,12 @@ const { Text } = Typography;
  *  - `onSelectPath` — notifies the parent (gate) when the selected file changes.
  *  - `focusPath` — path to auto-open on first load (before the user picks anything), e.g. the
  *    gate's `focus_file_path`. Default undefined — Code tab behavior unchanged.
+ *  - `defaultPanel` (`'changes' | 'tree'`, default `'changes'`) — initial `panel` value when
+ *    `editableTab`'s `'editable'` default doesn't apply. The Code tab passes `'tree'` so it opens
+ *    on the full file tree instead of the changes list. Ignored (falls back to `'changes'`) if
+ *    `'tree'` isn't a real option (`showFullTree` false). `editableTab` still wins over
+ *    `defaultPanel` when both would apply (human_input never passes `defaultPanel`, so there's no
+ *    real conflict today).
  */
 export default function CodeChangesWorkbench({
   dataSource, refreshKey = 0, showFullTree = true, editMode = 'readonly',
@@ -50,9 +56,18 @@ export default function CodeChangesWorkbench({
   onSelectPath,
   onBufferChange,
   focusPath,
+  // Начальная панель, когда editableTab не применим (Code-вкладка передаёт 'tree', чтобы
+  // открываться на полном дереве файлов, а не на списке изменений). Порядок приоритета:
+  // hasEditableTab → 'editable' (Task 1, human_input) переопределяет defaultPanel; иначе
+  // 'tree' — только если showFullTree (иначе опции 'tree' в Segmented нет); иначе 'changes'.
+  defaultPanel = 'changes',
 }) {
   const hasEditableTab = editableTab && Array.isArray(editablePaths) && editablePaths.length > 0;
-  const [panel, setPanel] = useState(() => (hasEditableTab ? 'editable' : 'changes'));
+  const [panel, setPanel] = useState(() => {
+    if (hasEditableTab) return 'editable';
+    if (defaultPanel === 'tree' && showFullTree) return 'tree';
+    return 'changes';
+  });
   const [diffMode, setDiffMode] = useState('side-by-side');
   const [leftWidth, setLeftWidth] = useState(320);
   const [viewedPaths, setViewedPaths] = useState(() => new Set());
