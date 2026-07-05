@@ -447,6 +447,56 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void approveGateCommitExcludesHgsdlcButIncludesNormalChanges() throws Exception {
+        String marker = "APPROVE_HGSDLC_EXCLUSION_" + UUID.randomUUID().toString().substring(0, 8);
+        var flow = createPublishedFlow(
+                "gate-approve-hgsdlc-exclusion",
+                humanApprovalFlowYaml("gate-approve-hgsdlc-exclusion", marker),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Approve commit hgsdlc exclusion");
+        RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        // Normal changed file already exists (README.md, modified by the implement-change node).
+        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("README.md");
+        Assertions.assertTrue(Files.exists(readmePath), "README.md should exist as a normal tracked file change");
+
+        // Additionally place a file under .hgsdlc/ to simulate a display-only run artifact.
+        Path hgsdlcArtifactPath = Path.of(run.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve("review-change")
+                .resolve("attempt-1")
+                .resolve("summary.md");
+        Files.createDirectories(hgsdlcArtifactPath.getParent());
+        Files.writeString(hgsdlcArtifactPath, "# Summary\n\nDisplay-only artifact, must never be committed.\n", StandardCharsets.UTF_8);
+        Assertions.assertTrue(Files.exists(hgsdlcArtifactPath), ".hgsdlc artifact file should exist before approve");
+
+        ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
+        gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
+
+        String committedPaths = runGit(Path.of(run.getWorkspaceRoot()), "show", "--name-only", "--pretty=format:", "HEAD");
+        List<String> committedFiles = committedPaths.lines()
+                .map(String::trim)
+                .filter(line -> !line.isEmpty())
+                .toList();
+
+        Assertions.assertTrue(
+                committedFiles.contains("README.md"),
+                "Approve commit must include normal changed file README.md, got: " + committedFiles
+        );
+        Assertions.assertTrue(
+                committedFiles.stream().noneMatch(path -> path.startsWith(".hgsdlc/")),
+                "Approve commit must NOT include any .hgsdlc/** path (display != commit), got: " + committedFiles
+        );
+
+        // The .hgsdlc artifact file must still exist on disk (only excluded from git, not deleted).
+        Assertions.assertTrue(Files.exists(hgsdlcArtifactPath), ".hgsdlc artifact should remain on disk after approve commit");
+    }
+
+    @Test
     void approveGateWithoutWorkspaceChangesCreatesEmptyCommit() throws Exception {
         var flow = createPublishedFlow(
                 "gate-approve-allow-empty",
