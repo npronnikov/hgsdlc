@@ -49,7 +49,6 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
     reworkMode,
     reworkDiscardBlocked,
     reworkDiscardBlockedReason,
-    userInstructions,
     takeoverPayload,
     takeoverPanelConfig,
     selectedIsEditable,
@@ -186,17 +185,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false }
       />
 
       <Row gutter={[16, 16]} className="human-gate-main-row">
-        <Col xs={24} lg={6} className="human-gate-sidebar-col">
-          <div className="human-gate-sidebar-stack">
-            <Card title="Node instruction" className="human-gate-node-instruction-card">
-              <pre className="human-gate-main-instruction-content">
-                {userInstructions || '—'}
-              </pre>
-            </Card>
-          </div>
-        </Col>
-
-        <Col xs={24} lg={18} className="human-gate-main-col">
+        <Col xs={24} lg={24} className="human-gate-main-col">
           <Card className="human-gate-main-card" styles={{ body: { padding: 0, height: '100%' } }}>
             {isGateWaitingForAnotherRole ? (
               <div className="human-gate-fill-pane" style={{ display: 'grid', placeItems: 'center', padding: 24 }}>

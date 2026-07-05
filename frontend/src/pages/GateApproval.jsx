@@ -136,6 +136,11 @@ export default function GateApproval() {
       <div className="page-header">
         <Title level={3} style={{ margin: 0 }}>Human Approval Gate</Title>
       </div>
+      {gate?.payload?.user_instructions && (
+        <Card title="Node instruction" style={{ marginBottom: 16 }}>
+          <pre className="code-block">{gate.payload.user_instructions}</pre>
+        </Card>
+      )}
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={6}>
           <Card title="Summary">

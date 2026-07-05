@@ -189,4 +189,14 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     expect(editor.value).toBe('CURRENT CONTENT LINE');
     expect(editor.value).not.toBe('');
   });
+
+  // Часть C дизайна run-console gate UX: карточка «Node instruction» дублировала
+  // вкладку Node Instruction в NodeDetailPanel — убрана из встроенного гейта.
+  it('не рендерит карточку «Node instruction» (дублировала NodeDetailPanel)', async () => {
+    mockInputGate();
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByTitle('docs/spec.md');
+    expect(screen.queryByText('Node instruction')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fill in the spec.')).not.toBeInTheDocument();
+  });
 });

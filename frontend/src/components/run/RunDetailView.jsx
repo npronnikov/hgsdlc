@@ -253,6 +253,20 @@ export default function RunDetailView({ runId }) {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
+  // Авто-выбор активной ноды: при реальной смене run.current_node_id выделяем
+  // её в инфо-панели. Ручной выбор пользователем другой ноды (пока активная
+  // нода не меняется) не перетирается — сравниваем с прошлым значением через реф.
+  const prevActiveNodeIdRef = useRef(null);
+  useEffect(() => {
+    const activeNodeId = run?.current_node_id || null;
+    if (activeNodeId && activeNodeId !== prevActiveNodeIdRef.current) {
+      setSelectedNodeId(activeNodeId);
+      setSelectedNodeExecutionId(null);
+      setInfoScope('node');
+    }
+    prevActiveNodeIdRef.current = activeNodeId;
+  }, [run?.current_node_id]);
+
   const latestNodeExecByNodeId = useMemo(() => {
     const latest = {};
     for (const exec of nodes) {

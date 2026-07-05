@@ -1,7 +1,7 @@
 import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import RunDetailView from './RunDetailView.jsx';
 import { apiRequest } from '../../api/request.js';
 
@@ -35,7 +35,9 @@ vi.mock('./LiveGraph.jsx', () => ({
 }));
 
 vi.mock('./NodeDetailPanel.jsx', () => ({
-  default: () => <div>Node detail panel</div>,
+  default: ({ nodeModel }) => (
+    <div>Node detail panel: {nodeModel?.id || 'none'}</div>
+  ),
 }));
 
 vi.mock('./NodeExecDuration.jsx', () => ({
@@ -97,3 +99,64 @@ describe('RunDetailView run summary', () => {
     expect(screen.queryByText('Publish Status')).not.toBeInTheDocument();
   });
 });
+
+describe('RunDetailView active node auto-select', () => {
+  beforeEach(() => {
+    apiRequest.mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  function buildFlowSnapshot() {
+    return {
+      nodes: [
+        { id: 'nodeA', title: 'Node A' },
+        { id: 'nodeB', title: 'Node B' },
+      ],
+    };
+  }
+
+  it('auto-selects the active node and follows current_node_id changes', async () => {
+    let currentNodeId = 'nodeA';
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          ...buildRunResponse(),
+          status: 'running',
+          current_node_id: currentNodeId,
+          flow_snapshot: buildFlowSnapshot(),
+        };
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [];
+      }
+      if (path === '/settings/runtime') {
+        return { workspace_root: '/tmp/workspace' };
+      }
+      if (path === '/runs/run-1/audit/count') {
+        return { count: 0 };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    render(<RunDetailView runId="run-1" />);
+
+    expect(await screen.findByText('Node detail panel: nodeA')).toBeInTheDocument();
+
+    currentNodeId = 'nodeB';
+    apiRequest.mockClear();
+    await load2sPoll();
+
+    expect(await screen.findByText('Node detail panel: nodeB')).toBeInTheDocument();
+  });
+});
+
+// Триггерит один цикл фонового поллинга RunDetailView (интервал 2с).
+async function load2sPoll() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+  });
+}
