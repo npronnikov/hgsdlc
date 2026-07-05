@@ -154,7 +154,7 @@ set +e
   E2E_STORAGE_STATE="$RUN_DIR/storageState.json" \
   E2E_AUTH_DIR="$RUN_DIR/.auth" \
   PLAYWRIGHT_HTML_REPORT="$RUN_DIR/report" \
-    npx playwright test --output="$RUN_DIR/test-results" "${PW_ARGS[@]}"
+    npx playwright test --output="$RUN_DIR/test-results" ${PW_ARGS[@]+"${PW_ARGS[@]}"}
 )
 PW_EXIT=$?
 set -e
