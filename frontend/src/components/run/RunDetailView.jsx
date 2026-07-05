@@ -262,6 +262,9 @@ export default function RunDetailView({ runId }) {
     if (activeNodeId && activeNodeId !== prevActiveNodeIdRef.current) {
       setSelectedNodeId(activeNodeId);
       setSelectedNodeExecutionId(null);
+      // Намеренно переводим инфо-панель в scope 'node' при смене активной ноды —
+      // «всегда показываем активную ноду». Это перебивает ручной выбор scope 'flow'
+      // именно при смене активной ноды (в пределах одной активной ноды выбор сохраняется).
       setInfoScope('node');
     }
     prevActiveNodeIdRef.current = activeNodeId;
