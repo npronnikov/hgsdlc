@@ -16,6 +16,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -118,6 +119,59 @@ public class RevisitOrchestrationService {
                         "checkpoint_ref", workspaceResult.checkpointRef(),
                         "invalidated_execution_ids", workspaceResult.invalidatedExecutionIds(),
                         "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
+                )
+        );
+    }
+
+    public void revisitGateRework(
+            RunEntity run,
+            UUID nodeExecutionId,
+            UUID gateId,
+            RevisitDecision decision,
+            String actorId,
+            String reworkMode,
+            String sessionPolicyRequested,
+            List<UUID> reviewedArtifactVersionIds,
+            String stepSummaryJson
+    ) {
+        String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
+        if (targetNodeId == null) {
+            throw new ValidationException("target_node_id is required for revisit");
+        }
+        NodeModel targetNode = requireTargetNode(run, targetNodeId);
+        String targetNodeKind = normalizeNodeKind(targetNode);
+        if (!NodeKind.AI.equals(targetNodeKind) && !NodeKind.COMMAND.equals(targetNodeKind)) {
+            throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
+        }
+
+        RevisitWorkspaceService.PreparedRevisit preparedRevisit = revisitWorkspaceService.prepareRevisit(
+                run,
+                nodeExecutionId,
+                targetNodeId,
+                decision.keepChanges()
+        );
+        runStateTxService.commitGateReworkTransition(
+                new RunStateTxService.GateReworkTransitionCommand(
+                        run.getId(),
+                        gateId,
+                        nodeExecutionId,
+                        decision.sourceNodeId(),
+                        decision.sourceRoute(),
+                        targetNodeId,
+                        targetNodeKind,
+                        actorId,
+                        reworkMode,
+                        decision.comment(),
+                        decision.reworkInstruction(),
+                        decision.keepChanges(),
+                        sessionPolicyRequested,
+                        decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
+                        reviewedArtifactVersionIds,
+                        stepSummaryJson,
+                        preparedRevisit.preAttemptSha(),
+                        preparedRevisit.checkpointRef(),
+                        preparedRevisit.invalidatedExecutionIds(),
+                        preparedRevisit.invalidatedNodeIds()
                 )
         );
     }

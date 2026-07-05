@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.application.execution.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -419,6 +420,50 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         boolean hasApproved = gates.stream().anyMatch(gate -> gate.getStatus() == GateStatus.APPROVED);
         Assertions.assertTrue(hasRework, "Expected rework gate in history");
         Assertions.assertTrue(hasApproved, "Expected approved gate in history");
+    }
+
+    @Test
+    void failedReworkKeepsCurrentGateVisible() throws Exception {
+        var flow = createPublishedFlow(
+                "rework-failed-keeps-gate",
+                humanApprovalFlowYaml("rework-failed-keeps-gate"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        NodeExecutionEntity targetExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-change")
+                .orElseThrow(() -> new IllegalStateException("Execution for implement-change not found"));
+        targetExecution.setPreAttemptSha(null);
+        targetExecution.setCheckpointRef(null);
+        targetExecution.setPreAttemptCreatedAt(null);
+        nodeExecutionRepository.save(targetExecution);
+
+        String reworkBody = objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "comment", "Need rework",
+                "instruction", "Retry after rollback",
+                "keep_changes", false,
+                "session_policy", "new_session",
+                "reviewed_artifact_version_ids", List.of()
+        ));
+
+        mockMvc.perform(post("/api/gates/{gateId}/request-rework", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reworkBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message", org.hamcrest.Matchers.containsString("PRE_ATTEMPT_SHA_NOT_FOUND")));
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("waiting_gate"))
+                .andExpect(jsonPath("$.data.current_gate.gate_id").value(gate.getId().toString()))
+                .andExpect(jsonPath("$.data.current_gate.status").value("awaiting_decision"));
     }
 
     @Test

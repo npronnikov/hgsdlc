@@ -44,6 +44,7 @@ import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -350,6 +351,50 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         String afterRework = Files.readString(readmePath, StandardCharsets.UTF_8);
         Assertions.assertFalse(afterRework.contains(marker), "Discard rework must reset workspace to checkpoint");
         Assertions.assertFalse(Files.exists(untrackedPath), "Discard rework must remove untracked files after reset");
+    }
+
+    @Test
+    void requestReworkDiscardMissingPreAttemptLeavesGateOpenAndExecutionWaiting() throws Exception {
+        var flow = createPublishedFlow(
+                "gate-rework-missing-pre-attempt",
+                humanApprovalFlowYaml("gate-rework-missing-pre-attempt", "MISSING_PRE_ATTEMPT"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Implement and review");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
+
+        NodeExecutionEntity targetExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-change")
+                .orElseThrow(() -> new IllegalStateException("Execution for implement-change not found"));
+        targetExecution.setPreAttemptSha(null);
+        targetExecution.setCheckpointRef(null);
+        targetExecution.setPreAttemptCreatedAt(null);
+        nodeExecutionRepository.save(targetExecution);
+
+        ReworkGateCommand command = new ReworkGateCommand(
+                gate.getResourceVersion(),
+                "Discard changes",
+                "Rework required",
+                false,
+                "new_session",
+                List.of()
+        );
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator)
+        );
+        Assertions.assertTrue(ex.getMessage().contains("PRE_ATTEMPT_SHA_NOT_FOUND"));
+
+        GateInstanceEntity gateAfter = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        Assertions.assertEquals(GateStatus.AWAITING_DECISION, gateAfter.getStatus());
+
+        NodeExecutionEntity gateExecutionAfter = nodeExecutionRepository
+                .findById(gate.getNodeExecutionId())
+                .orElseThrow(() -> new IllegalStateException("Gate execution not found after failed rework"));
+        Assertions.assertEquals(NodeExecutionStatus.WAITING_GATE, gateExecutionAfter.getStatus());
     }
 
     @Test

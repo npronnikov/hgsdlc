@@ -175,18 +175,9 @@ public class GateDecisionService {
 
         String reworkInstruction = TextUtil.trimToNull(command.instruction());
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        GateInstanceEntity updatedGate = gateTxService.requestRework(ctx.run().getId(), ctx.gate().getId(),
-                ctx.gate().getNodeExecutionId(), identityPort.resolveActorId(user),
-                reworkPlan.effectiveMode(), TextUtil.trimToNull(command.comment()),
-                reworkInstruction, reworkPlan.sessionPolicyRequested(),
-                reworkPlan.sessionPolicyEffective().apiValue(), command.reviewedArtifactVersionIds());
         var summary = gateStepSummaryBuilder.buildGateReworkStepSummary(ctx.node(), gateExecution,
                 reworkPlan.keepChanges(), reworkPlan.sessionPolicyEffective().apiValue(),
                 reworkInstruction, TextUtil.trimToNull(command.comment()));
-        nodeExecutionTxService.markNodeExecutionSucceeded(
-                ctx.run().getId(), ctx.gate().getNodeExecutionId(), ctx.gate().getNodeId(),
-                jsonPayloads.toJson(summary)
-        );
         RevisitDecision decision = new RevisitDecision(
                 ctx.gate().getNodeId(),
                 TransitionName.ON_REWORK,
@@ -196,8 +187,18 @@ public class GateDecisionService {
                 reworkInstruction,
                 TextUtil.trimToNull(command.comment())
         );
-        revisitOrchestrationService.revisit(ctx.run(), ctx.gate().getNodeExecutionId(), ctx.gate().getId(), decision);
-        return new GateActionResult(updatedGate, getRunEntity(ctx.run().getId()));
+        revisitOrchestrationService.revisitGateRework(
+                ctx.run(),
+                ctx.gate().getNodeExecutionId(),
+                ctx.gate().getId(),
+                decision,
+                identityPort.resolveActorId(user),
+                reworkPlan.effectiveMode(),
+                reworkPlan.sessionPolicyRequested(),
+                command.reviewedArtifactVersionIds(),
+                jsonPayloads.toJson(summary)
+        );
+        return new GateActionResult(getGateEntity(ctx.gate().getId()), getRunEntity(ctx.run().getId()));
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

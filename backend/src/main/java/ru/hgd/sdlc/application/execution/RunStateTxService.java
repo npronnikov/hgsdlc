@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -403,6 +404,146 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity commitGateReworkTransition(GateReworkTransitionCommand command) {
+        RunEntity run = getRun(command.runId());
+        if (run.getStatus() == RunStatus.CANCELLED) {
+            return run;
+        }
+
+        List<UUID> invalidatedExecutionIds = command.invalidatedExecutionIds() == null
+                ? List.of()
+                : command.invalidatedExecutionIds();
+        List<String> invalidatedNodeIds = command.invalidatedNodeIds() == null
+                ? List.of()
+                : command.invalidatedNodeIds();
+
+        Instant now = clockPort.now();
+        GateInstanceEntity gate = getGate(command.gateId());
+        gate.setStatus(GateStatus.REWORK_REQUESTED);
+        gate.setClosedAt(now);
+        gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf(
+                "mode", command.reworkMode(),
+                "comment", command.comment(),
+                "instruction", command.reworkInstruction(),
+                "session_policy_requested", command.sessionPolicyRequested(),
+                "session_policy_effective", command.sessionPolicyEffective(),
+                "reviewed_artifact_version_ids",
+                command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
+        )));
+        gateInstanceRepository.save(gate);
+        appendAuditInternal(
+                command.runId(),
+                command.gateNodeExecutionId(),
+                command.gateId(),
+                AuditEvent.GATE_REWORK_REQUESTED,
+                ActorType.HUMAN,
+                command.actorId(),
+                jsonPayloads.mapOf(
+                        "mode", command.reworkMode(),
+                        "comment", command.comment(),
+                        "instruction", command.reworkInstruction(),
+                        "session_policy_requested", command.sessionPolicyRequested(),
+                        "session_policy_effective", command.sessionPolicyEffective(),
+                        "reviewed_artifact_version_ids",
+                        command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
+                )
+        );
+
+        NodeExecutionEntity gateExecution = getNodeExecution(command.runId(), command.gateNodeExecutionId());
+        gateExecution.setStatus(NodeExecutionStatus.SUCCEEDED);
+        gateExecution.setFinishedAt(now);
+        gateExecution.setStepSummaryJson(command.stepSummaryJson());
+        nodeExecutionRepository.save(gateExecution);
+        appendAuditInternal(
+                command.runId(),
+                command.gateNodeExecutionId(),
+                null,
+                "node_execution_succeeded",
+                ActorType.SYSTEM,
+                "runtime",
+                Map.of("node_id", command.sourceNodeId(), "node_kind", gateExecution.getNodeKind())
+        );
+
+        for (UUID invalidatedExecutionId : invalidatedExecutionIds) {
+            NodeExecutionEntity invalidatedExecution = getNodeExecution(command.runId(), invalidatedExecutionId);
+            invalidatedExecution.setPreAttemptSha(null);
+            invalidatedExecution.setCheckpointRef(null);
+            invalidatedExecution.setPreAttemptCreatedAt(null);
+            nodeExecutionRepository.save(invalidatedExecution);
+        }
+
+        run.setCurrentNodeId(command.targetNodeId());
+        run.setStatus(RunStatus.RUNNING);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+
+        if (!command.keepChanges() && command.preAttemptSha() != null) {
+            appendAuditInternal(
+                    command.runId(),
+                    command.gateNodeExecutionId(),
+                    command.gateId(),
+                    "workspace_rollback_applied",
+                    ActorType.SYSTEM,
+                    "runtime",
+                    jsonPayloads.mapOf(
+                            "target_node_id", command.targetNodeId(),
+                            "target_node_kind", command.targetNodeKind(),
+                            "pre_attempt_sha", command.preAttemptSha(),
+                            "checkpoint_ref", command.checkpointRef(),
+                            "invalidated_execution_ids", invalidatedExecutionIds,
+                            "invalidated_node_ids", invalidatedNodeIds
+                    )
+            );
+        }
+
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("transition", command.sourceRoute());
+        payload.put("source_node_id", command.sourceNodeId());
+        payload.put("source_route", command.sourceRoute());
+        payload.put("target_node_id", command.targetNodeId());
+        payload.put("keep_changes", command.keepChanges());
+        payload.put("session_policy", command.sessionPolicyEffective());
+        payload.put("rework_instruction", command.reworkInstruction());
+        payload.put("comment", command.comment());
+        payload.put("pre_attempt_sha", command.preAttemptSha());
+        payload.put("checkpoint_ref", command.checkpointRef());
+        payload.put("invalidated_execution_ids", invalidatedExecutionIds);
+        payload.put("invalidated_node_ids", invalidatedNodeIds);
+        appendAuditInternal(
+                command.runId(),
+                command.gateNodeExecutionId(),
+                command.gateId(),
+                "transition_applied",
+                ActorType.SYSTEM,
+                "runtime",
+                payload
+        );
+        appendAuditInternal(
+                command.runId(),
+                command.gateNodeExecutionId(),
+                command.gateId(),
+                "revisit_requested",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "source_node_id", command.sourceNodeId(),
+                        "source_route", command.sourceRoute(),
+                        "target_node_id", command.targetNodeId(),
+                        "target_node_kind", command.targetNodeKind(),
+                        "keep_changes", command.keepChanges(),
+                        "session_policy", command.sessionPolicyEffective(),
+                        "rework_instruction", command.reworkInstruction(),
+                        "comment", command.comment(),
+                        "pre_attempt_sha", command.preAttemptSha(),
+                        "checkpoint_ref", command.checkpointRef(),
+                        "invalidated_execution_ids", invalidatedExecutionIds,
+                        "invalidated_node_ids", invalidatedNodeIds
+                )
+        );
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
         RunEntity run = getRun(runId);
         if (run.getStatus() == RunStatus.CANCELLED) {
@@ -678,6 +819,11 @@ public class RunStateTxService {
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
 
+    private GateInstanceEntity getGate(UUID gateId) {
+        return gateInstanceRepository.findById(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+    }
+
     private NodeExecutionEntity getNodeExecution(UUID runId, UUID executionId) {
         return nodeExecutionRepository.findByIdAndRunId(executionId, runId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + executionId));
@@ -696,5 +842,29 @@ public class RunStateTxService {
         } catch (RuntimeException ex) {
             log.warn("Failed to run quarantine restoreBestEffort for run_id={}", run.getId(), ex);
         }
+    }
+
+    public record GateReworkTransitionCommand(
+            UUID runId,
+            UUID gateId,
+            UUID gateNodeExecutionId,
+            String sourceNodeId,
+            String sourceRoute,
+            String targetNodeId,
+            String targetNodeKind,
+            String actorId,
+            String reworkMode,
+            String comment,
+            String reworkInstruction,
+            boolean keepChanges,
+            String sessionPolicyRequested,
+            String sessionPolicyEffective,
+            List<UUID> reviewedArtifactVersionIds,
+            String stepSummaryJson,
+            String preAttemptSha,
+            String checkpointRef,
+            List<UUID> invalidatedExecutionIds,
+            List<String> invalidatedNodeIds
+    ) {
     }
 }

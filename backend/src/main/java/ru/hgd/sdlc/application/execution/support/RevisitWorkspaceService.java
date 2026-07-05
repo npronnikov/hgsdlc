@@ -51,6 +51,20 @@ public class RevisitWorkspaceService {
         return rollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges);
     }
 
+    public PreparedRevisit prepareRevisit(
+            RunEntity run,
+            UUID sourceNodeExecutionId,
+            String targetNodeId,
+            boolean keepChanges
+    ) {
+        NodeExecutionEntity targetExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), targetNodeId)
+                .orElseThrow(() -> new ValidationException(
+                        "PRE_ATTEMPT_SHA_NOT_FOUND: execution not found for node " + targetNodeId
+                ));
+        return prepareRollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges);
+    }
+
     public RevisitWorkspaceResult rollbackFailedExecution(RunEntity run, UUID failedExecutionId) {
         NodeExecutionEntity failedExecution = nodeExecutionRepository.findById(failedExecutionId)
                 .orElseThrow(() -> new ValidationException("Failed execution not found: " + failedExecutionId));
@@ -126,6 +140,75 @@ public class RevisitWorkspaceService {
         }
 
         return new RevisitWorkspaceResult(
+                preAttemptSha,
+                checkpointRef,
+                invalidatedExecutionIds,
+                List.copyOf(invalidatedNodeIds)
+        );
+    }
+
+    private PreparedRevisit prepareRollbackToExecution(
+            RunEntity run,
+            NodeExecutionEntity targetExecution,
+            UUID sourceNodeExecutionId,
+            String targetNodeId,
+            boolean keepChanges
+    ) {
+        if (keepChanges) {
+            return new PreparedRevisit(null, null, List.of(), List.of());
+        }
+        String preAttemptSha = TextUtil.trimToNull(targetExecution.getPreAttemptSha());
+        String checkpointRef = TextUtil.trimToNull(targetExecution.getCheckpointRef());
+        if (preAttemptSha == null) {
+            throw new ValidationException(
+                    "PRE_ATTEMPT_SHA_NOT_FOUND: pre-attempt checkpoint is missing for node " + targetNodeId
+            );
+        }
+
+        Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("revisit-reset");
+        Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
+
+        restoreWorkspaceFromCheckpoint(run, preAttemptSha, workingDirectory, operationRoot, targetNodeId);
+
+        CommandResult cleanResult = runGitCommand(
+                run.getId(),
+                List.of("git", "clean", "-fd", "-e", ".hgsdlc/"),
+                workingDirectory,
+                operationRoot.resolve("revisit_clean.stdout.log"),
+                operationRoot.resolve("revisit_clean.stderr.log")
+        );
+        ensureCommandSuccess("git clean -fd", preAttemptSha, targetNodeId, cleanResult);
+
+        List<NodeExecutionEntity> downstreamExecutions = findDownstreamExecutions(
+                run.getId(),
+                targetExecution.getId(),
+                sourceNodeExecutionId
+        );
+        Set<String> invalidatedNodeIds = new LinkedHashSet<>();
+        List<UUID> invalidatedExecutionIds = new ArrayList<>();
+        if (!downstreamExecutions.isEmpty()) {
+            for (NodeExecutionEntity downstreamExecution : downstreamExecutions) {
+                String downstreamRef = TextUtil.trimToNull(downstreamExecution.getCheckpointRef());
+                if (downstreamRef == null) {
+                    downstreamRef = "refs/hgdlc/checkpoints/" + run.getId()
+                            + "/" + downstreamExecution.getNodeId() + "/base";
+                }
+                deleteHiddenCheckpointRefIfExists(
+                        run.getId(),
+                        downstreamRef,
+                        workingDirectory,
+                        operationRoot,
+                        preAttemptSha,
+                        targetNodeId
+                );
+                invalidatedExecutionIds.add(downstreamExecution.getId());
+                invalidatedNodeIds.add(downstreamExecution.getNodeId());
+            }
+        }
+
+        return new PreparedRevisit(
                 preAttemptSha,
                 checkpointRef,
                 invalidatedExecutionIds,
@@ -282,6 +365,14 @@ public class RevisitWorkspaceService {
     }
 
     public record RevisitWorkspaceResult(
+            String preAttemptSha,
+            String checkpointRef,
+            List<UUID> invalidatedExecutionIds,
+            List<String> invalidatedNodeIds
+    ) {
+    }
+
+    public record PreparedRevisit(
             String preAttemptSha,
             String checkpointRef,
             List<UUID> invalidatedExecutionIds,
