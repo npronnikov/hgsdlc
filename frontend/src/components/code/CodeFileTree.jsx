@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Empty, Tree } from 'antd';
+import { Empty, Tag, Tooltip, Tree } from 'antd';
 import { FileOutlined, FolderOpenOutlined, FolderOutlined } from '@ant-design/icons';
 import { changeStatusMeta, sortTreeNodes } from '../../utils/codeReview.js';
 
@@ -21,6 +21,13 @@ function toTreeNode(node) {
         <span className={isDir ? '' : 'mono'} style={{ fontSize: 13 }}>{node.name}</span>
         {meta && (
           <span style={{ marginLeft: 6, fontWeight: 700, fontSize: 11 }}>{meta.short}</span>
+        )}
+        {node.produced && (
+          <Tooltip title="Объявлен как produced_artifact во flow">
+            <Tag color="purple" style={{ marginInlineStart: 6, marginInlineEnd: 0, lineHeight: '16px' }}>
+              artifact
+            </Tag>
+          </Tooltip>
         )}
       </span>
     ),

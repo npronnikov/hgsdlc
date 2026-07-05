@@ -54,4 +54,21 @@ describe('ChangedFilesList', () => {
     render(<ChangedFilesList changes={changes} selectedPath={null} onSelect={() => {}} />);
     expect(screen.queryByTestId('action-badge')).toBeNull();
   });
+
+  it('рисует artifact-бейдж на produced-записях и не рисует на прочих', () => {
+    render(
+      <ChangedFilesList
+        changes={[
+          { path: 'src/demo/Sample.java', status: 'modified', produced: true },
+          { path: 'docs/other.md', status: 'modified', produced: false },
+        ]}
+        selectedPath={null}
+        onSelect={() => {}}
+      />
+    );
+    const artifactRow = screen.getByText('src/demo/Sample.java').closest('button');
+    expect(within(artifactRow).getByText(/artifact/i)).toBeInTheDocument();
+    const plainRow = screen.getByText('docs/other.md').closest('button');
+    expect(within(plainRow).queryByText(/artifact/i)).toBeNull();
+  });
 });

@@ -1,4 +1,4 @@
-import { Empty, Tooltip } from 'antd';
+import { Empty, Tag, Tooltip } from 'antd';
 import { changeStatusMeta, formatChangeStat } from '../../utils/codeReview.js';
 
 // Bitbucket-style list of changed files with status glyph and +/- stat badge.
@@ -83,6 +83,13 @@ export default function ChangedFilesList({ changes, selectedPath, onSelect, dirt
             >
               {change.path}
             </span>
+            {change.produced && (
+              <Tooltip title="Объявлен как produced_artifact во flow">
+                <Tag color="purple" style={{ flexShrink: 0, marginInlineEnd: 0, lineHeight: '16px' }}>
+                  artifact
+                </Tag>
+              </Tooltip>
+            )}
             {dirty && (
               <Tooltip title="Несохранённые правки — уйдут при Submit input">
                 <span
