@@ -70,6 +70,11 @@ export function matchesEditablePath(gitPath, editablePath) {
 
 export function matchesAnyEditablePath(gitPath, editablePaths) {
   if (!gitPath || !Array.isArray(editablePaths) || editablePaths.length === 0) return false;
+  // .hgsdlc/** — рантайм-staged-копии артефактов (видны в Changes после включения показа .hgsdlc),
+  // но НЕ являются целью редактирования: submit пишет реальный файл workspace. Иначе staged-копия
+  // ложно суффикс-совпадает с editable-путём и дублирует реальный артефакт в списке Editable.
+  const g0 = normalizePath(gitPath).replace(/^\.\/+/, '');
+  if (g0 === '.hgsdlc' || g0.startsWith('.hgsdlc/')) return false;
   return editablePaths.some((editablePath) => (
     matchesEditablePath(gitPath, editablePath) || matchesEditablePath(editablePath, gitPath)
   ));
