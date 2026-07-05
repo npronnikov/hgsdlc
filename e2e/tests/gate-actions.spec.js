@@ -7,7 +7,10 @@ import { setupSmokeRun } from '../fixtures/suite-b-setup.js';
 // Bearer-токен для прямых API-вызовов (submit-input helper, ground-truth ассерты статуса).
 const __dirname = dirname(fileURLToPath(import.meta.url));
 function authToken() {
-  const state = JSON.parse(readFileSync(resolve(__dirname, '../storageState.json'), 'utf8'));
+  const statePath = process.env.E2E_STORAGE_STATE
+    ? resolve(process.env.E2E_STORAGE_STATE)
+    : resolve(__dirname, '../storageState.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8'));
   return state.origins?.[0]?.localStorage?.find((it) => it.name === 'authToken')?.value;
 }
 

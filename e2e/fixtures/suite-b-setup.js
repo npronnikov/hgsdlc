@@ -15,7 +15,9 @@ const FLOW_YAML_PATH = resolve(
   '../../docs/aidlc/flows/gate-workbench-smoke-test/1.0/FLOW.yaml',
 );
 const MAKE_REPO_SCRIPT = resolve(__dirname, '../scripts/make-fixture-repo.sh');
-const STORAGE_STATE_PATH = resolve(__dirname, '../storageState.json');
+const STORAGE_STATE_PATH = process.env.E2E_STORAGE_STATE
+  ? resolve(process.env.E2E_STORAGE_STATE)
+  : resolve(__dirname, '../storageState.json');
 
 const FLOW_ID = 'gate-workbench-smoke-test-1';
 const FLOW_VERSION = '0.1';
