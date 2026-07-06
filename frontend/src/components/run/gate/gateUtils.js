@@ -10,7 +10,7 @@ export const TAKEOVER_PANEL_CONFIG = {
     kicker: 'Current action',
     title: 'You are starting human takeover for this gate.',
     description: 'Choose how you want to take over this gate before starting.',
-    followUp: 'Browser Editor keeps changes inside the run workspace. External IDE expects changes to be committed and pushed on the takeover branch.',
+    followUp: null,
     submitText: 'Start takeover',
     submitAction: 'takeover-start',
     showExpectedRemoteHeadSha: false,

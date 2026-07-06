@@ -2,6 +2,16 @@ import { Button, Drawer, Empty, Input, Space, Tag, Typography } from 'antd';
 import { shortSha, takeoverModeLabel } from './gateUtils.js';
 
 const { Text } = Typography;
+const TAKEOVER_MODE_WARNING = {
+  local: [
+    'Runtime-scope artifacts can be edited only in Browser Editor.',
+    'Changes stay inside the run workspace and do not require commit or push.',
+  ],
+  ide: [
+    'Runtime-scope artifacts cannot be edited in External IDE.',
+    'Use Browser Editor if you need to change runtime-scope artifacts.',
+  ],
+};
 
 // Takeover Drawer (start/continue) — вынесено 1:1 из HumanGatePanel.jsx. Триггер-кнопки
 // (Human Takeover / End Takeover / Pull Diff) остаются в action-rail панели: они читают
@@ -23,6 +33,7 @@ export default function GateTakeoverPanel({
   getContainer,
 }) {
   const effectiveTakeoverMode = takeoverMode || payload?.takeover_mode || '';
+  const modeWarning = TAKEOVER_MODE_WARNING[effectiveTakeoverMode] || null;
   return (
     <Drawer
       title={config?.drawerTitle || 'Human Takeover'}
@@ -66,6 +77,13 @@ export default function GateTakeoverPanel({
               <>
                 <Text className="muted">Mode</Text>
                 <Tag style={{ width: 'fit-content' }}>{takeoverModeLabel(effectiveTakeoverMode)}</Tag>
+                {modeWarning && (
+                  <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                    {modeWarning.map((line) => (
+                      <Text key={line} className="human-gate-drawer-alert is-danger">{line}</Text>
+                    ))}
+                  </Space>
+                )}
               </>
             )}
 
