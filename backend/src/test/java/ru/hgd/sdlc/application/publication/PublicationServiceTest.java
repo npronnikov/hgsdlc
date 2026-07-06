@@ -32,6 +32,8 @@ class PublicationServiceTest {
     private SkillRepository skillRepository;
     private RuleRepository ruleRepository;
     private WorkflowRepository workflowRepository;
+    private SettingsService settingsService;
+    private PublicationTxService publicationTxService;
     private PublicationService service;
 
     @BeforeEach
@@ -40,15 +42,17 @@ class PublicationServiceTest {
         skillRepository = Mockito.mock(SkillRepository.class);
         ruleRepository = Mockito.mock(RuleRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
+        settingsService = Mockito.mock(SettingsService.class);
+        publicationTxService = Mockito.mock(PublicationTxService.class);
         PublicationPipeline publicationPipeline = new PublicationPipeline(
                 publicationRepository,
                 Mockito.mock(CatalogYamlWriter.class),
                 Mockito.mock(CatalogGitClient.class),
                 Mockito.mock(ScmApiClient.class),
-                Mockito.mock(SettingsService.class)
+                settingsService
         );
         service = new PublicationService(
-                publicationRepository, skillRepository, ruleRepository, workflowRepository, publicationPipeline
+                publicationRepository, skillRepository, ruleRepository, workflowRepository, publicationPipeline, publicationTxService
         );
     }
 
@@ -63,6 +67,8 @@ class PublicationServiceTest {
         )).thenReturn(Optional.of(request));
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-a", "1.0"))
                 .thenReturn(Optional.of(skill));
+        Mockito.when(publicationTxService.approveRequest(request, configurator))
+                .thenThrow(new ValidationException("Approver role is required"));
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
@@ -82,6 +88,8 @@ class PublicationServiceTest {
         )).thenReturn(Optional.of(request));
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-a", "1.0"))
                 .thenReturn(Optional.of(skill));
+        Mockito.when(publicationTxService.approveRequest(request, approver))
+                .thenThrow(new ValidationException("Self-approval is not allowed"));
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
@@ -102,6 +110,8 @@ class PublicationServiceTest {
         )).thenReturn(Optional.of(alreadyApproved));
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-a", "1.0"))
                 .thenReturn(Optional.of(skill));
+        Mockito.when(publicationTxService.approveRequest(alreadyApproved, approver))
+                .thenThrow(new ValidationException("Publication request is not pending approval"));
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
@@ -122,6 +132,35 @@ class PublicationServiceTest {
                 NotFoundException.class,
                 () -> service.approveSkillPublication("ghost-skill", "1.0", approver)
         );
+    }
+
+    @Test
+    void approveSkillPublicationOrgScopePreservesApprovalWhenPublishFails() {
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
+        PublicationRequest request = pendingRequest("skill-org", "1.0", PublicationEntityType.SKILL, "alice");
+        SkillVersion skill = orgScopeSkill("skill-org", "1.0");
+
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.SKILL, "skill-org", "1.0"
+        )).thenReturn(Optional.of(request));
+        Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-org", "1.0"))
+                .thenReturn(Optional.of(skill));
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettingsWithoutScmToken());
+        stubApprovedRequest(request, approver.getUsername());
+        PublicationJob job = runningJob(request.getId(), "skill-org", "1.0");
+        stubStartedSkillPublish(skill, request, approver.getUsername(), job);
+        stubFailedSkillPublish(skill, request, job);
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.approveSkillPublication("skill-org", "1.0", approver)
+        );
+
+        Assertions.assertEquals("Publish failed: scm_api_token is required for PR mode", ex.getMessage());
+        Assertions.assertEquals(1, request.getApprovalCount());
+        Assertions.assertEquals(PublicationStatus.FAILED, request.getStatus());
+        Assertions.assertTrue(request.getLastError().contains("scm_api_token"));
+        Assertions.assertEquals(PublicationStatus.FAILED, skill.getPublicationStatus());
     }
 
     @Test
@@ -160,6 +199,8 @@ class PublicationServiceTest {
         )).thenReturn(Optional.of(pendingRequest));
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-c", "1.0"))
                 .thenReturn(Optional.of(skill));
+        Mockito.doThrow(new ValidationException("Retry is allowed only for failed or approved requests"))
+                .when(publicationTxService).retryRequest(pendingRequest);
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
@@ -243,12 +284,10 @@ class PublicationServiceTest {
         )).thenReturn(Optional.of(failedRequest));
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-retry", "1.0"))
                 .thenReturn(Optional.of(skill));
-        Mockito.when(publicationRepository.saveRequest(Mockito.any()))
-                .thenAnswer(inv -> inv.getArgument(0));
-        Mockito.when(publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(Mockito.any()))
-                .thenReturn(List.of());
-        Mockito.when(skillRepository.save(Mockito.any()))
-                .thenAnswer(inv -> inv.getArgument(0));
+        stubRetriedRequest(failedRequest);
+        PublicationJob job = runningJob(failedRequest.getId(), "skill-retry", "1.0");
+        stubStartedSkillPublish(skill, failedRequest, approver.getUsername(), job);
+        stubCompletedSkillPublish(skill, failedRequest, job);
 
         service.retrySkillPublication("skill-retry", "1.0", approver);
 
@@ -267,21 +306,17 @@ class PublicationServiceTest {
         )).thenReturn(Optional.of(request));
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-team", "1.0"))
                 .thenReturn(Optional.of(skill));
-        Mockito.when(publicationRepository.saveRequest(Mockito.any()))
-                .thenAnswer(inv -> inv.getArgument(0));
-        Mockito.when(publicationRepository.saveApproval(Mockito.any()))
-                .thenAnswer(inv -> inv.getArgument(0));
-        Mockito.when(publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(Mockito.any()))
-                .thenReturn(List.of());
-        Mockito.when(skillRepository.save(Mockito.any()))
-                .thenAnswer(inv -> inv.getArgument(0));
+        stubApprovedRequest(request, approver.getUsername());
+        PublicationJob job = runningJob(request.getId(), "skill-team", "1.0");
+        stubStartedSkillPublish(skill, request, approver.getUsername(), job);
+        stubCompletedSkillPublish(skill, request, job);
 
         SkillVersion result = service.approveSkillPublication("skill-team", "1.0", approver);
 
         Assertions.assertEquals(PublicationStatus.PUBLISHED, request.getStatus());
         Assertions.assertEquals(PublicationStatus.PUBLISHED, result.getPublicationStatus());
         Mockito.verify(publicationRepository, Mockito.never()).saveJob(
-                Mockito.argThat(job -> job != null && "git_prepare".equals(((PublicationJob) job).getStep()))
+                Mockito.argThat(savedJob -> savedJob != null && "git_prepare".equals(((PublicationJob) savedJob).getStep()))
         );
     }
 
@@ -330,6 +365,112 @@ class PublicationServiceTest {
                 .build();
     }
 
+    private void stubApprovedRequest(PublicationRequest request, String approverId) {
+        Mockito.when(publicationTxService.approveRequest(Mockito.same(request), Mockito.any(User.class)))
+                .thenAnswer(invocation -> {
+                    request.setStatus(PublicationStatus.APPROVED);
+                    request.setApprovalCount(request.getApprovalCount() + 1);
+                    request.setUpdatedAt(Instant.now());
+                    request.setLastError(null);
+                    return approverId;
+                });
+    }
+
+    private void stubRetriedRequest(PublicationRequest request) {
+        Mockito.doAnswer(invocation -> {
+            request.setStatus(PublicationStatus.APPROVED);
+            request.setUpdatedAt(Instant.now());
+            request.setLastError(null);
+            return null;
+        }).when(publicationTxService).retryRequest(request);
+    }
+
+    private void stubStartedSkillPublish(
+            SkillVersion skill,
+            PublicationRequest request,
+            String actor,
+            PublicationJob job
+    ) {
+        Mockito.when(publicationTxService.startSkillPublish(skill, request, actor))
+                .thenAnswer(invocation -> {
+                    skill.setPublicationStatus(PublicationStatus.PUBLISHING);
+                    skill.setLastPublishError(null);
+                    skill.setSavedAt(Instant.now());
+                    skill.setSavedBy(actor);
+                    request.setStatus(PublicationStatus.PUBLISHING);
+                    request.setUpdatedAt(Instant.now());
+                    request.setLastError(null);
+                    return job;
+                });
+    }
+
+    private void stubCompletedSkillPublish(
+            SkillVersion skill,
+            PublicationRequest request,
+            PublicationJob job
+    ) {
+        Mockito.when(publicationTxService.completeSkillPublish(
+                        Mockito.same(skill),
+                        Mockito.same(request),
+                        Mockito.same(job),
+                        Mockito.any()
+                ))
+                .thenAnswer(invocation -> {
+                    PublicationPipeline.PublishResult result = invocation.getArgument(3);
+                    request.setStatus(result.awaitingMerge() ? PublicationStatus.PUBLISHING : PublicationStatus.PUBLISHED);
+                    request.setUpdatedAt(Instant.now());
+                    request.setLastError(null);
+                    skill.setPublishedCommitSha(result.commitSha());
+                    skill.setPublishedPrUrl(result.prUrl());
+                    skill.setLastPublishError(null);
+                    skill.setSourcePath("skills/" + skill.getSkillId() + "/" + skill.getVersion());
+                    skill.setSourceRef(result.sourceRef());
+                    if (!result.awaitingMerge()) {
+                        skill.setPublicationStatus(PublicationStatus.PUBLISHED);
+                        skill.setStatus(SkillStatus.PUBLISHED);
+                    }
+                    return skill;
+                });
+    }
+
+    private void stubFailedSkillPublish(
+            SkillVersion skill,
+            PublicationRequest request,
+            PublicationJob job
+    ) {
+        Mockito.when(publicationTxService.failSkillPublish(
+                        Mockito.same(skill),
+                        Mockito.same(request),
+                        Mockito.same(job),
+                        Mockito.anyString()
+                ))
+                .thenAnswer(invocation -> {
+                    String error = invocation.getArgument(3);
+                    request.setStatus(PublicationStatus.FAILED);
+                    request.setUpdatedAt(Instant.now());
+                    request.setLastError(error);
+                    skill.setPublicationStatus(PublicationStatus.FAILED);
+                    skill.setLastPublishError(error);
+                    return skill;
+                });
+    }
+
+    private PublicationJob runningJob(UUID requestId, String entityId, String version) {
+        Instant now = Instant.now();
+        return PublicationJob.builder()
+                .id(UUID.randomUUID())
+                .requestId(requestId)
+                .entityType(PublicationEntityType.SKILL)
+                .entityId(entityId)
+                .version(version)
+                .status(ru.hgd.sdlc.domain.publication.PublicationJobStatus.RUNNING)
+                .step("prepare")
+                .attemptNo(1)
+                .startedAt(now)
+                .createdAt(now)
+                .build();
+    }
+
     private SkillVersion publishedSkill(String skillId, String version) {
         return SkillVersion.builder()
                 .id(UUID.randomUUID())
@@ -359,5 +500,56 @@ class PublicationServiceTest {
                 .savedBy("test")
                 .savedAt(Instant.now())
                 .build();
+    }
+
+    private SkillVersion orgScopeSkill(String skillId, String version) {
+        return SkillVersion.builder()
+                .id(UUID.randomUUID())
+                .skillId(skillId)
+                .version(version)
+                .canonicalName(skillId + "@" + version)
+                .status(SkillStatus.PUBLISHED)
+                .name(skillId)
+                .description("Org scope skill")
+                .scope("organization")
+                .publicationStatus(PublicationStatus.PENDING_APPROVAL)
+                .savedBy("test")
+                .savedAt(Instant.now())
+                .build();
+    }
+
+    private SettingsService.RuntimeSettings runtimeSettingsWithoutScmToken() {
+        return new SettingsService.RuntimeSettings(
+                "/tmp/workspace",
+                "codex",
+                60,
+                true,
+                "en",
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                false,
+                "https://example.com/catalog.git",
+                "main",
+                true,
+                "pr",
+                null,
+                null,
+                null,
+                null,
+                null,
+                "git-user",
+                null,
+                "github",
+                "https://api.github.com",
+                "",
+                "Local User",
+                "local@example.com",
+                Instant.now(),
+                "test"
+        );
     }
 }

@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.PublicationPipeline;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.publication.PublicationTxService;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -36,7 +37,8 @@ class PublicationServiceTest {
                 Mockito.mock(SkillRepository.class),
                 Mockito.mock(RuleRepository.class),
                 mockWorkflowRepository,
-                mockPipeline
+                mockPipeline,
+                Mockito.mock(PublicationTxService.class)
         );
     }
 
