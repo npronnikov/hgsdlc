@@ -10,34 +10,43 @@ export const NOTIFICATION_CONFIG = {
 
 let runtimeNotificationApi = null;
 
+const DEFAULT_TITLES = {
+  success: 'Success',
+  error: 'Error',
+};
+
 function getNotificationApi() {
   return runtimeNotificationApi || notification;
 }
 
-function normalizeNotificationInput(input) {
+function normalizeNotificationInput(type, input) {
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     const {
       content,
       description,
-      message: deprecatedMessage,
+      message: rawMessage,
       title,
       ...rest
     } = input;
+    const body = description ?? content ?? rawMessage ?? title;
+    const heading = DEFAULT_TITLES[type] ?? title;
 
     return {
       ...rest,
-      description: description ?? content ?? deprecatedMessage ?? title,
+      message: heading,
+      description: body,
     };
   }
 
   return {
+    message: DEFAULT_TITLES[type],
     description: input,
   };
 }
 
 function openNotification(type, input) {
   const api = getNotificationApi();
-  api[type](normalizeNotificationInput(input));
+  api[type](normalizeNotificationInput(type, input));
 }
 
 export function configureNotifications(config = NOTIFICATION_CONFIG) {
@@ -60,7 +69,7 @@ export function NotificationBootstrap() {
 }
 
 export const message = {
-  success: (input) => openNotification('info', input),
+  success: (input) => openNotification('success', input),
   warning: (input) => openNotification('info', input),
   info: (input) => openNotification('info', input),
   error: (input) => openNotification('error', input),
