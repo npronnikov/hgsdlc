@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Segmented, Space, Typography } from 'antd';
 import DiffViewer from './DiffViewer.jsx';
 import FilePreview, { previewKindForPath } from './FilePreview.jsx';
 import FormArtifactEditor from './FormArtifactEditor.jsx';
 
 const { Text } = Typography;
+const PATH_ELLIPSIS = '...';
 
 function languageFromPath(path) {
   if (!path) return undefined;
@@ -15,6 +16,75 @@ function languageFromPath(path) {
     css: 'css', scss: 'scss', md: 'markdown', sql: 'sql', sh: 'shell', go: 'go', rs: 'rust',
   };
   return map[ext];
+}
+
+function buildFontShorthand(style) {
+  if (style.font) return style.font;
+  return [
+    style.fontStyle,
+    style.fontVariant,
+    style.fontWeight,
+    `${style.fontSize}/${style.lineHeight}`,
+    style.fontFamily,
+  ].join(' ');
+}
+
+function formatPathForWidth(path, maxWidth, measureText) {
+  if (!path || maxWidth <= 0 || measureText(path) <= maxWidth) {
+    return path;
+  }
+
+  const normalizedPath = String(path);
+  const separators = /[\\/]/;
+  const segments = normalizedPath.split(separators);
+  const fileName = segments[segments.length - 1] || normalizedPath;
+
+  if (measureText(fileName) > maxWidth) {
+    const suffix = `${PATH_ELLIPSIS}${fileName}`;
+    if (measureText(suffix) <= maxWidth) {
+      return suffix;
+    }
+
+    let low = 0;
+    let high = fileName.length;
+    let best = fileName.slice(-1);
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2);
+      const candidate = `${PATH_ELLIPSIS}${fileName.slice(-mid)}`;
+      if (measureText(candidate) <= maxWidth) {
+        best = candidate;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return best;
+  }
+
+  const separatorIndex = Math.max(normalizedPath.lastIndexOf('/'), normalizedPath.lastIndexOf('\\'));
+  const directory = separatorIndex >= 0 ? normalizedPath.slice(0, separatorIndex) : '';
+  const compactFileName = `${PATH_ELLIPSIS}/${fileName}`;
+
+  if (!directory || measureText(compactFileName) > maxWidth) {
+    return compactFileName;
+  }
+
+  let low = 0;
+  let high = directory.length;
+  let best = compactFileName;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const prefix = directory.slice(0, mid);
+    const candidate = prefix ? `${prefix}/${PATH_ELLIPSIS}/${fileName}` : compactFileName;
+    if (measureText(candidate) <= maxWidth) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  return best;
 }
 
 /**
@@ -112,6 +182,8 @@ export default function FileEditorPane({
   // manual Preview/Source selection made by the user.
   const prevSelectedPathRef = useRef(selectedPath);
   const prevViewModeRef = useRef(viewMode);
+  const pathContainerRef = useRef(null);
+  const [displayPath, setDisplayPath] = useState(selectedPath || '—');
 
   useEffect(() => {
     const pathChanged = selectedPath !== prevSelectedPathRef.current;
@@ -133,12 +205,70 @@ export default function FileEditorPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPath, viewMode, canDiff, canPreview]);
 
+  const showEditActions = editable && (isFormRecord || activeTab === 'source') && !!selectedPath;
+
+  useLayoutEffect(() => {
+    const node = pathContainerRef.current;
+    if (!node) {
+      setDisplayPath(selectedPath || '—');
+      return undefined;
+    }
+
+    let frameId = null;
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+
+    const recalculate = () => {
+      if (!selectedPath || !context || !pathContainerRef.current) {
+        setDisplayPath(selectedPath || '—');
+        return;
+      }
+
+      const containerNode = pathContainerRef.current;
+      const textNode = containerNode.firstElementChild || containerNode;
+      const availableWidth = containerNode.clientWidth;
+      if (availableWidth <= 0) {
+        setDisplayPath(selectedPath);
+        return;
+      }
+
+      context.font = buildFontShorthand(window.getComputedStyle(textNode));
+      const measureText = (value) => context.measureText(value).width;
+      setDisplayPath(formatPathForWidth(selectedPath, availableWidth, measureText));
+    };
+
+    const scheduleRecalculate = () => {
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+      }
+      frameId = requestAnimationFrame(() => {
+        frameId = null;
+        recalculate();
+      });
+    };
+
+    scheduleRecalculate();
+
+    let observer;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(scheduleRecalculate);
+      observer.observe(node);
+    }
+    window.addEventListener('resize', scheduleRecalculate);
+
+    return () => {
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+      }
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleRecalculate);
+    };
+  }, [selectedPath, activeTab, diffMode, showEditActions, canDiff]);
+
   const tabOptions = [];
   if (canDiff) tabOptions.push({ label: 'Diff', value: 'diff' });
   tabOptions.push({ label: 'Source', value: 'source' });
   if (canPreview) tabOptions.push({ label: 'Preview', value: 'preview' });
-
-  const showEditActions = editable && (isFormRecord || activeTab === 'source') && !!selectedPath;
   // Save имеет смысл только когда data source умеет писать на диск (direct-save). В buffered-режиме
   // (гейт) правки авто-копятся в буфере и уходят на «Submit input» — отдельная кнопка Save там
   // ничего не делала и только путала; оставляем Revert (сброс правок файла) + подсказку.
@@ -161,7 +291,15 @@ export default function FileEditorPane({
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
       <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
-        <Text className="mono" ellipsis style={{ flex: 1, fontSize: 12 }}>{selectedPath || '—'}</Text>
+        <div ref={pathContainerRef} style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+          <Text
+            className="mono"
+            title={selectedPath || ''}
+            style={{ display: 'block', minWidth: 0, fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden' }}
+          >
+            {displayPath}
+          </Text>
+        </div>
         {selectedPath && tabOptions.length > 1 && (
           <Segmented size="small" value={activeTab} onChange={setActiveTab} options={tabOptions} />
         )}
