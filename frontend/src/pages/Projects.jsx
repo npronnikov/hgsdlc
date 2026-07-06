@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Dropdown, Form, Input, Modal, Select, Space, message } from 'antd';
+import { Button, Card, Dropdown, Form, Input, Modal, Select, Space } from 'antd';
+import { message } from '../ui/notifications.js';
 import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';

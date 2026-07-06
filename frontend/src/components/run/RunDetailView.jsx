@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Badge, Button, Card, Dropdown, Modal, Space, Switch, Tag, Typography, message,
-} from "antd";
+  Badge, Button, Card, Dropdown, Modal, Space, Switch, Tag, Typography,
+} from 'antd';
+import { message } from '../../ui/notifications.js';
 import {
   CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, EyeOutlined, MinusCircleOutlined, ReloadOutlined, } from "@ant-design/icons";
 import HeaderActionsPortal from "../HeaderActionsPortal.jsx";

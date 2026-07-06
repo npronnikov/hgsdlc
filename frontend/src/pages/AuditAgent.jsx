@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Card, Empty, Input, List, Space, Typography, message } from 'antd';
+import { Card, Empty, Input, List, Space, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import { useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';

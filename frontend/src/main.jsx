@@ -1,12 +1,18 @@
 import { createRoot } from 'react-dom/client';
-import { ConfigProvider, theme as antdTheme } from 'antd';
+import { App as AntdApp, ConfigProvider, theme as antdTheme } from 'antd';
 import App from './App.jsx';
 import 'antd/dist/reset.css';
 import './styles.css';
 import { ThemeModeProvider, useThemeMode } from './theme/ThemeContext.jsx';
 import { ensureCryptoRandomUUID } from './utils/ensureCryptoRandomUUID.js';
+import {
+  configureNotifications,
+  NotificationBootstrap,
+  NOTIFICATION_CONFIG,
+} from './ui/notifications.js';
 
 ensureCryptoRandomUUID();
+configureNotifications(NOTIFICATION_CONFIG);
 
 function ThemedApp() {
   const { isDark } = useThemeMode();
@@ -102,7 +108,10 @@ function ThemedApp() {
 
   return (
     <ConfigProvider theme={theme}>
-      <App />
+      <AntdApp notification={NOTIFICATION_CONFIG}>
+        <NotificationBootstrap />
+        <App />
+      </AntdApp>
     </ConfigProvider>
   );
 }

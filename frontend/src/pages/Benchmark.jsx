@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Button, Card, Col, Empty, Form, Grid, Input, Modal, Popconfirm,
-  Popover, Row, Select, Space, Table, Tag, Typography, message,
+  Popover, Row, Select, Space, Table, Tag, Typography,
 } from 'antd';
+import { message } from '../ui/notifications.js';
 import { DeleteOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';

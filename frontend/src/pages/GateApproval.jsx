@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Card, Col, Input, Row, Switch, Tabs, Tag, Typography, message } from 'antd';
+import { Button, Card, Col, Input, Row, Switch, Tabs, Tag, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderBreadcrumbChipsPortal from '../components/HeaderBreadcrumbChipsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';

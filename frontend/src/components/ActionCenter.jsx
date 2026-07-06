@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Card, Input, Switch, Tag, Typography, message } from 'antd';
+import { Button, Card, Input, Switch, Tag, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import { apiRequest } from '../api/request.js';
 
 const { Text } = Typography;

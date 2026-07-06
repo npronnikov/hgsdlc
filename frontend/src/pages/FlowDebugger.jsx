@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, Card, Col, Dropdown, Form, Input, List, Modal, Row, Select, Space, Spin, Switch, Tag, Typography, message,
+  Alert, Badge, Button, Card, Col, Dropdown, Form, Input, List, Modal, Row, Select, Space, Spin, Switch, Tag, Typography,
 } from 'antd';
+import { message } from '../ui/notifications.js';
 import {
   CompressOutlined,
   DownOutlined,

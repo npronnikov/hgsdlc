@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Card, Space, Typography, message } from 'antd';
+import { Button, Card, Space, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import Editor from '@monaco-editor/react';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';

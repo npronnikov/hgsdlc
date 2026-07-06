@@ -10,8 +10,8 @@ import {
   Table,
   Tooltip,
   Typography,
-  message,
-} from 'antd';
+  } from 'antd';
+import { message } from '../ui/notifications.js';
 import { useParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';

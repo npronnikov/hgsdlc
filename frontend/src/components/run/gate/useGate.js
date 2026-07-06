@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, message } from 'antd';
+import { Modal } from 'antd';
+import { message } from '../../../ui/notifications.js';
 import { isHumanForm, validateHumanForm } from '../../HumanFormViewer.jsx';
 import { createGateCodeDataSource } from '../../code/gateCodeDataSource.js';
 import { matchesAnyEditablePath, matchesEditablePath } from '../../../utils/codeReview.js';

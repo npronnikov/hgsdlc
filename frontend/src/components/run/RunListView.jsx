@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Button, Card, Empty, Input, Select, Space, Table, message,
-} from "antd";
+  Button, Card, Empty, Input, Select, Space, Table,
+} from 'antd';
+import { message } from '../../ui/notifications.js';
 import { ReloadOutlined, SearchOutlined } from "@ant-design/icons";
 import HeaderActionsPortal from "../HeaderActionsPortal.jsx";
 import StatusTag, { formatStatusLabel } from "../StatusTag.jsx";

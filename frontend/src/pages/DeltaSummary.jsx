@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Card, Col, Empty, Row, Typography, message } from 'antd';
+import { Card, Col, Empty, Row, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import { useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../api/request.js';
 import StatusTag from '../components/StatusTag.jsx';

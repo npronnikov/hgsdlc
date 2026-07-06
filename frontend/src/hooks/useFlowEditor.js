@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useNodesState } from 'reactflow';
-import { Modal, message } from 'antd';
+import { Modal } from 'antd';
+import { message } from '../ui/notifications.js';
 import { apiRequest } from '../api/request.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { toRussianError } from '../utils/errorMessages.js';

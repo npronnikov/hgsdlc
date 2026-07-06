@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
-import { message } from 'antd';
+import { message } from '../../../ui/notifications.js';
 import { apiRequest } from '../../../api/request.js';
 import { useGate } from './useGate.js';
 

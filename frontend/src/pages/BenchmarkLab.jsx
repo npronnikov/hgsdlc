@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Badge, Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Space, Spin, Tag, Tabs, Tree, Typography, message,
+  Badge, Button, Card, Collapse, Drawer, Dropdown, Empty, Input, List, Modal, Segmented, Space, Spin, Tag, Tabs, Tree, Typography,
 } from 'antd';
+import { message } from '../ui/notifications.js';
 import {
   CompressOutlined,
   CheckCircleOutlined, CloseCircleOutlined,

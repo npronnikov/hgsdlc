@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, Empty, Input, Row, Select, Space, Table, Typography, message } from 'antd';
+import { Button, Card, Col, Empty, Input, Row, Select, Space, Table, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';

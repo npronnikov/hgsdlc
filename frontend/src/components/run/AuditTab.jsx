@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Card, Descriptions, Empty, List, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Button, Card, Descriptions, Empty, List, Select, Space, Table, Tag, Typography } from 'antd';
+import { message } from '../../ui/notifications.js';
 import StatusTag from '../StatusTag.jsx';
 import { apiRequest } from '../../api/request.js';
 

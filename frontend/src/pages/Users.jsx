@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Checkbox, Dropdown, Empty, Form, Input, Modal, Select, Space, Switch, Table, Tag, Tooltip, message } from 'antd';
+import { Button, Card, Checkbox, Dropdown, Empty, Form, Input, Modal, Select, Space, Switch, Table, Tag, Tooltip } from 'antd';
+import { message } from '../ui/notifications.js';
 import {
   DeleteOutlined,
   EditOutlined,

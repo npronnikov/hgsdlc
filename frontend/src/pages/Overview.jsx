@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, List, Row, Space, Typography, message } from 'antd';
+import { Button, Card, Col, List, Row, Space, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,

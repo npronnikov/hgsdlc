@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Card, Select, Space, Table, Typography, message } from 'antd';
+import { Button, Card, Select, Space, Table, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
 

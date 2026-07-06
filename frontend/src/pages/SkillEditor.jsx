@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Input, Modal, Select, Space, Tree, Typography, message } from 'antd';
+import { Button, Card, Input, Modal, Select, Space, Tree, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import Editor from '@monaco-editor/react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';

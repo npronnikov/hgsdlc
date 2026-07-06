@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Modal, Select, Space, Typography, message } from 'antd';
+import { Button, Input, Modal, Select, Space, Typography } from 'antd';
+import { message } from '../ui/notifications.js';
 import { ApartmentOutlined, AppstoreOutlined, CaretRightOutlined, CloseCircleFilled } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import { parse as parseYaml } from 'yaml';

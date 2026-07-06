@@ -14,8 +14,8 @@ import {
   Tabs,
   Tag,
   Typography,
-  message,
-} from 'antd';
+  } from 'antd';
+import { message } from '../../ui/notifications.js';
 import {
   BranchesOutlined,
   CheckCircleOutlined,
