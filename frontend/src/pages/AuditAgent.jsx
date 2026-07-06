@@ -22,7 +22,7 @@ export default function AuditAgent() {
         const data = await apiRequest(`/runs/${runId}/audit`);
         setEvents((data || []).filter((item) => item.actor_type === 'agent'));
       } catch (err) {
-        message.error(err.message || 'Failed to load agent audit');
+        message.errorFrom(err, 'Failed to load agent audit');
       }
     };
     load();

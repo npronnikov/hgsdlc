@@ -38,7 +38,7 @@ export default function Projects() {
       const teamsData = await apiRequest('/teams').catch(() => []);
       setTeams(Array.isArray(teamsData) ? teamsData : []);
     } catch (err) {
-      message.error(err.message || 'Failed to load projects');
+      message.errorFrom(err, 'Failed to load projects');
     } finally {
       setLoading(false);
     }
@@ -118,7 +118,7 @@ export default function Projects() {
       if (err?.errorFields) {
         return;
       }
-      message.error(err.message || 'Failed to save project');
+      message.errorFrom(err, 'Failed to save project');
     } finally {
       setSubmitting(false);
     }
@@ -136,7 +136,7 @@ export default function Projects() {
       )));
       message.success('Project marked inactive');
     } catch (err) {
-      message.error(err.message || 'Failed to mark project inactive');
+      message.errorFrom(err, 'Failed to mark project inactive');
     }
   };
 

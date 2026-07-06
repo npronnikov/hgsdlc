@@ -142,7 +142,7 @@ export default function RunDetailView({ runId }) {
 
       const expectedFailures = includeRuntimeSettings ? 4 : 3;
       if (!silent && errors.length === expectedFailures) {
-        message.error(errors[0]?.message || 'Failed to load run');
+        message.errorFrom(errors[0], 'Failed to load run');
       }
     } finally {
       if (!silent) {
@@ -329,7 +329,7 @@ export default function RunDetailView({ runId }) {
       await apiRequest(`/runs/${runId}/cancel`, { method: 'POST' });
       await load();
     } catch (err) {
-      message.error(err.message || 'Failed to cancel run');
+      message.errorFrom(err, 'Failed to cancel run');
     }
   };
 
@@ -339,7 +339,7 @@ export default function RunDetailView({ runId }) {
       message.success('Publish retry requested');
       await load();
     } catch (err) {
-      message.error(err.message || 'Failed to retry publish');
+      message.errorFrom(err, 'Failed to retry publish');
     }
   };
 
@@ -350,7 +350,7 @@ export default function RunDetailView({ runId }) {
       message.success('Run recovery requested');
       await load();
     } catch (err) {
-      message.error(err.message || 'Failed to recover run');
+      message.errorFrom(err, 'Failed to recover run');
     } finally {
       setRecovering(false);
     }
@@ -387,7 +387,7 @@ export default function RunDetailView({ runId }) {
           message.success('Retry requested');
           await load();
         } catch (err) {
-          message.error(err.message || 'Failed to retry');
+          message.errorFrom(err, 'Failed to retry');
         }
       },
     });

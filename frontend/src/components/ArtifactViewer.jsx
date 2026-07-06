@@ -65,7 +65,7 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
     apiRequest(`/runs/${runId}/artifacts/${artifact.artifact_version_id}/content`)
       .then((data) => setContent(data.content || ''))
       .catch((err) => {
-        message.error(err.message || 'Failed to load artifact content');
+        message.errorFrom(err, 'Failed to load artifact content');
         setContent(null);
       })
       .finally(() => setLoading(false));
@@ -118,7 +118,7 @@ export default function ArtifactViewer({ runId, artifact, onClose, onSubmitted, 
         await onSubmitted?.();
         return;
       }
-      message.error(err.message || 'Failed to submit input');
+      message.errorFrom(err, 'Failed to submit input');
     } finally {
       setSubmitting(false);
     }

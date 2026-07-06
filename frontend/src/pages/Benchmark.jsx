@@ -144,7 +144,7 @@ export default function Benchmark() {
       setSkills(Array.isArray(skillsData) ? skillsData : []);
       setRules(Array.isArray(rulesData) ? rulesData : []);
     } catch (err) {
-      message.error(err.message || 'Failed to load benchmark data');
+      message.errorFrom(err, 'Failed to load benchmark data');
     } finally {
       setLoading(false);
     }
@@ -212,7 +212,7 @@ export default function Benchmark() {
       setArtifactType(null);
       load();
     } catch (err) {
-      message.error(err.message || 'Failed to create benchmark case');
+      message.errorFrom(err, 'Failed to create benchmark case');
     } finally {
       setCreating(false);
     }
@@ -224,7 +224,7 @@ export default function Benchmark() {
       message.success('Case deleted');
       load();
     } catch (err) {
-      message.error(err.message || 'Failed to delete case');
+      message.errorFrom(err, 'Failed to delete case');
     }
   };
 
@@ -264,7 +264,7 @@ export default function Benchmark() {
       setRunModalOpen(false);
       navigate(benchmarkLabPath(runModalCase.id));
     } catch (err) {
-      message.error(err.message || 'Failed to start run');
+      message.errorFrom(err, 'Failed to start run');
     } finally {
       setStartingRun(false);
     }

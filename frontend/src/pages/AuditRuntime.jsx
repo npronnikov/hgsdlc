@@ -25,7 +25,7 @@ export default function AuditRuntime() {
         const data = await apiRequest(`/runs/${runId}/audit`);
         setEvents(data || []);
       } catch (err) {
-        message.error(err.message || 'Failed to load runtime audit');
+        message.errorFrom(err, 'Failed to load runtime audit');
       }
     };
     load();

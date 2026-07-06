@@ -164,7 +164,7 @@ export default function Users() {
       setTeams(Array.isArray(teamsData) ? teamsData : []);
       setProjects(Array.isArray(projectsData) ? projectsData : []);
     } catch (err) {
-      message.error(err.message || 'Failed to load users');
+      message.errorFrom(err, 'Failed to load users');
     } finally {
       setLoading(false);
     }
@@ -312,7 +312,7 @@ export default function Users() {
               message.success('User deleted');
               load();
             } catch (err) {
-              message.error(err.message || 'Failed to delete user');
+              message.errorFrom(err, 'Failed to delete user');
             }
           },
         });
@@ -393,7 +393,7 @@ export default function Users() {
       if (err?.errorFields) {
         return;
       }
-      message.error(err.message || 'Failed to save user');
+      message.errorFrom(err, 'Failed to save user');
     } finally {
       setSubmitting(false);
     }
@@ -422,7 +422,7 @@ export default function Users() {
       if (err?.errorFields) {
         return;
       }
-      message.error(err.message || 'Failed to save team');
+      message.errorFrom(err, 'Failed to save team');
     } finally {
       setSubmitting(false);
     }
@@ -441,7 +441,7 @@ export default function Users() {
       if (err?.errorFields) {
         return;
       }
-      message.error(err.message || 'Failed to change password');
+      message.errorFrom(err, 'Failed to change password');
     } finally {
       setSubmitting(false);
     }
@@ -466,7 +466,7 @@ export default function Users() {
           message.success(isArchive ? 'Team archived' : 'Team restored');
           load();
         } catch (err) {
-          message.error(err.message || 'Failed to update team');
+          message.errorFrom(err, 'Failed to update team');
         }
       },
     });

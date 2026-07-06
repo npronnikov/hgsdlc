@@ -108,7 +108,7 @@ export default function GatesInbox() {
 
       setGates(enriched);
     } catch (err) {
-      message.error(err.message || 'Failed to load inbox');
+      message.errorFrom(err, 'Failed to load inbox');
     } finally {
       setLoading(false);
     }

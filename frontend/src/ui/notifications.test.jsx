@@ -65,6 +65,37 @@ describe('notifications adapter', () => {
     });
   });
 
+  it('formats error notifications with a short english reason', () => {
+    message.errorFrom(
+      { message: '  Version conflict detected while saving the latest draft revision  ' },
+      'Failed to save draft',
+    );
+
+    expect(notificationSpies.staticError).toHaveBeenCalledWith({
+      message: 'Error',
+      description: 'Failed to save draft: Version conflict detected while saving the latest draft revision',
+    });
+  });
+
+  it('truncates long reasons and falls back cleanly when no reason exists', () => {
+    message.errorFrom(
+      {
+        message: 'A'.repeat(140),
+      },
+      'Failed to start run',
+    );
+    message.errorFrom({}, 'Failed to load gate');
+
+    expect(notificationSpies.staticError).toHaveBeenNthCalledWith(1, {
+      message: 'Error',
+      description: `${'Failed to start run: '}${'A'.repeat(100)}...`,
+    });
+    expect(notificationSpies.staticError).toHaveBeenNthCalledWith(2, {
+      message: 'Error',
+      description: 'Failed to load gate',
+    });
+  });
+
   it('registers global config and prefers the runtime api after bootstrap', () => {
     const runtimeSuccess = vi.fn();
     const runtimeInfo = vi.fn();

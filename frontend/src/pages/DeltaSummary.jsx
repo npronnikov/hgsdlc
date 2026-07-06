@@ -29,7 +29,7 @@ export default function DeltaSummary() {
         setArtifacts(artifactData || []);
         setNodes(nodeData || []);
       } catch (err) {
-        message.error(err.message || 'Failed to load delta summary');
+        message.errorFrom(err, 'Failed to load delta summary');
       }
     };
     load();

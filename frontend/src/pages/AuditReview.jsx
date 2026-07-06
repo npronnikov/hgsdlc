@@ -24,7 +24,7 @@ export default function AuditReview() {
         );
         setItems(reviewEvents);
       } catch (err) {
-        message.error(err.message || 'Failed to load review audit');
+        message.errorFrom(err, 'Failed to load review audit');
       }
     };
     load();

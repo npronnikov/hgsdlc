@@ -58,7 +58,7 @@ export default function Requests() {
       setRequests(Array.isArray(reqData) ? reqData : []);
       setJobs(Array.isArray(jobsData) ? jobsData : []);
     } catch (err) {
-      message.error(err.message || 'Failed to load requests');
+      message.errorFrom(err, 'Failed to load requests');
     } finally {
       setLoading(false);
     }
@@ -135,7 +135,7 @@ export default function Requests() {
       message.success('Request approved');
       await load();
     } catch (err) {
-      message.error(err.message || 'Failed to approve request');
+      message.errorFrom(err, 'Failed to approve request');
     }
   };
 
@@ -154,7 +154,7 @@ export default function Requests() {
       setRejectReason('');
       await load();
     } catch (err) {
-      message.error(err.message || 'Failed to reject request');
+      message.errorFrom(err, 'Failed to reject request');
     }
   };
 
@@ -176,7 +176,7 @@ export default function Requests() {
       message.success('Retry started');
       await load();
     } catch (err) {
-      message.error(err.message || 'Failed to retry publication');
+      message.errorFrom(err, 'Failed to retry publication');
     }
   };
 

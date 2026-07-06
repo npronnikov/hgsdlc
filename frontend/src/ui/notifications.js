@@ -8,6 +8,8 @@ export const NOTIFICATION_CONFIG = {
   maxCount: 5,
 };
 
+const ERROR_REASON_LIMIT = 100;
+
 let runtimeNotificationApi = null;
 
 const DEFAULT_TITLES = {
@@ -17,6 +19,48 @@ const DEFAULT_TITLES = {
 
 function getNotificationApi() {
   return runtimeNotificationApi || notification;
+}
+
+function normalizeReasonText(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+function extractErrorReason(error) {
+  if (typeof error === 'string') {
+    return normalizeReasonText(error);
+  }
+  if (error && typeof error === 'object') {
+    return normalizeReasonText(error.message);
+  }
+  return '';
+}
+
+function shortenReason(reason, maxLength = ERROR_REASON_LIMIT) {
+  if (!reason) {
+    return '';
+  }
+  if (reason.length <= maxLength) {
+    return reason;
+  }
+  return `${reason.slice(0, maxLength).trim()}...`;
+}
+
+export function formatErrorMessage(fallback, error, options = {}) {
+  const {
+    maxReasonLength = ERROR_REASON_LIMIT,
+  } = options;
+  const normalizedFallback = normalizeReasonText(fallback);
+  const reason = shortenReason(extractErrorReason(error), maxReasonLength);
+  if (!reason) {
+    return normalizedFallback;
+  }
+  if (!normalizedFallback) {
+    return reason;
+  }
+  if (reason === normalizedFallback || reason.startsWith(`${normalizedFallback}:`)) {
+    return reason;
+  }
+  return `${normalizedFallback}: ${reason}`;
 }
 
 function normalizeNotificationInput(type, input) {
@@ -73,4 +117,5 @@ export const message = {
   warning: (input) => openNotification('info', input),
   info: (input) => openNotification('info', input),
   error: (input) => openNotification('error', input),
+  errorFrom: (error, fallback, options) => openNotification('error', formatErrorMessage(fallback, error, options)),
 };

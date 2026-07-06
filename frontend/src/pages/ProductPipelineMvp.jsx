@@ -184,7 +184,7 @@ function ProductOwnerInputGatePanel({ gate, onDone }) {
       message.success('Input submitted');
       onDone();
     } catch (err) {
-      message.error(err?.message || 'Failed to submit input');
+      message.errorFrom(err, 'Failed to submit input');
     } finally {
       setSubmitting(false);
     }
@@ -273,7 +273,7 @@ function ProductOwnerApprovalGatePanel({ gate, onDone }) {
       message.success('Approved');
       onDone();
     } catch (err) {
-      message.error(err?.message || 'Failed to approve');
+      message.errorFrom(err, 'Failed to approve gate');
     } finally {
       setSubmitting(false);
     }
@@ -411,7 +411,7 @@ export default function ProductPipeline() {
         ));
         if (projectResult.status === 'rejected' || flowResult.status === 'rejected') {
           const error = projectResult.status === 'rejected' ? projectResult.reason : flowResult.reason;
-          message.error(error?.message || 'Failed to load projects and flows');
+          message.errorFrom(error, 'Failed to load projects and flows');
         }
       } catch (err) {
         if (!active) {
@@ -421,7 +421,7 @@ export default function ProductPipeline() {
         setFlows([]);
         setSelectedProject(null);
         setSelectedFlow(null);
-        message.error(err?.message || 'Failed to load projects and flows');
+        message.errorFrom(err, 'Failed to load projects and flows');
       }
     };
 
@@ -519,11 +519,11 @@ export default function ProductPipeline() {
       }
 
       if (!silent && errors.length === 2) {
-        message.error(errors[0]?.message || 'Failed to load run data');
+        message.errorFrom(errors[0], 'Failed to load run data');
       }
     } catch (err) {
       if (!silent) {
-        message.error(err?.message || 'Failed to load run data');
+        message.errorFrom(err, 'Failed to load run data');
       }
     }
   }, []);
@@ -645,7 +645,7 @@ export default function ProductPipeline() {
       setStopping(false);
       setRevealHeadlineOnStop(true);
       setState(APP_STATES.IDLE);
-      message.error(err?.message || 'Failed to start run');
+      message.errorFrom(err, 'Failed to start run');
     }
   }, [
     clearRunRuntime,

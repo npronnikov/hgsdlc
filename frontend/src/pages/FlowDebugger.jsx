@@ -150,7 +150,7 @@ function DraftYamlEditor({
         setSavedYaml(nextYaml);
         onDirtyChange?.(false);
       })
-      .catch((err) => message.error(err.message || 'Failed to load draft'))
+      .catch((err) => message.errorFrom(err, 'Failed to load draft'))
       .finally(() => setLoading(false));
   }, [baseFlowId, draftVersion?.version, onDirtyChange]);
 
@@ -186,7 +186,7 @@ function DraftYamlEditor({
       message.success('Draft saved');
       onSaved?.();
     } catch (err) {
-      message.error(err.message || 'Failed to save draft');
+      message.errorFrom(err, 'Failed to save draft');
     } finally {
       setSaving(false);
     }
@@ -481,7 +481,7 @@ export default function FlowDebugger() {
       message.success('Debug run started');
       return true;
     } catch (err) {
-      message.error(err.message);
+      message.errorFrom(err, 'Failed to start debug run');
       return false;
     } finally {
       setStarting(false);
@@ -510,7 +510,7 @@ export default function FlowDebugger() {
         const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
         envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
       } catch (err) {
-        message.error(err.message || 'Failed to load draft flow details');
+        message.errorFrom(err, 'Failed to load draft flow details');
         return;
       }
     }
@@ -543,7 +543,7 @@ export default function FlowDebugger() {
       }
     } catch (err) {
       if (!err?.errorFields) {
-        message.error(err.message || 'Failed to start debug run');
+        message.errorFrom(err, 'Failed to start debug run');
       }
     }
   };
@@ -589,7 +589,7 @@ export default function FlowDebugger() {
       message.success('Publication requested');
       loadFlow();
     } catch (err) {
-      message.error(err.message);
+      message.errorFrom(err, 'Failed to request publication');
     } finally {
       setPublishing(false);
     }
@@ -601,7 +601,7 @@ export default function FlowDebugger() {
       await apiRequest(`/runs/${selectedRunId}/retry`, { method: 'POST' });
       refresh();
     } catch (err) {
-      message.error(err.message);
+      message.errorFrom(err, 'Failed to retry run');
     }
   };
 
@@ -614,7 +614,7 @@ export default function FlowDebugger() {
       refresh();
       refreshDebugRuns();
     } catch (err) {
-      message.error(err.message || 'Failed to stop run');
+      message.errorFrom(err, 'Failed to stop run');
     } finally {
       setStopping(false);
     }
@@ -629,7 +629,7 @@ export default function FlowDebugger() {
       refresh();
       refreshDebugRuns();
     } catch (err) {
-      message.error(err.message || 'Failed to recover run');
+      message.errorFrom(err, 'Failed to recover run');
     } finally {
       setRecovering(false);
     }
@@ -855,7 +855,7 @@ export default function FlowDebugger() {
       await loadFlow();
       message.success(`Draft updated from v${versionValue}`);
     } catch (err) {
-      message.error(err.message || 'Failed to apply version to draft');
+      message.errorFrom(err, 'Failed to apply version to draft');
     } finally {
       setApplyingVersion(null);
     }

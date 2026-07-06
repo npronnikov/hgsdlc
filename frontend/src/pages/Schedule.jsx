@@ -162,7 +162,7 @@ export default function Schedule() {
         form.setFieldValue('target_branch', activeProjects[0].default_branch || 'main');
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load schedules');
+      message.errorFrom(err, 'Failed to load schedules');
     } finally {
       setLoading(false);
     }
@@ -217,7 +217,7 @@ export default function Schedule() {
         }
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
-        message.error(err.message || 'Failed to load flow details');
+        message.errorFrom(err, 'Failed to load flow details');
       } finally {
         if (active) {
           setFlowDetailsLoading(false);
@@ -273,7 +273,7 @@ export default function Schedule() {
       await loadData();
     } catch (err) {
       if (err?.errorFields) return;
-      message.error(err.message || 'Failed to create schedule');
+      message.errorFrom(err, 'Failed to create schedule');
     } finally {
       setSubmitting(false);
     }
@@ -362,7 +362,7 @@ export default function Schedule() {
       }
       await loadData();
     } catch (err) {
-      message.error(err.message || 'Action failed');
+      message.errorFrom(err, 'Failed to complete schedule action');
     }
   };
 

@@ -107,7 +107,7 @@ export default function Autonomy() {
           return;
         }
         setError(err.message || 'Failed to load autonomy analytics');
-        message.error(err.message || 'Failed to load autonomy analytics');
+        message.errorFrom(err, 'Failed to load autonomy analytics');
       } finally {
         if (active) {
           setLoading(false);

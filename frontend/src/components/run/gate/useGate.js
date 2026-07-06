@@ -230,7 +230,7 @@ export function useGate({ runId, gateId, onResolved }) {
       // Гейт не поллит — заставляем workbench перечитать changes/diff после ручного refresh().
       setWorkbenchRefreshKey((prev) => prev + 1);
     } catch (err) {
-      message.error(err.message || 'Failed to load gate');
+      message.errorFrom(err, 'Failed to load gate');
     } finally {
       setLoading(false);
     }
@@ -312,7 +312,7 @@ export function useGate({ runId, gateId, onResolved }) {
       });
       setChatHistory((prev) => [...prev, { id: `tmp-agent-${Date.now()}`, role: 'agent', content: data.answer }]);
     } catch (err) {
-      message.error(err.message || 'Failed to get answer');
+      message.errorFrom(err, 'Failed to get answer');
       setChatHistory((prev) => prev.filter((m) => m.id !== `tmp-${Date.now()}`));
     } finally {
       setChatLoading(false);
@@ -396,7 +396,7 @@ export function useGate({ runId, gateId, onResolved }) {
       goBack();
       return true;
     } catch (err) {
-      message.error(err.message || 'Failed to approve gate');
+      message.errorFrom(err, 'Failed to approve gate');
       await refresh();
       return false;
     } finally {
@@ -432,7 +432,7 @@ export function useGate({ runId, gateId, onResolved }) {
       goBack();
       return true;
     } catch (err) {
-      message.error(err.message || 'Failed to request rework');
+      message.errorFrom(err, 'Failed to request rework');
       await refresh();
       return false;
     } finally {
@@ -510,7 +510,7 @@ export function useGate({ runId, gateId, onResolved }) {
       message.success('Input submitted');
       goBack();
     } catch (err) {
-      message.error(err.message || 'Failed to submit input');
+      message.errorFrom(err, 'Failed to submit input');
       await refresh();
     } finally {
       setSubmitting(null);
@@ -536,7 +536,7 @@ export function useGate({ runId, gateId, onResolved }) {
       await refresh();
       return true;
     } catch (err) {
-      message.error(err.message || 'Failed to start takeover');
+      message.errorFrom(err, 'Failed to start takeover');
       await refresh();
       return false;
     } finally {
@@ -578,7 +578,7 @@ export function useGate({ runId, gateId, onResolved }) {
         });
         return false;
       }
-      message.error(err.message || 'Failed to continue flow');
+      message.errorFrom(err, 'Failed to continue flow');
       await refresh();
       return false;
     } finally {

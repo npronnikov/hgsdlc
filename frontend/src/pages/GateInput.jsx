@@ -63,7 +63,7 @@ export default function GateInput() {
         message.warning('No active human_input gate for current run');
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load gate');
+      message.errorFrom(err, 'Failed to load gate');
     }
   };
 
@@ -133,7 +133,7 @@ export default function GateInput() {
       message.success('Input submitted');
       navigate(`/run-console?runId=${runId}`);
     } catch (err) {
-      message.error(err.message || 'Failed to submit input');
+      message.errorFrom(err, 'Failed to submit input');
       await load();
     } finally {
       setSubmitting(false);

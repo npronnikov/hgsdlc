@@ -162,7 +162,7 @@ export default function Flows() {
       if (err?.name === 'AbortError' || signal?.aborted) {
         return;
       }
-      message.error(err.message || 'Failed to load Flows');
+      message.errorFrom(err, 'Failed to load flows');
     } finally {
       if (!signal?.aborted) {
         if (append) {
@@ -214,7 +214,7 @@ export default function Flows() {
       message.success('Draft deleted');
       await loadFlows({ cursor: null, append: false });
     } catch (err) {
-      message.error(err.message || 'Failed to delete Flow draft');
+      message.errorFrom(err, 'Failed to delete flow draft');
     }
   };
 
@@ -249,7 +249,7 @@ export default function Flows() {
       setDeprecateTarget(null);
       await loadFlows({ cursor: null, append: false });
     } catch (err) {
-      message.error(err.message || 'Failed to request deprecation');
+      message.errorFrom(err, 'Failed to request deprecation');
     } finally {
       setDeprecating(false);
     }

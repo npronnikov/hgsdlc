@@ -326,7 +326,7 @@ export default function AuditTab({
       setNextCursor(data.next_cursor || null);
       setHasMore(Boolean(data.has_more));
     } catch (err) {
-      message.error(err.message || 'Failed to load audit');
+      message.errorFrom(err, 'Failed to load audit');
     } finally {
       setLoading(false);
     }

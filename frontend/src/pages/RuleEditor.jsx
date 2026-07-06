@@ -192,7 +192,7 @@ export default function RuleEditor() {
         setFrontmatterSummary([]);
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load Rule');
+      message.errorFrom(err, 'Failed to load Rule');
     }
   };
 
@@ -214,7 +214,7 @@ export default function RuleEditor() {
         setRuleVersion(currentVersion);
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load Rule versions');
+      message.errorFrom(err, 'Failed to load Rule versions');
     }
   };
 
@@ -250,7 +250,7 @@ export default function RuleEditor() {
         setFrontmatterSummary([]);
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load selected version');
+      message.errorFrom(err, 'Failed to load selected version');
     }
   };
 
@@ -273,7 +273,7 @@ export default function RuleEditor() {
         setEditorValue(template.template || '');
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load Rule template');
+      message.errorFrom(err, 'Failed to load Rule template');
       setFrontmatterSummary([]);
     }
   };

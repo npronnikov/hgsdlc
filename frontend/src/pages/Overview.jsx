@@ -123,7 +123,7 @@ export default function Overview() {
       setLastUpdatedAt(new Date().toISOString());
     } catch (err) {
       if (!silent) {
-        message.error(err.message || 'Failed to load overview');
+        message.errorFrom(err, 'Failed to load overview');
       }
     } finally {
       if (!silent) {

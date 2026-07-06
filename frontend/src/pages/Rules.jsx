@@ -160,7 +160,7 @@ export default function Rules() {
       if (err?.name === 'AbortError' || signal?.aborted) {
         return;
       }
-      message.error(err.message || 'Failed to load Rules');
+      message.errorFrom(err, 'Failed to load rules');
     } finally {
       if (!signal?.aborted) {
         if (append) {
@@ -212,7 +212,7 @@ export default function Rules() {
       message.success('Draft deleted');
       await loadRules({ cursor: null, append: false });
     } catch (err) {
-      message.error(err.message || 'Failed to delete Rule draft');
+      message.errorFrom(err, 'Failed to delete rule draft');
     }
   };
 
@@ -247,7 +247,7 @@ export default function Rules() {
       setDeprecateTarget(null);
       await loadRules({ cursor: null, append: false });
     } catch (err) {
-      message.error(err.message || 'Failed to request deprecation');
+      message.errorFrom(err, 'Failed to request deprecation');
     } finally {
       setDeprecating(false);
     }

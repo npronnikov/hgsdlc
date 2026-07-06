@@ -292,7 +292,7 @@ export default function SkillEditor() {
         setSkillId(skillId);
         return;
       }
-      message.error(err.message || 'Failed to load Skill');
+      message.errorFrom(err, 'Failed to load Skill');
     }
   };
 
@@ -323,7 +323,7 @@ export default function SkillEditor() {
         setSkillVersion(currentVersion);
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load Skill versions');
+      message.errorFrom(err, 'Failed to load Skill versions');
     }
   };
 
@@ -359,7 +359,7 @@ export default function SkillEditor() {
         setFrontmatterSummary([]);
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load selected version');
+      message.errorFrom(err, 'Failed to load selected version');
     }
   };
 
@@ -386,7 +386,7 @@ export default function SkillEditor() {
         syncEditorWithSelectedFile(nextFiles, 'SKILL.md');
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load Skill template');
+      message.errorFrom(err, 'Failed to load Skill template');
       setFrontmatterSummary([]);
     }
   };

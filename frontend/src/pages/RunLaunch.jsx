@@ -105,7 +105,7 @@ export default function RunLaunch() {
           pr_commit_strategy: 'squash',
         });
       } catch (err) {
-        message.error(err.message || 'Failed to load launch data');
+        message.errorFrom(err, 'Failed to load launch data');
       }
     };
     loadData();
@@ -174,7 +174,7 @@ export default function RunLaunch() {
           flowSnapshot: snapshot,
         });
       } catch (err) {
-        message.error(err.message || 'Failed to load launch configuration');
+        message.errorFrom(err, 'Failed to load launch configuration');
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
         setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
@@ -217,7 +217,7 @@ export default function RunLaunch() {
       if (err?.errorFields) {
         return;
       }
-      message.error(err.message || 'Failed to start run');
+      message.errorFrom(err, 'Failed to start run');
     } finally {
       setLaunching(false);
     }

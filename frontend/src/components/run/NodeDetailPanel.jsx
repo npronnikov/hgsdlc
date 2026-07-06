@@ -625,7 +625,7 @@ function NodeDetailPanel({
         await onRunUpdated();
       }
     } catch (err) {
-      message.error(err.message || 'Failed to retry publish');
+      message.errorFrom(err, 'Failed to retry publish');
     } finally {
       setRetryPublishLoading(false);
     }
@@ -643,7 +643,7 @@ function NodeDetailPanel({
         await onRunUpdated();
       }
     } catch (err) {
-      message.error(err.message || 'Failed to recover run');
+      message.errorFrom(err, 'Failed to recover run');
     } finally {
       setRecoverRunLoading(false);
     }

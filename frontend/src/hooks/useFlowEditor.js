@@ -530,7 +530,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       }));
       setRulesCatalog(mapped);
     } catch (err) {
-      message.error(err.message || 'Failed to load Rules');
+      message.errorFrom(err, 'Failed to load rules');
     }
   };
 
@@ -551,7 +551,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       }));
       setSkillsCatalog(mapped);
     } catch (err) {
-      message.error(err.message || 'Failed to load Skills');
+      message.errorFrom(err, 'Failed to load skills');
     }
   };
 
@@ -568,7 +568,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       }));
       setVersionOptions(mapped);
     } catch (err) {
-      message.error(err.message || 'Failed to load Flow versions');
+      message.errorFrom(err, 'Failed to load flow versions');
     }
   };
 
@@ -608,7 +608,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setNodes(parsedNodes);
       setSelectedNodeId(parsedNodes[0]?.id || null);
     } catch (err) {
-      message.error(err.message || 'Failed to load Flow');
+      message.errorFrom(err, 'Failed to load flow');
     }
   };
 
@@ -655,7 +655,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setIsEditing(keepEditing);
       return true;
     } catch (err) {
-      message.error(err.message || 'Failed to load selected version');
+      message.errorFrom(err, 'Failed to load selected version');
       return false;
     }
   };

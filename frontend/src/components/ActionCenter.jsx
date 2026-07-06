@@ -76,7 +76,7 @@ function ApprovalForm({ gate, onComplete }) {
         onComplete();
         return;
       }
-      message.error(err.message || 'Failed to approve');
+      message.errorFrom(err, 'Failed to approve gate');
     } finally {
       setActiveAction(null);
     }
@@ -110,7 +110,7 @@ function ApprovalForm({ gate, onComplete }) {
         onComplete();
         return;
       }
-      message.error(err.message || 'Failed to request rework');
+      message.errorFrom(err, 'Failed to request rework');
     } finally {
       setActiveAction(null);
     }

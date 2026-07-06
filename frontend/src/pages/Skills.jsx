@@ -160,7 +160,7 @@ export default function Skills() {
       if (err?.name === 'AbortError' || signal?.aborted) {
         return;
       }
-      message.error(err.message || 'Failed to load Skills');
+      message.errorFrom(err, 'Failed to load skills');
     } finally {
       if (!signal?.aborted) {
         if (append) {
@@ -211,7 +211,7 @@ export default function Skills() {
       message.success('Draft deleted');
       await loadSkills({ cursor: null, append: false });
     } catch (err) {
-      message.error(err.message || 'Failed to delete Skill draft');
+      message.errorFrom(err, 'Failed to delete skill draft');
     }
   };
 
@@ -246,7 +246,7 @@ export default function Skills() {
       setDeprecateTarget(null);
       await loadSkills({ cursor: null, append: false });
     } catch (err) {
-      message.error(err.message || 'Failed to request deprecation');
+      message.errorFrom(err, 'Failed to request deprecation');
     } finally {
       setDeprecating(false);
     }

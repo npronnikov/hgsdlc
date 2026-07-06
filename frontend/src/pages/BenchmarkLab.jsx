@@ -203,7 +203,7 @@ export default function BenchmarkLab() {
         setSelectedRunId(sortedRuns.length > 0 ? sortedRuns[0].id : null);
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load');
+      message.errorFrom(err, 'Failed to load benchmark data');
     } finally {
       setLoading(false);
     }
@@ -244,7 +244,7 @@ export default function BenchmarkLab() {
       }
       setResultsSelectedFilePath(null);
     } catch (err) {
-      message.error(err.message || 'Failed to load run');
+      message.errorFrom(err, 'Failed to load run');
     }
   }, []);
 
@@ -382,7 +382,7 @@ export default function BenchmarkLab() {
       setSelectedRunId(run.id);
       return true;
     } catch (err) {
-      message.error(err.message || 'Failed to start run');
+      message.errorFrom(err, 'Failed to start run');
       return false;
     } finally {
       setStarting(false);
@@ -400,7 +400,7 @@ export default function BenchmarkLab() {
       setRuns((prev) => [run, ...prev]);
       setSelectedRunId(run.id);
     } catch (err) {
-      message.error(err.message || 'Failed to rerun');
+      message.errorFrom(err, 'Failed to rerun benchmark');
     } finally {
       setStarting(false);
     }
@@ -988,7 +988,7 @@ export default function BenchmarkLab() {
       setRuns((prev) => prev.map((item) => (item.id === data.id ? data : item)));
       message.success('Verdict and comments saved');
     } catch (err) {
-      message.error(err.message || 'Failed to submit verdict');
+      message.errorFrom(err, 'Failed to submit verdict');
     } finally {
       setSubmittingVerdict(false);
     }

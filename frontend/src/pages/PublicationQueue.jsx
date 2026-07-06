@@ -18,7 +18,7 @@ export default function PublicationQueue() {
       const data = await apiRequest(`/publications/jobs${query}`);
       setJobs(Array.isArray(data) ? data : []);
     } catch (err) {
-      message.error(err.message || 'Failed to load publication queue');
+      message.errorFrom(err, 'Failed to load publication queue');
     } finally {
       setLoading(false);
     }
@@ -34,7 +34,7 @@ export default function PublicationQueue() {
       message.success('Retry started');
       await load();
     } catch (err) {
-      message.error(err.message || 'Retry failed');
+      message.errorFrom(err, 'Failed to retry publication');
     }
   };
 

@@ -22,7 +22,7 @@ export default function Artifacts() {
         setArtifacts(data || []);
         setSelectedArtifactId((data || [])[0]?.artifact_version_id || null);
       } catch (err) {
-        message.error(err.message || 'Failed to load artifacts');
+        message.errorFrom(err, 'Failed to load artifacts');
       }
     };
     load();

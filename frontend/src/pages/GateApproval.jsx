@@ -66,7 +66,7 @@ export default function GateApproval() {
         message.warning('No active human_approval gate for current run');
       }
     } catch (err) {
-      message.error(err.message || 'Failed to load gate');
+      message.errorFrom(err, 'Failed to load gate');
     }
   };
 
@@ -91,7 +91,7 @@ export default function GateApproval() {
       message.success('Gate approved');
       navigate(`/run-console?runId=${runId}`);
     } catch (err) {
-      message.error(err.message || 'Failed to approve gate');
+      message.errorFrom(err, 'Failed to approve gate');
       await load();
     } finally {
       setSubmitting(false);
@@ -122,7 +122,7 @@ export default function GateApproval() {
       message.success('Rework requested');
       navigate(`/run-console?runId=${runId}`);
     } catch (err) {
-      message.error(err.message || 'Failed to request rework');
+      message.errorFrom(err, 'Failed to request rework');
       await load();
     } finally {
       setSubmitting(false);

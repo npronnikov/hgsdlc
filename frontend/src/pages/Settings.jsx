@@ -201,7 +201,7 @@ function GenerateKeyModal({ open, onClose, onCreated, readOnly }) {
       });
       onCreated(result?.api_key || result?.key?.api_key || '');
     } catch (err) {
-      message.error(err.message || 'Failed to create API key');
+      message.errorFrom(err, 'Failed to create API key');
     } finally {
       setLoading(false);
     }
@@ -325,7 +325,7 @@ function ApiKeysSection({ createOpen, onCloseCreate, readOnly }) {
       }
       setProjectsById(map);
     } catch (err) {
-      message.error(err.message || 'Failed to load API keys');
+      message.errorFrom(err, 'Failed to load API keys');
     } finally {
       setKeysLoading(false);
     }
@@ -347,7 +347,7 @@ function ApiKeysSection({ createOpen, onCloseCreate, readOnly }) {
       message.success('API key revoked');
       await load();
     } catch (err) {
-      message.error(err.message || 'Failed to revoke key');
+      message.errorFrom(err, 'Failed to revoke key');
     } finally {
       setRevoking(null);
     }
@@ -504,7 +504,7 @@ function CleanupSection({ readOnly }) {
       });
       setPurgePreview(result);
     } catch (err) {
-      message.error(err.message || 'Failed to preview cleanup');
+      message.errorFrom(err, 'Failed to preview cleanup');
     } finally {
       setPreviewLoading(false);
     }
@@ -527,7 +527,7 @@ function CleanupSection({ readOnly }) {
       message.success(`Deleted ${result?.candidate_run_count || 0} runs`);
       setPurgePreview(result);
     } catch (err) {
-      message.error(err.message || 'Failed to delete old runs');
+      message.errorFrom(err, 'Failed to delete old runs');
     } finally {
       setPurgeLoading(false);
     }
@@ -615,7 +615,7 @@ function WebhooksSection({ readOnly }) {
       setSettings(nextSettings);
       await loadHooks();
     } catch (err) {
-      message.error(err.message || 'Failed to load webhooks');
+      message.errorFrom(err, 'Failed to load webhooks');
     } finally {
       setLoading(false);
     }
@@ -631,7 +631,7 @@ function WebhooksSection({ readOnly }) {
       setSettings(nextSettings);
       message.success('Webhook settings saved');
     } catch (err) {
-      message.error(err.message || 'Failed to save webhook settings');
+      message.errorFrom(err, 'Failed to save webhook settings');
     } finally {
       setSettingsSaving(false);
     }
@@ -913,7 +913,7 @@ export default function Settings() {
       setAgentSettingsDefaults(data?.agent_settings_json_template || defaultAgentSettingsJsonTemplate(values.coding_agent));
       form.setFieldsValue(values);
     } catch (err) {
-      message.error(err.message || 'Failed to load settings');
+      message.errorFrom(err, 'Failed to load settings');
       const fallback = {
         workspace_root: '/tmp/workspace',
         coding_agent: 'qwen',
@@ -972,7 +972,7 @@ export default function Settings() {
         form.setFieldValue('agent_settings_json_enabled', false);
         setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
         setCommandAgent(String(codingAgentValue).trim().toLowerCase());
-        message.error(err.message || 'Failed to load agent commands');
+        message.errorFrom(err, 'Failed to load agent commands');
       }
     };
     loadAgentCommand();
@@ -1024,7 +1024,7 @@ export default function Settings() {
       message.success('Settings saved');
     } catch (err) {
       if (err?.errorFields) return;
-      message.error(err.message || 'Failed to save settings');
+      message.errorFrom(err, 'Failed to save settings');
     } finally {
       setSaving(false);
     }
@@ -1068,7 +1068,7 @@ export default function Settings() {
         message.success(result?.message || 'Catalog repair completed');
       }
     } catch (err) {
-      message.error(err.message || 'Failed to repair catalog');
+      message.errorFrom(err, 'Failed to repair catalog');
     } finally {
       setSaving(false);
     }

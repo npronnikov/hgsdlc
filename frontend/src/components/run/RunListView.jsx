@@ -36,7 +36,7 @@ export default function RunListView({ navigate, initialStatusFilter, initialProj
       setRuns(runsData || []);
       setProjects(projectsData || []);
     } catch (err) {
-      message.error(err.message || 'Failed to load latest runs');
+      message.errorFrom(err, 'Failed to load latest runs');
     } finally {
       setLoading(false);
     }
