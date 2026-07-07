@@ -19,8 +19,7 @@ public class SettingsRestMapper {
     public UpdateRuntimeSettingsCommand toUpdateRuntimeSettingsCommand(
             SettingsController.RuntimeSettingsRequest request,
             String actorId,
-            String resolvedAgentLaunchCommand,
-            String resolvedAgentInitCommand
+            String resolvedAgentLaunchCommand
     ) {
         return new UpdateRuntimeSettingsCommand(
                 request.workspaceRoot(),
@@ -29,7 +28,6 @@ public class SettingsRestMapper {
                 request.allowParallelRuns(),
                 request.promptLanguage(),
                 resolvedAgentLaunchCommand,
-                resolvedAgentInitCommand,
                 request.agentSettingsJson(),
                 request.agentSettingsJsonEnabled(),
                 request.agentLoginShellEnabled(),
@@ -74,7 +72,6 @@ public class SettingsRestMapper {
                 settings.allowParallelRuns(),
                 settings.promptLanguage(),
                 settings.agentLaunchCommand(),
-                settings.agentInitCommand(),
                 settings.agentSettingsJson(),
                 settings.agentSettingsJsonTemplate(),
                 settings.agentSettingsJsonEnabled(),
@@ -118,7 +115,6 @@ public class SettingsRestMapper {
         return new SettingsController.AgentCommandResponse(
                 commandResult.codingAgent(),
                 commandResult.agentLaunchCommand(),
-                commandResult.agentInitCommand(),
                 commandResult.agentSettingsJson(),
                 commandResult.agentSettingsJsonTemplate(),
                 commandResult.agentSettingsJsonEnabled()
@@ -133,7 +129,6 @@ public class SettingsRestMapper {
                 result.finishedAt(),
                 result.mode(),
                 result.requestedBy(),
-                result.scannedRules(),
                 result.scannedSkills(),
                 result.scannedFlows(),
                 result.inserted(),

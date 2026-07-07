@@ -1,4 +1,4 @@
-import { Card, Divider, Input, List, Select, Switch, Typography } from 'antd';
+import { Card, Divider, Input, Select, Switch, Typography } from 'antd';
 
 const { Title, Text } = Typography;
 
@@ -30,7 +30,6 @@ export function FlowMetaPanel({ editor }) {
   const {
     flowMeta, updateFlowMeta, handleFlowIdChange, handleScopeChange, handleStartNodeChange, handleFailureNodeChange,
     isReadOnly, isCreateMode, versionOptions, nodes,
-    ruleOptions, rulesCatalog,
     flowVersion, handleVersionSelect, isEditing,
   } = editor;
 
@@ -216,45 +215,6 @@ export function FlowMetaPanel({ editor }) {
             />
           </div>
         </div>
-      </div>
-
-      <Divider />
-
-      <div className="linked-block">
-        <div className="linked-header">
-          <Title level={5}>Linked rules</Title>
-        </div>
-        <Select
-          mode="multiple"
-          options={ruleOptions}
-          value={flowMeta.ruleRefs}
-          disabled={isReadOnly}
-          onChange={(value) => updateFlowMeta({ ruleRefs: value })}
-          placeholder="Select rules"
-        />
-        <List
-          dataSource={flowMeta.ruleRefs}
-          locale={{ emptyText: 'No linked rules' }}
-          renderItem={(ref) => {
-            const rule = rulesCatalog.find((item) => item.canonical === ref);
-            const description = rule?.description || '';
-            const snippet = description.length > 80
-              ? `${description.slice(0, 80)}...`
-              : description;
-            return (
-              <List.Item className="linked-item">
-                <div className="linked-rule-row">
-                  <span className="mono linked-rule-name">{ref}</span>
-                </div>
-                {snippet && (
-                  <Text type="secondary" className="linked-rule-description">
-                    {snippet}
-                  </Text>
-                )}
-              </List.Item>
-            );
-          }}
-        />
       </div>
 
       <Divider />

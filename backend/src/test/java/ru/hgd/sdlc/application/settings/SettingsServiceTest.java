@@ -23,27 +23,6 @@ class SettingsServiceTest {
     }
 
     @Test
-    void defaultAgentInitCommandsMatchConfiguredBootstrapPrompts() {
-        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
-        Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
-
-        SettingsService service = newService(repository);
-
-        Assertions.assertEquals(
-                "qwen -p \"/init\" --approval-mode yolo",
-                service.getRuntimeAgentInitCommand("qwen")
-        );
-        Assertions.assertEquals(
-                "claude -p \"/init\" --permission-mode acceptEdits",
-                service.getRuntimeAgentInitCommand("claude")
-        );
-        Assertions.assertEquals(
-                "gigacode -p \"/init\" --approval-mode auto-edit",
-                service.getRuntimeAgentInitCommand("gigacode")
-        );
-    }
-
-    @Test
     void defaultAgentLaunchCommandsIncludeModelPlaceholder() {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
@@ -91,7 +70,6 @@ class SettingsServiceTest {
                 false,
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
-                "qwen init",
                 "",
                 false,
                 "tester"
@@ -101,6 +79,7 @@ class SettingsServiceTest {
                 .registerModule(new JavaTimeModule())
                 .writeValueAsString(service.getRuntimeSettings());
         Assertions.assertFalse(json.contains("rules_policy"));
+        Assertions.assertFalse(json.contains("agent_init_command"));
     }
 
     @Test
@@ -126,7 +105,6 @@ class SettingsServiceTest {
                 true,
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
-                "qwen init",
                 "",
                 false,
                 "tester"
@@ -161,7 +139,6 @@ class SettingsServiceTest {
                 false,
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
-                "qwen init",
                 "",
                 false,
                 true,
@@ -180,7 +157,6 @@ class SettingsServiceTest {
                         false,
                         "en",
                         "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
-                        "qwen init",
                         "",
                         false,
                         true,
@@ -215,7 +191,6 @@ class SettingsServiceTest {
                 false,
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
-                "qwen -p \"/init\" --approval-mode yolo",
                 "",
                 false,
                 false,
@@ -322,7 +297,6 @@ class SettingsServiceTest {
                 true,
                 "ru",
                 "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
-                "claude -p \"/init\" --permission-mode acceptEdits",
                 "{\"agent\":\"claude\"}",
                 true,
                 "tester2"

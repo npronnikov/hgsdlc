@@ -4,14 +4,12 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.adapters.rest.catalog.rule.RuleResponse;
 import ru.hgd.sdlc.adapters.rest.catalog.skill.SkillResponse;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowResponse;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
@@ -108,45 +106,6 @@ public class PublicationController {
         authorizationService.requirePublicationAccess(user);
         SkillVersion updated = publicationCommandUseCase.retrySkillPublication(skillId, version, user);
         return mapper.toSkillResponse(updated);
-    }
-
-    @PostMapping("/rules/{ruleId}/versions/{version}/approve")
-    public RuleResponse approveRule(
-            @PathVariable String ruleId,
-            @PathVariable String version,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requirePublicationAccess(user);
-        RuleVersion updated = publicationCommandUseCase.approveRulePublication(ruleId, version, user);
-        return mapper.toRuleResponse(updated);
-    }
-
-    @PostMapping("/rules/{ruleId}/versions/{version}/reject")
-    public RuleResponse rejectRule(
-            @PathVariable String ruleId,
-            @PathVariable String version,
-            @AuthenticationPrincipal User user,
-            @RequestBody(required = false) RejectRequest request
-    ) {
-        authorizationService.requirePublicationAccess(user);
-        RuleVersion updated = publicationCommandUseCase.rejectRulePublication(
-                ruleId,
-                version,
-                user,
-                request == null ? null : request.reason()
-        );
-        return mapper.toRuleResponse(updated);
-    }
-
-    @PostMapping("/rules/{ruleId}/versions/{version}/retry")
-    public RuleResponse retryRule(
-            @PathVariable String ruleId,
-            @PathVariable String version,
-            @AuthenticationPrincipal User user
-    ) {
-        authorizationService.requirePublicationAccess(user);
-        RuleVersion updated = publicationCommandUseCase.retryRulePublication(ruleId, version, user);
-        return mapper.toRuleResponse(updated);
     }
 
     @PostMapping("/flows/{flowId}/versions/{version}/approve")

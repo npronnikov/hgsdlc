@@ -146,7 +146,7 @@ export default function RunLaunch() {
 
   useEffect(() => {
     if (!selectedFlowId) {
-      setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
+      setLaunchConfig({ loading: false, flow: null, skills: [], flowSnapshot: null });
       setRequiredEnvVars([]);
       form.setFieldValue('env', {});
       return;
@@ -169,7 +169,6 @@ export default function RunLaunch() {
         setLaunchConfig({
           loading: false,
           flow: flowDetails,
-          rules: flowDetails.rule_refs || [],
           skills,
           flowSnapshot: snapshot,
         });
@@ -177,7 +176,7 @@ export default function RunLaunch() {
         message.errorFrom(err, 'Failed to load launch configuration');
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
-        setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
+        setLaunchConfig({ loading: false, flow: null, skills: [], flowSnapshot: null });
       }
     };
     loadLaunchConfig();
@@ -426,17 +425,6 @@ export default function RunLaunch() {
                 <div className="run-launch-section run-launch-section-params">
                   <div className="run-launch-section-title">Flow Parameters</div>
                   <div className="run-launch-meta">
-                    <div className="run-launch-param-section">
-                      <div className="run-launch-param-header">
-                        <div>Rules</div>
-                        <Tag>{(launchConfig?.rules || []).length}</Tag>
-                      </div>
-                      <div className="mono flow-preview-list">
-                        {(launchConfig?.rules || []).length > 0
-                          ? launchConfig.rules.map((rule) => `> ${rule}`).join('\n')
-                          : '—'}
-                      </div>
-                    </div>
                     <div className="run-launch-param-section">
                       <div className="run-launch-param-header">
                         <div>Expected skills</div>

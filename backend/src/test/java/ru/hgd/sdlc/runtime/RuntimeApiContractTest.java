@@ -562,7 +562,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -612,7 +611,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -659,7 +657,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: complete
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -682,7 +679,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 description: Runtime contract env validation flow
                 status: published
                 start_node_id: ai-step
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -721,7 +717,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: implement-change
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -781,7 +776,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: implement-change
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -821,7 +815,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: review-change
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -877,7 +870,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: review-change
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -942,7 +934,6 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: draft-questions
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 

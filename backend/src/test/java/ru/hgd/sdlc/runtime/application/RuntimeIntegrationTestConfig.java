@@ -16,7 +16,6 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -32,7 +31,6 @@ public class RuntimeIntegrationTestConfig {
 
     @Bean
     public CodingAgentPort stubCodingAgentStrategy(
-            RuleRepository ruleRepository,
             SkillRepository skillRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
@@ -41,7 +39,6 @@ public class RuntimeIntegrationTestConfig {
             SettingsService settingsService
     ) {
         return new StubCodingAgentStrategy(
-                ruleRepository,
                 skillRepository,
                 auditTxService,
                 agentPromptBuilder,
@@ -59,7 +56,6 @@ public class RuntimeIntegrationTestConfig {
         private static final String TOKEN_USAGE_CODEX_MARKER = "[[TOKEN_USAGE_CODEX]]";
 
         public StubCodingAgentStrategy(
-                RuleRepository ruleRepository,
                 SkillRepository skillRepository,
                 AuditTxService auditTxService,
                 AgentPromptBuilder agentPromptBuilder,
@@ -68,7 +64,6 @@ public class RuntimeIntegrationTestConfig {
                 SettingsService settingsService
         ) {
             super(
-                    ruleRepository,
                     skillRepository,
                     auditTxService,
                     agentPromptBuilder,

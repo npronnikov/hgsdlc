@@ -61,8 +61,6 @@ describe('Settings read-only mode for non-admin users', () => {
           allow_parallel_runs: true,
           prompt_language: 'en',
           agent_launch_command: 'qwen --model {{MODEL}} {{PROMPT}}',
-          agent_init_command: 'qwen -p "/init"',
-          rules_policy: 'smart',
           agent_settings_json: '{\n  "agent": "qwen"\n}',
           agent_settings_json_enabled: true,
           agent_login_shell_enabled: true,
@@ -108,6 +106,8 @@ describe('Settings read-only mode for non-admin users', () => {
 
     expect(await screen.findByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByDisplayValue('/tmp/workspace')).toBeDisabled();
+    expect(screen.queryByText('Init command')).not.toBeInTheDocument();
+    expect(screen.queryByText('Rules policy')).not.toBeInTheDocument();
 
     await user.click(screen.getByText('API Keys Settings'));
     expect(await screen.findByRole('button', { name: 'Generate API Key' })).toBeDisabled();

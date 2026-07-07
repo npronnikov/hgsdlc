@@ -178,7 +178,6 @@
         "user_instructions" : null
       } ],
       "response_schema" : null,
-      "rule_refs" : [ ],
       "start_node_id" : "implement-change",
       "status" : "published",
       "title" : "Baseline Flow",

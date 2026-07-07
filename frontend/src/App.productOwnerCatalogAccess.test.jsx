@@ -29,10 +29,6 @@ vi.mock('./pages/Overview.jsx', () => ({
   default: () => <div>Overview page</div>,
 }));
 
-vi.mock('./pages/RuleEditor.jsx', () => ({
-  default: () => <div>Rule detail page</div>,
-}));
-
 vi.mock('./pages/ProjectRules.jsx', () => ({
   default: () => <div>Project rules page</div>,
 }));
@@ -47,7 +43,6 @@ vi.mock('./pages/FlowEditor.jsx', () => ({
 
 vi.mock('./pages/Projects.jsx', () => ({ default: () => <div>Projects page</div> }));
 vi.mock('./pages/Flows.jsx', () => ({ default: () => <div>Flows page</div> }));
-vi.mock('./pages/Rules.jsx', () => ({ default: () => <div>Rules page</div> }));
 vi.mock('./pages/Skills.jsx', () => ({ default: () => <div>Skills page</div> }));
 vi.mock('./pages/Requests.jsx', () => ({ default: () => <div>Requests page</div> }));
 vi.mock('./pages/RunLaunch.jsx', () => ({ default: () => <div>Run launch page</div> }));
@@ -86,11 +81,12 @@ describe('App product owner catalog access', () => {
     document.body.innerHTML = '';
   });
 
-  it('lets product owner open a rule detail route', async () => {
+  it('redirects legacy rule detail route to overview', async () => {
     renderAt('#/rules/sample-rule');
 
-    expect(await screen.findByText('Rule detail page')).toBeInTheDocument();
-    expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Overview page')).toBeInTheDocument();
+    });
   });
 
   it('lets product owner open a skill detail route', async () => {
@@ -100,13 +96,12 @@ describe('App product owner catalog access', () => {
     expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
   });
 
-  it('still blocks product owner from create routes', async () => {
+  it('redirects legacy rule create route to overview', async () => {
     renderAt('#/rules/create');
 
     await waitFor(() => {
       expect(screen.getByText('Overview page')).toBeInTheDocument();
     });
-    expect(screen.queryByText('Rule detail page')).not.toBeInTheDocument();
   });
 
   it('lets product owner open a flow detail route', async () => {

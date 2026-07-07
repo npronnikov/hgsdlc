@@ -1,7 +1,7 @@
 # Project Rules Materialization Design
 
 Date: 2026-07-07
-Status: draft for review
+Status: approved with route-based project rules editor
 
 ## Goal
 
@@ -13,7 +13,7 @@ This iteration implements the full change set in one pass with intermediate comm
 
 1. Runtime cleanup
 2. Rules catalog and flow reference cleanup
-3. Project rules model, runtime bootstrap materialization, frontend project rules UI, Liquibase, and seed content cleanup
+3. Project rules model, runtime bootstrap materialization, frontend project rules route, Liquibase, and seed content cleanup
 
 No backward migration of legacy rules data is included. Existing rules catalog content and `rule_refs` links are removed without automatic transfer.
 
@@ -33,6 +33,26 @@ Projects gain two new attributes:
 
 Default policy is `REPO_DEFINED`.
 
+### Project rules editor UI
+
+Project rules are edited on a dedicated page at `/projects/:projectId/rules`, not in a modal.
+
+- entry point remains the three-dots menu on the project card
+- the page keeps the current split-view interaction pattern used by the existing rules editor
+- the main editing surface remains two panels: markdown editor on one side and rendered preview on the other
+- the page edits project-owned rules data, not catalog rules entities
+
+### Project rules role model
+
+Project rules use a stricter permission model than generic project viewing:
+
+- `ADMIN` can view and edit
+- `FLOW_CONFIGURATOR` can view and edit
+- `TEAM_MEMBER` can view and edit for projects in their team
+- `PRODUCT_OWNER` must not have access to the project rules page and must not be able to save project rules
+
+Because the current generic project update path is broader, project rules require a dedicated backend authorization path rather than reusing the unrestricted project PATCH contract.
+
 ### Rules file selection
 
 Rules are materialized into the file selected by the current global runtime coding agent:
@@ -42,7 +62,7 @@ Rules are materialized into the file selected by the current global runtime codi
 - `gigacode` -> `GIGACODE.md`
 - `codex` -> `AGENTS.md`
 
-This mapping becomes a shared utility so runtime bootstrap and frontend UI use the same contract.
+This mapping becomes a shared utility so runtime bootstrap and frontend project rules route use the same contract.
 
 ### Runtime materialization
 
@@ -74,7 +94,7 @@ The following behavior is removed:
 - runtime settings `rules_policy`
 - runtime rules git exclude management
 - benchmark rule artifact support
-- frontend Rules pages, flow linked-rules UI, settings rules policy UI
+- frontend Rules catalog pages, flow linked-rules UI, settings rules policy UI
 - `docs/aidlc/rules/*`
 
 ## Implementation Shape
@@ -83,6 +103,7 @@ The following behavior is removed:
 
 Changes:
 
+- add minimal project domain support required for runtime materialization: `ProjectRulesMaterializationPolicy`, `Project.rulesMarkdown`, `Project.rulesMaterializationPolicy`
 - remove `rules_policy` from settings services, REST DTOs, and normalizers
 - simplify `AgentWorkspaceQuarantineService` to only quarantine `.{agent}/`
 - remove `RuntimeRulesGitExclude`
@@ -114,13 +135,15 @@ Primary tests:
 - benchmark tests with skills/flows only
 - catalog scan/upsert coverage for cleaned seed content
 
-### Commit 3: project rules model and UI
+### Commit 3: project rules model and route UI
 
 Changes:
 
 - add Liquibase migrations for project fields and cleanup of legacy rules artifacts
-- add project domain fields, enum, commands, results, service validation, and REST mapping
-- add project rules modal to `Projects.jsx`
+- expose project rules fields through project commands, results, service validation, and REST mapping
+- add project rules page at `/projects/:projectId/rules`
+- add project-card overflow action that navigates to the project rules page
+- preserve the existing two-pane editor and preview interaction pattern on the new page
 - remove frontend rules pages, routes, settings rules policy, benchmark rule UI, and linked-rules flow editor pieces
 
 Primary tests:

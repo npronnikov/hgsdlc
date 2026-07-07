@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.FlowService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
@@ -43,7 +42,6 @@ class FlowServiceTest {
         mockClock = Mockito.mock(ClockPort.class);
         service = new FlowService(
                 repository,
-                Mockito.mock(RuleRepository.class),
                 Mockito.mock(SkillRepository.class),
                 mockFlowYamlParser,
                 mockFlowValidator,
@@ -185,7 +183,6 @@ class FlowServiceTest {
                 .title("My Flow")
                 .startNodeId("start")
                 .failureNodeId("fail")
-                .ruleRefs(List.of())
                 .nodes(List.of())
                 .build();
         Mockito.when(mockFlowYamlParser.parse(Mockito.any())).thenReturn(model);

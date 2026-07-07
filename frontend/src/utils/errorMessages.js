@@ -11,11 +11,7 @@ const RULES = [
   { re: /TEMPLATE_SYNTAX_ERROR/i, msg: 'Instruction template syntax error. Check FTL operators and block structure.' },
   { re: /Instruction template syntax error/i, msg: 'Instruction template syntax error. Check FTL operators and block structure.' },
 
-  { re: /rule_markdown is required/i, msg: 'Rule markdown is required' },
   { re: /title is required/i, msg: 'Title is required' },
-  { re: /rule_id is required/i, msg: 'Rule ID is required' },
-  { re: /rule_id has invalid format/i, msg: 'Rule ID has an invalid format' },
-  { re: /Path ruleId does not match request rule_id/i, msg: 'Path ruleId does not match request rule_id' },
   { re: /coding_agent is required/i, msg: 'Coding agent is required' },
   { re: /Frontmatter is required for publish/i, msg: 'Frontmatter is required for publish' },
   {
@@ -24,9 +20,6 @@ const RULES = [
   },
   { re: /Frontmatter field '(.+)' must not be blank/i, msg: (_, field) => `Frontmatter field '${field}' must not be blank` },
   { re: /Frontmatter field '(.+)' must not be empty/i, msg: (_, field) => `Frontmatter field '${field}' must not be empty` },
-  { re: /Rule not found: (.+)/i, msg: (_, id) => `Rule not found: ${id}` },
-  { re: /Rule version not found: (.+)/i, msg: (_, id) => `Rule version not found: ${id}` },
-
   { re: /files are required/i, msg: 'Skill files are required' },
   { re: /package must contain exactly one SKILL\.md/i, msg: 'Package must contain exactly one SKILL.md' },
   { re: /duplicate file path: (.+)/i, msg: (_, path) => `Duplicate file path: ${path}` },
@@ -50,11 +43,8 @@ const RULES = [
   { re: /coding_agent is required in flow_yaml/i, msg: 'flow_yaml must contain coding_agent' },
   { re: /flow_yaml status must be published for publish/i, msg: 'flow_yaml status must be published for publish' },
   { re: /flow_yaml status must be draft for save/i, msg: 'flow_yaml status must be draft for save' },
-  { re: /Referenced rules not published: (.+)/i, msg: (_, refs) => `Referenced rules are not published: ${refs}` },
   { re: /Referenced skills not published: (.+)/i, msg: (_, refs) => `Referenced skills are not published: ${refs}` },
-  { re: /Referenced rules are deprecated: (.+)/i, msg: (_, refs) => `Referenced rules are deprecated: ${refs}` },
   { re: /Referenced skills are deprecated: (.+)/i, msg: (_, refs) => `Referenced skills are deprecated: ${refs}` },
-  { re: /Referenced rules mismatch coding_agent: (.+)/i, msg: (_, refs) => `Referenced rules mismatch coding_agent: ${refs}` },
   { re: /Referenced skills mismatch coding_agent: (.+)/i, msg: (_, refs) => `Referenced skills mismatch coding_agent: ${refs}` },
   { re: /Flow is deprecated and cannot be launched: (.+)/i, msg: (_, ref) => `Flow is deprecated and cannot be launched: ${ref}` },
   { re: /Flow not found: (.+)/i, msg: (_, id) => `Flow not found: ${id}` },

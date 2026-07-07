@@ -44,13 +44,11 @@ export function shortId(id) {
 
 export function formatWithoutArtifactShort(artifactType) {
   if (artifactType === 'SKILL') return 'w/o skill';
-  if (artifactType === 'RULE') return 'w/o rule';
   return 'w/o artifact';
 }
 
 export function formatNoArtifactLabel(artifactType) {
   if (artifactType === 'SKILL') return 'no skill';
-  if (artifactType === 'RULE') return 'no rule';
   return 'no artifact';
 }
 

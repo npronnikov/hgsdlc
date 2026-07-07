@@ -77,7 +77,7 @@ function computeCyclicExecutorEdges(nodes, startNodeId) {
   return cyclicEdges;
 }
 
-export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
+export function validateFlow(nodes, meta, skillsCatalog) {
   const errors = [];
   const nodeIds = nodes.map((node) => node.id);
   const uniqueIds = new Set(nodeIds);
@@ -115,24 +115,7 @@ export function validateFlow(nodes, meta, rulesCatalog, skillsCatalog) {
     });
   }
 
-  const rulesByCanonical = new Map((rulesCatalog || []).map((rule) => [rule.canonical, rule]));
   const skillsByCanonical = new Map((skillsCatalog || []).map((skill) => [skill.canonical, skill]));
-  if (rulesByCanonical.size > 0) {
-    meta.ruleRefs.forEach((ref) => {
-      const rule = rulesByCanonical.get(ref);
-      if (!rule) {
-        errors.push(`Rule ref not found: ${ref}`);
-        return;
-      }
-      if (rule.status !== 'published') {
-        errors.push(`Rule ref not published: ${ref}`);
-      }
-      if (meta.codingAgent && rule.codingAgent !== meta.codingAgent) {
-        errors.push(`Rule ref does not match coding_agent: ${ref}`);
-      }
-    });
-  }
-
   nodes.forEach((node) => {
     const data = node.data || {};
     const kind = normalizeNodeKind(data);

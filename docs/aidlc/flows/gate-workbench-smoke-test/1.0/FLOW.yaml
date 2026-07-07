@@ -14,7 +14,6 @@ start_node_id: command-seed-changes
 failure_node_id: terminal-done
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
-rule_refs: []
 
 nodes:
   # 1) Детерминированно создаём ревьюабельные изменения и все preview-форматы.

@@ -2,7 +2,6 @@ package ru.hgd.sdlc.domain.publication;
 
 public enum PublicationEntityType {
     SKILL,
-    RULE,
     FLOW;
 
     public static PublicationEntityType from(String value) {

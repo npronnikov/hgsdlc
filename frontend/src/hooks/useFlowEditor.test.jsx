@@ -52,7 +52,7 @@ describe('useFlowEditor', () => {
   beforeEach(() => {
     apiRequest.mockReset();
     apiRequest.mockImplementation(async (path) => {
-      if (path === '/rules' || path === '/skills') {
+      if (path === '/skills') {
         return [];
       }
       if (path === '/flows/my-flow') {
@@ -142,7 +142,7 @@ nodes:
 `;
     apiRequest.mockReset();
     apiRequest.mockImplementation(async (path) => {
-      if (path === '/rules' || path === '/skills') {
+      if (path === '/skills') {
         return [];
       }
       if (path === '/flows/cyclic-flow') {

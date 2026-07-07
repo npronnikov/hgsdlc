@@ -22,14 +22,6 @@ public class AgentTemplateLoader {
         return SettingsService.AGENT_SETTINGS_JSON_KEY_PREFIX + normalizeCodingAgent(codingAgent);
     }
 
-    public String agentInitCommandKey(String codingAgent) {
-        return SettingsService.AGENT_INIT_COMMAND_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
-    public String agentRulesPolicyKey(String codingAgent) {
-        return SettingsService.AGENT_RULES_POLICY_KEY_PREFIX + normalizeCodingAgent(codingAgent);
-    }
-
     public String agentSettingsJsonTemplateResourcePath(String codingAgent) {
         if ("claude".equals(codingAgent)) {
             return "runtime/agent-settings-json/claude.settings.json";
@@ -55,20 +47,6 @@ public class AgentTemplateLoader {
             return "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}";
         }
         return "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
-    }
-
-    public String defaultAgentInitCommand(String codingAgent) {
-        String normalized = normalizeCodingAgent(codingAgent);
-        if ("claude".equals(normalized)) {
-            return "claude -p \"/init\" --permission-mode acceptEdits";
-        }
-        if ("gigacode".equals(normalized)) {
-            return "gigacode -p \"/init\" --approval-mode auto-edit";
-        }
-        if ("codex".equals(normalized)) {
-            return "codex --yolo \"/init\"";
-        }
-        return "qwen -p \"/init\" --approval-mode yolo";
     }
 
     public String loadTemplate(String codingAgent) {

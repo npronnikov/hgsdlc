@@ -4,7 +4,6 @@ import jakarta.persistence.*;
 import lombok.*;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.persistence.StringListJsonConverter;
-
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -42,10 +41,6 @@ public class FlowVersion {
 
     @Column(name = "start_node_id", nullable = false, length = 255)
     private String startNodeId;
-
-    @Convert(converter = StringListJsonConverter.class)
-    @Column(name = "rule_refs", columnDefinition = "TEXT")
-    private List<String> ruleRefs;
 
     @Column(name = "coding_agent", nullable = false, length = 64)
     private String codingAgent;

@@ -1095,7 +1095,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 description: Controller test terminal flow
                 status: published
                 start_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1118,7 +1117,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 description: Controller test approval flow
                 status: published
                 start_node_id: implement-change
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1173,7 +1171,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 description: Controller test AI env flow
                 status: published
                 start_node_id: ai-step
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1210,7 +1207,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 

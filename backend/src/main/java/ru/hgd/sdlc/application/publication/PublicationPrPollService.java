@@ -5,15 +5,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
-import ru.hgd.sdlc.domain.catalog.rule.RuleApprovalStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -37,7 +33,6 @@ public class PublicationPrPollService {
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
-    private final RuleRepository ruleRepository;
     private final WorkflowRepository workflowRepository;
     private final SettingsRepository systemSettingRepository;
     private final CatalogGitClient catalogGitClient;
@@ -46,7 +41,6 @@ public class PublicationPrPollService {
     public PublicationPrPollService(
             PublicationRepository publicationRepository,
             SkillRepository skillRepository,
-            RuleRepository ruleRepository,
             WorkflowRepository workflowRepository,
             SettingsRepository systemSettingRepository,
             CatalogGitClient catalogGitClient,
@@ -54,7 +48,6 @@ public class PublicationPrPollService {
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
-        this.ruleRepository = ruleRepository;
         this.workflowRepository = workflowRepository;
         this.systemSettingRepository = systemSettingRepository;
         this.catalogGitClient = catalogGitClient;
@@ -142,23 +135,6 @@ public class PublicationPrPollService {
                 skill.setChecksum(checksum);
                 skillRepository.save(skill);
             }
-            case RULE -> {
-                RuleVersion rule = ruleRepository.findFirstByRuleIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion()).orElse(null);
-                if (rule == null) {
-                    return;
-                }
-                rule.setStatus(RuleStatus.PUBLISHED);
-                rule.setApprovalStatus(RuleApprovalStatus.PUBLISHED);
-                rule.setPublicationStatus(PublicationStatus.PUBLISHED);
-                rule.setPublishedAt(rule.getPublishedAt() == null ? Instant.now() : rule.getPublishedAt());
-                rule.setSourceRef(defaultBranch);
-                rule.setSourcePath("rules/" + rule.getRuleId() + "/" + rule.getVersion());
-                if (mergeCommitSha != null && !mergeCommitSha.isBlank()) {
-                    rule.setPublishedCommitSha(mergeCommitSha);
-                }
-                rule.setChecksum(ChecksumUtil.sha256(rule.getRuleMarkdown()));
-                ruleRepository.save(rule);
-            }
             case FLOW -> {
                 FlowVersion flow = workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion()).orElse(null);
                 if (flow == null) {
@@ -191,12 +167,6 @@ public class PublicationPrPollService {
                         skill.setPublicationStatus(PublicationStatus.FAILED);
                         skill.setLastPublishError(error);
                         skillRepository.save(skill);
-                    });
-            case RULE -> ruleRepository.findFirstByRuleIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
-                    .ifPresent((rule) -> {
-                        rule.setPublicationStatus(PublicationStatus.FAILED);
-                        rule.setLastPublishError(error);
-                        ruleRepository.save(rule);
                     });
             case FLOW -> workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
                     .ifPresent((flow) -> {

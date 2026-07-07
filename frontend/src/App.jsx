@@ -22,8 +22,6 @@ const Overview = lazy(() => import('./pages/Overview.jsx'));
 const Projects = lazy(() => import('./pages/Projects.jsx'));
 const Flows = lazy(() => import('./pages/Flows.jsx'));
 const FlowEditor = lazy(() => import('./pages/FlowEditor.jsx'));
-const Rules = lazy(() => import('./pages/Rules.jsx'));
-const RuleEditor = lazy(() => import('./pages/RuleEditor.jsx'));
 const ProjectRules = lazy(() => import('./pages/ProjectRules.jsx'));
 const Skills = lazy(() => import('./pages/Skills.jsx'));
 const SkillEditor = lazy(() => import('./pages/SkillEditor.jsx'));
@@ -180,31 +178,8 @@ export default function App() {
                 </RequireAnyRole>
               )}
             />
-            <Route path="rules" element={<Rules />} />
-            <Route
-              path="rules/create"
-              element={(
-                <RequireAnyRole roles={['ADMIN', 'FLOW_CONFIGURATOR']}>
-                  <RuleEditor />
-                </RequireAnyRole>
-              )}
-            />
-            <Route
-              path="rules/:ruleId"
-              element={(
-                <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
-                  <RuleEditor />
-                </RequireAnyRole>
-              )}
-            />
-            <Route
-              path="rule-editor"
-              element={(
-                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
-                  <RuleEditor />
-                </RequireAnyRole>
-              )}
-            />
+            <Route path="rules/*" element={<Navigate to="/overview" replace />} />
+            <Route path="rule-editor" element={<Navigate to="/overview" replace />} />
             <Route path="skills" element={<Skills />} />
             <Route
               path="skills/create"

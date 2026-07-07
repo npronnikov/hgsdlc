@@ -47,18 +47,6 @@ function defaultAgentLaunchCommand(agent) {
   return 'qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}';
 }
 
-function defaultAgentInitCommand(agent) {
-  const n = String(agent || '').trim().toLowerCase();
-  if (n === 'claude') return 'claude -p "/init" --permission-mode acceptEdits';
-  if (n === 'gigacode') return 'gigacode -p "/init" --approval-mode auto-edit';
-  if (n === 'codex') return 'codex --yolo "/init"';
-  return 'qwen -p "/init" --approval-mode yolo';
-}
-
-function defaultRulesPolicy() {
-  return 'smart';
-}
-
 function defaultAgentSettingsJsonTemplate(agent) {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
@@ -892,8 +880,6 @@ export default function Settings() {
         allow_parallel_runs: Boolean(data?.allow_parallel_runs),
         prompt_language: data?.prompt_language || 'en',
         agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(data?.coding_agent || 'qwen'),
-        agent_init_command: data?.agent_init_command || defaultAgentInitCommand(data?.coding_agent || 'qwen'),
-        rules_policy: data?.rules_policy || defaultRulesPolicy(),
         agent_settings_json: typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
         agent_settings_json_enabled: Boolean(data?.agent_settings_json_enabled),
         agent_login_shell_enabled: data?.agent_login_shell_enabled ?? true,
@@ -921,8 +907,6 @@ export default function Settings() {
         allow_parallel_runs: false,
         prompt_language: 'en',
         agent_launch_command: defaultAgentLaunchCommand('qwen'),
-        agent_init_command: defaultAgentInitCommand('qwen'),
-        rules_policy: defaultRulesPolicy(),
         agent_settings_json: '',
         agent_settings_json_enabled: false,
         agent_login_shell_enabled: true,
@@ -957,8 +941,6 @@ export default function Settings() {
         const data = await apiRequest(`/settings/runtime/agent-command?coding_agent=${encodeURIComponent(codingAgentValue)}`);
         if (!active) return;
         form.setFieldValue('agent_launch_command', data?.agent_launch_command || defaultAgentLaunchCommand(codingAgentValue));
-        form.setFieldValue('agent_init_command', data?.agent_init_command || defaultAgentInitCommand(codingAgentValue));
-        form.setFieldValue('rules_policy', data?.rules_policy || defaultRulesPolicy());
         form.setFieldValue('agent_settings_json', typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '');
         form.setFieldValue('agent_settings_json_enabled', Boolean(data?.agent_settings_json_enabled));
         setAgentSettingsDefaults(data?.agent_settings_json_template || defaultAgentSettingsJsonTemplate(codingAgentValue));
@@ -966,8 +948,6 @@ export default function Settings() {
       } catch (err) {
         if (!active) return;
         form.setFieldValue('agent_launch_command', defaultAgentLaunchCommand(codingAgentValue));
-        form.setFieldValue('agent_init_command', defaultAgentInitCommand(codingAgentValue));
-        form.setFieldValue('rules_policy', defaultRulesPolicy());
         form.setFieldValue('agent_settings_json', '');
         form.setFieldValue('agent_settings_json_enabled', false);
         setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
@@ -997,8 +977,6 @@ export default function Settings() {
             allow_parallel_runs: values.allow_parallel_runs ?? false,
             prompt_language: values.prompt_language,
             agent_launch_command: values.agent_launch_command ?? defaultAgentLaunchCommand(agent),
-            agent_init_command: values.agent_init_command ?? defaultAgentInitCommand(agent),
-            rules_policy: values.rules_policy ?? defaultRulesPolicy(),
             agent_settings_json: values.agent_settings_json,
             agent_settings_json_enabled: values.agent_settings_json_enabled ?? null,
             agent_login_shell_enabled: values.agent_login_shell_enabled ?? true,
@@ -1041,7 +1019,7 @@ export default function Settings() {
       const summary = [
         `Status: ${result?.status || 'unknown'}`,
         `Mode: ${result?.mode || 'unknown'}`,
-        `Scanned: rules=${result?.scanned_rules ?? 0}, skills=${result?.scanned_skills ?? 0}, flows=${result?.scanned_flows ?? 0}`,
+        `Scanned: skills=${result?.scanned_skills ?? 0}, flows=${result?.scanned_flows ?? 0}`,
         `Merge: inserted=${result?.inserted ?? 0}, updated=${result?.updated ?? 0}, skipped=${result?.skipped ?? 0}`,
       ];
       const status = String(result?.status || '').toLowerCase();
@@ -1184,7 +1162,6 @@ export default function Settings() {
                             disabled={isReadOnlySettings}
                             onClick={() => {
                               form.setFieldValue('agent_launch_command', defaultAgentLaunchCommand(codingAgentValue || 'qwen'));
-                              form.setFieldValue('agent_init_command', defaultAgentInitCommand(codingAgentValue || 'qwen'));
                             }}
                           >
                             Load Defaults
@@ -1204,26 +1181,6 @@ export default function Settings() {
                               <Editor height="90px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly: isReadOnlySettings }} />
                             </Form.Item>
                           </SettingRowExpanded>
-                          <SettingRowExpanded
-                            label="Init command"
-                            hint="Bootstrap before launch when flow has no rules. Placeholders: {{PROMPT}}, {{PROJECT_ROOT}}"
-                          >
-                            <Form.Item name="agent_init_command" noStyle trigger="onChange" getValueFromEvent={(v) => v ?? ''} getValueProps={(v) => ({ value: v ?? '' })}>
-                              <Editor height="65px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly: isReadOnlySettings }} />
-                            </Form.Item>
-                          </SettingRowExpanded>
-                          <SettingRow label="Rules policy" hint="smart (recommended): flow rules -> project rules -> init -> fail if still missing">
-                            <Form.Item name="rules_policy" noStyle>
-                              <Select
-                                style={{ width: 220 }}
-                                options={[
-                                  { value: 'smart', label: 'smart (recommended)' },
-                                  { value: 'flow_only', label: 'flow_only' },
-                                  { value: 'project_only', label: 'project_only' },
-                                ]}
-                              />
-                            </Form.Item>
-                          </SettingRow>
                         </div>
                       </div>
 

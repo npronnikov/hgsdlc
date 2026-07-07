@@ -167,7 +167,6 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 description: Schedule runtime flow
                 status: published
                 start_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 

@@ -11,8 +11,6 @@ import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkCaseJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.benchmark.BenchmarkRunJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.rule.RuleJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.rule.RuleRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillRepositoryImpl;
@@ -37,7 +35,6 @@ import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
@@ -94,11 +91,6 @@ public class PersistenceAdaptersConfig {
             TagJpaRepository tagRepository
     ) {
         return new SkillRepositoryImpl(skillRepository, skillFileRepository, tagRepository);
-    }
-
-    @Bean
-    public RuleRepository ruleRepository(RuleJpaRepository ruleRepository) {
-        return new RuleRepositoryImpl(ruleRepository);
     }
 
     @Bean

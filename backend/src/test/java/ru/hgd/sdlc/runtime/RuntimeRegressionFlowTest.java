@@ -868,7 +868,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: %s
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -920,7 +919,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: draft-questions
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -986,7 +984,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: run-command
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1041,7 +1038,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: implement-change
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1100,7 +1096,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: draft-questions
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1170,7 +1165,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: complete
                 failure_node_id: complete
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1194,7 +1188,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1246,7 +1239,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-write
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1312,7 +1304,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1366,7 +1357,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: false
 
@@ -1424,7 +1414,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: command-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: %s
                 fail_on_missing_expected_mutation: true
 
@@ -1472,7 +1461,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1524,7 +1512,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: ai-start
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 

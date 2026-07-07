@@ -103,7 +103,6 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
                 description: ai-propose creates alert task; ai-apply refs it via DB glob ignoring stale notifications file
                 status: published
                 start_node_id: ai-propose
-                rule_refs: []
 
                 nodes:
                   - id: ai-propose
@@ -167,7 +166,6 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
                 description: data-gen creates no matching file; data-consumer has required=false — must pass
                 status: published
                 start_node_id: data-gen
-                rule_refs: []
 
                 nodes:
                   - id: data-gen
@@ -228,7 +226,6 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
                 description: data-gen creates no matching file; data-consumer has required=true — must fail
                 status: published
                 start_node_id: data-gen
-                rule_refs: []
 
                 nodes:
                   - id: data-gen
@@ -289,7 +286,6 @@ class GlobArtifactRefDbResolutionTest extends RuntimeIntegrationTestBase {
                 description: artifact_ref without node_id falls back to FS glob; one file in workspace matches
                 status: published
                 start_node_id: data-consumer
-                rule_refs: []
 
                 nodes:
                   - id: data-consumer

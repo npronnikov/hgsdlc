@@ -43,7 +43,7 @@ test('benchmarkLabFormat helpers', async (t) => {
     assert.equal(shortId('0123456789abcdef'), '01234567');
     assert.equal(shortId(null), '—');
     assert.equal(formatWithoutArtifactShort('SKILL'), 'w/o skill');
-    assert.equal(formatNoArtifactLabel('RULE'), 'no rule');
+    assert.equal(formatNoArtifactLabel('SKILL'), 'no skill');
     assert.equal(formatNoArtifactLabel('OTHER'), 'no artifact');
   });
 

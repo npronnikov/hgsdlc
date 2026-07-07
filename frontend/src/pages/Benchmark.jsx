@@ -71,7 +71,6 @@ function formatStatus(s) {
 
 function formatWithoutArtifactLabel(artifactType) {
   if (artifactType === 'SKILL') return 'without skill';
-  if (artifactType === 'RULE') return 'without rule';
   return 'without artifact';
 }
 
@@ -85,7 +84,6 @@ export default function Benchmark() {
   const [runs, setRuns] = useState([]);
   const [projects, setProjects] = useState([]);
   const [skills, setSkills] = useState([]);
-  const [rules, setRules] = useState([]);
   const [runtimeCodingAgent, setRuntimeCodingAgent] = useState(null);
   const [loading, setLoading] = useState(false);
   const [searchText, setSearchText] = useState(initialFilters.searchText);
@@ -112,10 +110,6 @@ export default function Benchmark() {
       const skill = skills.find((item) => item.skill_id === artifactId || item.canonical_name === artifactId);
       return normalizeCodingAgent(skill?.coding_agent);
     }
-    if (type === 'RULE') {
-      const rule = rules.find((item) => item.rule_id === artifactId || item.canonical_name === artifactId);
-      return normalizeCodingAgent(rule?.coding_agent);
-    }
     return null;
   };
 
@@ -129,20 +123,18 @@ export default function Benchmark() {
   const load = async () => {
     setLoading(true);
     try {
-      const [casesData, runsData, projectsData, settingsData, skillsData, rulesData] = await Promise.all([
+      const [casesData, runsData, projectsData, settingsData, skillsData] = await Promise.all([
         apiRequest('/benchmark/cases'),
         apiRequest('/benchmark/runs'),
         apiRequest('/projects'),
         apiRequest('/settings/runtime'),
         apiRequest('/skills'),
-        apiRequest('/rules'),
       ]);
       setCases(Array.isArray(casesData) ? casesData : []);
       setRuns(Array.isArray(runsData) ? runsData : []);
       setProjects(Array.isArray(projectsData) ? projectsData : []);
       setRuntimeCodingAgent(normalizeCodingAgent(settingsData?.coding_agent));
       setSkills(Array.isArray(skillsData) ? skillsData : []);
-      setRules(Array.isArray(rulesData) ? rulesData : []);
     } catch (err) {
       message.errorFrom(err, 'Failed to load benchmark data');
     } finally {
@@ -168,21 +160,16 @@ export default function Benchmark() {
 
   const artifactOptions = useMemo(() => {
     const selectedAgent = normalizeCodingAgent(caseFormCodingAgent);
-    if (artifactType === 'SKILL') {
-      return skills
-        .filter((s) => !selectedAgent || normalizeCodingAgent(s.coding_agent) === selectedAgent)
-        .map((s) => ({
-          value: s.skill_id,
-          label: `${s.skill_id}${s.name ? ` — ${s.name}` : ''}${s.coding_agent ? ` [${s.coding_agent}]` : ''}`,
-        }));
+    if (artifactType !== 'SKILL') {
+      return [];
     }
-    return rules
-      .filter((r) => !selectedAgent || normalizeCodingAgent(r.coding_agent) === selectedAgent)
-      .map((r) => ({
-        value: r.rule_id,
-        label: `${r.rule_id}${r.title ? ` — ${r.title}` : ''}${r.coding_agent ? ` [${r.coding_agent}]` : ''}`,
+    return skills
+      .filter((s) => !selectedAgent || normalizeCodingAgent(s.coding_agent) === selectedAgent)
+      .map((s) => ({
+        value: s.skill_id,
+        label: `${s.skill_id}${s.name ? ` — ${s.name}` : ''}${s.coding_agent ? ` [${s.coding_agent}]` : ''}`,
       }));
-  }, [artifactType, skills, rules, caseFormCodingAgent]);
+  }, [artifactType, skills, caseFormCodingAgent]);
 
   const handleCreateCase = async (values) => {
     setCreating(true);
@@ -646,10 +633,9 @@ export default function Benchmark() {
           <Form.Item label="Artifact type" name="artifact_type">
             <Select
               allowClear
-              placeholder="Skill or Rule (optional)"
+              placeholder="Skill (optional)"
               options={[
                 { value: 'SKILL', label: 'Skill' },
-                { value: 'RULE', label: 'Rule' },
               ]}
             />
           </Form.Item>
@@ -680,7 +666,7 @@ export default function Benchmark() {
               />
           )}
           {artifactType && (
-            <Form.Item label={artifactType === 'SKILL' ? 'Skill A' : 'Rule A'} name="artifact_id">
+            <Form.Item label="Skill A" name="artifact_id">
               <Select
                 showSearch
                 placeholder={`Select ${artifactType.toLowerCase()}`}
@@ -690,7 +676,7 @@ export default function Benchmark() {
             </Form.Item>
           )}
           {artifactType && (
-            <Form.Item label={artifactType === 'SKILL' ? 'Skill B (optional)' : 'Rule B (optional)'} name="artifact_id_b">
+            <Form.Item label="Skill B (optional)" name="artifact_id_b">
               <Select
                 allowClear
                 showSearch

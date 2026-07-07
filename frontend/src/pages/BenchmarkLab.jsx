@@ -153,19 +153,17 @@ export default function BenchmarkLab() {
     const typeA = bc.artifact_type;
     const idA = bc.artifact_id;
     const idB = bc.artifact_id_b;
-    if (typeA && idA) {
+    if (typeA === 'SKILL' && idA) {
       try {
-        const endpoint = typeA === 'SKILL' ? `/skills/${encodeURIComponent(idA)}/versions` : `/rules/${encodeURIComponent(idA)}/versions`;
-        const data = await apiRequest(endpoint);
+        const data = await apiRequest(`/skills/${encodeURIComponent(idA)}/versions`);
         setVersionsA(Array.isArray(data) ? data : []);
       } catch (_) {
         setVersionsA([]);
       }
     }
-    if (typeA && idB) {
+    if (typeA === 'SKILL' && idB) {
       try {
-        const endpoint = typeA === 'SKILL' ? `/skills/${encodeURIComponent(idB)}/versions` : `/rules/${encodeURIComponent(idB)}/versions`;
-        const data = await apiRequest(endpoint);
+        const data = await apiRequest(`/skills/${encodeURIComponent(idB)}/versions`);
         setVersionsB(Array.isArray(data) ? data : []);
       } catch (_) {
         setVersionsB([]);
@@ -298,14 +296,20 @@ export default function BenchmarkLab() {
       setDirty(false);
       return;
     }
+    if (type !== 'SKILL') {
+      setContent(null);
+      setMeta(null);
+      setResourceVersion(0);
+      setDirty(false);
+      return;
+    }
     const selectedVersion = resolveVersionLabelById(versions, versionId);
-    const endpointBase = type === 'SKILL' ? '/skills' : '/rules';
     const endpoint = selectedVersion
-      ? `${endpointBase}/${encodeURIComponent(id)}/versions/${encodeURIComponent(selectedVersion)}`
-      : `${endpointBase}/${encodeURIComponent(id)}`;
+      ? `/skills/${encodeURIComponent(id)}/versions/${encodeURIComponent(selectedVersion)}`
+      : `/skills/${encodeURIComponent(id)}`;
     try {
       const data = await apiRequest(endpoint);
-      setContent(data?.skill_markdown || data?.rule_markdown || data?.description || '');
+      setContent(data?.skill_markdown || data?.description || '');
       setMeta(data || null);
       setResourceVersion(data?.resource_version ?? 0);
       setDirty(false);
@@ -448,61 +452,32 @@ export default function BenchmarkLab() {
 
     setSaving(true);
     try {
-      if (type === 'SKILL') {
-        const payload = {
-          name: meta.name,
-          description: meta.description,
-          skill_id: meta.skill_id || id,
-          coding_agent: meta.coding_agent,
-          team_code: meta.team_code,
-          platform_code: meta.platform_code,
-          tags: meta.tags || [],
-          skill_kind: meta.skill_kind,
-          scope: meta.scope,
-          lifecycle_status: meta.lifecycle_status,
-          forked_from: meta.forked_from || undefined,
-          files: [{ path: 'SKILL.md', text_content: content || '', is_executable: false }],
-          publish: false,
-          release: false,
-          base_version: currentVersion || undefined,
-          resource_version: effectiveResourceVersion,
-        };
-        const response = await apiRequest(`/skills/${encodeURIComponent(id)}/save`, {
-          method: 'POST',
-          headers: { 'Idempotency-Key': uuidv4() },
-          body: JSON.stringify(payload),
-        });
-        setContent(response?.skill_markdown || content || '');
-        setMeta(response);
-        setRv(response?.resource_version ?? effectiveResourceVersion);
-      } else {
-        const payload = {
-          title: meta.title,
-          description: meta.description,
-          rule_id: meta.rule_id || id,
-          coding_agent: meta.coding_agent,
-          team_code: meta.team_code,
-          platform_code: meta.platform_code,
-          tags: meta.tags || [],
-          rule_kind: meta.rule_kind,
-          scope: meta.scope,
-          lifecycle_status: meta.lifecycle_status,
-          forked_from: meta.forked_from || undefined,
-          rule_markdown: content || '',
-          publish: false,
-          release: false,
-          base_version: currentVersion || undefined,
-          resource_version: effectiveResourceVersion,
-        };
-        const response = await apiRequest(`/rules/${encodeURIComponent(id)}/save`, {
-          method: 'POST',
-          headers: { 'Idempotency-Key': uuidv4() },
-          body: JSON.stringify(payload),
-        });
-        setContent(response?.rule_markdown || content || '');
-        setMeta(response);
-        setRv(response?.resource_version ?? effectiveResourceVersion);
-      }
+      const payload = {
+        name: meta.name,
+        description: meta.description,
+        skill_id: meta.skill_id || id,
+        coding_agent: meta.coding_agent,
+        team_code: meta.team_code,
+        platform_code: meta.platform_code,
+        tags: meta.tags || [],
+        skill_kind: meta.skill_kind,
+        scope: meta.scope,
+        lifecycle_status: meta.lifecycle_status,
+        forked_from: meta.forked_from || undefined,
+        files: [{ path: 'SKILL.md', text_content: content || '', is_executable: false }],
+        publish: false,
+        release: false,
+        base_version: currentVersion || undefined,
+        resource_version: effectiveResourceVersion,
+      };
+      const response = await apiRequest(`/skills/${encodeURIComponent(id)}/save`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': uuidv4() },
+        body: JSON.stringify(payload),
+      });
+      setContent(response?.skill_markdown || content || '');
+      setMeta(response);
+      setRv(response?.resource_version ?? effectiveResourceVersion);
       await loadVersions(benchCase);
       setDirty(false);
       message.success('Draft saved');

@@ -67,14 +67,12 @@ class DirectPublishPersistenceTest extends RuntimeIntegrationTestBase {
                 .title("Team direct publish flow")
                 .description("integration test")
                 .startNodeId("start")
-                .ruleRefs(List.of())
                 .codingAgent("codex")
                 .flowYaml("""
                         id: %s
                         title: Team direct publish flow
                         start_node_id: start
                         failure_node_id: fail
-                        rule_refs: []
                         
                         nodes:
                           - id: start

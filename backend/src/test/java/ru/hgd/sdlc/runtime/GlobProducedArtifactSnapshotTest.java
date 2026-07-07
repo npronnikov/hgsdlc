@@ -143,7 +143,6 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                 description: command creates a new file that matches the glob
                 status: published
                 start_node_id: create-feature
-                rule_refs: []
 
                 nodes:
                   - id: create-feature
@@ -188,7 +187,6 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                 description: setup creates a stale file; main step does nothing — validation must fail
                 status: published
                 start_node_id: setup-stale
-                rule_refs: []
 
                 nodes:
                   - id: setup-stale
@@ -247,7 +245,6 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                 description: setup creates existing file; modify step changes it — validation must pass
                 status: published
                 start_node_id: setup-stale
-                rule_refs: []
 
                 nodes:
                   - id: setup-stale
@@ -306,7 +303,6 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                 description: command creates two files matching the glob — both must be recorded separately
                 status: published
                 start_node_id: create-features
-                rule_refs: []
 
                 nodes:
                   - id: create-features
@@ -353,7 +349,6 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                 description: stale file exists, main step does nothing, required=false — must pass silently
                 status: published
                 start_node_id: setup-stale
-                rule_refs: []
 
                 nodes:
                   - id: setup-stale
@@ -412,7 +407,6 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                 description: command creates 1025 files matching the glob — must fail with GLOB_RESULT_TOO_LARGE
                 status: published
                 start_node_id: create-many
-                rule_refs: []
 
                 nodes:
                   - id: create-many

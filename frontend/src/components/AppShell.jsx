@@ -2,7 +2,6 @@ import { Suspense, useEffect, useState } from 'react';
 import { Layout, Menu, Space, Avatar, Typography, Dropdown, Spin } from 'antd';
 import {
   ApartmentOutlined,
-  AuditOutlined,
   BulbOutlined,
   CalendarOutlined,
   DeploymentUnitOutlined,
@@ -45,7 +44,6 @@ function buildNavItems(userRoles) {
   const items = [
     { key: '/projects', icon: <ProjectOutlined />, label: 'Projects' },
     { key: '/flows', icon: <ApartmentOutlined />, label: 'Flows' },
-    { key: '/rules', icon: <AuditOutlined />, label: 'Rules' },
     { key: '/skills', icon: <RobotOutlined />, label: 'Skills' },
   ];
   if (canUseBenchmark({ roles: userRoles })) {
@@ -72,8 +70,6 @@ const routeMeta = {
   '/projects': { title: 'Projects', menuKey: '/projects' },
   '/flows': { title: 'Flows', menuKey: '/flows' },
   '/flow-editor': { title: 'Flow Editor', menuKey: '/flows' },
-  '/rules': { title: 'Rules', menuKey: '/rules' },
-  '/rule-editor': { title: 'Rule Editor', menuKey: '/rules' },
   '/skills': { title: 'Skills', menuKey: '/skills' },
   '/skill-editor': { title: 'Skill Editor', menuKey: '/skills' },
   '/benchmark': { title: 'Benchmark', menuKey: '/benchmark' },
@@ -125,7 +121,6 @@ export default function AppShell() {
   const [entering, setEntering] = useState(() => consumeJustLoggedIn());
   const userRoles = getUserRoles(user);
   const navItems = buildNavItems(userRoles);
-  const ruleIdFromPath = location.pathname.startsWith('/rules/') ? location.pathname.split('/')[2] : null;
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
   const {
@@ -134,7 +129,6 @@ export default function AppShell() {
     isLegacyBenchmarkLabRoute,
     canonicalPath: benchmarkLabCanonicalPath,
   } = parseBenchmarkLabLocation(location.pathname);
-  const isRuleEditorRoute = location.pathname.startsWith('/rules/');
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
@@ -160,7 +154,6 @@ export default function AppShell() {
   const meta = routeMeta[location.pathname]
     || (isProjectAutonomyRoute ? { title: 'Project Autonomy', menuKey: '/projects' } : null)
     || (isProjectRulesRoute ? { title: 'Project Rules', menuKey: '/projects' } : null)
-    || (isRuleEditorRoute ? { title: 'Rules', menuKey: '/rules' } : null)
     || (isSkillEditorRoute ? { title: 'Skills', menuKey: '/skills' } : null)
     || (isFlowEditorRoute ? { title: 'Flows', menuKey: '/flows' } : null)
     || (isBenchmarkLabRoute ? { title: 'Benchmark Lab', menuKey: '/benchmark' } : null)
@@ -168,7 +161,6 @@ export default function AppShell() {
   const selectedKey = meta.menuKey;
   const title = meta.title;
   const initials = user?.username ? user.username.slice(0, 2).toUpperCase() : 'HG';
-  const showRuleIdCrumb = isRuleEditorRoute && ruleIdFromPath && ruleIdFromPath !== 'create';
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
   const displayName = user?.username || 'User';
@@ -495,12 +487,6 @@ export default function AppShell() {
               ) : (
                 <>
                   <button type="button" onClick={() => navigate(selectedKey)}>{title}</button>
-                  {showRuleIdCrumb && (
-                    <>
-                      <span>/</span>
-                      <button type="button" onClick={() => navigate(location.pathname)}>{ruleIdFromPath}</button>
-                    </>
-                  )}
                   {showSkillIdCrumb && (
                     <>
                       <span>/</span>

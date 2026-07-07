@@ -20,10 +20,6 @@
     "status": { "type": "string", "minLength": 1 },
     "start_node_id": { "type": "string", "minLength": 1 },
     "failure_node_id": { "type": "string", "minLength": 1 },
-    "rule_refs": {
-      "type": "array",
-      "items": { "type": "string" }
-    },
     "fail_on_missing_declared_output": { "type": "boolean" },
     "fail_on_missing_expected_mutation": { "type": "boolean" },
     "response_schema": { "type": "object" },

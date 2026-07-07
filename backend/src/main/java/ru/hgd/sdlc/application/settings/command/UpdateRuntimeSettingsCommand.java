@@ -7,7 +7,6 @@ public record UpdateRuntimeSettingsCommand(
         Boolean allowParallelRuns,
         String promptLanguage,
         String agentLaunchCommand,
-        String agentInitCommand,
         String agentSettingsJson,
         Boolean agentSettingsJsonEnabled,
         Boolean agentLoginShellEnabled,

@@ -37,7 +37,6 @@ public class RuntimeSettingsAssembler {
                 : normalizer.normalizeCodingAgent(rawAgent);
 
         String launchKey = agentTemplateLoader.agentLaunchCommandKey(codingAgent);
-        String initKey = agentTemplateLoader.agentInitCommandKey(codingAgent);
         String settingsJsonKey = agentTemplateLoader.agentSettingsJsonKey(codingAgent);
         String settingsJsonEnabledKey = agentTemplateLoader.agentSettingsJsonEnabledKey(codingAgent);
 
@@ -45,11 +44,6 @@ public class RuntimeSettingsAssembler {
         String launchCommand = (launchRaw != null && !launchRaw.isBlank())
                 ? launchRaw
                 : agentTemplateLoader.defaultAgentLaunchCommand(codingAgent);
-
-        String initRaw = str(all, initKey, null);
-        String initCommand = (initRaw != null && !initRaw.isBlank())
-                ? initRaw
-                : agentTemplateLoader.defaultAgentInitCommand(codingAgent);
 
         String scmProvider = normalizer.normalizeScmProvider(str(all, SettingsService.CATALOG_SCM_PROVIDER_KEY, null));
         String scmApiBaseUrl = normalizer.normalizeScmApiBaseUrl(
@@ -64,7 +58,6 @@ public class RuntimeSettingsAssembler {
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
                 promptLanguage(all),
                 launchCommand,
-                initCommand,
                 strOr(all, settingsJsonKey, ""),
                 agentTemplateLoader.loadTemplate(codingAgent),
                 boolOr(all, settingsJsonEnabledKey, false),
@@ -99,7 +92,6 @@ public class RuntimeSettingsAssembler {
         return new SettingsService.AgentCommandResult(
                 normalizedAgent,
                 systemSettingStore.getRuntimeAgentLaunchCommand(normalizedAgent),
-                systemSettingStore.getRuntimeAgentInitCommand(normalizedAgent),
                 systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent),
                 systemSettingStore.getRuntimeAgentSettingsJsonTemplate(normalizedAgent),
                 systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent)
@@ -134,7 +126,6 @@ public class RuntimeSettingsAssembler {
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
-            String agentInitCommand,
             String agentSettingsJson,
             Boolean agentSettingsJsonEnabled,
             Boolean agentLoginShellEnabled,
@@ -152,11 +143,6 @@ public class RuntimeSettingsAssembler {
         String normalizedAgent = normalizer.normalizeCodingAgent(codingAgentSetting.getSettingValue());
         SystemSetting launchCommandSetting = systemSettingStore.updateRuntimeAgentLaunchCommand(
                 normalizedAgent, agentLaunchCommand, actorId);
-        String normalizedInitCommand = (agentInitCommand != null && !agentInitCommand.isBlank())
-                ? agentInitCommand
-                : systemSettingStore.getRuntimeAgentInitCommand(normalizedAgent);
-        SystemSetting initCommandSetting = systemSettingStore.updateRuntimeAgentInitCommand(
-                normalizedAgent, normalizedInitCommand, actorId);
 
         String normalizedAgentSettingsJson = agentSettingsJson != null
                 ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
@@ -178,7 +164,7 @@ public class RuntimeSettingsAssembler {
         systemSettingStore.latestOf(
                 workspaceSetting, codingAgentSetting, aiTimeoutSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
-                initCommandSetting, settingsJsonSetting, settingsJsonEnabledSetting,
+                settingsJsonSetting, settingsJsonEnabledSetting,
                 loginShellEnabledSetting
         );
 

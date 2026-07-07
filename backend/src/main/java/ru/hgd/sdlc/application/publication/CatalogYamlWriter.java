@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.publication;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -99,38 +98,6 @@ public class CatalogYamlWriter {
         metadata.append("forked_by: ").append(toYamlString(skill.getForkedBy())).append('\n');
         metadata.append("checksum: ").append(toYamlString(checksum)).append('\n');
         Files.writeString(dir.resolve("metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
-    }
-
-    public void writeRuleFiles(Path repoPath, String sourceDir, RuleVersion rule, String baseBranch) throws IOException {
-        Path dir = repoPath.resolve(sourceDir);
-        Files.createDirectories(dir);
-        Files.writeString(dir.resolve("RULE.md"), rule.getRuleMarkdown(), StandardCharsets.UTF_8);
-
-        String checksum = ChecksumUtil.sha256(rule.getRuleMarkdown());
-        String metadata = String.join("\n",
-                "entity_type: rule",
-                "id: " + rule.getRuleId(),
-                "version: " + toYamlString(rule.getVersion()),
-                "canonical_name: " + rule.getCanonicalName(),
-                "display_name: " + toYamlString(rule.getTitle()),
-                "description: " + toYamlString(rule.getDescription()),
-                "coding_agent: " + (rule.getCodingAgent() == null ? DEFAULT_CODING_AGENT : rule.getCodingAgent().name().toLowerCase(Locale.ROOT)),
-                "team_code: " + toYamlString(rule.getTeamCode()),
-                "platform_code: " + toYamlString(rule.getPlatformCode()),
-                "tags: " + toYamlInlineList(rule.getTags()),
-                "rule_kind: " + toYamlString(rule.getRuleKind()),
-                "scope: " + toYamlString(rule.getScope()),
-                "approved_by: " + toYamlString(rule.getApprovedBy()),
-                "approved_at: " + toYamlInstant(rule.getApprovedAt()),
-                "published_at: " + toYamlInstant(rule.getPublishedAt()),
-                "source_ref: " + toYamlString(baseBranch),
-                "source_path: " + toYamlString(sourceDir),
-                "lifecycle_status: " + toYamlLowerName(rule.getLifecycleStatus()),
-                "forked_from: " + toYamlString(rule.getForkedFrom()),
-                "forked_by: " + toYamlString(rule.getForkedBy()),
-                "checksum: " + toYamlString(checksum),
-                "");
-        Files.writeString(dir.resolve("metadata.yaml"), metadata, StandardCharsets.UTF_8);
     }
 
     public void writeFlowFiles(Path repoPath, String sourceDir, FlowVersion flow, String baseBranch) throws IOException {

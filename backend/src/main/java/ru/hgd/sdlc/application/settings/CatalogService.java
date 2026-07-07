@@ -105,7 +105,6 @@ public class CatalogService implements CatalogRepairUseCase {
             }
         }
 
-        int scannedRules = 0;
         int scannedSkills = 0;
         int scannedFlows = 0;
         int inserted = 0;
@@ -119,13 +118,6 @@ public class CatalogService implements CatalogRepairUseCase {
             try {
                 ParsedMetadata metadata = parseMetadata(mirrorRoot, metadataPath, verifyChecksum);
                 switch (metadata.entityType()) {
-                    case "rule" -> {
-                        scannedRules++;
-                        UpsertOutcome outcome = catalogUpsertService.upsertRule(metadata, requestedBy);
-                        inserted += outcome.inserted();
-                        updated += outcome.updated();
-                        skipped += outcome.skipped();
-                    }
                     case "skill" -> {
                         scannedSkills++;
                         UpsertOutcome outcome = catalogUpsertService.upsertSkill(metadata, requestedBy);
@@ -156,14 +148,14 @@ public class CatalogService implements CatalogRepairUseCase {
                 + ", inserted=" + inserted + ", updated=" + updated
                 + ", skipped=" + skipped + ", errors=" + errors.size();
         return new RepairResult(status, message, startedAt, finishedAt, mode.apiValue(), requestedBy,
-                scannedRules, scannedSkills, scannedFlows, inserted, updated, skipped, errors);
+                scannedSkills, scannedFlows, inserted, updated, skipped, errors);
     }
 
     // ---- Scan & parse ----
 
     private List<Path> scanMetadataFiles(Path mirrorRoot) {
         List<Path> result = new ArrayList<>();
-        for (String entityType : List.of("rules", "skills", "flows")) {
+        for (String entityType : List.of("skills", "flows")) {
             Path root = mirrorRoot.resolve(entityType);
             if (!Files.isDirectory(root)) {
                 continue;
@@ -235,7 +227,6 @@ public class CatalogService implements CatalogRepairUseCase {
                     .orElseThrow(() -> new ValidationException("SKILL.md is required in skill package"));
         } else {
             String contentFileName = switch (normalizedEntityType) {
-                case "rule" -> "RULE.md";
                 case "flow" -> "FLOW.yaml";
                 default -> throw new ValidationException("Unsupported entity_type: " + entityType);
             };
@@ -319,7 +310,6 @@ public class CatalogService implements CatalogRepairUseCase {
         String normalizedEntity = entityType.trim().toLowerCase(Locale.ROOT);
         String normalizedFolder = folderEntity.trim().toLowerCase(Locale.ROOT);
         return switch (normalizedEntity) {
-            case "rule" -> normalizedFolder.equals("rules");
             case "skill" -> normalizedFolder.equals("skills");
             case "flow" -> normalizedFolder.equals("flows");
             default -> false;
@@ -346,17 +336,15 @@ public class CatalogService implements CatalogRepairUseCase {
     }
 
     private void purgeCatalogIndex() {
-        if (tryExecuteCleanup("TRUNCATE TABLE flows, skills, rules CASCADE")) {
+        if (tryExecuteCleanup("TRUNCATE TABLE flows, skills CASCADE")) {
             return;
         }
         if (tryExecuteCleanup("TRUNCATE TABLE flows")
-                && tryExecuteCleanup("TRUNCATE TABLE skills")
-                && tryExecuteCleanup("TRUNCATE TABLE rules")) {
+                && tryExecuteCleanup("TRUNCATE TABLE skills")) {
             return;
         }
         jdbcTemplate.execute("DELETE FROM flows");
         jdbcTemplate.execute("DELETE FROM skills");
-        jdbcTemplate.execute("DELETE FROM rules");
     }
 
     private boolean tryExecuteCleanup(String sql) {
@@ -429,7 +417,6 @@ public class CatalogService implements CatalogRepairUseCase {
             Instant finishedAt,
             String mode,
             String requestedBy,
-            int scannedRules,
             int scannedSkills,
             int scannedFlows,
             int inserted,
@@ -447,7 +434,7 @@ public class CatalogService implements CatalogRepairUseCase {
         ) {
             return new RepairResult(
                     "failed", message, startedAt, finishedAt, mode.apiValue(), requestedBy,
-                    0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0,
                     errors == null ? List.of() : List.copyOf(errors)
             );
         }
@@ -460,7 +447,7 @@ public class CatalogService implements CatalogRepairUseCase {
         ) {
             return new RepairResult(
                     "running", message, startedAt, startedAt, mode.apiValue(), requestedBy,
-                    0, 0, 0, 0, 0, 0, List.of()
+                    0, 0, 0, 0, 0, List.of()
             );
         }
     }

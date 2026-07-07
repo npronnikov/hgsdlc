@@ -19,45 +19,6 @@ export const flows = [
   },
 ];
 
-export const rules = [
-  {
-    key: 'r1',
-    name: 'project-rule',
-    description: 'Execution constraints',
-    codingAgent: 'qwen',
-    status: 'published',
-    version: '1.0.2',
-    canonical: 'project-rule@1.0.2',
-  },
-  {
-    key: 'r3',
-    name: 'security-rule',
-    description: 'Security hardening checks',
-    codingAgent: 'qwen',
-    status: 'published',
-    version: '1.1.0',
-    canonical: 'security-rule@1.1.0',
-  },
-  {
-    key: 'r4',
-    name: 'docs-rule',
-    description: 'Documentation update guardrails',
-    codingAgent: 'qwen',
-    status: 'draft',
-    version: '0.3.0',
-    canonical: 'docs-rule@0.3.0',
-  },
-  {
-    key: 'r2',
-    name: 'sandbox-rule',
-    description: 'Restricted experimentation',
-    codingAgent: 'claude',
-    status: 'draft',
-    version: '0.4.0',
-    canonical: 'sandbox-rule@0.4.0',
-  },
-];
-
 export const skills = [
   {
     key: 's1',

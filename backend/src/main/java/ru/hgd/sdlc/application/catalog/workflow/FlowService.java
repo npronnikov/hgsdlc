@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.catalog.workflow;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.catalog.workflow.command.DeleteFlowDraftCommand;
@@ -18,8 +17,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
-import ru.hgd.sdlc.domain.catalog.rule.RuleLifecycleStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
@@ -47,7 +44,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     private static final List<String> ALLOWED_PLATFORM_CODES = List.of("FRONT", "BACK", "DATA");
 
     private final WorkflowRepository repository;
-    private final RuleRepository ruleRepository;
     private final SkillRepository skillRepository;
     private final FlowYamlParser flowYamlParser;
     private final FlowValidator flowValidator;
@@ -56,7 +52,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
 
     public FlowService(
             WorkflowRepository repository,
-            RuleRepository ruleRepository,
             SkillRepository skillRepository,
             FlowYamlParser flowYamlParser,
             FlowValidator flowValidator,
@@ -64,7 +59,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             ClockPort clockPort
     ) {
         this.repository = repository;
-        this.ruleRepository = ruleRepository;
         this.skillRepository = skillRepository;
         this.flowYamlParser = flowYamlParser;
         this.flowValidator = flowValidator;
@@ -337,7 +331,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         entity.setTitle(model.getTitle().trim());
         entity.setDescription(model.getDescription());
         entity.setStartNodeId(model.getStartNodeId().trim());
-        entity.setRuleRefs(model.getRuleRefs());
         entity.setCodingAgent(codingAgent);
         entity.setFlowYaml(updatedYaml);
         entity.setChecksum(null);
@@ -480,29 +473,9 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     }
 
     private void validateReferences(FlowModel model, String codingAgent) {
-        List<String> brokenRules = new ArrayList<>();
         List<String> brokenSkills = new ArrayList<>();
-        List<String> deprecatedRules = new ArrayList<>();
         List<String> deprecatedSkills = new ArrayList<>();
-        List<String> mismatchedRules = new ArrayList<>();
         List<String> mismatchedSkills = new ArrayList<>();
-        for (String ruleRef : model.getRuleRefs()) {
-            if (ruleRef == null || ruleRef.isBlank()) {
-                continue;
-            }
-            var rule = ruleRepository.findFirstByCanonicalNameAndStatus(ruleRef, RuleStatus.PUBLISHED).orElse(null);
-            if (rule == null) {
-                brokenRules.add(ruleRef);
-                continue;
-            }
-            if (rule.getLifecycleStatus() != null && rule.getLifecycleStatus() != RuleLifecycleStatus.ACTIVE) {
-                deprecatedRules.add(ruleRef);
-                continue;
-            }
-            if (!codingAgent.equals(rule.getCodingAgent().name().toLowerCase())) {
-                mismatchedRules.add(ruleRef);
-            }
-        }
         for (NodeModel node : model.getNodes()) {
             if (node.getSkillRefs() == null || node.getSkillRefs().isEmpty()) {
                 continue;
@@ -525,20 +498,11 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
                 }
             }
         }
-        if (!brokenRules.isEmpty()) {
-            throw new ValidationException("Referenced rules not published: " + String.join(", ", brokenRules));
-        }
         if (!brokenSkills.isEmpty()) {
             throw new ValidationException("Referenced skills not published: " + String.join(", ", brokenSkills));
         }
-        if (!deprecatedRules.isEmpty()) {
-            throw new ValidationException("Referenced rules are deprecated: " + String.join(", ", deprecatedRules));
-        }
         if (!deprecatedSkills.isEmpty()) {
             throw new ValidationException("Referenced skills are deprecated: " + String.join(", ", deprecatedSkills));
-        }
-        if (!mismatchedRules.isEmpty()) {
-            throw new ValidationException("Referenced rules mismatch coding_agent: " + String.join(", ", mismatchedRules));
         }
         if (!mismatchedSkills.isEmpty()) {
             throw new ValidationException("Referenced skills mismatch coding_agent: " + String.join(", ", mismatchedSkills));

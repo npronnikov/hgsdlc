@@ -78,15 +78,6 @@ class FlowControllerTest {
     }
 
     @Test
-    void rulesCatalogEndpointIsUnavailable() throws Exception {
-        String token = loginAsTestUser();
-
-        mockMvc.perform(get("/api/rules")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().is4xxClientError());
-    }
-
-    @Test
     void saveFlowCreatesVersion() throws Exception {
         String token = loginAsTestUser();
         String flowId = "flow-ctrl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
@@ -164,7 +155,6 @@ class FlowControllerTest {
                 status: draft
                 start_node_id: done
                 failure_node_id: done
-                rule_refs: []
                 fail_on_missing_declared_output: false
                 fail_on_missing_expected_mutation: false
 

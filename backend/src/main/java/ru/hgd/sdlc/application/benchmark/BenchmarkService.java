@@ -12,7 +12,6 @@ import ru.hgd.sdlc.application.benchmark.command.*;
 import ru.hgd.sdlc.application.benchmark.port.in.BenchmarkCommandUseCase;
 import ru.hgd.sdlc.application.benchmark.port.in.BenchmarkQueryUseCase;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -64,7 +63,6 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
 
     private final ProjectRepository projectRepository;
     private final SkillRepository skillRepository;
-    private final RuleRepository ruleRepository;
     private final ExecutionRunRepository runtimeRunRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final RunStateTxService runStateTxService;
@@ -81,7 +79,6 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
             BenchmarkRepository benchmarkRepository,
             ProjectRepository projectRepository,
             SkillRepository skillRepository,
-            RuleRepository ruleRepository,
             ExecutionRunRepository runtimeRunRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
             RunStateTxService runStateTxService,
@@ -97,7 +94,6 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         this.benchmarkRepository = benchmarkRepository;
         this.projectRepository = projectRepository;
         this.skillRepository = skillRepository;
-        this.ruleRepository = ruleRepository;
         this.runtimeRunRepository = runtimeRunRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.runStateTxService = runStateTxService;

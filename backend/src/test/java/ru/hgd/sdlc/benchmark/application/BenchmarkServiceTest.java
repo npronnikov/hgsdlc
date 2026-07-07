@@ -24,7 +24,6 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillProvider;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
@@ -46,7 +45,6 @@ class BenchmarkServiceTest {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
@@ -60,7 +58,6 @@ class BenchmarkServiceTest {
                 benchmarkRepository,
                 projectRepository,
                 skillRepository,
-                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
@@ -94,7 +91,6 @@ class BenchmarkServiceTest {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
@@ -108,7 +104,6 @@ class BenchmarkServiceTest {
                 benchmarkRepository,
                 projectRepository,
                 skillRepository,
-                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
@@ -173,7 +168,6 @@ class BenchmarkServiceTest {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
@@ -188,7 +182,6 @@ class BenchmarkServiceTest {
                 benchmarkRepository,
                 projectRepository,
                 skillRepository,
-                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
@@ -285,7 +278,6 @@ class BenchmarkServiceTest {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
@@ -299,7 +291,6 @@ class BenchmarkServiceTest {
                 benchmarkRepository,
                 projectRepository,
                 skillRepository,
-                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
@@ -376,7 +367,6 @@ class BenchmarkServiceTest {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
@@ -390,7 +380,6 @@ class BenchmarkServiceTest {
                 benchmarkRepository,
                 projectRepository,
                 skillRepository,
-                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
@@ -524,7 +513,6 @@ class BenchmarkServiceTest {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
@@ -538,7 +526,6 @@ class BenchmarkServiceTest {
                 benchmarkRepository,
                 projectRepository,
                 skillRepository,
-                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
@@ -593,7 +580,6 @@ class BenchmarkServiceTest {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
@@ -607,7 +593,6 @@ class BenchmarkServiceTest {
                 benchmarkRepository,
                 projectRepository,
                 skillRepository,
-                ruleRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,

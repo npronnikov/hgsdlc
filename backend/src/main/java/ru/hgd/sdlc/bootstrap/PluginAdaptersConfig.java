@@ -11,7 +11,6 @@ import ru.hgd.sdlc.adapters.plugin.shared.DefaultIdentityAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.SystemClockAdapter;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
@@ -70,7 +69,6 @@ public class PluginAdaptersConfig {
 
     @Bean
     public CodingAgentPort claudeCodingAgentPort(
-            RuleRepository ruleRepository,
             SkillRepository skillRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
@@ -79,7 +77,6 @@ public class PluginAdaptersConfig {
             SettingsService settingsService
     ) {
         return new ClaudeCodingAgentStrategy(
-                ruleRepository,
                 skillRepository,
                 auditTxService,
                 agentPromptBuilder,
@@ -91,7 +88,6 @@ public class PluginAdaptersConfig {
 
     @Bean
     public CodingAgentPort qwenCodingAgentPort(
-            RuleRepository ruleRepository,
             SkillRepository skillRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
@@ -100,7 +96,6 @@ public class PluginAdaptersConfig {
             SettingsService settingsService
     ) {
         return new QwenCodingAgentStrategy(
-                ruleRepository,
                 skillRepository,
                 auditTxService,
                 agentPromptBuilder,
@@ -112,7 +107,6 @@ public class PluginAdaptersConfig {
 
     @Bean
     public CodingAgentPort codexCodingAgentPort(
-            RuleRepository ruleRepository,
             SkillRepository skillRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
@@ -121,7 +115,6 @@ public class PluginAdaptersConfig {
             SettingsService settingsService
     ) {
         return new CodexCodingAgentStrategy(
-                ruleRepository,
                 skillRepository,
                 auditTxService,
                 agentPromptBuilder,
@@ -133,7 +126,6 @@ public class PluginAdaptersConfig {
 
     @Bean
     public CodingAgentPort gigacodeCodingAgentPort(
-            RuleRepository ruleRepository,
             SkillRepository skillRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
@@ -142,7 +134,6 @@ public class PluginAdaptersConfig {
             SettingsService settingsService
     ) {
         return new GigacodeCodingAgentStrategy(
-                ruleRepository,
                 skillRepository,
                 auditTxService,
                 agentPromptBuilder,

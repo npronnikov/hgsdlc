@@ -122,7 +122,6 @@ class CheckpointServiceQuarantineTest {
         SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("qwen");
-        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn("project_only");
         Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
         Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
         Mockito.when(runtimeSettings.localGitEmail()).thenReturn("bot@example.com");

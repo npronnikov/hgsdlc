@@ -1108,7 +1108,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Runtime human input flow
                 status: published
                 start_node_id: draft-questions
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1173,7 +1172,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Runtime human approval flow
                 status: published
                 start_node_id: implement-change
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1228,7 +1226,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Runtime human approval flow without workspace changes
                 status: published
                 start_node_id: prepare-review
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1280,7 +1277,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Runtime human input flow
                 status: published
                 start_node_id: draft-questions
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1343,7 +1339,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Runtime human input rework flow
                 status: published
                 start_node_id: draft-questions
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1412,7 +1407,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Ensure takeover completion does not delete run-scoped artifacts
                 status: published
                 start_node_id: write-plan
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1488,7 +1482,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Runtime human approval flow
                 status: published
                 start_node_id: implement-change
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -1541,7 +1534,6 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 description: Downstream checkpoint invalidation flow
                 status: published
                 start_node_id: implement-one
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 

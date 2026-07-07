@@ -124,7 +124,6 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: propose
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 

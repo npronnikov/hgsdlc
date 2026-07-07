@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
@@ -10,9 +9,6 @@ import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.catalog.rule.RuleApprovalStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -39,7 +35,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
-    private final RuleRepository ruleRepository;
     private final WorkflowRepository workflowRepository;
     private final PublicationPipeline publicationPipeline;
     private final PublicationTxService publicationTxService;
@@ -47,14 +42,12 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     public PublicationService(
             PublicationRepository publicationRepository,
             SkillRepository skillRepository,
-            RuleRepository ruleRepository,
             WorkflowRepository workflowRepository,
             PublicationPipeline publicationPipeline,
             PublicationTxService publicationTxService
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
-        this.ruleRepository = ruleRepository;
         this.workflowRepository = workflowRepository;
         this.publicationPipeline = publicationPipeline;
         this.publicationTxService = publicationTxService;
@@ -144,59 +137,12 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         }
     }
 
-    @Transactional
-    public RuleVersion directPublishRule(RuleVersion rule, String actorId) {
-        Instant now = Instant.now();
-        PublicationJob job = buildDirectJob(PublicationEntityType.RULE, rule.getRuleId(), rule.getVersion(), now);
-        publicationRepository.saveJob(job);
-        try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishRule(rule, job);
-            job.setStatus(PublicationJobStatus.COMPLETED);
-            job.setStep("completed");
-            job.setFinishedAt(Instant.now());
-            publicationRepository.saveJob(job);
-            rule.setPublishedCommitSha(result.commitSha());
-            rule.setPublishedPrUrl(result.prUrl());
-            rule.setLastPublishError(null);
-            rule.setSourceRef(result.sourceRef());
-            rule.setSourcePath("rules/" + rule.getRuleId() + "/" + rule.getVersion());
-            if (!result.awaitingMerge()) {
-                rule.setPublicationStatus(PublicationStatus.PUBLISHED);
-                rule.setStatus(RuleStatus.PUBLISHED);
-                rule.setApprovalStatus(RuleApprovalStatus.PUBLISHED);
-                if (rule.getApprovedBy() == null) rule.setApprovedBy(actorId);
-                if (rule.getApprovedAt() == null) rule.setApprovedAt(Instant.now());
-                if (rule.getPublishedAt() == null) rule.setPublishedAt(Instant.now());
-            }
-            rule.setSavedAt(Instant.now());
-            rule.setSavedBy(actorId);
-            return ruleRepository.save(rule);
-        } catch (Exception ex) {
-            String error = errorMessage(ex);
-            job.setStatus(PublicationJobStatus.FAILED);
-            job.setStep("failed");
-            job.setError(error);
-            job.setFinishedAt(Instant.now());
-            publicationRepository.saveJob(job);
-            rule.setPublicationStatus(PublicationStatus.FAILED);
-            rule.setLastPublishError(error);
-            ruleRepository.save(rule);
-            throw new ValidationException("Publish failed: " + error);
-        }
-    }
-
     // ── Upsert requests ──────────────────────────────────────────────────────
 
     @Transactional
     public void upsertSkillRequest(SkillVersion skill, String actorId) {
         upsertRequest(PublicationEntityType.SKILL, skill.getSkillId(), skill.getVersion(),
                 skill.getCanonicalName(), actorId);
-    }
-
-    @Transactional
-    public void upsertRuleRequest(RuleVersion rule, String actorId) {
-        upsertRequest(PublicationEntityType.RULE, rule.getRuleId(), rule.getVersion(),
-                rule.getCanonicalName(), actorId);
     }
 
     @Transactional
@@ -217,18 +163,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
         String approverId = publicationTxService.approveRequest(request, approver);
         return runPublishJob(skill, request, approverId);
-    }
-
-    @Override
-    public RuleVersion approveRulePublication(String ruleId, String version, User approver) {
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.RULE, ruleId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for rule: " + ruleId + "@" + version));
-        RuleVersion rule = ruleRepository
-                .findFirstByRuleIdAndVersionOrderBySavedAtDesc(ruleId, version)
-                .orElseThrow(() -> new NotFoundException("Rule version not found: " + ruleId + "@" + version));
-        String approverId = publicationTxService.approveRequest(request, approver);
-        return runPublishJob(rule, request, approverId);
     }
 
     @Override
@@ -265,24 +199,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     @Override
     @Transactional
-    public RuleVersion rejectRulePublication(String ruleId, String version, User approver, String reason) {
-        requireApprover(approver);
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.RULE, ruleId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for rule: " + ruleId + "@" + version));
-        RuleVersion rule = ruleRepository
-                .findFirstByRuleIdAndVersionOrderBySavedAtDesc(ruleId, version)
-                .orElseThrow(() -> new NotFoundException("Rule version not found: " + ruleId + "@" + version));
-        rejectRequest(request, approver, reason);
-        rule.setPublicationStatus(PublicationStatus.REJECTED);
-        rule.setLastPublishError(reason);
-        rule.setSavedAt(Instant.now());
-        rule.setSavedBy(approver.getUsername());
-        return ruleRepository.save(rule);
-    }
-
-    @Override
-    @Transactional
     public FlowVersion rejectFlowPublication(String flowId, String version, User approver, String reason) {
         requireApprover(approver);
         PublicationRequest request = publicationRepository
@@ -312,19 +228,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
         publicationTxService.retryRequest(request);
         return runPublishJob(skill, request, user.getUsername());
-    }
-
-    @Override
-    public RuleVersion retryRulePublication(String ruleId, String version, User user) {
-        requireApprover(user);
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.RULE, ruleId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for rule: " + ruleId + "@" + version));
-        RuleVersion rule = ruleRepository
-                .findFirstByRuleIdAndVersionOrderBySavedAtDesc(ruleId, version)
-                .orElseThrow(() -> new NotFoundException("Rule version not found: " + ruleId + "@" + version));
-        publicationTxService.retryRequest(request);
-        return runPublishJob(rule, request, user.getUsername());
     }
 
     @Override
@@ -378,18 +281,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         } catch (Exception ex) {
             String error = errorMessage(ex);
             publicationTxService.failSkillPublish(skill, request, job, error);
-            throw new ValidationException("Publish failed: " + error);
-        }
-    }
-
-    private RuleVersion runPublishJob(RuleVersion rule, PublicationRequest request, String actor) {
-        PublicationJob job = publicationTxService.startRulePublish(rule, request, actor);
-        try {
-            PublicationPipeline.PublishResult result = publicationPipeline.publishRule(rule, job);
-            return publicationTxService.completeRulePublish(rule, request, job, result);
-        } catch (Exception ex) {
-            String error = errorMessage(ex);
-            publicationTxService.failRulePublish(rule, request, job, error);
             throw new ValidationException("Publish failed: " + error);
         }
     }

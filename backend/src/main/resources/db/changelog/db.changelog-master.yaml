@@ -129,3 +129,9 @@ databaseChangeLog:
       file: db/changelog/069-team-default-flag.sql
   - include:
       file: db/changelog/070-project-rules.sql
+  - include:
+      file: db/changelog/071-drop-rules-catalog.sql
+  - include:
+      file: db/changelog/072-flows-drop-rule-refs.sql
+  - include:
+      file: db/changelog/073-drop-rules-policy-settings.sql

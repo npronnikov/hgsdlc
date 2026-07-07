@@ -4,14 +4,12 @@ import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.exception.*;
 
 import lombok.RequiredArgsConstructor;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.support.AgentRulesFile;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -26,7 +24,6 @@ import java.util.*;
 
 @RequiredArgsConstructor
 public abstract class CodingAgentPort {
-    private final RuleRepository ruleRepository;
     private final SkillRepository skillRepository;
     private final AuditTxService auditTxService;
     private final AgentPromptBuilder agentPromptBuilder;
@@ -59,34 +56,6 @@ public abstract class CodingAgentPort {
         String sessionId,
         String model
     ) {
-        public MaterializationRequest(
-                RunEntity run,
-                FlowModel flowModel,
-                NodeModel node,
-                NodeExecutionEntity execution,
-                List<Map<String, Object>> resolvedContext,
-                Path projectRoot,
-                Path nodeExecutionRoot,
-                List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
-                AgentSessionCommandMode sessionCommandMode,
-                String sessionId,
-                String model,
-                String rulesPolicy
-        ) {
-            this(
-                    run,
-                    flowModel,
-                    node,
-                    execution,
-                    resolvedContext,
-                    projectRoot,
-                    nodeExecutionRoot,
-                    workflowProgress,
-                    sessionCommandMode,
-                    sessionId,
-                    model
-            );
-        }
     }
 
     public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {

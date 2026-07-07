@@ -295,7 +295,6 @@ class AiNodeExecutionServiceTest {
                 .quarantineCurrentAgentWorkspace(run, projectRoot);
         Mockito.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, projectRoot);
         Mockito.verify(agentWorkspaceQuarantineService).restoreForPublish(run, projectRoot);
-        Mockito.verify(settingsService, Mockito.never()).getRuntimeAgentRulesPolicy(Mockito.anyString());
     }
 
     @Test

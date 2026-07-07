@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Dropdown, Form, Input, Modal, Select, Space } from 'antd';
 import { message } from '../ui/notifications.js';
-import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, FileTextOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
@@ -143,7 +143,7 @@ export default function Projects() {
   };
 
   const projectMenuItems = (project) => ([
-    ...(canOpenProjectRules ? [{ key: 'rules', label: 'Rules' }] : []),
+    ...(canOpenProjectRules ? [{ key: 'rules', label: 'Rules', icon: <FileTextOutlined /> }] : []),
     { key: 'edit', label: 'Edit', icon: <EditOutlined /> },
     {
       key: 'delete',

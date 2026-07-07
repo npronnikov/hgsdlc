@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -30,7 +29,6 @@ class PublicationServiceTest {
 
     private PublicationRepository publicationRepository;
     private SkillRepository skillRepository;
-    private RuleRepository ruleRepository;
     private WorkflowRepository workflowRepository;
     private SettingsService settingsService;
     private PublicationTxService publicationTxService;
@@ -40,7 +38,6 @@ class PublicationServiceTest {
     void setUp() {
         publicationRepository = Mockito.mock(PublicationRepository.class);
         skillRepository = Mockito.mock(SkillRepository.class);
-        ruleRepository = Mockito.mock(RuleRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
         settingsService = Mockito.mock(SettingsService.class);
         publicationTxService = Mockito.mock(PublicationTxService.class);
@@ -52,7 +49,7 @@ class PublicationServiceTest {
                 settingsService
         );
         service = new PublicationService(
-                publicationRepository, skillRepository, ruleRepository, workflowRepository, publicationPipeline, publicationTxService
+                publicationRepository, skillRepository, workflowRepository, publicationPipeline, publicationTxService
         );
     }
 
@@ -525,8 +522,6 @@ class PublicationServiceTest {
                 60,
                 true,
                 "en",
-                null,
-                null,
                 null,
                 null,
                 null,

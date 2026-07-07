@@ -244,7 +244,6 @@ public abstract class RuntimeIntegrationTestBase {
                 .title(flowId)
                 .description("runtime test flow")
                 .startNodeId(startNodeId)
-                .ruleRefs(List.of())
                 .codingAgent("codex")
                 .flowYaml(normalizedFlowYaml)
                 .checksum(null)

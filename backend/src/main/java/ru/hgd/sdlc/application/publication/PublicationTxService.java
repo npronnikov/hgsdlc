@@ -3,15 +3,11 @@ package ru.hgd.sdlc.application.publication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.catalog.rule.RuleApprovalStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -35,18 +31,15 @@ public class PublicationTxService {
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
-    private final RuleRepository ruleRepository;
     private final WorkflowRepository workflowRepository;
 
     public PublicationTxService(
             PublicationRepository publicationRepository,
             SkillRepository skillRepository,
-            RuleRepository ruleRepository,
             WorkflowRepository workflowRepository
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
-        this.ruleRepository = ruleRepository;
         this.workflowRepository = workflowRepository;
     }
 
@@ -99,16 +92,6 @@ public class PublicationTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public PublicationJob startRulePublish(RuleVersion rule, PublicationRequest request, String actor) {
-        rule.setPublicationStatus(PublicationStatus.PUBLISHING);
-        rule.setLastPublishError(null);
-        rule.setSavedAt(Instant.now());
-        rule.setSavedBy(actor);
-        ruleRepository.save(rule);
-        return startJob(PublicationEntityType.RULE, rule.getRuleId(), rule.getVersion(), request);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PublicationJob startFlowPublish(FlowVersion flow, PublicationRequest request, String actor) {
         flow.setPublicationStatus(PublicationStatus.PUBLISHING);
         flow.setLastPublishError(null);
@@ -142,32 +125,6 @@ public class PublicationTxService {
             if (persistedSkill.getPublishedAt() == null) persistedSkill.setPublishedAt(Instant.now());
         }
         return skillRepository.save(persistedSkill);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RuleVersion completeRulePublish(
-            RuleVersion rule,
-            PublicationRequest request,
-            PublicationJob job,
-            PublicationPipeline.PublishResult result
-    ) {
-        RuleVersion persistedRule = ruleRepository
-                .findFirstByRuleIdAndVersionOrderBySavedAtDesc(rule.getRuleId(), rule.getVersion())
-                .orElse(rule);
-        completeJob(job, request, result);
-        persistedRule.setPublishedCommitSha(result.commitSha());
-        persistedRule.setPublishedPrUrl(result.prUrl());
-        persistedRule.setLastPublishError(null);
-        persistedRule.setSourcePath("rules/" + rule.getRuleId() + "/" + rule.getVersion());
-        persistedRule.setSourceRef(result.sourceRef());
-        if (!result.awaitingMerge()) {
-            persistedRule.setPublicationStatus(PublicationStatus.PUBLISHED);
-            persistedRule.setStatus(RuleStatus.PUBLISHED);
-            persistedRule.setApprovalStatus(RuleApprovalStatus.PUBLISHED);
-            if (persistedRule.getApprovedAt() == null) persistedRule.setApprovedAt(Instant.now());
-            if (persistedRule.getPublishedAt() == null) persistedRule.setPublishedAt(Instant.now());
-        }
-        return ruleRepository.save(persistedRule);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -210,22 +167,6 @@ public class PublicationTxService {
         persistedSkill.setPublicationStatus(PublicationStatus.FAILED);
         persistedSkill.setLastPublishError(error);
         return skillRepository.save(persistedSkill);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public RuleVersion failRulePublish(
-            RuleVersion rule,
-            PublicationRequest request,
-            PublicationJob job,
-            String error
-    ) {
-        RuleVersion persistedRule = ruleRepository
-                .findFirstByRuleIdAndVersionOrderBySavedAtDesc(rule.getRuleId(), rule.getVersion())
-                .orElse(rule);
-        failJob(job, request, error);
-        persistedRule.setPublicationStatus(PublicationStatus.FAILED);
-        persistedRule.setLastPublishError(error);
-        return ruleRepository.save(persistedRule);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

@@ -82,7 +82,6 @@ const emptyFlow = {
   failureNodeId: '',
   codingAgent: '',
   canonicalName: '',
-  ruleRefs: [],
   teamCode: '',
   platformCode: 'FRONT',
   tags: [],
@@ -113,7 +112,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [versionOptions, setVersionOptions] = useState([]);
-  const [rulesCatalog, setRulesCatalog] = useState([]);
   const [skillsCatalog, setSkillsCatalog] = useState([]);
   const [flowInstance, setFlowInstance] = useState(null);
   const flowWrapperRef = useRef(null);
@@ -156,19 +154,9 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const selectedNode = nodes.find((node) => node.id === selectedNodeId);
   const selectedNodeKind = selectedNode?.data?.nodeKind || selectedNode?.data?.type || '';
   const showExecutionContextEditor = ['ai', 'human_approval', 'human_input'].includes(selectedNodeKind);
-  const validationErrors = validateFlow(nodes, flowMeta, rulesCatalog, skillsCatalog);
+  const validationErrors = validateFlow(nodes, flowMeta, skillsCatalog);
   const isReadOnly = !isEditing || !canManageCatalog;
   const canEditNodeId = currentStatus === 'draft' && isEditing;
-
-  const filteredRules = rulesCatalog.filter(
-    (rule) => (!flowMeta.codingAgent || rule.codingAgent === flowMeta.codingAgent)
-      && (rule.lifecycleStatus == null || rule.lifecycleStatus === 'active')
-  );
-  const ruleOptions = filteredRules.map((rule) => ({
-    value: rule.canonical,
-    label: `${rule.name} · ${rule.version}${rule.scope === 'team' ? ' (team)' : ''}`,
-    disabled: rule.status !== 'published',
-  }));
 
   const filteredSkills = skillsCatalog.filter(
     (skill) => (!flowMeta.codingAgent || skill.codingAgent === flowMeta.codingAgent)
@@ -513,27 +501,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     });
   };
 
-  const loadRulesCatalog = async () => {
-    try {
-      const data = await apiRequest('/rules');
-      const mapped = data.map((rule) => ({
-        key: rule.rule_id,
-        name: rule.title || rule.rule_id,
-        description: rule.description || '',
-        ruleId: rule.rule_id,
-        scope: rule.scope || 'organization',
-        codingAgent: rule.coding_agent,
-        status: rule.status,
-        lifecycleStatus: rule.lifecycle_status,
-        version: rule.version,
-        canonical: rule.canonical_name,
-      }));
-      setRulesCatalog(mapped);
-    } catch (err) {
-      message.errorFrom(err, 'Failed to load rules');
-    }
-  };
-
   const loadSkillsCatalog = async () => {
     try {
       const data = await apiRequest('/skills');
@@ -587,7 +554,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         failureNodeId: data.failure_node_id || prev.failureNodeId,
         codingAgent: data.coding_agent || prev.codingAgent,
         canonicalName: data.canonical_name || prev.canonicalName,
-        ruleRefs: data.rule_refs || [],
         teamCode: data.team_code || '',
         platformCode: data.platform_code || 'FRONT',
         tags: data.tags || [],
@@ -632,7 +598,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         failureNodeId: data.failure_node_id || prev.failureNodeId,
         codingAgent: data.coding_agent || prev.codingAgent,
         canonicalName: data.canonical_name || prev.canonicalName,
-        ruleRefs: data.rule_refs || [],
         teamCode: data.team_code || '',
         platformCode: data.platform_code || 'FRONT',
         tags: data.tags || [],
@@ -700,12 +665,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     lines.push(`failure_node_id: ${flowMeta.failureNodeId}`);
     lines.push(`fail_on_missing_declared_output: ${!!flowMeta.failOnMissingDeclaredOutput}`);
     lines.push(`fail_on_missing_expected_mutation: ${!!flowMeta.failOnMissingExpectedMutation}`);
-    if (flowMeta.ruleRefs.length === 0) {
-      lines.push('rule_refs: []');
-    } else {
-      lines.push('rule_refs:');
-      flowMeta.ruleRefs.forEach((ref) => lines.push(`  - ${ref}`));
-    }
     if (flowMeta.responseSchema && flowMeta.responseSchema.trim()) {
       lines.push('response_schema:');
       flowMeta.responseSchema.trim().split('\n').forEach((line) => lines.push(`  ${line}`));
@@ -1003,7 +962,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         failureNodeId: response.failure_node_id || prev.failureNodeId,
         codingAgent: response.coding_agent || prev.codingAgent,
         canonicalName: response.canonical_name || prev.canonicalName,
-        ruleRefs: response.rule_refs || prev.ruleRefs,
         teamCode: response.team_code || prev.teamCode,
         platformCode: response.platform_code || prev.platformCode,
         tags: response.tags || prev.tags,
@@ -1071,7 +1029,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   }, [flowId, isCreateMode, canManageCatalog, setNodes]);
 
   useEffect(() => {
-    loadRulesCatalog();
     loadSkillsCatalog();
   }, []);
 
@@ -1240,7 +1197,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       scope: parsed.scope ?? prev.scope,
       flowKind: parsed.flow_kind ?? prev.flowKind,
       riskLevel: parsed.risk_level ?? prev.riskLevel,
-      ruleRefs: Array.isArray(parsed.rule_refs) ? parsed.rule_refs : prev.ruleRefs,
       failOnMissingDeclaredOutput: parsed.fail_on_missing_declared_output ?? prev.failOnMissingDeclaredOutput,
       failOnMissingExpectedMutation: parsed.fail_on_missing_expected_mutation ?? prev.failOnMissingExpectedMutation,
       responseSchema: parsed.response_schema
@@ -1302,9 +1258,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     validationErrors,
     isReadOnly,
     canEditNodeId,
-    ruleOptions,
     skillOptions,
-    rulesCatalog,
     skillsCatalog,
     monacoTheme,
     isCreateMode,

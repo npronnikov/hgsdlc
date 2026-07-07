@@ -5,11 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
-import ru.hgd.sdlc.domain.catalog.rule.*;
 import ru.hgd.sdlc.domain.catalog.skill.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
@@ -29,51 +27,23 @@ public class CatalogUpsertService {
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final List<String> ALLOWED_PLATFORM_CODES = List.of("FRONT", "BACK", "DATA");
     private static final List<String> ALLOWED_SKILL_KINDS = List.of("analysis", "code", "review", "refactor", "qa", "ops", "plan");
-    private static final List<String> ALLOWED_RULE_KINDS = List.of("architecture", "coding-style", "security");
     private static final List<String> ALLOWED_FLOW_KINDS = List.of("analysis", "code", "delivery", "full-cycle");
 
-    private final RuleRepository ruleRepository;
     private final SkillRepository skillRepository;
     private final WorkflowRepository flowVersionRepository;
     private final SkillPackageService skillPackageService;
     private final CatalogValidationService validationService;
 
     public CatalogUpsertService(
-            RuleRepository ruleRepository,
             SkillRepository skillRepository,
             WorkflowRepository flowVersionRepository,
             SkillPackageService skillPackageService,
             CatalogValidationService validationService
     ) {
-        this.ruleRepository = ruleRepository;
         this.skillRepository = skillRepository;
         this.flowVersionRepository = flowVersionRepository;
         this.skillPackageService = skillPackageService;
         this.validationService = validationService;
-    }
-
-    @Transactional
-    public UpsertOutcome upsertRule(ParsedMetadata metadata, String actorId) {
-        validationService.validateRule(metadata);
-        RuleProvider provider = RuleProvider.from(metadata.require("coding_agent"));
-        Optional<RuleVersion> existingOptional = ruleRepository.findFirstByCanonicalName(metadata.canonicalName());
-        if (existingOptional.isPresent()) {
-            RuleVersion existing = existingOptional.get();
-            if (existing.getStatus() == RuleStatus.PUBLISHED) {
-                String incomingChecksum = withShaPrefix(metadata.checksum());
-                if (incomingChecksum.equals(existing.getChecksum())) {
-                    return UpsertOutcome.skippedOne();
-                }
-                throw new ValidationException("Published rule already exists with different checksum: " + metadata.canonicalName());
-            }
-            applyRuleFields(existing, metadata, provider, actorId);
-            ruleRepository.save(existing);
-            return UpsertOutcome.updatedOne();
-        }
-        RuleVersion created = RuleVersion.builder().id(UUID.randomUUID()).build();
-        applyRuleFields(created, metadata, provider, actorId);
-        ruleRepository.save(created);
-        return UpsertOutcome.insertedOne();
     }
 
     @Transactional
@@ -112,7 +82,6 @@ public class CatalogUpsertService {
         if (startNodeId == null || startNodeId.isBlank()) {
             throw new ValidationException("Flow yaml missing start_node_id");
         }
-        List<String> ruleRefs = parseStringList(flowDoc.get("rule_refs"));
         Optional<FlowVersion> existingOptional = flowVersionRepository.findFirstByCanonicalName(metadata.canonicalName());
         if (existingOptional.isPresent()) {
             FlowVersion existing = existingOptional.get();
@@ -123,42 +92,14 @@ public class CatalogUpsertService {
                 }
                 throw new ValidationException("Published flow already exists with different checksum: " + metadata.canonicalName());
             }
-            applyFlowFields(existing, metadata, startNodeId.trim(), ruleRefs, actorId);
+            applyFlowFields(existing, metadata, startNodeId.trim(), actorId);
             flowVersionRepository.save(existing);
             return UpsertOutcome.updatedOne();
         }
         FlowVersion created = FlowVersion.builder().id(UUID.randomUUID()).build();
-        applyFlowFields(created, metadata, startNodeId.trim(), ruleRefs, actorId);
+        applyFlowFields(created, metadata, startNodeId.trim(), actorId);
         flowVersionRepository.save(created);
         return UpsertOutcome.insertedOne();
-    }
-
-    private void applyRuleFields(RuleVersion target, ParsedMetadata metadata, RuleProvider provider, String actorId) {
-        target.setRuleId(metadata.id());
-        target.setVersion(metadata.version());
-        target.setCanonicalName(metadata.canonicalName());
-        target.setStatus(RuleStatus.PUBLISHED);
-        target.setTitle(metadata.displayName());
-        target.setDescription(metadata.optional("description"));
-        target.setCodingAgent(provider);
-        target.setRuleMarkdown(metadata.content());
-        target.setChecksum(withShaPrefix(metadata.checksum()));
-        target.setTeamCode(metadata.optional("team_code"));
-        target.setPlatformCode(parsePlatformCode(metadata.require("platform_code")));
-        target.setTags(metadata.tags());
-        target.setRuleKind(parseRuleKind(metadata.optional("rule_kind")));
-        target.setScope(parseCatalogScope(metadata.optional("scope"), metadata.id()));
-        target.setApprovalStatus(RuleApprovalStatus.PUBLISHED);
-        target.setApprovedBy(metadata.optional("approved_by"));
-        target.setApprovedAt(parseInstant(metadata.optional("approved_at")));
-        target.setPublishedAt(parseInstant(metadata.optional("published_at")));
-        target.setSourceRef(metadata.optional("source_ref"));
-        target.setSourcePath(metadata.sourcePath());
-        target.setForkedFrom(metadata.optional("forked_from"));
-        target.setForkedBy(metadata.optional("forked_by"));
-        target.setLifecycleStatus(parseRuleLifecycle(metadata.optional("lifecycle_status")));
-        target.setSavedBy(actorId);
-        target.setSavedAt(Instant.now());
     }
 
     private void applySkillFields(SkillVersion target, ParsedMetadata metadata, SkillProvider provider, String actorId) {
@@ -189,7 +130,7 @@ public class CatalogUpsertService {
         target.setSavedAt(Instant.now());
     }
 
-    private void applyFlowFields(FlowVersion target, ParsedMetadata metadata, String startNodeId, List<String> ruleRefs, String actorId) {
+    private void applyFlowFields(FlowVersion target, ParsedMetadata metadata, String startNodeId, String actorId) {
         target.setFlowId(metadata.id());
         target.setVersion(metadata.version());
         target.setCanonicalName(metadata.canonicalName());
@@ -197,7 +138,6 @@ public class CatalogUpsertService {
         target.setTitle(metadata.displayName());
         target.setDescription(metadata.optional("description"));
         target.setStartNodeId(startNodeId);
-        target.setRuleRefs(ruleRefs);
         target.setCodingAgent(metadata.require("coding_agent"));
         target.setFlowYaml(metadata.content());
         target.setChecksum(withShaPrefix(metadata.checksum()));
@@ -262,13 +202,6 @@ public class CatalogUpsertService {
         return SkillLifecycleStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
     }
 
-    private RuleLifecycleStatus parseRuleLifecycle(String value) {
-        if (value == null || value.isBlank()) {
-            return RuleLifecycleStatus.ACTIVE;
-        }
-        return RuleLifecycleStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
-    }
-
     private FlowLifecycleStatus parseFlowLifecycle(String value) {
         if (value == null || value.isBlank()) {
             return FlowLifecycleStatus.ACTIVE;
@@ -290,10 +223,6 @@ public class CatalogUpsertService {
 
     private String parseSkillKind(String value) {
         return parseKind(value, ALLOWED_SKILL_KINDS, "skill_kind");
-    }
-
-    private String parseRuleKind(String value) {
-        return parseKind(value, ALLOWED_RULE_KINDS, "rule_kind");
     }
 
     private String parseFlowKind(String value) {

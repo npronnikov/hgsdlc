@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -42,20 +41,6 @@ public class CatalogContentResolver {
         }
         String fallbackPath = "flows/" + flowVersion.getFlowId() + "/" + flowVersion.getVersion();
         return readFromMirror(resolveSourcePath(flowVersion.getSourcePath(), fallbackPath), "FLOW.yaml");
-    }
-
-    public String resolveRuleMarkdown(RuleVersion ruleVersion) {
-        if (ruleVersion == null) {
-            throw new ValidationException("Rule version is required");
-        }
-        if (isTeamScope(ruleVersion.getScope())) {
-            return requireContent(ruleVersion.getRuleMarkdown(), "rule_markdown", ruleVersion.getCanonicalName());
-        }
-        if (hasInlineContent(ruleVersion.getRuleMarkdown())) {
-            return ruleVersion.getRuleMarkdown();
-        }
-        String fallbackPath = "rules/" + ruleVersion.getRuleId() + "/" + ruleVersion.getVersion();
-        return readFromMirror(resolveSourcePath(ruleVersion.getSourcePath(), fallbackPath), "RULE.md");
     }
 
     public String resolveSkillMarkdown(SkillVersion skillVersion) {

@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.publication;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
@@ -54,21 +53,6 @@ public class PublicationPipeline {
         String commitMessage = "publish(skill): " + skill.getCanonicalName();
         return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, skill.getCanonicalName(),
                 (repoPath) -> catalogYamlWriter.writeSkillFiles(repoPath, sourceDir, skill, settings.defaultBranch()));
-    }
-
-    public PublishResult publishRule(RuleVersion rule, PublicationJob job) throws IOException, InterruptedException {
-        if (isTeamScope(rule.getScope())) {
-            job.setStep("db_finalize");
-            job.setBranchName(null);
-            publicationRepository.saveJob(job);
-            return new PublishResult(null, null, null, DB_SOURCE_REF, false);
-        }
-        CatalogGitSettings settings = loadCatalogGitSettings();
-        String sourceDir = "rules/" + rule.getRuleId() + "/" + rule.getVersion();
-        String branchPrefix = "publish/rule/" + rule.getRuleId() + "/" + rule.getVersion().replace('.', '-');
-        String commitMessage = "publish(rule): " + rule.getCanonicalName();
-        return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, rule.getCanonicalName(),
-                (repoPath) -> catalogYamlWriter.writeRuleFiles(repoPath, sourceDir, rule, settings.defaultBranch()));
     }
 
     public PublishResult publishFlow(FlowVersion flow, PublicationJob job) throws IOException, InterruptedException {

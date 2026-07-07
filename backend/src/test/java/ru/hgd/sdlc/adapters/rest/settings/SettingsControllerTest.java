@@ -42,7 +42,8 @@ class SettingsControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.workspace_root").exists())
-                .andExpect(jsonPath("$.data.coding_agent").exists());
+                .andExpect(jsonPath("$.data.coding_agent").exists())
+                .andExpect(jsonPath("$.data.agent_init_command").doesNotExist());
 
         mockMvc.perform(get("/api/settings/runtime/agent-command")
                         .header("Authorization", "Bearer " + token)
@@ -50,7 +51,8 @@ class SettingsControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.coding_agent").value("qwen"))
-                .andExpect(jsonPath("$.data.agent_launch_command").exists());
+                .andExpect(jsonPath("$.data.agent_launch_command").exists())
+                .andExpect(jsonPath("$.data.agent_init_command").doesNotExist());
     }
 
     @Test

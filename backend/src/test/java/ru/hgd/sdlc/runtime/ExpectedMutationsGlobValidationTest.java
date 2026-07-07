@@ -161,7 +161,6 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: mutate-readme
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -209,7 +208,6 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: seed-change
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 
@@ -285,7 +283,6 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
                 status: published
                 start_node_id: update-feature
                 failure_node_id: terminal-fail
-                rule_refs: []
                 fail_on_missing_declared_output: true
                 fail_on_missing_expected_mutation: true
 

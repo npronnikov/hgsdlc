@@ -5,7 +5,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.PublicationPipeline;
@@ -35,7 +34,6 @@ class PublicationServiceTest {
         service = new PublicationService(
                 mockPublicationRepository,
                 Mockito.mock(SkillRepository.class),
-                Mockito.mock(RuleRepository.class),
                 mockWorkflowRepository,
                 mockPipeline,
                 Mockito.mock(PublicationTxService.class)

@@ -81,7 +81,6 @@ class LiteralProducedArtifactUnchangedTest extends RuntimeIntegrationTestBase {
                 description: command creates a literal (non-glob) produced artifact
                 status: published
                 start_node_id: create-output
-                rule_refs: []
 
                 nodes:
                   - id: create-output

@@ -251,7 +251,6 @@ class RunPublishServiceTest {
 
         SettingsService settingsService = runtimeSettingsService("token-1");
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("qwen");
-        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn("project_only");
 
         AgentWorkspaceQuarantineService quarantineService = new AgentWorkspaceQuarantineService(
                 new DefaultWorkspaceAdapter(),

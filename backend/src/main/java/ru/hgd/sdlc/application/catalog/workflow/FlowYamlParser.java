@@ -33,11 +33,7 @@ public class FlowYamlParser {
         normalizeNodeTypes(root);
         schemaValidator.validate(root, "schemas/flow.schema.json");
         validateNodes(root);
-        FlowModel model = toModel(root);
-        if (model.getRuleRefs() == null) {
-            model.setRuleRefs(java.util.List.of());
-        }
-        return model;
+        return toModel(root);
     }
 
     private JsonNode readTree(String yaml) {

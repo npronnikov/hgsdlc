@@ -163,7 +163,6 @@ class FlowYamlParserTest {
                 status: published
                 start_node_id: run-cmd
                 failure_node_id: done
-                rule_refs: []
                 nodes:
                   - id: run-cmd
                     title: Run Command
@@ -200,7 +199,6 @@ class FlowYamlParserTest {
                 status: published
                 start_node_id: review
                 failure_node_id: done
-                rule_refs: []
                 nodes:
                   - id: review
                     title: Review

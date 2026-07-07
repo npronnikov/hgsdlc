@@ -107,15 +107,11 @@ public class SettingsController {
         String resolvedAgentLaunchCommand = (request.agentLaunchCommand() == null || request.agentLaunchCommand().isBlank())
                 ? settingsQueryUseCase.getRuntimeAgentCommand(new GetRuntimeAgentCommandQuery(request.codingAgent())).agentLaunchCommand()
                 : request.agentLaunchCommand();
-        String resolvedAgentInitCommand = (request.agentInitCommand() == null || request.agentInitCommand().isBlank())
-                ? settingsQueryUseCase.getRuntimeAgentCommand(new GetRuntimeAgentCommandQuery(request.codingAgent())).agentInitCommand()
-                : request.agentInitCommand();
         SettingsService.RuntimeSettings updated = settingsCommandUseCase.updateRuntimeSettings(
                 mapper.toUpdateRuntimeSettingsCommand(
                         request,
                         user == null ? "system" : user.getUsername(),
-                        resolvedAgentLaunchCommand,
-                        resolvedAgentInitCommand
+                        resolvedAgentLaunchCommand
                 )
         );
         return ResponseEntity.status(HttpStatus.OK).body(mapper.toRuntimeSettingsResponse(updated));
@@ -219,7 +215,6 @@ public class SettingsController {
             @JsonProperty("allow_parallel_runs") Boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
-            @JsonProperty("agent_init_command") String agentInitCommand,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_enabled") Boolean agentSettingsJsonEnabled,
             @JsonProperty("agent_login_shell_enabled") Boolean agentLoginShellEnabled
@@ -232,7 +227,6 @@ public class SettingsController {
             @JsonProperty("allow_parallel_runs") boolean allowParallelRuns,
             @JsonProperty("prompt_language") String promptLanguage,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
-            @JsonProperty("agent_init_command") String agentInitCommand,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled,
@@ -259,7 +253,6 @@ public class SettingsController {
     public record AgentCommandResponse(
             @JsonProperty("coding_agent") String codingAgent,
             @JsonProperty("agent_launch_command") String agentLaunchCommand,
-            @JsonProperty("agent_init_command") String agentInitCommand,
             @JsonProperty("agent_settings_json") String agentSettingsJson,
             @JsonProperty("agent_settings_json_template") String agentSettingsJsonTemplate,
             @JsonProperty("agent_settings_json_enabled") boolean agentSettingsJsonEnabled
@@ -300,7 +293,6 @@ public class SettingsController {
             @JsonProperty("finished_at") Instant finishedAt,
             @JsonProperty("mode") String mode,
             @JsonProperty("requested_by") String requestedBy,
-            @JsonProperty("scanned_rules") int scannedRules,
             @JsonProperty("scanned_skills") int scannedSkills,
             @JsonProperty("scanned_flows") int scannedFlows,
             @JsonProperty("inserted") int inserted,
