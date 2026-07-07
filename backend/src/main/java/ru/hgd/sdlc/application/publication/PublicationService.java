@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
@@ -16,6 +17,9 @@ import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentApprovalStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -39,6 +43,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
+    private final SubagentRepository subagentRepository;
     private final RuleRepository ruleRepository;
     private final WorkflowRepository workflowRepository;
     private final PublicationPipeline publicationPipeline;
@@ -47,6 +52,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     public PublicationService(
             PublicationRepository publicationRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             RuleRepository ruleRepository,
             WorkflowRepository workflowRepository,
             PublicationPipeline publicationPipeline,
@@ -54,6 +60,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
+        this.subagentRepository = subagentRepository;
         this.ruleRepository = ruleRepository;
         this.workflowRepository = workflowRepository;
         this.publicationPipeline = publicationPipeline;
@@ -145,6 +152,47 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     }
 
     @Transactional
+    public SubagentVersion directPublishSubagent(SubagentVersion subagent, String actorId) {
+        Instant now = Instant.now();
+        PublicationJob job = buildDirectJob(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(), now);
+        publicationRepository.saveJob(job);
+        try {
+            PublicationPipeline.PublishResult result = publicationPipeline.publishSubagent(subagent, job);
+            job.setStatus(PublicationJobStatus.COMPLETED);
+            job.setStep("completed");
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            subagent.setPublishedCommitSha(result.commitSha());
+            subagent.setPublishedPrUrl(result.prUrl());
+            subagent.setLastPublishError(null);
+            subagent.setSourceRef(result.sourceRef());
+            subagent.setSourcePath("subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion());
+            if (!result.awaitingMerge()) {
+                subagent.setPublicationStatus(PublicationStatus.PUBLISHED);
+                subagent.setStatus(SubagentStatus.PUBLISHED);
+                subagent.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
+                if (subagent.getApprovedBy() == null) subagent.setApprovedBy(actorId);
+                if (subagent.getApprovedAt() == null) subagent.setApprovedAt(Instant.now());
+                if (subagent.getPublishedAt() == null) subagent.setPublishedAt(Instant.now());
+            }
+            subagent.setSavedAt(Instant.now());
+            subagent.setSavedBy(actorId);
+            return subagentRepository.save(subagent);
+        } catch (Exception ex) {
+            String error = errorMessage(ex);
+            job.setStatus(PublicationJobStatus.FAILED);
+            job.setStep("failed");
+            job.setError(error);
+            job.setFinishedAt(Instant.now());
+            publicationRepository.saveJob(job);
+            subagent.setPublicationStatus(PublicationStatus.FAILED);
+            subagent.setLastPublishError(error);
+            subagentRepository.save(subagent);
+            throw new ValidationException("Publish failed: " + error);
+        }
+    }
+
+    @Transactional
     public RuleVersion directPublishRule(RuleVersion rule, String actorId) {
         Instant now = Instant.now();
         PublicationJob job = buildDirectJob(PublicationEntityType.RULE, rule.getRuleId(), rule.getVersion(), now);
@@ -194,6 +242,12 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     }
 
     @Transactional
+    public void upsertSubagentRequest(SubagentVersion subagent, String actorId) {
+        upsertRequest(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(),
+                subagent.getCanonicalName(), actorId);
+    }
+
+    @Transactional
     public void upsertRuleRequest(RuleVersion rule, String actorId) {
         upsertRequest(PublicationEntityType.RULE, rule.getRuleId(), rule.getVersion(),
                 rule.getCanonicalName(), actorId);
@@ -217,6 +271,18 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
         String approverId = publicationTxService.approveRequest(request, approver);
         return runPublishJob(skill, request, approverId);
+    }
+
+    @Override
+    public SubagentVersion approveSubagentPublication(String subagentId, String version, User approver) {
+        PublicationRequest request = publicationRepository
+                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SUBAGENT, subagentId, version)
+                .orElseThrow(() -> new NotFoundException("Publication request not found for subagent: " + subagentId + "@" + version));
+        SubagentVersion subagent = subagentRepository
+                .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
+                .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
+        String approverId = publicationTxService.approveRequest(request, approver);
+        return runPublishJob(subagent, request, approverId);
     }
 
     @Override
@@ -261,6 +327,24 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         skill.setSavedAt(Instant.now());
         skill.setSavedBy(approver.getUsername());
         return skillRepository.save(skill);
+    }
+
+    @Override
+    @Transactional
+    public SubagentVersion rejectSubagentPublication(String subagentId, String version, User approver, String reason) {
+        requireApprover(approver);
+        PublicationRequest request = publicationRepository
+                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SUBAGENT, subagentId, version)
+                .orElseThrow(() -> new NotFoundException("Publication request not found for subagent: " + subagentId + "@" + version));
+        SubagentVersion subagent = subagentRepository
+                .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
+                .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
+        rejectRequest(request, approver, reason);
+        subagent.setPublicationStatus(PublicationStatus.REJECTED);
+        subagent.setLastPublishError(reason);
+        subagent.setSavedAt(Instant.now());
+        subagent.setSavedBy(approver.getUsername());
+        return subagentRepository.save(subagent);
     }
 
     @Override
@@ -312,6 +396,19 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
         publicationTxService.retryRequest(request);
         return runPublishJob(skill, request, user.getUsername());
+    }
+
+    @Override
+    public SubagentVersion retrySubagentPublication(String subagentId, String version, User user) {
+        requireApprover(user);
+        PublicationRequest request = publicationRepository
+                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SUBAGENT, subagentId, version)
+                .orElseThrow(() -> new NotFoundException("Publication request not found for subagent: " + subagentId + "@" + version));
+        SubagentVersion subagent = subagentRepository
+                .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
+                .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
+        publicationTxService.retryRequest(request);
+        return runPublishJob(subagent, request, user.getUsername());
     }
 
     @Override
@@ -378,6 +475,18 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         } catch (Exception ex) {
             String error = errorMessage(ex);
             publicationTxService.failSkillPublish(skill, request, job, error);
+            throw new ValidationException("Publish failed: " + error);
+        }
+    }
+
+    private SubagentVersion runPublishJob(SubagentVersion subagent, PublicationRequest request, String actor) {
+        PublicationJob job = publicationTxService.startSubagentPublish(subagent, request, actor);
+        try {
+            PublicationPipeline.PublishResult result = publicationPipeline.publishSubagent(subagent, job);
+            return publicationTxService.completeSubagentPublish(subagent, request, job, result);
+        } catch (Exception ex) {
+            String error = errorMessage(ex);
+            publicationTxService.failSubagentPublish(subagent, request, job, error);
             throw new ValidationException("Publish failed: " + error);
         }
     }

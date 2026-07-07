@@ -426,7 +426,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         );
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
-        String currentBranch = runGit(workspaceRoot, "branch", "--show-current");
+        String currentBranch = runGit(workspaceRoot, "rev-parse", "--abbrev-ref", "HEAD");
         Assertions.assertEquals(run.getWorkBranch(), currentBranch);
 
         GitCommandResult containsResult = runGitAllowingFailure(workspaceRoot, "branch", "--contains", checkpointSha);

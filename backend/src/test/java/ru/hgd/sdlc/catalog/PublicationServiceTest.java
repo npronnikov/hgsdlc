@@ -7,6 +7,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.PublicationPipeline;
 import ru.hgd.sdlc.application.publication.PublicationService;
@@ -35,6 +36,7 @@ class PublicationServiceTest {
         service = new PublicationService(
                 mockPublicationRepository,
                 Mockito.mock(SkillRepository.class),
+                Mockito.mock(SubagentRepository.class),
                 Mockito.mock(RuleRepository.class),
                 mockWorkflowRepository,
                 mockPipeline,

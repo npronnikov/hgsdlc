@@ -138,6 +138,7 @@ public class SettingsRestMapper {
                 result.requestedBy(),
                 result.scannedRules(),
                 result.scannedSkills(),
+                result.scannedSubagents(),
                 result.scannedFlows(),
                 result.inserted(),
                 result.updated(),

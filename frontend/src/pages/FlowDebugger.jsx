@@ -911,6 +911,7 @@ export default function FlowDebugger() {
         executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
         producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
         skillRefs: snapshotNode.skill_refs || snapshotNode.skillRefs || [],
+        subagentRefs: snapshotNode.subagent_refs || snapshotNode.subagentRefs || [],
         model: snapshotNode.model || '',
         nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || selectedNodeExec?.node_kind || '',
       },

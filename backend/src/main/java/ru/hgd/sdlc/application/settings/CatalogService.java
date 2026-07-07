@@ -107,6 +107,7 @@ public class CatalogService implements CatalogRepairUseCase {
 
         int scannedRules = 0;
         int scannedSkills = 0;
+        int scannedSubagents = 0;
         int scannedFlows = 0;
         int inserted = 0;
         int updated = 0;
@@ -129,6 +130,13 @@ public class CatalogService implements CatalogRepairUseCase {
                     case "skill" -> {
                         scannedSkills++;
                         UpsertOutcome outcome = catalogUpsertService.upsertSkill(metadata, requestedBy);
+                        inserted += outcome.inserted();
+                        updated += outcome.updated();
+                        skipped += outcome.skipped();
+                    }
+                    case "subagent" -> {
+                        scannedSubagents++;
+                        UpsertOutcome outcome = catalogUpsertService.upsertSubagent(metadata, requestedBy);
                         inserted += outcome.inserted();
                         updated += outcome.updated();
                         skipped += outcome.skipped();
@@ -156,14 +164,14 @@ public class CatalogService implements CatalogRepairUseCase {
                 + ", inserted=" + inserted + ", updated=" + updated
                 + ", skipped=" + skipped + ", errors=" + errors.size();
         return new RepairResult(status, message, startedAt, finishedAt, mode.apiValue(), requestedBy,
-                scannedRules, scannedSkills, scannedFlows, inserted, updated, skipped, errors);
+                scannedRules, scannedSkills, scannedSubagents, scannedFlows, inserted, updated, skipped, errors);
     }
 
     // ---- Scan & parse ----
 
     private List<Path> scanMetadataFiles(Path mirrorRoot) {
         List<Path> result = new ArrayList<>();
-        for (String entityType : List.of("rules", "skills", "flows")) {
+        for (String entityType : List.of("rules", "skills", "subagents", "flows")) {
             Path root = mirrorRoot.resolve(entityType);
             if (!Files.isDirectory(root)) {
                 continue;
@@ -236,6 +244,7 @@ public class CatalogService implements CatalogRepairUseCase {
         } else {
             String contentFileName = switch (normalizedEntityType) {
                 case "rule" -> "RULE.md";
+                case "subagent" -> subagentDefinitionFileName(metadata, id);
                 case "flow" -> "FLOW.yaml";
                 default -> throw new ValidationException("Unsupported entity_type: " + entityType);
             };
@@ -321,9 +330,22 @@ public class CatalogService implements CatalogRepairUseCase {
         return switch (normalizedEntity) {
             case "rule" -> normalizedFolder.equals("rules");
             case "skill" -> normalizedFolder.equals("skills");
+            case "subagent" -> normalizedFolder.equals("subagents");
             case "flow" -> normalizedFolder.equals("flows");
             default -> false;
         };
+    }
+
+    private String subagentDefinitionFileName(Map<String, Object> metadata, String id) {
+        String explicit = stringValue(metadata.get("definition_file"));
+        if (explicit != null && !explicit.isBlank()) {
+            return explicit.trim();
+        }
+        String codingAgent = stringValue(metadata.get("coding_agent"));
+        if (codingAgent != null && "codex".equals(codingAgent.trim().toLowerCase(Locale.ROOT))) {
+            return id + ".toml";
+        }
+        return id + ".md";
     }
 
     // ---- DB cleanup ----
@@ -346,15 +368,17 @@ public class CatalogService implements CatalogRepairUseCase {
     }
 
     private void purgeCatalogIndex() {
-        if (tryExecuteCleanup("TRUNCATE TABLE flows, skills, rules CASCADE")) {
+        if (tryExecuteCleanup("TRUNCATE TABLE flows, subagents, skills, rules CASCADE")) {
             return;
         }
         if (tryExecuteCleanup("TRUNCATE TABLE flows")
+                && tryExecuteCleanup("TRUNCATE TABLE subagents")
                 && tryExecuteCleanup("TRUNCATE TABLE skills")
                 && tryExecuteCleanup("TRUNCATE TABLE rules")) {
             return;
         }
         jdbcTemplate.execute("DELETE FROM flows");
+        jdbcTemplate.execute("DELETE FROM subagents");
         jdbcTemplate.execute("DELETE FROM skills");
         jdbcTemplate.execute("DELETE FROM rules");
     }
@@ -431,6 +455,7 @@ public class CatalogService implements CatalogRepairUseCase {
             String requestedBy,
             int scannedRules,
             int scannedSkills,
+            int scannedSubagents,
             int scannedFlows,
             int inserted,
             int updated,
@@ -447,7 +472,7 @@ public class CatalogService implements CatalogRepairUseCase {
         ) {
             return new RepairResult(
                     "failed", message, startedAt, finishedAt, mode.apiValue(), requestedBy,
-                    0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0,
                     errors == null ? List.of() : List.copyOf(errors)
             );
         }
@@ -460,7 +485,7 @@ public class CatalogService implements CatalogRepairUseCase {
         ) {
             return new RepairResult(
                     "running", message, startedAt, startedAt, mode.apiValue(), requestedBy,
-                    0, 0, 0, 0, 0, 0, List.of()
+                    0, 0, 0, 0, 0, 0, 0, List.of()
             );
         }
     }

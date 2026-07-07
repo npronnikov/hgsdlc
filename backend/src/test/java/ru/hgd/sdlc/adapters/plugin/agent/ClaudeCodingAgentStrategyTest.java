@@ -15,6 +15,7 @@ class ClaudeCodingAgentStrategyTest {
                 null,
                 null,
                 null,
+                null,
                 null
         );
 

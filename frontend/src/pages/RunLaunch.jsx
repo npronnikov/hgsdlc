@@ -146,7 +146,7 @@ export default function RunLaunch() {
 
   useEffect(() => {
     if (!selectedFlowId) {
-      setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
+      setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], subagents: [], flowSnapshot: null });
       setRequiredEnvVars([]);
       form.setFieldValue('env', {});
       return;
@@ -164,6 +164,9 @@ export default function RunLaunch() {
         const skills = Array.from(new Set(
           rawNodes.flatMap((node) => node.skill_refs || [])
         ));
+        const subagents = Array.from(new Set(
+          rawNodes.flatMap((node) => node.subagent_refs || [])
+        ));
         setRequiredEnvVars(keys);
         form.setFieldValue('env', {});
         setLaunchConfig({
@@ -171,13 +174,14 @@ export default function RunLaunch() {
           flow: flowDetails,
           rules: flowDetails.rule_refs || [],
           skills,
+          subagents,
           flowSnapshot: snapshot,
         });
       } catch (err) {
         message.errorFrom(err, 'Failed to load launch configuration');
         setRequiredEnvVars([]);
         form.setFieldValue('env', {});
-        setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], flowSnapshot: null });
+        setLaunchConfig({ loading: false, flow: null, rules: [], skills: [], subagents: [], flowSnapshot: null });
       }
     };
     loadLaunchConfig();
@@ -445,6 +449,17 @@ export default function RunLaunch() {
                       <div className="mono flow-preview-list">
                         {(launchConfig?.skills || []).length > 0
                           ? launchConfig.skills.map((skill) => `> ${skill}`).join('\n')
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="run-launch-param-section">
+                      <div className="run-launch-param-header">
+                        <div>Expected subagents</div>
+                        <Tag>{(launchConfig?.subagents || []).length}</Tag>
+                      </div>
+                      <div className="mono flow-preview-list">
+                        {(launchConfig?.subagents || []).length > 0
+                          ? launchConfig.subagents.map((subagent) => `> ${subagent}`).join('\n')
                           : '—'}
                       </div>
                     </div>

@@ -15,6 +15,9 @@ import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentApprovalStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -35,17 +38,20 @@ public class PublicationTxService {
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
+    private final ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository subagentRepository;
     private final RuleRepository ruleRepository;
     private final WorkflowRepository workflowRepository;
 
     public PublicationTxService(
             PublicationRepository publicationRepository,
             SkillRepository skillRepository,
+            ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository subagentRepository,
             RuleRepository ruleRepository,
             WorkflowRepository workflowRepository
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
+        this.subagentRepository = subagentRepository;
         this.ruleRepository = ruleRepository;
         this.workflowRepository = workflowRepository;
     }
@@ -99,6 +105,16 @@ public class PublicationTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public PublicationJob startSubagentPublish(SubagentVersion subagent, PublicationRequest request, String actor) {
+        subagent.setPublicationStatus(PublicationStatus.PUBLISHING);
+        subagent.setLastPublishError(null);
+        subagent.setSavedAt(Instant.now());
+        subagent.setSavedBy(actor);
+        subagentRepository.save(subagent);
+        return startJob(PublicationEntityType.SUBAGENT, subagent.getSubagentId(), subagent.getVersion(), request);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PublicationJob startRulePublish(RuleVersion rule, PublicationRequest request, String actor) {
         rule.setPublicationStatus(PublicationStatus.PUBLISHING);
         rule.setLastPublishError(null);
@@ -142,6 +158,32 @@ public class PublicationTxService {
             if (persistedSkill.getPublishedAt() == null) persistedSkill.setPublishedAt(Instant.now());
         }
         return skillRepository.save(persistedSkill);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public SubagentVersion completeSubagentPublish(
+            SubagentVersion subagent,
+            PublicationRequest request,
+            PublicationJob job,
+            PublicationPipeline.PublishResult result
+    ) {
+        SubagentVersion persistedSubagent = subagentRepository
+                .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagent.getSubagentId(), subagent.getVersion())
+                .orElse(subagent);
+        completeJob(job, request, result);
+        persistedSubagent.setPublishedCommitSha(result.commitSha());
+        persistedSubagent.setPublishedPrUrl(result.prUrl());
+        persistedSubagent.setLastPublishError(null);
+        persistedSubagent.setSourcePath("subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion());
+        persistedSubagent.setSourceRef(result.sourceRef());
+        if (!result.awaitingMerge()) {
+            persistedSubagent.setPublicationStatus(PublicationStatus.PUBLISHED);
+            persistedSubagent.setStatus(SubagentStatus.PUBLISHED);
+            persistedSubagent.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
+            if (persistedSubagent.getApprovedAt() == null) persistedSubagent.setApprovedAt(Instant.now());
+            if (persistedSubagent.getPublishedAt() == null) persistedSubagent.setPublishedAt(Instant.now());
+        }
+        return subagentRepository.save(persistedSubagent);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -210,6 +252,22 @@ public class PublicationTxService {
         persistedSkill.setPublicationStatus(PublicationStatus.FAILED);
         persistedSkill.setLastPublishError(error);
         return skillRepository.save(persistedSkill);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public SubagentVersion failSubagentPublish(
+            SubagentVersion subagent,
+            PublicationRequest request,
+            PublicationJob job,
+            String error
+    ) {
+        SubagentVersion persistedSubagent = subagentRepository
+                .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagent.getSubagentId(), subagent.getVersion())
+                .orElse(subagent);
+        failJob(job, request, error);
+        persistedSubagent.setPublicationStatus(PublicationStatus.FAILED);
+        persistedSubagent.setLastPublishError(error);
+        return subagentRepository.save(persistedSubagent);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

@@ -20,6 +20,8 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.catalog.rule.RuleProvider;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentProvider;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -367,6 +369,110 @@ class CodingAgentPortRulesPolicyTest {
         Assertions.assertTrue(context.command().get(2).contains("--model sonnet-4"));
     }
 
+    @Test
+    void materializeWritesReferencedSubagentsIntoAgentWorkspace() throws Exception {
+        TestHarness harness = new TestHarness("smart");
+        RunEntity run = newRun();
+        NodeExecutionEntity execution = newExecution(run.getId());
+        FlowModel flow = flowModel(List.of());
+        NodeModel node = NodeModel.builder()
+                .id("node-1")
+                .instruction("Do work")
+                .skillRefs(List.of())
+                .subagentRefs(List.of("reviewer@1.0"))
+                .build();
+        SubagentVersion subagent = SubagentVersion.builder()
+                .id(UUID.randomUUID())
+                .subagentId("reviewer")
+                .canonicalName("reviewer@1.0")
+                .version("1.0")
+                .codingAgent(SubagentProvider.QWEN)
+                .definitionContent("# Reviewer subagent")
+                .build();
+        Mockito.when(harness.subagentRepository.findFirstByCanonicalName("reviewer@1.0"))
+                .thenReturn(Optional.of(subagent));
+        Mockito.when(harness.catalogContentResolver.resolveSubagentDefinition(subagent))
+                .thenReturn("# Reviewer subagent");
+
+        Path projectRoot = tempDir.resolve("project-subagents");
+        Path nodeRoot = tempDir.resolve("node-subagents");
+        Files.createDirectories(projectRoot);
+        Files.createDirectories(nodeRoot);
+        Files.writeString(projectRoot.resolve("AGENT.md"), "project rules", StandardCharsets.UTF_8);
+
+        harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                null,
+                "smart"
+        ));
+
+        Path subagentFile = projectRoot.resolve(".qwen/agents/reviewer.md");
+        Assertions.assertTrue(Files.exists(subagentFile));
+        Assertions.assertEquals("# Reviewer subagent", Files.readString(subagentFile, StandardCharsets.UTF_8));
+        Mockito.verify(harness.auditTxService).appendAudit(
+                Mockito.eq(run.getId()),
+                Mockito.eq(execution.getId()),
+                Mockito.isNull(),
+                Mockito.eq("subagents_materialized"),
+                Mockito.any(),
+                Mockito.eq("runtime"),
+                Mockito.argThat((payload) -> payload instanceof Map<?, ?> payloadMap
+                        && payloadMap.get("agents_root").toString().endsWith(".qwen/agents")
+                        && List.of("reviewer@1.0").equals(payloadMap.get("subagent_refs")))
+        );
+    }
+
+    @Test
+    void materializeDoesNotCreateAgentsDirectoryWhenNodeHasNoSubagentRefs() throws Exception {
+        TestHarness harness = new TestHarness("smart");
+        RunEntity run = newRun();
+        NodeExecutionEntity execution = newExecution(run.getId());
+        FlowModel flow = flowModel(List.of());
+        NodeModel node = nodeModel(List.of());
+
+        Path projectRoot = tempDir.resolve("project-no-subagents");
+        Path nodeRoot = tempDir.resolve("node-no-subagents");
+        Files.createDirectories(projectRoot);
+        Files.createDirectories(nodeRoot);
+        Files.writeString(projectRoot.resolve("AGENT.md"), "project rules", StandardCharsets.UTF_8);
+
+        harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                null,
+                "smart"
+        ));
+
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".qwen/agents")));
+        Mockito.verify(harness.subagentRepository, Mockito.never()).findFirstByCanonicalName(Mockito.anyString());
+        Mockito.verify(harness.auditTxService, Mockito.never()).appendAudit(
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("subagents_materialized"),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any()
+        );
+    }
+
     private RunEntity newRun() {
         return RunEntity.builder()
                 .id(UUID.randomUUID())
@@ -404,6 +510,7 @@ class CodingAgentPortRulesPolicyTest {
     private static final class TestHarness {
         private final RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
         private final SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        private final ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository subagentRepository = Mockito.mock(ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository.class);
         private final AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
         private final AgentPromptBuilder agentPromptBuilder = Mockito.mock(AgentPromptBuilder.class);
         private final CatalogContentResolver catalogContentResolver = Mockito.mock(CatalogContentResolver.class);
@@ -443,6 +550,7 @@ class CodingAgentPortRulesPolicyTest {
             this.port = new TestCodingAgentPort(
                     ruleRepository,
                     skillRepository,
+                    subagentRepository,
                     auditTxService,
                     agentPromptBuilder,
                     catalogContentResolver,
@@ -481,6 +589,7 @@ class CodingAgentPortRulesPolicyTest {
         private TestCodingAgentPort(
                 RuleRepository ruleRepository,
                 SkillRepository skillRepository,
+                ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository subagentRepository,
                 AuditTxService auditTxService,
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
@@ -490,6 +599,7 @@ class CodingAgentPortRulesPolicyTest {
             super(
                     ruleRepository,
                     skillRepository,
+                    subagentRepository,
                     auditTxService,
                     agentPromptBuilder,
                     catalogContentResolver,

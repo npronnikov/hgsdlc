@@ -13,6 +13,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.SystemClockAdapter;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -72,6 +73,7 @@ public class PluginAdaptersConfig {
     public CodingAgentPort claudeCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -81,6 +83,7 @@ public class PluginAdaptersConfig {
         return new ClaudeCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
+                subagentRepository,
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
@@ -93,6 +96,7 @@ public class PluginAdaptersConfig {
     public CodingAgentPort qwenCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -102,6 +106,7 @@ public class PluginAdaptersConfig {
         return new QwenCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
+                subagentRepository,
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
@@ -114,6 +119,7 @@ public class PluginAdaptersConfig {
     public CodingAgentPort codexCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -123,6 +129,7 @@ public class PluginAdaptersConfig {
         return new CodexCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
+                subagentRepository,
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
@@ -135,6 +142,7 @@ public class PluginAdaptersConfig {
     public CodingAgentPort gigacodeCodingAgentPort(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -144,6 +152,7 @@ public class PluginAdaptersConfig {
         return new GigacodeCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
+                subagentRepository,
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,

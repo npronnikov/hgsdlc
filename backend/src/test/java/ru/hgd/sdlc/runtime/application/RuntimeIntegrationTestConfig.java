@@ -18,6 +18,7 @@ import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -34,6 +35,7 @@ public class RuntimeIntegrationTestConfig {
     public CodingAgentPort stubCodingAgentStrategy(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -43,6 +45,7 @@ public class RuntimeIntegrationTestConfig {
         return new StubCodingAgentStrategy(
                 ruleRepository,
                 skillRepository,
+                subagentRepository,
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
@@ -61,6 +64,7 @@ public class RuntimeIntegrationTestConfig {
         public StubCodingAgentStrategy(
                 RuleRepository ruleRepository,
                 SkillRepository skillRepository,
+                SubagentRepository subagentRepository,
                 AuditTxService auditTxService,
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
@@ -70,6 +74,7 @@ public class RuntimeIntegrationTestConfig {
             super(
                     ruleRepository,
                     skillRepository,
+                    subagentRepository,
                     auditTxService,
                     agentPromptBuilder,
                     catalogContentResolver,

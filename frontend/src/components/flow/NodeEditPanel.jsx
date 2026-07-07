@@ -65,7 +65,7 @@ export function NodeEditPanel({ editor }) {
     selectedNode, selectedNodeKind, showExecutionContextEditor,
     nodeIdDraft, setNodeIdDraft, canEditNodeId,
     nodes,
-    isReadOnly, nodeIdOptions, skillOptions, skillsCatalog,
+    isReadOnly, nodeIdOptions, skillOptions, skillsCatalog, subagentOptions, subagentsCatalog,
     monacoTheme,
     flowVersion, versionOptions, handleVersionSelect, isEditing, flowMeta,
     updateSelectedNode, renameSelectedNodeId,
@@ -236,6 +236,7 @@ export function NodeEditPanel({ editor }) {
                   type: value,
                   retryPolicy: value === 'ai' ? selectedNode.data.retryPolicy || null : null,
                   skillRefs: value === 'ai' ? selectedNode.data.skillRefs || [] : [],
+                  subagentRefs: value === 'ai' ? selectedNode.data.subagentRefs || [] : [],
                   allowedRoles: value === 'human_input' || value === 'human_approval'
                     ? selectedNode.data.allowedRoles || []
                     : [],
@@ -980,6 +981,45 @@ export function NodeEditPanel({ editor }) {
               renderItem={(ref) => {
                 const skill = skillsCatalog.find((item) => item.canonical === ref);
                 const description = skill?.description || '';
+                const snippet = description.length > 80
+                  ? `${description.slice(0, 80)}...`
+                  : description;
+                return (
+                  <List.Item className="linked-item">
+                    <div className="linked-rule-row">
+                      <span className="mono linked-rule-name">{ref}</span>
+                    </div>
+                    {snippet && (
+                      <Text type="secondary" className="linked-rule-description">
+                        {snippet}
+                      </Text>
+                    )}
+                  </List.Item>
+                );
+              }}
+            />
+          </div>
+        )}
+        {selectedNodeKind === 'ai' && (
+          <div className="flow-section linked-block">
+            <div className="linked-header">
+              <Title level={5}>Linked subagents</Title>
+              <Text className="muted">AI only</Text>
+            </div>
+            <Select
+              mode="multiple"
+              options={subagentOptions}
+              value={selectedNode.data.subagentRefs || []}
+              disabled={isReadOnly}
+              onChange={(value) => updateSelectedNode({ subagentRefs: value })}
+              placeholder="Select subagents"
+            />
+            <List
+              dataSource={selectedNode.data.subagentRefs || []}
+              locale={{ emptyText: 'No linked subagents' }}
+              renderItem={(ref) => {
+                const subagent = subagentsCatalog.find((item) => item.canonical === ref);
+                const description = subagent?.description || '';
                 const snippet = description.length > 80
                   ? `${description.slice(0, 80)}...`
                   : description;

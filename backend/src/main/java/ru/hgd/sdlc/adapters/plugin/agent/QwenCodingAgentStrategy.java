@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.plugin.agent;
 
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -11,6 +12,7 @@ public class QwenCodingAgentStrategy extends CodingAgentPort {
     public QwenCodingAgentStrategy(
             RuleRepository ruleRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -20,6 +22,7 @@ public class QwenCodingAgentStrategy extends CodingAgentPort {
         super(
                 ruleRepository,
                 skillRepository,
+                subagentRepository,
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,

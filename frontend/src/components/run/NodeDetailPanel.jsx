@@ -458,6 +458,7 @@ function NodeDetailPanel({
   const [promptLoading, setPromptLoading] = useState(false);
   const [promptError, setPromptError] = useState('');
   const [executionSkillRefs, setExecutionSkillRefs] = useState([]);
+  const [executionSubagentRefs, setExecutionSubagentRefs] = useState([]);
   const [skillContents, setSkillContents] = useState([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState('');
@@ -485,6 +486,7 @@ function NodeDetailPanel({
     [nodeModel?.data?.producedArtifacts, nodeModel?.producedArtifacts],
   );
   const configuredSkillRefs = nodeModel?.data?.skillRefs || nodeModel?.skillRefs || [];
+  const configuredSubagentRefs = nodeModel?.data?.subagentRefs || nodeModel?.subagentRefs || [];
   const selectedNodeId = String(nodeModel?.id || '').trim();
 
   const executionContextRows = Array.isArray(executionContext)
@@ -524,6 +526,7 @@ function NodeDetailPanel({
       setRenderedPrompt('');
       setPromptError('');
       setExecutionSkillRefs([]);
+      setExecutionSubagentRefs([]);
       setSkillContents([]);
       setSkillsError('');
       setSkillsLoading(false);
@@ -549,6 +552,10 @@ function NodeDetailPanel({
           ? payload.skill_refs.map((value) => String(value || '').trim()).filter(Boolean)
           : [];
         setExecutionSkillRefs(refs);
+        const subagentRefs = Array.isArray(payload?.subagent_refs)
+          ? payload.subagent_refs.map((value) => String(value || '').trim()).filter(Boolean)
+          : [];
+        setExecutionSubagentRefs(subagentRefs);
 
         if (refs.length === 0) {
           return;
@@ -1081,7 +1088,7 @@ function NodeDetailPanel({
         </div>
       )}
       {!instruction && <Text type="secondary">No node instruction</Text>}
-      {(executionContext.length > 0 || producedArtifacts.length > 0 || configuredSkillRefs.length > 0) && (
+      {(executionContext.length > 0 || producedArtifacts.length > 0 || configuredSkillRefs.length > 0 || configuredSubagentRefs.length > 0) && (
         <div className="node-detail-config-meta">
           {executionContext.length > 0 && (
             <div>
@@ -1168,6 +1175,18 @@ function NodeDetailPanel({
                 {configuredSkillRefs.map((skillRef) => (
                   <li key={skillRef}>
                     <Text code>{skillRef}</Text>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {configuredSubagentRefs.length > 0 && (
+            <div>
+              <Text strong>Subagent Refs</Text>
+              <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                {configuredSubagentRefs.map((subagentRef) => (
+                  <li key={subagentRef}>
+                    <Text code>{subagentRef}</Text>
                   </li>
                 ))}
               </ul>
@@ -1265,6 +1284,18 @@ function NodeDetailPanel({
           {!skillsLoading && skillsError && <Text type="danger">{skillsError}</Text>}
           {!skillsLoading && !skillsError && executionSkillRefs.length === 0 && (
             <Text type="secondary">No skills were attached to this AI node execution.</Text>
+          )}
+          {!skillsLoading && !skillsError && executionSubagentRefs.length > 0 && (
+            <div>
+              <Text strong>Subagents used in this execution</Text>
+              <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
+                {executionSubagentRefs.map((subagentRef) => (
+                  <li key={subagentRef}>
+                    <Text code>{subagentRef}</Text>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {!skillsLoading && !skillsError && skillContents.length > 0 && (
             <Collapse

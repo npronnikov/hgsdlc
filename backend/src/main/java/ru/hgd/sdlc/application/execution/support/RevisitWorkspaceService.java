@@ -97,16 +97,9 @@ public class RevisitWorkspaceService {
                 .resolve("revisit-reset");
         Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
 
+        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_pre_restore_clean");
         restoreWorkspaceFromCheckpoint(run, preAttemptSha, workingDirectory, operationRoot, targetNodeId);
-
-        CommandResult cleanResult = runGitCommand(
-                run.getId(),
-                List.of("git", "clean", "-fd", "-e", ".hgsdlc/"),
-                workingDirectory,
-                operationRoot.resolve("revisit_clean.stdout.log"),
-                operationRoot.resolve("revisit_clean.stderr.log")
-        );
-        ensureCommandSuccess("git clean -fd", preAttemptSha, targetNodeId, cleanResult);
+        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_clean");
 
         List<NodeExecutionEntity> downstreamExecutions = findDownstreamExecutions(
                 run.getId(),
@@ -170,16 +163,9 @@ public class RevisitWorkspaceService {
                 .resolve("revisit-reset");
         Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
 
+        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_pre_restore_clean");
         restoreWorkspaceFromCheckpoint(run, preAttemptSha, workingDirectory, operationRoot, targetNodeId);
-
-        CommandResult cleanResult = runGitCommand(
-                run.getId(),
-                List.of("git", "clean", "-fd", "-e", ".hgsdlc/"),
-                workingDirectory,
-                operationRoot.resolve("revisit_clean.stdout.log"),
-                operationRoot.resolve("revisit_clean.stderr.log")
-        );
-        ensureCommandSuccess("git clean -fd", preAttemptSha, targetNodeId, cleanResult);
+        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_clean");
 
         List<NodeExecutionEntity> downstreamExecutions = findDownstreamExecutions(
                 run.getId(),
@@ -225,14 +211,32 @@ public class RevisitWorkspaceService {
     ) {
         CommandResult restoreResult = runGitCommand(
                 run.getId(),
-                List.of("git", "restore", "--source=" + checkpointSha, "--staged", "--worktree", "."),
+                List.of("git", "checkout", checkpointSha, "--", "."),
                 workingDirectory,
                 operationRoot.resolve("revisit_restore.stdout.log"),
                 operationRoot.resolve("revisit_restore.stderr.log")
         );
-        ensureCommandSuccess("git restore --source", checkpointSha, targetNodeId, restoreResult);
+        ensureCommandSuccess("git checkout checkpoint", checkpointSha, targetNodeId, restoreResult);
 
         ensureStillOnWorkBranch(run, checkpointSha, workingDirectory, operationRoot, targetNodeId);
+    }
+
+    private void cleanUntrackedProjectFiles(
+            RunEntity run,
+            String preAttemptSha,
+            String targetNodeId,
+            Path workingDirectory,
+            Path operationRoot,
+            String logPrefix
+    ) {
+        CommandResult cleanResult = runGitCommand(
+                run.getId(),
+                List.of("git", "clean", "-fd", "-e", ".hgsdlc/"),
+                workingDirectory,
+                operationRoot.resolve(logPrefix + ".stdout.log"),
+                operationRoot.resolve(logPrefix + ".stderr.log")
+        );
+        ensureCommandSuccess("git clean -fd", preAttemptSha, targetNodeId, cleanResult);
     }
 
     private void ensureStillOnWorkBranch(
@@ -244,12 +248,12 @@ public class RevisitWorkspaceService {
     ) {
         CommandResult branchResult = runGitCommand(
                 run.getId(),
-                List.of("git", "branch", "--show-current"),
+                List.of("git", "rev-parse", "--abbrev-ref", "HEAD"),
                 workingDirectory,
                 operationRoot.resolve("revisit_branch.stdout.log"),
                 operationRoot.resolve("revisit_branch.stderr.log")
         );
-        ensureCommandSuccess("git branch --show-current", checkpointSha, targetNodeId, branchResult);
+        ensureCommandSuccess("git rev-parse --abbrev-ref HEAD", checkpointSha, targetNodeId, branchResult);
         String branchName = TextUtil.trimToNull(branchResult.stdout());
         if (!run.getWorkBranch().equals(branchName)) {
             throw new RunStepService.NodeFailureException(
@@ -351,9 +355,14 @@ public class RevisitWorkspaceService {
         if (result.exitCode() == 0) {
             return;
         }
+        String detail = TextUtil.truncate(TextUtil.trimToNull(result.stderr()), 500);
+        if (detail == null) {
+            detail = TextUtil.truncate(TextUtil.trimToNull(result.stdout()), 500);
+        }
         throw new RunStepService.NodeFailureException(
                 "REVISIT_WORKSPACE_RESET_FAILED",
-                operation + " failed for pre-attempt sha " + preAttemptSha,
+                operation + " failed for pre-attempt sha " + preAttemptSha
+                        + (detail == null ? "" : ": " + detail),
                 false,
                 jsonPayloads.mapOf(
                         "target_node_id", targetNodeId,

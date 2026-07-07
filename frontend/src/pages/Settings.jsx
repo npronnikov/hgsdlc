@@ -1041,7 +1041,7 @@ export default function Settings() {
       const summary = [
         `Status: ${result?.status || 'unknown'}`,
         `Mode: ${result?.mode || 'unknown'}`,
-        `Scanned: rules=${result?.scanned_rules ?? 0}, skills=${result?.scanned_skills ?? 0}, flows=${result?.scanned_flows ?? 0}`,
+        `Scanned: rules=${result?.scanned_rules ?? 0}, skills=${result?.scanned_skills ?? 0}, subagents=${result?.scanned_subagents ?? 0}, flows=${result?.scanned_flows ?? 0}`,
         `Merge: inserted=${result?.inserted ?? 0}, updated=${result?.updated ?? 0}, skipped=${result?.skipped ?? 0}`,
       ];
       const status = String(result?.status || '').toLowerCase();

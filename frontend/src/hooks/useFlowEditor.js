@@ -115,6 +115,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const [versionOptions, setVersionOptions] = useState([]);
   const [rulesCatalog, setRulesCatalog] = useState([]);
   const [skillsCatalog, setSkillsCatalog] = useState([]);
+  const [subagentsCatalog, setSubagentsCatalog] = useState([]);
   const [flowInstance, setFlowInstance] = useState(null);
   const flowWrapperRef = useRef(null);
   const [rawFlowYaml, setRawFlowYaml] = useState('');
@@ -156,7 +157,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const selectedNode = nodes.find((node) => node.id === selectedNodeId);
   const selectedNodeKind = selectedNode?.data?.nodeKind || selectedNode?.data?.type || '';
   const showExecutionContextEditor = ['ai', 'human_approval', 'human_input'].includes(selectedNodeKind);
-  const validationErrors = validateFlow(nodes, flowMeta, rulesCatalog, skillsCatalog);
+  const validationErrors = validateFlow(nodes, flowMeta, rulesCatalog, skillsCatalog, subagentsCatalog);
   const isReadOnly = !isEditing || !canManageCatalog;
   const canEditNodeId = currentStatus === 'draft' && isEditing;
 
@@ -178,6 +179,15 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     value: skill.canonical,
     label: `${skill.name} · ${skill.version}${skill.scope === 'team' ? ' (team)' : ''}`,
     disabled: skill.status !== 'published',
+  }));
+  const filteredSubagents = subagentsCatalog.filter(
+    (subagent) => (!flowMeta.codingAgent || subagent.codingAgent === flowMeta.codingAgent)
+      && (subagent.lifecycleStatus == null || subagent.lifecycleStatus === 'active')
+  );
+  const subagentOptions = filteredSubagents.map((subagent) => ({
+    value: subagent.canonical,
+    label: `${subagent.name} · ${subagent.version}${subagent.scope === 'team' ? ' (team)' : ''}`,
+    disabled: subagent.status !== 'published',
   }));
 
   const publicationStatusValue = (flowMeta.publicationStatus || '').toLowerCase();
@@ -458,6 +468,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       routingType: kind === 'ai' ? DEFAULT_AI_ROUTING_TYPE : undefined,
       retryPolicy: null,
       skillRefs: [],
+      subagentRefs: [],
       allowedRoles: [],
       responseSchema: '',
       producedArtifacts: [],
@@ -552,6 +563,27 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setSkillsCatalog(mapped);
     } catch (err) {
       message.errorFrom(err, 'Failed to load skills');
+    }
+  };
+
+  const loadSubagentsCatalog = async () => {
+    try {
+      const data = await apiRequest('/subagents');
+      const mapped = data.map((subagent) => ({
+        key: subagent.subagent_id,
+        name: subagent.name || subagent.subagent_id,
+        description: subagent.description || '',
+        subagentId: subagent.subagent_id,
+        scope: subagent.scope || 'organization',
+        codingAgent: subagent.coding_agent,
+        status: subagent.status,
+        lifecycleStatus: subagent.lifecycle_status,
+        version: subagent.version,
+        canonical: subagent.canonical_name,
+      }));
+      setSubagentsCatalog(mapped);
+    } catch (err) {
+      message.errorFrom(err, 'Failed to load subagents');
     }
   };
 
@@ -797,6 +829,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       if (data.skillRefs && data.skillRefs.length > 0) {
         lines.push('    skill_refs:');
         data.skillRefs.forEach((ref) => lines.push(`      - ${ref}`));
+      }
+      if (data.subagentRefs && data.subagentRefs.length > 0) {
+        lines.push('    subagent_refs:');
+        data.subagentRefs.forEach((ref) => lines.push(`      - ${ref}`));
       }
       if (nodeKind !== 'command' && data.responseSchema && data.responseSchema.trim()) {
         lines.push('    response_schema:');
@@ -1073,6 +1109,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   useEffect(() => {
     loadRulesCatalog();
     loadSkillsCatalog();
+    loadSubagentsCatalog();
   }, []);
 
   useEffect(() => {
@@ -1304,8 +1341,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     canEditNodeId,
     ruleOptions,
     skillOptions,
+    subagentOptions,
     rulesCatalog,
     skillsCatalog,
+    subagentsCatalog,
     monacoTheme,
     isCreateMode,
     canManageCatalog,

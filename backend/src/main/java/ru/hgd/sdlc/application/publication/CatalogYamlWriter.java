@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -101,6 +102,43 @@ public class CatalogYamlWriter {
         Files.writeString(dir.resolve("metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
     }
 
+    public void writeSubagentFiles(Path repoPath, String sourceDir, SubagentVersion subagent, String baseBranch) throws IOException {
+        Path dir = repoPath.resolve(sourceDir);
+        Files.createDirectories(dir);
+        String fileName = isCodex(subagent) ? subagent.getSubagentId() + ".toml" : subagent.getSubagentId() + ".md";
+        String definition = normalizeText(subagent.getDefinitionContent());
+        Files.writeString(dir.resolve(fileName), definition, StandardCharsets.UTF_8);
+
+        String checksum = subagent.getChecksum();
+        if (checksum == null || checksum.isBlank()) {
+            checksum = ChecksumUtil.sha256(definition);
+        }
+
+        StringBuilder metadata = new StringBuilder();
+        metadata.append("entity_type: subagent\n");
+        metadata.append("id: ").append(subagent.getSubagentId()).append('\n');
+        metadata.append("version: ").append(toYamlString(subagent.getVersion())).append('\n');
+        metadata.append("canonical_name: ").append(subagent.getCanonicalName()).append('\n');
+        metadata.append("display_name: ").append(toYamlString(subagent.getName())).append('\n');
+        metadata.append("description: ").append(toYamlString(subagent.getDescription())).append('\n');
+        metadata.append("coding_agent: ").append(subagent.getCodingAgent() == null ? DEFAULT_CODING_AGENT : subagent.getCodingAgent().name().toLowerCase(Locale.ROOT)).append('\n');
+        metadata.append("team_code: ").append(toYamlString(subagent.getTeamCode())).append('\n');
+        metadata.append("platform_code: ").append(toYamlString(subagent.getPlatformCode())).append('\n');
+        metadata.append("tags: ").append(toYamlInlineList(subagent.getTags())).append('\n');
+        metadata.append("scope: ").append(toYamlString(subagent.getScope())).append('\n');
+        metadata.append("approved_by: ").append(toYamlString(subagent.getApprovedBy())).append('\n');
+        metadata.append("approved_at: ").append(toYamlInstant(subagent.getApprovedAt())).append('\n');
+        metadata.append("published_at: ").append(toYamlInstant(subagent.getPublishedAt())).append('\n');
+        metadata.append("source_ref: ").append(toYamlString(baseBranch)).append('\n');
+        metadata.append("source_path: ").append(toYamlString(sourceDir)).append('\n');
+        metadata.append("definition_file: ").append(toYamlString(fileName)).append('\n');
+        metadata.append("lifecycle_status: ").append(toYamlLowerName(subagent.getLifecycleStatus())).append('\n');
+        metadata.append("forked_from: ").append(toYamlString(subagent.getForkedFrom())).append('\n');
+        metadata.append("forked_by: ").append(toYamlString(subagent.getForkedBy())).append('\n');
+        metadata.append("checksum: ").append(toYamlString(checksum)).append('\n');
+        Files.writeString(dir.resolve("metadata.yaml"), metadata.toString(), StandardCharsets.UTF_8);
+    }
+
     public void writeRuleFiles(Path repoPath, String sourceDir, RuleVersion rule, String baseBranch) throws IOException {
         Path dir = repoPath.resolve(sourceDir);
         Files.createDirectories(dir);
@@ -171,6 +209,19 @@ public class CatalogYamlWriter {
             return "''";
         }
         return "\"" + value.replace("\"", "\\\"") + "\"";
+    }
+
+    private boolean isCodex(SubagentVersion subagent) {
+        return subagent != null
+                && subagent.getCodingAgent() != null
+                && "CODEX".equals(subagent.getCodingAgent().name());
+    }
+
+    private String normalizeText(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\r\n", "\n").replace('\r', '\n');
     }
 
     private String toYamlInstant(Instant value) {

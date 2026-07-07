@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -30,6 +31,7 @@ class PublicationServiceTest {
 
     private PublicationRepository publicationRepository;
     private SkillRepository skillRepository;
+    private SubagentRepository subagentRepository;
     private RuleRepository ruleRepository;
     private WorkflowRepository workflowRepository;
     private SettingsService settingsService;
@@ -40,6 +42,7 @@ class PublicationServiceTest {
     void setUp() {
         publicationRepository = Mockito.mock(PublicationRepository.class);
         skillRepository = Mockito.mock(SkillRepository.class);
+        subagentRepository = Mockito.mock(SubagentRepository.class);
         ruleRepository = Mockito.mock(RuleRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
         settingsService = Mockito.mock(SettingsService.class);
@@ -52,7 +55,7 @@ class PublicationServiceTest {
                 settingsService
         );
         service = new PublicationService(
-                publicationRepository, skillRepository, ruleRepository, workflowRepository, publicationPipeline, publicationTxService
+                publicationRepository, skillRepository, subagentRepository, ruleRepository, workflowRepository, publicationPipeline, publicationTxService
         );
     }
 
