@@ -24,5 +24,7 @@ public interface ProjectRepository {
 
     Project save(Project project);
 
+    Project saveAndFlush(Project project);
+
     List<Project> saveAll(List<Project> projects);
 }

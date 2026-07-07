@@ -86,7 +86,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         project.setStatus(ProjectStatus.ACTIVE);
         project.setCreatedAt(now);
         project.setUpdatedAt(now);
-        return toResult(repository.save(project));
+        return toResult(repository.saveAndFlush(project));
     }
 
     @Override
@@ -145,7 +145,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             throw new ValidationException("No fields to update");
         }
         project.setUpdatedAt(Instant.now());
-        return toResult(repository.save(project));
+        return toResult(repository.saveAndFlush(project));
     }
 
     @Override
@@ -160,7 +160,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             project.setStatus(ProjectStatus.ARCHIVED);
             project.setUpdatedAt(Instant.now());
         }
-        return toResult(repository.save(project));
+        return toResult(repository.saveAndFlush(project));
     }
 
     @Override
@@ -197,7 +197,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         project.setRulesMarkdown(normalizedRulesMarkdown);
         project.setRulesMaterializationPolicy(policy);
         project.setUpdatedAt(Instant.now());
-        return toResult(repository.save(project));
+        return toResult(repository.saveAndFlush(project));
     }
 
     private Project findProject(UUID projectId) {

@@ -183,6 +183,45 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void rulesPatchReturnsResourceVersionAcceptedByNextRulesSave() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "team_member_rules_seq_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/member-rules-seq.git", ownTeam.getId());
+
+        String firstPayload = objectMapper.writeValueAsString(Map.of(
+                "rules_markdown", "# v1",
+                "rules_materialization_policy", "PROJECT_DEFINED",
+                "resource_version", project.getResourceVersion()
+        ));
+
+        String firstBody = mockMvc.perform(patch("/api/projects/{projectId}/rules", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(firstPayload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        long returnedVersion = objectMapper.readTree(firstBody).path("data").path("resource_version").asLong(-1);
+
+        String secondPayload = objectMapper.writeValueAsString(Map.of(
+                "rules_markdown", "# v2",
+                "rules_materialization_policy", "PROJECT_DEFINED",
+                "resource_version", returnedVersion
+        ));
+
+        mockMvc.perform(patch("/api/projects/{projectId}/rules", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(secondPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.rules_markdown").value("# v2"));
+    }
+
+    @Test
     void productOwnerCannotUpdateProjectRules() throws Exception {
         Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
         String username = "product_owner_rules_" + Instant.now().toEpochMilli();

@@ -50,6 +50,11 @@ public class ProjectRepositoryImpl implements ProjectRepository {
     }
 
     @Override
+    public Project saveAndFlush(Project project) {
+        return repository.saveAndFlush(project);
+    }
+
+    @Override
     public List<Project> saveAll(List<Project> projects) {
         return repository.saveAll(projects);
     }

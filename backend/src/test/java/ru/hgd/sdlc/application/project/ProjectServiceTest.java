@@ -21,7 +21,7 @@ class ProjectServiceTest {
     @Test
     void createUsesDefaultBranchWhenMissing() {
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
-        Mockito.when(repository.save(Mockito.any(Project.class)))
+        Mockito.when(repository.saveAndFlush(Mockito.any(Project.class)))
                 .thenAnswer((invocation) -> invocation.getArgument(0));
 
         ProjectService service = new ProjectService(repository);
@@ -66,7 +66,7 @@ class ProjectServiceTest {
         Project existing = existingProject(projectId, 3L);
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         Mockito.when(repository.findById(projectId)).thenReturn(Optional.of(existing));
-        Mockito.when(repository.save(Mockito.any(Project.class))).thenAnswer((invocation) -> invocation.getArgument(0));
+        Mockito.when(repository.saveAndFlush(Mockito.any(Project.class))).thenAnswer((invocation) -> invocation.getArgument(0));
 
         ProjectService service = new ProjectService(repository);
 
