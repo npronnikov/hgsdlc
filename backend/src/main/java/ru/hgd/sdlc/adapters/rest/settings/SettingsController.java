@@ -273,8 +273,9 @@ public class SettingsController {
     ) {}
 
     public record PublishModeOptionResponse(
-            @JsonProperty("value") String value,
-            @JsonProperty("label") String label
+            @JsonProperty("code") String code,
+            @JsonProperty("label") String label,
+            @JsonProperty("enabled") boolean enabled
     ) {}
 
     public record CatalogSettingsRequest(

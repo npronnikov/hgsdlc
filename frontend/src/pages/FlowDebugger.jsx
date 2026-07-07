@@ -25,6 +25,11 @@ import NodeDetailPanel from '../components/run/NodeDetailPanel.jsx';
 import HumanGatePanel from '../components/run/HumanGatePanel.jsx';
 import { useRunPolling } from '../hooks/useRunPolling.js';
 import { useFullscreen } from '../hooks/useFullscreen.js';
+import {
+  getFirstEnabledPublishMode,
+  toPublishModeSelectOptions,
+  usePublishModes,
+} from '../hooks/usePublishModes.js';
 import { apiRequest } from '../api/request.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
@@ -299,10 +304,6 @@ export default function FlowDebugger() {
   const [applyingVersion, setApplyingVersion] = useState(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
   const [runDraftRequiredEnvVars, setRunDraftRequiredEnvVars] = useState([]);
-  const [publishModeOptions, setPublishModeOptions] = useState([
-    { value: 'local', label: 'Local (commit only)' },
-    { value: 'branch', label: 'Branch (push branch)' },
-  ]);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState(null);
   const [infoScope, setInfoScope] = useState('flow');
@@ -313,6 +314,11 @@ export default function FlowDebugger() {
   const [isInfoPanelResizing, setIsInfoPanelResizing] = useState(false);
   const [runDraftForm] = Form.useForm();
   const runDraftPublishMode = Form.useWatch('publish_mode', runDraftForm);
+  const publishModeOptions = usePublishModes('debug');
+  const publishModeSelectOptions = useMemo(
+    () => toPublishModeSelectOptions(publishModeOptions),
+    [publishModeOptions]
+  );
   const centerColumnRef = useRef(null);
   const graphPanelRef = useRef(null);
   const infoPanelRef = useRef(null);
@@ -359,18 +365,10 @@ export default function FlowDebugger() {
     setLoadError(null);
     setLoading(true);
     try {
-      const [flowData, versionsData, projectsData, publishModesData] = await Promise.all([
+      const [flowData, versionsData, projectsData] = await Promise.all([
         apiRequest(`/flows/${baseFlowId}`),
         apiRequest(`/flows/${baseFlowId}/versions`),
         apiRequest('/projects'),
-        apiRequest('/settings/publish-modes?context=debug'),
-      ]);
-      const availableModes = Array.isArray(publishModesData?.options)
-        ? publishModesData.options.filter((item) => item?.value && item?.label)
-        : [];
-      setPublishModeOptions(availableModes.length > 0 ? availableModes : [
-        { value: 'local', label: 'Local (commit only)' },
-        { value: 'branch', label: 'Branch (push branch)' },
       ]);
       const nextVersions = versionsData || [];
       const draftVersion = nextVersions.find(isDraftVersion);
@@ -520,7 +518,6 @@ export default function FlowDebugger() {
       feature_request: '',
       target_branch: selectedProject?.default_branch || 'main',
       work_branch: '',
-      publish_mode: publishModeOptions?.[0]?.value || 'local',
       env: {},
     });
     setRunDraftModalOpen(true);
@@ -549,11 +546,12 @@ export default function FlowDebugger() {
   };
 
   useEffect(() => {
-    const availableValues = new Set((publishModeOptions || []).map((item) => item.value));
-    if (runDraftPublishMode && !availableValues.has(runDraftPublishMode)) {
-      runDraftForm.setFieldValue('publish_mode', publishModeOptions?.[0]?.value || 'local');
+    const selectedMode = (publishModeOptions || []).find((item) => item.value === runDraftPublishMode);
+    const nextPublishMode = getFirstEnabledPublishMode(publishModeOptions);
+    if (runDraftModalOpen && (!runDraftPublishMode || !selectedMode || selectedMode.enabled === false) && nextPublishMode) {
+      runDraftForm.setFieldValue('publish_mode', nextPublishMode);
     }
-  }, [publishModeOptions, runDraftForm, runDraftPublishMode]);
+  }, [publishModeOptions, runDraftForm, runDraftPublishMode, runDraftModalOpen]);
 
   const publishDraft = async ({ release = false } = {}) => {
     if (!flow || !draftVersion) {
@@ -1463,7 +1461,7 @@ export default function FlowDebugger() {
             rules={[{ required: true, message: 'Select publish mode' }]}
           >
             <Select
-              options={publishModeOptions}
+              options={publishModeSelectOptions}
             />
           </Form.Item>
           {(runDraftPublishMode === 'branch' || runDraftPublishMode === 'pr') && (

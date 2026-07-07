@@ -409,8 +409,9 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     }
 
     public record PublishModeOption(
-            String value,
-            String label
+            String code,
+            String label,
+            boolean enabled
     ) {
     }
 

@@ -111,7 +111,7 @@ public class SettingsRestMapper {
     public SettingsController.PublishModesResponse toPublishModesResponse(List<SettingsService.PublishModeOption> options) {
         return new SettingsController.PublishModesResponse(
                 options.stream()
-                        .map((option) -> new SettingsController.PublishModeOptionResponse(option.value(), option.label()))
+                        .map((option) -> new SettingsController.PublishModeOptionResponse(option.code(), option.label(), option.enabled()))
                         .toList()
         );
     }
