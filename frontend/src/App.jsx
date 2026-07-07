@@ -7,6 +7,7 @@ import AppShell from './components/AppShell.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Login from './pages/Login.jsx';
 import {
+  canEditProjectRules,
   canManageUsers,
   canUseBenchmark,
   canUseProductLaunch,
@@ -23,6 +24,7 @@ const Flows = lazy(() => import('./pages/Flows.jsx'));
 const FlowEditor = lazy(() => import('./pages/FlowEditor.jsx'));
 const Rules = lazy(() => import('./pages/Rules.jsx'));
 const RuleEditor = lazy(() => import('./pages/RuleEditor.jsx'));
+const ProjectRules = lazy(() => import('./pages/ProjectRules.jsx'));
 const Skills = lazy(() => import('./pages/Skills.jsx'));
 const SkillEditor = lazy(() => import('./pages/SkillEditor.jsx'));
 const Requests = lazy(() => import('./pages/Requests.jsx'));
@@ -76,6 +78,14 @@ function RequireAnyRole({ roles, children }) {
   const { user } = useAuth();
   const hasAllowedRole = hasAnyRole(user, roles);
   if (!hasAllowedRole) {
+    return <Navigate to="/overview" replace />;
+  }
+  return children;
+}
+
+function RequireProjectRules({ children }) {
+  const { user } = useAuth();
+  if (!canEditProjectRules(user)) {
     return <Navigate to="/overview" replace />;
   }
   return children;
@@ -137,6 +147,14 @@ export default function App() {
             <Route index element={<Navigate to="/overview" replace />} />
             <Route path="overview" element={<Overview />} />
             <Route path="projects" element={<Projects />} />
+            <Route
+              path="projects/:projectId/rules"
+              element={(
+                <RequireProjectRules>
+                  <ProjectRules />
+                </RequireProjectRules>
+              )}
+            />
             <Route path="flows" element={<Flows />} />
             <Route
               path="flows/create"

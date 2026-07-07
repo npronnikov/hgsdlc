@@ -188,6 +188,14 @@ public class AuthorizationService {
         return requireScopedProject(projectId, user, false, "Project not found: " + projectId);
     }
 
+    public Project requireProjectRulesEdit(UUID projectId, User user) {
+        Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
+        if (user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot edit project rules");
+        }
+        return project;
+    }
+
     public Project requireProjectArchive(UUID projectId, User user) {
         return requireProjectEdit(projectId, user);
     }

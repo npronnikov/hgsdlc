@@ -1,11 +1,13 @@
 package ru.hgd.sdlc.adapters.rest.project;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectCommand;
+import ru.hgd.sdlc.application.project.command.UpdateProjectRulesCommand;
 import ru.hgd.sdlc.application.project.query.GetProjectAutonomyQuery;
 import ru.hgd.sdlc.application.project.query.GetProjectQuery;
 import ru.hgd.sdlc.application.project.query.ListProjectsQuery;
@@ -61,6 +63,18 @@ public class ProjectRestMapper {
                 request.repoUrl(),
                 request.defaultBranch(),
                 request.teamId(),
+                request.resourceVersion()
+        );
+    }
+
+    public UpdateProjectRulesCommand toUpdateProjectRulesCommand(UUID projectId, ProjectRulesUpdateRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return new UpdateProjectRulesCommand(
+                projectId,
+                request.rulesMarkdown(),
+                request.rulesMaterializationPolicy(),
                 request.resourceVersion()
         );
     }
@@ -141,6 +155,23 @@ public class ProjectRestMapper {
                 project.getUpdatedAt(),
                 project.getResourceVersion()
         );
+    }
+
+    public ProjectRulesResponse toProjectRulesResponse(ProjectResult result) {
+        return new ProjectRulesResponse(
+                result.id(),
+                result.rulesMarkdown(),
+                result.rulesMaterializationPolicy() == null ? null : result.rulesMaterializationPolicy().name(),
+                result.resourceVersion()
+        );
+    }
+
+    public record ProjectRulesResponse(
+            @JsonProperty("id") UUID id,
+            @JsonProperty("rules_markdown") String rulesMarkdown,
+            @JsonProperty("rules_materialization_policy") String rulesMaterializationPolicy,
+            @JsonProperty("resource_version") long resourceVersion
+    ) {
     }
 
     public ProjectController.ProjectAutonomyResponse toProjectAutonomyResponse(ProjectAutonomyResult result) {

@@ -158,4 +158,49 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("archived"));
     }
+
+    @Test
+    void teamMemberCanUpdateOwnTeamProjectRules() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "team_member_rules_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/member-rules.git", ownTeam.getId());
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "rules_markdown", "# Team rules",
+                "rules_materialization_policy", "PROJECT_DEFINED",
+                "resource_version", project.getResourceVersion()
+        ));
+
+        mockMvc.perform(patch("/api/projects/{projectId}/rules", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.rules_markdown").value("# Team rules"))
+                .andExpect(jsonPath("$.data.rules_materialization_policy").value("PROJECT_DEFINED"));
+    }
+
+    @Test
+    void productOwnerCannotUpdateProjectRules() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "product_owner_rules_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.PRODUCT_OWNER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/product-owner-rules.git", ownTeam.getId());
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "rules_markdown", "# blocked",
+                "rules_materialization_policy", "PROJECT_DEFINED",
+                "resource_version", project.getResourceVersion()
+        ));
+
+        mockMvc.perform(patch("/api/projects/{projectId}/rules", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.message").value("PRODUCT_OWNER cannot edit project rules"));
+    }
 }

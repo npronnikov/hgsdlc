@@ -138,6 +138,7 @@ export default function AppShell() {
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
   const isProjectAutonomyRoute = /^\/projects\/[^/]+\/autonomy$/.test(location.pathname);
+  const isProjectRulesRoute = /^\/projects\/[^/]+\/rules$/.test(location.pathname);
   const projectIdFromAutonomyPath = isProjectAutonomyRoute ? location.pathname.split('/')[2] : null;
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
@@ -156,6 +157,7 @@ export default function AppShell() {
           : 'Human Gate';
   const meta = routeMeta[location.pathname]
     || (isProjectAutonomyRoute ? { title: 'Project Autonomy', menuKey: '/projects' } : null)
+    || (isProjectRulesRoute ? { title: 'Project Rules', menuKey: '/projects' } : null)
     || (isRuleEditorRoute ? { title: 'Rules', menuKey: '/rules' } : null)
     || (isSkillEditorRoute ? { title: 'Skills', menuKey: '/skills' } : null)
     || (isFlowEditorRoute ? { title: 'Flows', menuKey: '/flows' } : null)

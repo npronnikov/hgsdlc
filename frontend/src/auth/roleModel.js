@@ -53,6 +53,13 @@ export function canManageCatalog(user) {
   return isPlatformOperator(user);
 }
 
+export function canEditProjectRules(user) {
+  if (isProductOwner(user)) {
+    return false;
+  }
+  return isPlatformOperator(user) || isTeamMember(user);
+}
+
 export function canManageUsers(user) {
   return isAdmin(user);
 }

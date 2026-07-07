@@ -7,6 +7,7 @@ import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import {
+  canEditProjectRules,
   canCreateProject,
   isAdmin,
   isFlowConfigurator,
@@ -20,6 +21,7 @@ export default function Projects() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const canAssignTeam = isAdmin(user) || isFlowConfigurator(user);
+  const canOpenProjectRules = canEditProjectRules(user);
   const [projects, setProjects] = useState([]);
   const [teams, setTeams] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -141,6 +143,7 @@ export default function Projects() {
   };
 
   const projectMenuItems = (project) => ([
+    ...(canOpenProjectRules ? [{ key: 'rules', label: 'Rules' }] : []),
     { key: 'edit', label: 'Edit', icon: <EditOutlined /> },
     {
       key: 'delete',
@@ -152,6 +155,10 @@ export default function Projects() {
   ]);
 
   const handleMenuClick = (project, key) => {
+    if (key === 'rules') {
+      navigate(`/projects/${project.id}/rules`);
+      return;
+    }
     if (key === 'edit') {
       openEdit(project);
       return;

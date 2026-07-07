@@ -66,6 +66,15 @@ public class ProjectController {
         return mapper.toProjectResponse(project);
     }
 
+    @GetMapping("/{projectId}/rules")
+    public ProjectRestMapper.ProjectRulesResponse getRules(
+            @PathVariable UUID projectId,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireProjectRulesEdit(projectId, user);
+        return mapper.toProjectRulesResponse(projectQueryUseCase.get(mapper.toGetProjectQuery(projectId)));
+    }
+
     @PatchMapping("/{projectId}")
     public ProjectResponse update(
             @PathVariable UUID projectId,
@@ -80,6 +89,18 @@ public class ProjectController {
             throw new ForbiddenException("Only ADMIN can change project team");
         }
         return mapper.toProjectResponse(projectCommandUseCase.update(mapper.toUpdateProjectCommand(projectId, request)));
+    }
+
+    @PatchMapping("/{projectId}/rules")
+    public ProjectRestMapper.ProjectRulesResponse updateRules(
+            @PathVariable UUID projectId,
+            @RequestBody ProjectRulesUpdateRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireProjectRulesEdit(projectId, user);
+        return mapper.toProjectRulesResponse(
+                projectCommandUseCase.updateRules(mapper.toUpdateProjectRulesCommand(projectId, request))
+        );
     }
 
     @PostMapping("/{projectId}/archive")

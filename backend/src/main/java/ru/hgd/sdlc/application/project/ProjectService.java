@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectCommand;
+import ru.hgd.sdlc.application.project.command.UpdateProjectRulesCommand;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueryUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -14,6 +15,7 @@ import ru.hgd.sdlc.application.project.query.ListProjectsQuery;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRulesMaterializationPolicy;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -79,6 +81,8 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         project.setRepoUrl(repoUrl);
         project.setDefaultBranch(defaultBranch);
         project.setTeamId(command.teamId());
+        project.setRulesMarkdown(null);
+        project.setRulesMaterializationPolicy(ProjectRulesMaterializationPolicy.REPO_DEFINED);
         project.setStatus(ProjectStatus.ACTIVE);
         project.setCreatedAt(now);
         project.setUpdatedAt(now);
@@ -169,6 +173,33 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         archive(new ArchiveProjectCommand(projectId));
     }
 
+    @Override
+    @Transactional
+    public ProjectResult updateRules(UpdateProjectRulesCommand command) {
+        if (command == null) {
+            throw new ValidationException("Request body is required");
+        }
+        UUID projectId = command.projectId();
+        if (projectId == null) {
+            throw new ValidationException("project_id is required");
+        }
+        if (command.resourceVersion() == null) {
+            throw new ValidationException("resource_version is required");
+        }
+
+        Project project = findProject(projectId);
+        if (project.getResourceVersion() != command.resourceVersion()) {
+            throw new ConflictException("resource_version mismatch");
+        }
+
+        String normalizedRulesMarkdown = normalizeMultiline(command.rulesMarkdown());
+        ProjectRulesMaterializationPolicy policy = ProjectRulesMaterializationPolicy.from(command.rulesMaterializationPolicy());
+        project.setRulesMarkdown(normalizedRulesMarkdown);
+        project.setRulesMaterializationPolicy(policy);
+        project.setUpdatedAt(Instant.now());
+        return toResult(repository.save(project));
+    }
+
     private Project findProject(UUID projectId) {
         return repository.findById(projectId)
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
@@ -197,6 +228,8 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getRepoUrl(),
                 project.getDefaultBranch(),
                 project.getTeamId(),
+                project.getRulesMarkdown(),
+                project.getRulesMaterializationPolicy(),
                 project.getStatus(),
                 project.getLastRunId(),
                 project.getCreatedAt(),
@@ -211,5 +244,12 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private String normalizeMultiline(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.isBlank() ? null : value;
     }
 }
