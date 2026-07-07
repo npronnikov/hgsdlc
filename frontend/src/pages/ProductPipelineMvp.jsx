@@ -824,6 +824,7 @@ export default function ProductPipeline() {
   const gateAssigneeRoleRaw = String(currentGate?.assignee_role || '').trim();
   const canActOnCurrentGate = hasHumanGate
     && (isPlatformOperator(user) || !gateAssigneeRoleRaw || userRoles.includes(gateAssigneeRoleRaw));
+  const showsInlineHumanInputPanel = hasHumanInputGate && canActOnCurrentGate;
   const nonProductOwnerGateStatusText = hasHumanGate && !canActOnCurrentGate
     ? `Waiting for ${currentGateAssigneeRoleCopy} ${resolveGateActionLabel(currentGate.gate_kind)} to continue`
     : null;
@@ -877,7 +878,7 @@ export default function ProductPipeline() {
     }
 
     return (
-      <div className={`vp-center-panel vp-live-run-panel ${hasHumanInputGate ? 'is-human-input' : ''}`}>
+      <div className={`vp-center-panel vp-live-run-panel ${showsInlineHumanInputPanel ? 'is-human-input' : ''}`}>
         <Text className="vp-stage-kicker">Pipeline status</Text>
         <Title level={3} className="vp-stage-title">{currentNodeTitle || 'Spinning up delivery pipeline'}</Title>
         <Text className="vp-stage-live-text">{statusText}</Text>
@@ -931,7 +932,7 @@ export default function ProductPipeline() {
         )}
 
         <div
-          className={`vp-stage-center ${isStageVisible ? 'is-visible' : ''} ${hasHumanInputGate ? 'is-human-input-gate' : ''}`}
+          className={`vp-stage-center ${isStageVisible ? 'is-visible' : ''} ${showsInlineHumanInputPanel ? 'is-human-input-gate' : ''}`}
           style={isRunningFlow && stageGapHeight !== null ? { '--vp-stage-gap-height': `${stageGapHeight}px` } : undefined}
         >
           {renderCenterContent()}

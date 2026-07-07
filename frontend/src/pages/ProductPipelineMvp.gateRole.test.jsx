@@ -128,4 +128,15 @@ describe('ProductPipeline human_input gate — authorization-based rendering', (
     expect(await screen.findByText(/Waiting for team member input to continue/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Submit input' })).not.toBeInTheDocument();
   });
+
+  it('keeps the run panel compact when the user cannot act on a team-member human-input gate', async () => {
+    authState.user = { roles: ['PRODUCT_OWNER'] };
+    mockApi('TEAM_MEMBER');
+
+    const { container } = renderPage();
+
+    expect(await screen.findByText(/Waiting for team member input to continue/i)).toBeInTheDocument();
+    expect(container.querySelector('.vp-live-run-panel.is-human-input')).toBeNull();
+    expect(container.querySelector('.vp-stage-center.is-human-input-gate')).toBeNull();
+  });
 });
