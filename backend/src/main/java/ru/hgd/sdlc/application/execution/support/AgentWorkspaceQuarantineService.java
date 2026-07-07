@@ -50,22 +50,10 @@ public class AgentWorkspaceQuarantineService {
         if (agent == null) {
             return;
         }
-        String rulesPolicy = settingsService.getRuntimeAgentRulesPolicy(agent);
-        quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
-    }
-
-    public void quarantineCurrentAgentWorkspace(RunEntity run, Path projectRoot, String rulesPolicy) {
-        String agent = resolveRunCodingAgent(run);
-        if (agent == null) {
-            return;
-        }
-        String normalizedRulesPolicy = normalizeRulesPolicy(rulesPolicy);
-        boolean flowHasRules = hasFlowRules(run);
-        boolean quarantineMarkdownRules = shouldQuarantineMarkdownRules(normalizedRulesPolicy, flowHasRules);
         Manifest manifest = readManifest(projectRoot);
         boolean changed = false;
         List<QuarantineMove> moves = new ArrayList<>();
-        for (PathSpec pathSpec : resolveAgentPaths(agent, quarantineMarkdownRules)) {
+        for (PathSpec pathSpec : resolveAgentPaths(agent)) {
             if (pathSpec.quarantineOriginal()) {
                 boolean tracked = isTrackedInGit(projectRoot, pathSpec.relativePath());
                 changed |= quarantineOriginalIfNeeded(manifest, projectRoot, agent, pathSpec.relativePath(), tracked, moves);
@@ -84,15 +72,17 @@ public class AgentWorkspaceQuarantineService {
         }
     }
 
+    public void quarantineCurrentAgentWorkspace(RunEntity run, Path projectRoot, String rulesPolicy) {
+        quarantineCurrentAgentWorkspace(run, projectRoot);
+    }
+
     public void prepareGitCleanView(RunEntity run, Path projectRoot) {
         String agent = resolveRunCodingAgent(run);
         if (agent == null) {
             return;
         }
         restoreInternal(projectRoot, agent, true);
-        String rulesPolicy = normalizeRulesPolicy(settingsService.getRuntimeAgentRulesPolicy(agent));
-        boolean includeMarkdownRules = shouldQuarantineMarkdownRules(rulesPolicy, hasFlowRules(run));
-        assertAgentPathsCleanForGit(projectRoot, agent, includeMarkdownRules);
+        assertAgentPathsCleanForGit(projectRoot, agent);
     }
 
     public void restoreForPublish(RunEntity run, Path projectRoot) {
@@ -126,29 +116,9 @@ public class AgentWorkspaceQuarantineService {
         boolean changed = false;
         changed |= restoreOriginals(projectRoot, manifest, agent, KIND_TRACKED_ORIGINAL, strict);
         changed |= restoreOriginals(projectRoot, manifest, agent, KIND_UNTRACKED_ORIGINAL, strict);
-        // Paths the runtime materialized where the project had no original (e.g. a
-        // freshly created .gigacode with injected skills) must be rolled back to
-        // their initial — absent — state, independent of rules_policy. Otherwise the
-        // flow would leave its own changes in the agent config dir at commit time.
         changed |= deleteRuntimeOwnedPaths(projectRoot, manifest, agent);
-        // The runtime-rules exclusion in .git/info/exclude must not outlive the runtime
-        // view: a leftover entry would hide a later legitimate rules file at the same
-        // path from git status and drop it from publish's `git add -A`.
-        clearRuntimeRulesExclude(projectRoot, strict);
         if (changed) {
             writeManifest(projectRoot, manifest);
-        }
-    }
-
-    private void clearRuntimeRulesExclude(Path projectRoot, boolean strict) {
-        try {
-            RuntimeRulesGitExclude.clear(workspacePort, projectRoot);
-        } catch (IOException ex) {
-            if (strict) {
-                throw new ValidationException(
-                        "Failed to remove runtime rules exclusion from .git/info/exclude in " + projectRoot);
-            }
-            log.warn("Best-effort restore: failed to clear runtime rules git exclude in {}", projectRoot, ex);
         }
     }
 
@@ -169,9 +139,6 @@ public class AgentWorkspaceQuarantineService {
 
         Path sourcePath = projectRoot.resolve(relativePath).normalize();
         if (!workspacePort.exists(sourcePath)) {
-            // No project original to preserve. Record the path as runtime-owned so the
-            // matching restore removes whatever the runtime materializes there and the
-            // path returns to its initial (absent) state — independent of rules_policy.
             return upsertRuntimeOwnedEntry(manifest, agent, relativePath);
         }
 
@@ -366,7 +333,7 @@ public class AgentWorkspaceQuarantineService {
         return changed;
     }
 
-    private void assertAgentPathsCleanForGit(Path projectRoot, String agent, boolean includeMarkdownRules) {
+    private void assertAgentPathsCleanForGit(Path projectRoot, String agent) {
         if (!workspacePort.exists(projectRoot.resolve(".git"))) {
             return;
         }
@@ -374,10 +341,7 @@ public class AgentWorkspaceQuarantineService {
                 "git", "-C", projectRoot.toAbsolutePath().normalize().toString(), "status", "--porcelain", "--"
         ));
         boolean hasPaths = false;
-        for (PathSpec pathSpec : resolveAgentPaths(agent, includeMarkdownRules)) {
-            // Only assert cleanliness for paths that are actually quarantined under the
-            // current policy. Paths left in place (e.g. markdown rules under project_only)
-            // are intentionally untouched and may legitimately be dirty.
+        for (PathSpec pathSpec : resolveAgentPaths(agent)) {
             if (!pathSpec.quarantineOriginal()) {
                 continue;
             }
@@ -511,76 +475,14 @@ public class AgentWorkspaceQuarantineService {
         return null;
     }
 
-    private List<PathSpec> resolveAgentPaths(String codingAgent, boolean includeMarkdownRules) {
+    private List<PathSpec> resolveAgentPaths(String codingAgent) {
         return switch (codingAgent) {
-            case "qwen" -> List.of(
-                    new PathSpec(Path.of(".qwen"), true),
-                    new PathSpec(Path.of("QWEN.md"), includeMarkdownRules),
-                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
-            );
-            case "claude" -> List.of(
-                    new PathSpec(Path.of(".claude"), true),
-                    new PathSpec(Path.of("CLAUDE.md"), includeMarkdownRules),
-                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
-            );
-            case "gigacode" -> List.of(
-                    new PathSpec(Path.of(".gigacode"), true),
-                    new PathSpec(Path.of("GIGACODE.md"), includeMarkdownRules),
-                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
-            );
-            case "codex" -> List.of(
-                    new PathSpec(Path.of(".codex"), true),
-                    new PathSpec(Path.of("CODEX.md"), includeMarkdownRules),
-                    new PathSpec(Path.of("AGENTS.md"), includeMarkdownRules),
-                    new PathSpec(Path.of("AGENT.md"), includeMarkdownRules)
-            );
+            case "qwen" -> List.of(new PathSpec(Path.of(".qwen"), true));
+            case "claude" -> List.of(new PathSpec(Path.of(".claude"), true));
+            case "gigacode" -> List.of(new PathSpec(Path.of(".gigacode"), true));
+            case "codex" -> List.of(new PathSpec(Path.of(".codex"), true));
             default -> List.of();
         };
-    }
-
-    private boolean shouldQuarantineMarkdownRules(String rulesPolicy, boolean flowHasRules) {
-        return switch (rulesPolicy) {
-            case "flow_only" -> true;
-            case "project_only" -> false;
-            case "smart" -> flowHasRules;
-            default -> throw new ValidationException("rules_policy must be flow_only, project_only or smart");
-        };
-    }
-
-    private String normalizeRulesPolicy(String rulesPolicy) {
-        String normalized = TextUtil.normalize(rulesPolicy);
-        if (normalized.isBlank()) {
-            return "smart";
-        }
-        if ("flow_only".equals(normalized) || "project_only".equals(normalized) || "smart".equals(normalized)) {
-            return normalized;
-        }
-        throw new ValidationException("rules_policy must be flow_only, project_only or smart");
-    }
-
-    private boolean hasFlowRules(RunEntity run) {
-        if (run == null) {
-            return false;
-        }
-        String flowJson = TextUtil.trimToNull(run.getFlowSnapshotJson());
-        if (flowJson == null) {
-            return false;
-        }
-        try {
-            Map<?, ?> flow = objectMapper.readValue(flowJson, Map.class);
-            Object refsValue = flow.get("rule_refs");
-            if (!(refsValue instanceof List<?> refs)) {
-                return false;
-            }
-            for (Object ref : refs) {
-                if (ref instanceof String refValue && !refValue.isBlank()) {
-                    return true;
-                }
-            }
-            return false;
-        } catch (Exception ignored) {
-            return false;
-        }
     }
 
     private String resolveRunCodingAgent(RunEntity run) {

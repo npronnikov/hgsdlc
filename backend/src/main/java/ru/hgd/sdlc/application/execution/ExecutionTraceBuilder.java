@@ -20,7 +20,6 @@ public class ExecutionTraceBuilder {
             List<Map<String, Object>> resolvedContext,
             FlowModel flowModel,
             String promptPath,
-            String rulesPath,
             String skillsRoot
     ) {
         Map<String, Object> payload = new LinkedHashMap<>();
@@ -32,11 +31,9 @@ public class ExecutionTraceBuilder {
         payload.put("agent_input", promptPackage.agentInput());
         payload.put("rendered_prompt", promptPackage.prompt());
         payload.put("resolved_context", resolvedContext);
-        payload.put("rule_refs", flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs());
         payload.put("skill_refs", node.getSkillRefs() == null ? List.of() : node.getSkillRefs());
         payload.put("runtime_files", Map.of(
                 "prompt_path", promptPath,
-                "rules_path", rulesPath,
                 "skills_root", skillsRoot
         ));
         return payload;

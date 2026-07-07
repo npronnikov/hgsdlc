@@ -140,8 +140,7 @@ public class AiNodeExecutionService {
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         boolean runtimeWorkspacePrepared = false;
         try {
-            String rulesPolicy = resolveRulesPolicy(strategy.codingAgent());
-            quarantineWorkspace(run, projectRoot, rulesPolicy);
+            quarantineWorkspace(run, projectRoot);
             runtimeWorkspacePrepared = true;
             materializeWorkspaceSettings(run, projectRoot);
             try {
@@ -156,8 +155,7 @@ public class AiNodeExecutionService {
                         workflowProgress,
                         agentSessionSelection.commandMode(),
                         agentSessionSelection.sessionId(),
-                        node.getModel(),
-                        rulesPolicy));
+                        node.getModel()));
             } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
                 throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
             }
@@ -176,7 +174,6 @@ public class AiNodeExecutionService {
                         resolvedContext,
                         flowModel,
                         agentInvocationContext.promptPath().toString(),
-                        agentInvocationContext.rulePath().toString(),
                         agentInvocationContext.skillsRoot().toString()));
         auditTxService.appendAudit(
                 run.getId(),
@@ -472,22 +469,9 @@ public class AiNodeExecutionService {
         }
     }
 
-    /**
-     * Resolves the effective rules policy exactly once per AI-node entry. The value is then
-     * passed to both quarantine and workspace materialization so a settings change made while
-     * the node is running cannot make the two steps disagree.
-     */
-    private String resolveRulesPolicy(String codingAgent) {
+    private void quarantineWorkspace(RunEntity run, Path projectRoot) {
         try {
-            return settingsService.getRuntimeAgentRulesPolicy(codingAgent);
-        } catch (RuntimeException ex) {
-            throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
-        }
-    }
-
-    private void quarantineWorkspace(RunEntity run, Path projectRoot, String rulesPolicy) {
-        try {
-            agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot, rulesPolicy);
+            agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot);
         } catch (ValidationException ex) {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         } catch (RuntimeException ex) {

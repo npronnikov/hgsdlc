@@ -6,9 +6,9 @@ import ru.hgd.sdlc.application.execution.exception.*;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.execution.support.AgentRulesFile;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.application.execution.support.RuntimeRulesGitExclude;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
@@ -43,7 +43,7 @@ public abstract class CodingAgentPort {
      * {@code AGENTS.md}, never {@code CODEX.md}) must override.
      */
     public String rulesFileName() {
-        return codingAgent().toUpperCase(Locale.ROOT) + ".md";
+        return AgentRulesFile.forAgent(codingAgent());
     }
 
     public record MaterializationRequest(
@@ -57,9 +57,37 @@ public abstract class CodingAgentPort {
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
         AgentSessionCommandMode sessionCommandMode,
         String sessionId,
-        String model,
-        String rulesPolicy
-    ) {}
+        String model
+    ) {
+        public MaterializationRequest(
+                RunEntity run,
+                FlowModel flowModel,
+                NodeModel node,
+                NodeExecutionEntity execution,
+                List<Map<String, Object>> resolvedContext,
+                Path projectRoot,
+                Path nodeExecutionRoot,
+                List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
+                AgentSessionCommandMode sessionCommandMode,
+                String sessionId,
+                String model,
+                String rulesPolicy
+        ) {
+            this(
+                    run,
+                    flowModel,
+                    node,
+                    execution,
+                    resolvedContext,
+                    projectRoot,
+                    nodeExecutionRoot,
+                    workflowProgress,
+                    sessionCommandMode,
+                    sessionId,
+                    model
+            );
+        }
+    }
 
     public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
         RunEntity run = request.run();
@@ -69,7 +97,6 @@ public abstract class CodingAgentPort {
         Path nodeExecutionRoot = request.nodeExecutionRoot();
 
         Path root = projectRoot.resolve("." + codingAgent());
-        Path rulesPath = projectRoot.resolve(rulesFileName());
         Path skillsRoot = root.resolve("skills");
         Path promptPath = nodeExecutionRoot.resolve("prompt.md");
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
@@ -79,60 +106,7 @@ public abstract class CodingAgentPort {
         createDirectoriesOrThrow(skillsRoot);
         deleteDirectoryContents(skillsRoot);
 
-        List<RuleVersion> rules = resolveFlowRules(flowModel);
         List<SkillVersion> skills = resolveNodeSkills(flowModel, node);
-        // The policy is resolved once per node entry by the caller and carried in the request,
-        // so quarantine and materialization always see the same value even if an admin edits
-        // the setting mid-node.
-        String rulesPolicy = request.rulesPolicy();
-        boolean hasFlowRules = !rules.isEmpty();
-        boolean hasProjectRules = hasProjectRules(projectRoot);
-        String rulesSource = "none";
-        boolean runInitBeforeLaunch = false;
-
-        if ("flow_only".equals(rulesPolicy)) {
-            if (hasFlowRules) {
-                rulesSource = "flow";
-            }
-        } else if ("project_only".equals(rulesPolicy)) {
-            rulesSource = hasProjectRules ? "project" : "none";
-        } else if ("smart".equals(rulesPolicy)) {
-            if (hasFlowRules) {
-                rulesSource = "flow";
-            } else if (hasProjectRules) {
-                rulesSource = "project";
-            } else {
-                rulesSource = "init";
-                runInitBeforeLaunch = true;
-            }
-        } else {
-            throw new CodingAgentException("RULES_POLICY_INVALID", "Unsupported rules policy: " + rulesPolicy);
-        }
-
-        if ("flow".equals(rulesSource)) {
-            // The runtime rules file must never leak into git snapshots. Exclude it via a
-            // managed block in .git/info/exclude (local-only) instead of the project
-            // .gitignore, which is user-owned and would carry the mutation into the final
-            // publish commit. The block is removed on every project-view restore — a
-            // permanent entry would hide a later legitimate rules file at the same path.
-            ensureRuntimeRulesExcluded(projectRoot);
-            writeFileOrThrow(rulesPath, renderRules(flowModel, rules).getBytes(StandardCharsets.UTF_8));
-        }
-        auditTxService.appendAudit(
-            run.getId(),
-            request.execution().getId(),
-            null,
-            "rules_materialized",
-            ActorType.SYSTEM,
-            "runtime",
-            Map.of(
-                "path", rulesPath.toString(),
-                "rule_refs", flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs(),
-                "rules_policy", rulesPolicy,
-                "rules_source", rulesSource,
-                "checked_paths", List.of("AGENT.md", rulesFileName())
-            )
-        );
 
         for (SkillVersion skill : skills) {
             Path skillDir = skillsRoot.resolve(skill.getCanonicalName());
@@ -186,45 +160,17 @@ public abstract class CodingAgentPort {
             request.sessionId(),
             request.model()
         );
-        String commandScript = runInitBeforeLaunch
-                ? composeInitAndLaunchCommand(promptPackage.prompt(), promptPath, projectRoot, launchCommand, request.model())
-                : launchCommand;
-        List<String> command = toShellCommand(commandScript);
+        List<String> command = toShellCommand(launchCommand);
 
         return new AgentInvocationContext(
             projectRoot,
             command,
             promptPath,
-            rulesPath,
             skillsRoot,
             stdoutPath,
             stderrPath,
             promptPackage
         );
-    }
-
-    private List<RuleVersion> resolveFlowRules(FlowModel flowModel) throws CodingAgentException {
-        String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
-        List<String> refs = flowModel.getRuleRefs() == null ? List.of() : flowModel.getRuleRefs();
-        List<RuleVersion> rules = new ArrayList<>();
-        for (String ref : refs) {
-            if (ref == null || ref.isBlank()) {
-                continue;
-            }
-            RuleVersion rule = ruleRepository.findFirstByCanonicalName(ref)
-                .orElseThrow(() -> new CodingAgentException(
-                    "RULE_NOT_FOUND",
-                    "Rule not found: " + ref
-                ));
-            if (!codingAgent.equals(TextUtil.normalize(rule.getCodingAgent().name()))) {
-                throw new CodingAgentException(
-                    "RULE_PROVIDER_MISMATCH",
-                    "Rule provider must match flow coding_agent " + codingAgent + ": " + ref
-                );
-            }
-            rules.add(rule);
-        }
-        return rules;
     }
 
     private List<SkillVersion> resolveNodeSkills(FlowModel flowModel, NodeModel node) throws CodingAgentException {
@@ -251,31 +197,6 @@ public abstract class CodingAgentPort {
         return skills;
     }
 
-    private String renderRules(FlowModel flowModel, List<RuleVersion> rules) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("# HGSDLC Runtime Rules\n\n");
-        sb.append("flow: ").append(flowModel.getCanonicalName() == null ? flowModel.getId() : flowModel.getCanonicalName()).append("\n");
-        sb.append("coding_agent: ").append(flowModel.getCodingAgent()).append("\n\n");
-        if (rules.isEmpty()) {
-            sb.append("No flow-level rules provided.\n");
-            return sb.toString();
-        }
-        for (RuleVersion rule : rules) {
-            sb.append("## ").append(rule.getCanonicalName()).append("\n\n");
-            sb.append(catalogContentResolver.resolveRuleMarkdown(rule)).append("\n\n");
-        }
-        return sb.toString();
-    }
-
-    private boolean hasProjectRules(Path projectRoot) {
-        if (projectRoot == null) {
-            return false;
-        }
-        Path agentRulesPath = projectRoot.resolve(rulesFileName());
-        Path commonRulesPath = projectRoot.resolve("AGENT.md");
-        return workspacePort.exists(agentRulesPath) || workspacePort.exists(commonRulesPath);
-    }
-
     private void createDirectoriesOrThrow(Path directory) throws CodingAgentException {
         if (directory == null) {
             return;
@@ -295,17 +216,6 @@ public abstract class CodingAgentPort {
             workspacePort.write(path, content == null ? new byte[0] : content);
         } catch (IOException ex) {
             throw new CodingAgentException("AGENT_WORKSPACE_FAILED", "Failed to write file: " + path);
-        }
-    }
-
-    private void ensureRuntimeRulesExcluded(Path projectRoot) throws CodingAgentException {
-        try {
-            RuntimeRulesGitExclude.ensureExcluded(workspacePort, projectRoot, rulesFileName());
-        } catch (IOException ex) {
-            throw new CodingAgentException(
-                    "AGENT_WORKSPACE_FAILED",
-                    "Failed to update git exclude file for runtime rules: " + rulesFileName()
-            );
         }
     }
 
@@ -331,27 +241,6 @@ public abstract class CodingAgentPort {
         String template = settingsService.getRuntimeAgentLaunchCommand(codingAgent());
         String baseCommand = applyCommandTemplate(template, prompt, promptPath, projectRoot, model);
         return appendSessionCommand(baseCommand, sessionCommandMode, sessionId);
-    }
-
-    private String resolveInitCommand(String prompt, Path promptPath, Path projectRoot, String model) {
-        String template = settingsService.getRuntimeAgentInitCommand(codingAgent());
-        return applyCommandTemplate(template, prompt, promptPath, projectRoot, model);
-    }
-
-    private String composeInitAndLaunchCommand(
-            String prompt,
-            Path promptPath,
-            Path projectRoot,
-            String launchCommand,
-            String model
-    ) {
-        String initCommand = resolveInitCommand(prompt, promptPath, projectRoot, model);
-        String sharedRulesPath = shellQuote("AGENTS.md");
-        String agentRulesPath = shellQuote(rulesFileName());
-        String guardScript = "if [ -f " + sharedRulesPath + " ] || [ -f " + agentRulesPath + " ]; then true; "
-                + "else echo 'RULES_NOT_FOUND_AFTER_INIT: agent rules are missing after init (checked AGENTS.md and "
-                + rulesFileName() + ")' >&2; exit 42; fi";
-        return initCommand + " && " + guardScript + " && " + launchCommand;
     }
 
     private String applyCommandTemplate(String template, String prompt, Path promptPath, Path projectRoot, String model) {

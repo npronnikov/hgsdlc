@@ -32,6 +32,13 @@ public class Project {
     @Column(name = "default_branch", nullable = false, length = 255)
     private String defaultBranch;
 
+    @Column(name = "rules_markdown")
+    private String rulesMarkdown;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "rules_materialization_policy", nullable = false, length = 32)
+    private ProjectRulesMaterializationPolicy rulesMaterializationPolicy;
+
     @Column(name = "team_id", nullable = false)
     private UUID teamId;
 
@@ -57,6 +64,9 @@ public class Project {
     void ensureDefaults() {
         if (teamId == null) {
             teamId = DEFAULT_TEAM_ID;
+        }
+        if (rulesMaterializationPolicy == null) {
+            rulesMaterializationPolicy = ProjectRulesMaterializationPolicy.REPO_DEFINED;
         }
     }
 }

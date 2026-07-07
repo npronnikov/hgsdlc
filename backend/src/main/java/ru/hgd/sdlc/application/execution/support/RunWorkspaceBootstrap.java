@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRulesMaterializationPolicy;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -111,6 +112,7 @@ public class RunWorkspaceBootstrap {
                 // Capture the run diff baseline: HEAD right after the work branch is prepared,
                 // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
                 runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
+                materializeProjectRules(run, project, projectRoot);
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());
@@ -162,6 +164,27 @@ public class RunWorkspaceBootstrap {
         auditTxService.appendAudit(
                 run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())
+        );
+    }
+
+    private void materializeProjectRules(RunEntity run, Project project, Path projectRoot) {
+        if (project == null || project.getRulesMaterializationPolicy() != ProjectRulesMaterializationPolicy.PROJECT_DEFINED) {
+            return;
+        }
+        String rulesMarkdown = project.getRulesMarkdown();
+        if (rulesMarkdown == null || rulesMarkdown.isBlank()) {
+            return;
+        }
+        String codingAgent = resolveRunCodingAgent(run);
+        Path rulesPath = projectRoot.resolve(AgentRulesFile.forAgent(codingAgent));
+        workspaceFs.writeFile(rulesPath, rulesMarkdown.getBytes(StandardCharsets.UTF_8));
+        auditTxService.appendAudit(
+                run.getId(), null, null, "project_rules_materialized", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf(
+                        "coding_agent", codingAgent,
+                        "path", rulesPath.toString(),
+                        "policy", ProjectRulesMaterializationPolicy.PROJECT_DEFINED.name()
+                )
         );
     }
 

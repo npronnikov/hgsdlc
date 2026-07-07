@@ -19,7 +19,6 @@ public class SystemSettingStore {
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
-    private static final String DEFAULT_RULES_POLICY = "smart";
     private static final boolean DEFAULT_AGENT_LOGIN_SHELL_ENABLED = true;
     private static final String DEFAULT_CATALOG_REPO_URL = "";
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
@@ -97,7 +96,7 @@ public class SystemSettingStore {
         return repository.findById(agentTemplateLoader.agentRulesPolicyKey(normalizedAgent))
                 .map(SystemSetting::getSettingValue)
                 .map(normalizer::normalizeRulesPolicy)
-                .orElse(DEFAULT_RULES_POLICY);
+                .orElse("smart");
     }
 
     public Optional<SystemSetting> getRuntimeAgentRulesPolicySetting(String codingAgent) {

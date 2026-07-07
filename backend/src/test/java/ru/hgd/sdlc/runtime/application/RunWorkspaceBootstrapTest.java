@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRulesMaterializationPolicy;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.nio.file.Files;
@@ -75,7 +76,6 @@ class RunWorkspaceBootstrapTest {
     void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         SettingsService settingsService = Mockito.mock(SettingsService.class);
-        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn("project_only");
         Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("qwen")).thenReturn(true);
         Mockito.when(settingsService.getRuntimeAgentSettingsJson("qwen")).thenReturn("{\"mode\":\"runtime\"}\n");
 
@@ -123,6 +123,8 @@ class RunWorkspaceBootstrapTest {
                         .repoUrl("https://example.com/repo.git")
                         .defaultBranch("main")
                         .status(ProjectStatus.ACTIVE)
+                        .rulesMarkdown("# Project rules\n")
+                        .rulesMaterializationPolicy(ProjectRulesMaterializationPolicy.PROJECT_DEFINED)
                         .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .build()
@@ -130,6 +132,7 @@ class RunWorkspaceBootstrapTest {
 
         bootstrap.ensureWorkspacePrepared(run);
 
+        Assertions.assertEquals("# Project rules\n", Files.readString(runWorkspaceRoot.resolve("QWEN.md")));
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
         // Run diff baseline is captured from HEAD right after checkout, before any node runs.
         Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "abc123");

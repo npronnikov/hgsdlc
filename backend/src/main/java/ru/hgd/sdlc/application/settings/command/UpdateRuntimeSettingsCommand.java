@@ -8,7 +8,6 @@ public record UpdateRuntimeSettingsCommand(
         String promptLanguage,
         String agentLaunchCommand,
         String agentInitCommand,
-        String rulesPolicy,
         String agentSettingsJson,
         Boolean agentSettingsJsonEnabled,
         Boolean agentLoginShellEnabled,

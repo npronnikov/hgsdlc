@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -67,7 +69,7 @@ class SettingsServiceTest {
     }
 
     @Test
-    void rulesPolicyIsPersistedAndReturnedInRuntimeSettings() {
+    void runtimeSettingsJsonOmitsRulesPolicy() throws Exception {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString()))
@@ -90,50 +92,15 @@ class SettingsServiceTest {
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
-                "project_only",
                 "",
                 false,
                 "tester"
         );
 
-        String key = SettingsService.AGENT_RULES_POLICY_KEY_PREFIX + "qwen";
-        Assertions.assertEquals("project_only", storage.get(key).getSettingValue());
-        Assertions.assertEquals("project_only", service.getRuntimeAgentRulesPolicy("qwen"));
-        Assertions.assertEquals("project_only", service.getRuntimeSettings().rulesPolicy());
-    }
-
-    @Test
-    void rulesPolicyDefaultsToSmartWhenMissing() {
-        Map<String, SystemSetting> storage = new HashMap<>();
-        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
-        Mockito.when(repository.findById(Mockito.anyString()))
-                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
-        Mockito.when(repository.findAll())
-                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
-        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
-                .thenAnswer((invocation) -> {
-                    SystemSetting setting = invocation.getArgument(0);
-                    storage.put(setting.getSettingKey(), setting);
-                    return setting;
-                });
-
-        SettingsService service = newService(repository);
-        service.updateRuntimeSettings(
-                "/tmp/workspace",
-                "qwen",
-                900,
-                false,
-                "en",
-                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
-                "qwen init",
-                null,
-                "",
-                false,
-                "tester"
-        );
-
-        Assertions.assertEquals("smart", service.getRuntimeAgentRulesPolicy("qwen"));
-        Assertions.assertEquals("smart", service.getRuntimeSettings().rulesPolicy());
+        String json = new ObjectMapper()
+                .registerModule(new JavaTimeModule())
+                .writeValueAsString(service.getRuntimeSettings());
+        Assertions.assertFalse(json.contains("rules_policy"));
     }
 
     @Test
@@ -160,7 +127,6 @@ class SettingsServiceTest {
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
-                "flow_only",
                 "",
                 false,
                 "tester"
@@ -196,7 +162,6 @@ class SettingsServiceTest {
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen init",
-                "smart",
                 "",
                 false,
                 true,
@@ -216,7 +181,6 @@ class SettingsServiceTest {
                         "en",
                         "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                         "qwen init",
-                        "smart",
                         "",
                         false,
                         true,
@@ -252,7 +216,6 @@ class SettingsServiceTest {
                 "en",
                 "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
                 "qwen -p \"/init\" --approval-mode yolo",
-                "smart",
                 "",
                 false,
                 false,
@@ -360,7 +323,6 @@ class SettingsServiceTest {
                 "ru",
                 "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
                 "claude -p \"/init\" --permission-mode acceptEdits",
-                "flow_only",
                 "{\"agent\":\"claude\"}",
                 true,
                 "tester2"

@@ -30,7 +30,6 @@ public class SettingsRestMapper {
                 request.promptLanguage(),
                 resolvedAgentLaunchCommand,
                 resolvedAgentInitCommand,
-                request.rulesPolicy(),
                 request.agentSettingsJson(),
                 request.agentSettingsJsonEnabled(),
                 request.agentLoginShellEnabled(),
@@ -76,7 +75,6 @@ public class SettingsRestMapper {
                 settings.promptLanguage(),
                 settings.agentLaunchCommand(),
                 settings.agentInitCommand(),
-                settings.rulesPolicy(),
                 settings.agentSettingsJson(),
                 settings.agentSettingsJsonTemplate(),
                 settings.agentSettingsJsonEnabled(),
@@ -121,7 +119,6 @@ public class SettingsRestMapper {
                 commandResult.codingAgent(),
                 commandResult.agentLaunchCommand(),
                 commandResult.agentInitCommand(),
-                commandResult.rulesPolicy(),
                 commandResult.agentSettingsJson(),
                 commandResult.agentSettingsJsonTemplate(),
                 commandResult.agentSettingsJsonEnabled()

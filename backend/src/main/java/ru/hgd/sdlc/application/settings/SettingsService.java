@@ -89,7 +89,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
                 command.agentInitCommand(),
-                command.rulesPolicy(),
                 command.agentSettingsJson(),
                 command.agentSettingsJsonEnabled(),
                 command.agentLoginShellEnabled(),
@@ -263,18 +262,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.updateRuntimeAgentRulesPolicy(codingAgent, rulesPolicy, actorId);
     }
 
-    public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
-        return systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(codingAgent, enabled, actorId);
-    }
-
-    public SystemSetting updateRuntimeAgentSettingsJson(String codingAgent, String settingsJson, String actorId) {
-        return systemSettingStore.updateRuntimeAgentSettingsJson(codingAgent, settingsJson, actorId);
-    }
-
-    public SystemSetting updateAgentLoginShellEnabled(boolean enabled, String actorId) {
-        return systemSettingStore.updateAgentLoginShellEnabled(enabled, actorId);
-    }
-
     public RuntimeSettings updateRuntimeSettings(
             String workspaceRoot,
             String codingAgent,
@@ -296,10 +283,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 promptLanguage,
                 agentLaunchCommand,
                 agentInitCommand,
-                rulesPolicy,
                 agentSettingsJson,
                 agentSettingsJsonEnabled,
-                null,
                 actorId
         );
     }
@@ -318,6 +303,73 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Boolean agentLoginShellEnabled,
             String actorId
     ) {
+        return updateRuntimeSettings(
+                workspaceRoot,
+                codingAgent,
+                aiTimeoutSeconds,
+                allowParallelRuns,
+                promptLanguage,
+                agentLaunchCommand,
+                agentInitCommand,
+                agentSettingsJson,
+                agentSettingsJsonEnabled,
+                agentLoginShellEnabled,
+                actorId
+        );
+    }
+
+    public SystemSetting updateRuntimeAgentSettingsJsonEnabled(String codingAgent, boolean enabled, String actorId) {
+        return systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(codingAgent, enabled, actorId);
+    }
+
+    public SystemSetting updateRuntimeAgentSettingsJson(String codingAgent, String settingsJson, String actorId) {
+        return systemSettingStore.updateRuntimeAgentSettingsJson(codingAgent, settingsJson, actorId);
+    }
+
+    public SystemSetting updateAgentLoginShellEnabled(boolean enabled, String actorId) {
+        return systemSettingStore.updateAgentLoginShellEnabled(enabled, actorId);
+    }
+
+    public RuntimeSettings updateRuntimeSettings(
+            String workspaceRoot,
+            String codingAgent,
+            int aiTimeoutSeconds,
+            Boolean allowParallelRuns,
+            String promptLanguage,
+            String agentLaunchCommand,
+            String agentInitCommand,
+            String agentSettingsJson,
+            Boolean agentSettingsJsonEnabled,
+            String actorId
+    ) {
+        return updateRuntimeSettings(
+                workspaceRoot,
+                codingAgent,
+                aiTimeoutSeconds,
+                allowParallelRuns,
+                promptLanguage,
+                agentLaunchCommand,
+                agentInitCommand,
+                agentSettingsJson,
+                agentSettingsJsonEnabled,
+                null,
+                actorId
+        );
+    }
+
+    public RuntimeSettings updateRuntimeSettings(
+            String workspaceRoot,
+            String codingAgent,
+            int aiTimeoutSeconds,
+            Boolean allowParallelRuns,
+            String promptLanguage,
+            String agentLaunchCommand,
+            String agentInitCommand,
+            String agentSettingsJson,
+            Boolean agentSettingsJsonEnabled,
+            Boolean agentLoginShellEnabled,
+            String actorId
+    ) {
         return runtimeSettingsAssembler.updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
@@ -326,7 +378,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 promptLanguage,
                 agentLaunchCommand,
                 agentInitCommand,
-                rulesPolicy,
                 agentSettingsJson,
                 agentSettingsJsonEnabled,
                 agentLoginShellEnabled,
@@ -382,7 +433,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String promptLanguage,
             String agentLaunchCommand,
             String agentInitCommand,
-            String rulesPolicy,
             String agentSettingsJson,
             String agentSettingsJsonTemplate,
             boolean agentSettingsJsonEnabled,
@@ -406,6 +456,70 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Instant updatedAt,
             String updatedBy
     ) {
+        public RuntimeSettings(
+                String workspaceRoot,
+                String codingAgent,
+                int aiTimeoutSeconds,
+                boolean allowParallelRuns,
+                String promptLanguage,
+                String agentLaunchCommand,
+                String agentInitCommand,
+                String rulesPolicy,
+                String agentSettingsJson,
+                String agentSettingsJsonTemplate,
+                boolean agentSettingsJsonEnabled,
+                boolean agentLoginShellEnabled,
+                String catalogRepoUrl,
+                String catalogDefaultBranch,
+                boolean catalogVerifyChecksum,
+                String publishMode,
+                String gitSshPrivateKey,
+                String gitSshPublicKey,
+                String gitSshPassphrase,
+                String gitCertificate,
+                String gitCertificateKey,
+                String gitUsername,
+                String gitPasswordOrPat,
+                String scmProvider,
+                String scmApiBaseUrl,
+                String scmApiToken,
+                String localGitUsername,
+                String localGitEmail,
+                Instant updatedAt,
+                String updatedBy
+        ) {
+            this(
+                    workspaceRoot,
+                    codingAgent,
+                    aiTimeoutSeconds,
+                    allowParallelRuns,
+                    promptLanguage,
+                    agentLaunchCommand,
+                    agentInitCommand,
+                    agentSettingsJson,
+                    agentSettingsJsonTemplate,
+                    agentSettingsJsonEnabled,
+                    agentLoginShellEnabled,
+                    catalogRepoUrl,
+                    catalogDefaultBranch,
+                    catalogVerifyChecksum,
+                    publishMode,
+                    gitSshPrivateKey,
+                    gitSshPublicKey,
+                    gitSshPassphrase,
+                    gitCertificate,
+                    gitCertificateKey,
+                    gitUsername,
+                    gitPasswordOrPat,
+                    scmProvider,
+                    scmApiBaseUrl,
+                    scmApiToken,
+                    localGitUsername,
+                    localGitEmail,
+                    updatedAt,
+                    updatedBy
+            );
+        }
     }
 
     public record PublishModeOption(
@@ -418,7 +532,6 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String codingAgent,
             String agentLaunchCommand,
             String agentInitCommand,
-            String rulesPolicy,
             String agentSettingsJson,
             String agentSettingsJsonTemplate,
             boolean agentSettingsJsonEnabled

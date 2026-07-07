@@ -280,7 +280,6 @@ class AiNodeExecutionServiceTest {
         Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
                 runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
-        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("codex")).thenReturn("project_only");
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
@@ -293,9 +292,10 @@ class AiNodeExecutionServiceTest {
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
         Mockito.verify(agentWorkspaceQuarantineService)
-                .quarantineCurrentAgentWorkspace(run, projectRoot, "project_only");
+                .quarantineCurrentAgentWorkspace(run, projectRoot);
         Mockito.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, projectRoot);
         Mockito.verify(agentWorkspaceQuarantineService).restoreForPublish(run, projectRoot);
+        Mockito.verify(settingsService, Mockito.never()).getRuntimeAgentRulesPolicy(Mockito.anyString());
     }
 
     @Test
@@ -330,7 +330,6 @@ class AiNodeExecutionServiceTest {
         Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
                 runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
-        Mockito.when(settingsService.getRuntimeAgentRulesPolicy("codex")).thenReturn("project_only");
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
