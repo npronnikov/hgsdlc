@@ -21,9 +21,9 @@ import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.domain.catalog.rule.RuleProvider;
-import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
+import ru.hgd.sdlc.domain.catalog.skill.SkillProvider;
+import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
+import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
@@ -42,7 +42,55 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 class BenchmarkServiceTest {
 
     @Test
-    void startRunInfersAgentFromRuleArtifacts() {
+    void createCaseRejectsRuleArtifactType() {
+        BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
+        RuleRepository ruleRepository = Mockito.mock(RuleRepository.class);
+        ExecutionRunRepository runtimeRunRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateInstanceRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
+        RunLifecycleService runLifecycleService = Mockito.mock(RunLifecycleService.class);
+        GateDecisionService gateDecisionService = Mockito.mock(GateDecisionService.class);
+        ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
+        BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        TaskExecutor taskExecutor = Runnable::run;
+        BenchmarkService service = new BenchmarkService(
+                benchmarkRepository,
+                projectRepository,
+                skillRepository,
+                ruleRepository,
+                runtimeRunRepository,
+                gateInstanceRepository,
+                runStateTxService,
+                runLifecycleService,
+                gateDecisionService,
+                runtimeCommandService,
+                diffService,
+                settingsService,
+                new ObjectMapper(),
+                taskExecutor,
+                fixedClock()
+        );
+
+        UUID projectId = UUID.randomUUID();
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(Project.builder()
+                .id(projectId)
+                .name("demo")
+                .repoUrl("https://example.com/repo.git")
+                .defaultBranch("main")
+                .build()));
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.createCase("Add guard clause", projectId, "rule benchmark", "RULE", "skill-a", null, null, "tester")
+        );
+
+        Assertions.assertEquals("Invalid artifact_type: RULE (expected SKILL)", ex.getMessage());
+    }
+
+    @Test
+    void startRunInfersAgentFromSkillArtifacts() {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
@@ -78,11 +126,11 @@ class BenchmarkServiceTest {
         UUID projectId = UUID.randomUUID();
         BenchmarkCaseEntity benchCase = BenchmarkCaseEntity.builder()
                 .id(caseId)
-                .name("rule benchmark")
+                .name("skill benchmark")
                 .instruction("Add guard clause")
                 .projectId(projectId)
-                .artifactType("RULE")
-                .artifactId("rule-a")
+                .artifactType("SKILL")
+                .artifactId("skill-a")
                 .artifactBType(null)
                 .artifactBId(null)
                 .createdBy("tester")
@@ -94,21 +142,24 @@ class BenchmarkServiceTest {
                 .repoUrl("https://example.com/repo.git")
                 .defaultBranch("main")
                 .build();
-        RuleVersion ruleA = RuleVersion.builder()
+        SkillVersion skillA = SkillVersion.builder()
                 .id(UUID.randomUUID())
-                .ruleId("rule-a")
-                .canonicalName("rule-a@1.0")
-                .codingAgent(RuleProvider.GIGACODE)
-                .status(RuleStatus.PUBLISHED)
+                .skillId("skill-a")
+                .canonicalName("skill-a@1.0")
+                .name("Skill A")
+                .description("skill")
+                .codingAgent(SkillProvider.GIGACODE)
+                .skillMarkdown("# Skill A")
+                .status(SkillStatus.PUBLISHED)
                 .build();
 
         Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
-        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
-                Mockito.eq("rule-a"),
-                Mockito.any(RuleStatus.class)
-        )).thenReturn(Optional.of(ruleA));
+        Mockito.when(skillRepository.findFirstBySkillIdAndStatusOrderBySavedAtDesc(
+                Mockito.eq("skill-a"),
+                Mockito.any(SkillStatus.class)
+        )).thenReturn(Optional.of(skillA));
         Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
@@ -155,11 +206,11 @@ class BenchmarkServiceTest {
         UUID projectId = UUID.randomUUID();
         BenchmarkCaseEntity benchCase = BenchmarkCaseEntity.builder()
                 .id(caseId)
-                .name("rule benchmark")
+                .name("skill benchmark")
                 .instruction("Add guard clause")
                 .projectId(projectId)
-                .artifactType("RULE")
-                .artifactId("rule-a")
+                .artifactType("SKILL")
+                .artifactId("skill-a")
                 .createdBy("tester")
                 .createdAt(Instant.now())
                 .build();
@@ -169,21 +220,24 @@ class BenchmarkServiceTest {
                 .repoUrl("https://example.com/repo.git")
                 .defaultBranch("main")
                 .build();
-        RuleVersion ruleA = RuleVersion.builder()
+        SkillVersion skillA = SkillVersion.builder()
                 .id(UUID.randomUUID())
-                .ruleId("rule-a")
-                .canonicalName("rule-a@1.0")
-                .codingAgent(RuleProvider.GIGACODE)
-                .status(RuleStatus.PUBLISHED)
+                .skillId("skill-a")
+                .canonicalName("skill-a@1.0")
+                .name("Skill A")
+                .description("skill")
+                .codingAgent(SkillProvider.GIGACODE)
+                .skillMarkdown("# Skill A")
+                .status(SkillStatus.PUBLISHED)
                 .build();
 
         Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
-        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
-                Mockito.eq("rule-a"),
-                Mockito.any(RuleStatus.class)
-        )).thenReturn(Optional.of(ruleA));
+        Mockito.when(skillRepository.findFirstBySkillIdAndStatusOrderBySavedAtDesc(
+                Mockito.eq("skill-a"),
+                Mockito.any(SkillStatus.class)
+        )).thenReturn(Optional.of(skillA));
         Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
@@ -227,7 +281,7 @@ class BenchmarkServiceTest {
     }
 
     @Test
-    void startRunRejectsDifferentAgentsForRuleArtifacts() {
+    void startRunRejectsDifferentAgentsForSkillArtifacts() {
         BenchmarkRepository benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
@@ -265,10 +319,10 @@ class BenchmarkServiceTest {
                 .id(caseId)
                 .instruction("Refactor logging")
                 .projectId(projectId)
-                .artifactType("RULE")
-                .artifactId("rule-a")
-                .artifactBType("RULE")
-                .artifactBId("rule-b")
+                .artifactType("SKILL")
+                .artifactId("skill-a")
+                .artifactBType("SKILL")
+                .artifactBId("skill-b")
                 .createdBy("tester")
                 .createdAt(Instant.now())
                 .build();
@@ -278,31 +332,37 @@ class BenchmarkServiceTest {
                 .repoUrl("https://example.com/repo.git")
                 .defaultBranch("main")
                 .build();
-        RuleVersion ruleA = RuleVersion.builder()
+        SkillVersion skillA = SkillVersion.builder()
                 .id(UUID.randomUUID())
-                .ruleId("rule-a")
-                .canonicalName("rule-a@1.0")
-                .codingAgent(RuleProvider.GIGACODE)
-                .status(RuleStatus.PUBLISHED)
+                .skillId("skill-a")
+                .canonicalName("skill-a@1.0")
+                .name("Skill A")
+                .description("skill")
+                .codingAgent(SkillProvider.GIGACODE)
+                .skillMarkdown("# Skill A")
+                .status(SkillStatus.PUBLISHED)
                 .build();
-        RuleVersion ruleB = RuleVersion.builder()
+        SkillVersion skillB = SkillVersion.builder()
                 .id(UUID.randomUUID())
-                .ruleId("rule-b")
-                .canonicalName("rule-b@1.0")
-                .codingAgent(RuleProvider.CLAUDE)
-                .status(RuleStatus.PUBLISHED)
+                .skillId("skill-b")
+                .canonicalName("skill-b@1.0")
+                .name("Skill B")
+                .description("skill")
+                .codingAgent(SkillProvider.CLAUDE)
+                .skillMarkdown("# Skill B")
+                .status(SkillStatus.PUBLISHED)
                 .build();
 
         Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
-        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
-                Mockito.eq("rule-a"),
-                Mockito.any(RuleStatus.class)
-        )).thenReturn(Optional.of(ruleA));
-        Mockito.when(ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(
-                Mockito.eq("rule-b"),
-                Mockito.any(RuleStatus.class)
-        )).thenReturn(Optional.of(ruleB));
+        Mockito.when(skillRepository.findFirstBySkillIdAndStatusOrderBySavedAtDesc(
+                Mockito.eq("skill-a"),
+                Mockito.any(SkillStatus.class)
+        )).thenReturn(Optional.of(skillA));
+        Mockito.when(skillRepository.findFirstBySkillIdAndStatusOrderBySavedAtDesc(
+                Mockito.eq("skill-b"),
+                Mockito.any(SkillStatus.class)
+        )).thenReturn(Optional.of(skillB));
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
@@ -355,11 +415,11 @@ class BenchmarkServiceTest {
         BenchmarkRunEntity sourceRun = BenchmarkRunEntity.builder()
                 .id(sourceRunId)
                 .caseId(caseId)
-                .artifactType(ArtifactType.RULE)
-                .artifactId("rule-a")
+                .artifactType(ArtifactType.SKILL)
+                .artifactId("skill-a")
                 .artifactVersionId(sourceVersionA)
-                .artifactBType(ArtifactType.RULE)
-                .artifactBId("rule-b")
+                .artifactBType(ArtifactType.SKILL)
+                .artifactBId("skill-b")
                 .artifactBVersionId(sourceVersionB)
                 .codingAgent("gigacode")
                 .runAId(sourceRunAId)
@@ -372,10 +432,10 @@ class BenchmarkServiceTest {
                 .id(caseId)
                 .instruction("Case default instruction")
                 .projectId(caseProjectId)
-                .artifactType("RULE")
-                .artifactId("rule-a")
-                .artifactBType("RULE")
-                .artifactBId("rule-b")
+                .artifactType("SKILL")
+                .artifactId("skill-a")
+                .artifactBType("SKILL")
+                .artifactBId("skill-b")
                 .createdBy("tester")
                 .createdAt(Instant.now())
                 .build();
@@ -393,19 +453,25 @@ class BenchmarkServiceTest {
                 .defaultBranch("main")
                 .build();
 
-        RuleVersion ruleA = RuleVersion.builder()
+        SkillVersion skillA = SkillVersion.builder()
                 .id(sourceVersionA)
-                .ruleId("rule-a")
-                .canonicalName("rule-a@1.0")
-                .codingAgent(RuleProvider.GIGACODE)
-                .status(RuleStatus.PUBLISHED)
+                .skillId("skill-a")
+                .canonicalName("skill-a@1.0")
+                .name("Skill A")
+                .description("skill")
+                .codingAgent(SkillProvider.GIGACODE)
+                .skillMarkdown("# Skill A")
+                .status(SkillStatus.PUBLISHED)
                 .build();
-        RuleVersion ruleB = RuleVersion.builder()
+        SkillVersion skillB = SkillVersion.builder()
                 .id(sourceVersionB)
-                .ruleId("rule-b")
-                .canonicalName("rule-b@1.0")
-                .codingAgent(RuleProvider.GIGACODE)
-                .status(RuleStatus.PUBLISHED)
+                .skillId("skill-b")
+                .canonicalName("skill-b@1.0")
+                .name("Skill B")
+                .description("skill")
+                .codingAgent(SkillProvider.GIGACODE)
+                .skillMarkdown("# Skill B")
+                .status(SkillStatus.PUBLISHED)
                 .build();
 
         Mockito.when(benchmarkRepository.findRunById(sourceRunId)).thenReturn(Optional.of(sourceRun));
@@ -413,8 +479,8 @@ class BenchmarkServiceTest {
         Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(sourceProjectId)).thenReturn(Optional.of(sourceProject));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
-        Mockito.when(ruleRepository.findById(sourceVersionA)).thenReturn(Optional.of(ruleA));
-        Mockito.when(ruleRepository.findById(sourceVersionB)).thenReturn(Optional.of(ruleB));
+        Mockito.when(skillRepository.findById(sourceVersionA)).thenReturn(Optional.of(skillA));
+        Mockito.when(skillRepository.findById(sourceVersionB)).thenReturn(Optional.of(skillB));
         Mockito.when(benchmarkRepository.saveRun(Mockito.any(BenchmarkRunEntity.class)))
                 .thenAnswer((inv) -> inv.getArgument(0));
 
@@ -495,7 +561,7 @@ class BenchmarkServiceTest {
                 .runAId(runAId)
                 .runBId(runBId)
                 .artifactId("artifact-a")
-                .artifactType(ArtifactType.RULE)
+                .artifactType(ArtifactType.SKILL)
                 .codingAgent("qwen")
                 .createdBy("tester")
                 .createdAt(Instant.now())
@@ -565,7 +631,7 @@ class BenchmarkServiceTest {
                 .runAId(runAId)
                 .runBId(runBId)
                 .artifactId("artifact-a")
-                .artifactType(ArtifactType.RULE)
+                .artifactType(ArtifactType.SKILL)
                 .codingAgent("qwen")
                 .createdBy("tester")
                 .createdAt(Instant.now())

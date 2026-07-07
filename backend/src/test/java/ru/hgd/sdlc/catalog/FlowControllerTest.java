@@ -78,6 +78,15 @@ class FlowControllerTest {
     }
 
     @Test
+    void rulesCatalogEndpointIsUnavailable() throws Exception {
+        String token = loginAsTestUser();
+
+        mockMvc.perform(get("/api/rules")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().is4xxClientError());
+    }
+
+    @Test
     void saveFlowCreatesVersion() throws Exception {
         String token = loginAsTestUser();
         String flowId = "flow-ctrl-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);

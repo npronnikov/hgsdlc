@@ -127,3 +127,5 @@ databaseChangeLog:
       file: db/changelog/068-runs-launch-source.sql
   - include:
       file: db/changelog/069-team-default-flag.sql
+  - include:
+      file: db/changelog/070-project-rules.sql

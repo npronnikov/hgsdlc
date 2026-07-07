@@ -31,7 +31,7 @@ public class FlowModel {
     @JsonProperty("failure_node_id")
     private String failureNodeId;
 
-    @JsonProperty("rule_refs")
+    @JsonProperty(value = "rule_refs", access = JsonProperty.Access.WRITE_ONLY)
     private List<String> ruleRefs;
 
     @JsonProperty("coding_agent")

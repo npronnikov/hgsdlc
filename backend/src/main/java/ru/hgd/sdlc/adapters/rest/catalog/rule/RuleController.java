@@ -12,7 +12,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/rules")
+@RequestMapping("/api/_legacy/rules")
 public class RuleController {
     private final RuleQueryUseCase ruleQueryUseCase;
     private final RuleCommandUseCase ruleCommandUseCase;

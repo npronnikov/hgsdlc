@@ -130,7 +130,6 @@ class FlowYamlParserTest {
         Assertions.assertNotNull(model.getNodes());
         Assertions.assertEquals(1, model.getNodes().size());
         Assertions.assertEquals("complete", model.getNodes().get(0).getId());
-        Assertions.assertNotNull(model.getRuleRefs()); // normalized to empty list
     }
 
     @Test
@@ -232,10 +231,10 @@ class FlowYamlParserTest {
     }
 
     @Test
-    void ruleRefsNormalizedToEmptyListWhenAbsent() {
+    void serializedFlowOmitsRuleRefsWhenAbsent() throws Exception {
         FlowModel model = parser.parse(terminalOnlyFlowYaml("refs-test"));
-        Assertions.assertNotNull(model.getRuleRefs());
-        Assertions.assertTrue(model.getRuleRefs().isEmpty());
+        String serialized = new ObjectMapper().writeValueAsString(model);
+        Assertions.assertFalse(serialized.contains("rule_refs"));
     }
 
     @Test

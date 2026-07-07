@@ -30,8 +30,6 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.benchmark.*;
-import ru.hgd.sdlc.domain.catalog.rule.RuleStatus;
-import ru.hgd.sdlc.domain.catalog.rule.RuleVersion;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.execution.*;
@@ -557,19 +555,11 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
 
     private ResolvedArtifact resolveArtifact(ArtifactType type, String artifactRef, UUID versionIdOverride) {
         String normalizedRef = normalizeOptional(artifactRef);
-        if (type == ArtifactType.SKILL) {
-            SkillVersion skill = versionIdOverride != null
-                    ? skillRepository.findById(versionIdOverride)
-                            .orElseThrow(() -> new NotFoundException("SkillVersion not found: " + versionIdOverride))
-                    : resolveSkillByReference(normalizedRef);
-            return new ResolvedArtifact(skill.getCanonicalName(), skill.getId());
-        } else {
-            RuleVersion rule = versionIdOverride != null
-                    ? ruleRepository.findById(versionIdOverride)
-                            .orElseThrow(() -> new NotFoundException("RuleVersion not found: " + versionIdOverride))
-                    : resolveRuleByReference(normalizedRef);
-            return new ResolvedArtifact(rule.getCanonicalName(), rule.getId());
-        }
+        SkillVersion skill = versionIdOverride != null
+                ? skillRepository.findById(versionIdOverride)
+                        .orElseThrow(() -> new NotFoundException("SkillVersion not found: " + versionIdOverride))
+                : resolveSkillByReference(normalizedRef);
+        return new ResolvedArtifact(skill.getCanonicalName(), skill.getId());
     }
 
     private void checkAndTransitionToWaitingComparison(BenchmarkRunEntity br) {
@@ -651,14 +641,9 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
             String codingAgent
     ) {
         List<String> skillRefs = new ArrayList<>();
-        List<String> ruleRefs = new ArrayList<>();
 
         if (canonicalName != null) {
-            if (artifactType == ArtifactType.SKILL) {
-                skillRefs.add(canonicalName);
-            } else if (artifactType == ArtifactType.RULE) {
-                ruleRefs.add(canonicalName);
-            }
+            skillRefs.add(canonicalName);
         }
 
         Map<String, HandlerConfig> aiNodeHandlers = new LinkedHashMap<>();
@@ -701,7 +686,6 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 .startNodeId("ai_node")
                 .failureNodeId("end_node")
                 .codingAgent(codingAgent)
-                .ruleRefs(ruleRefs.isEmpty() ? List.of() : ruleRefs)
                 .nodes(List.of(aiNode, approvalNode, terminalNode))
                 .build();
     }
@@ -712,25 +696,14 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         if (normalizedRef == null) {
             throw new ValidationException("artifact_id is required");
         }
-        if (type == ArtifactType.SKILL) {
-            SkillVersion skill;
-            if (artifactVersionId != null) {
-                skill = skillRepository.findById(artifactVersionId)
-                        .orElseThrow(() -> new NotFoundException("SkillVersion not found: " + artifactVersionId));
-            } else {
-                skill = resolveSkillByReference(normalizedRef);
-            }
-            return skill.getCanonicalName();
+        SkillVersion skill;
+        if (artifactVersionId != null) {
+            skill = skillRepository.findById(artifactVersionId)
+                    .orElseThrow(() -> new NotFoundException("SkillVersion not found: " + artifactVersionId));
         } else {
-            RuleVersion rule;
-            if (artifactVersionId != null) {
-                rule = ruleRepository.findById(artifactVersionId)
-                        .orElseThrow(() -> new NotFoundException("RuleVersion not found: " + artifactVersionId));
-            } else {
-                rule = resolveRuleByReference(normalizedRef);
-            }
-            return rule.getCanonicalName();
+            skill = resolveSkillByReference(normalizedRef);
         }
+        return skill.getCanonicalName();
     }
 
     private String resolveEffectiveCodingAgent(
@@ -762,12 +735,8 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         if (type == null || artifactRef == null) {
             return null;
         }
-        if (type == ArtifactType.SKILL) {
-            SkillVersion skill = resolveSkillByReference(artifactRef);
-            return skill.getCodingAgent() == null ? null : skill.getCodingAgent().name().toLowerCase(Locale.ROOT);
-        }
-        RuleVersion rule = resolveRuleByReference(artifactRef);
-        return rule.getCodingAgent() == null ? null : rule.getCodingAgent().name().toLowerCase(Locale.ROOT);
+        SkillVersion skill = resolveSkillByReference(artifactRef);
+        return skill.getCodingAgent() == null ? null : skill.getCodingAgent().name().toLowerCase(Locale.ROOT);
     }
 
     private SkillVersion resolveSkillByReference(String artifactRef) {
@@ -787,31 +756,14 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         throw new NotFoundException("Skill not found in catalog: " + artifactRef);
     }
 
-    private RuleVersion resolveRuleByReference(String artifactRef) {
-        var byId = ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(artifactRef, RuleStatus.PUBLISHED)
-                .or(() -> ruleRepository.findFirstByRuleIdAndStatusOrderBySavedAtDesc(artifactRef, RuleStatus.DRAFT));
-        if (byId.isPresent()) {
-            return byId.get();
-        }
-
-        var byCanonical = ruleRepository.findFirstByCanonicalNameAndStatus(artifactRef, RuleStatus.PUBLISHED)
-                .or(() -> ruleRepository.findFirstByCanonicalNameAndStatus(artifactRef, RuleStatus.DRAFT))
-                .or(() -> ruleRepository.findFirstByCanonicalName(artifactRef));
-        if (byCanonical.isPresent()) {
-            return byCanonical.get();
-        }
-
-        throw new NotFoundException("Rule not found in catalog: " + artifactRef);
-    }
-
     private ArtifactType parseArtifactType(String value) {
         if (value == null || value.isBlank()) {
-            throw new ValidationException("artifact_type is required (SKILL or RULE)");
+            throw new ValidationException("artifact_type is required (SKILL)");
         }
         try {
             return ArtifactType.valueOf(value.trim().toUpperCase());
         } catch (IllegalArgumentException ex) {
-            throw new ValidationException("Invalid artifact_type: " + value + " (expected SKILL or RULE)");
+            throw new ValidationException("Invalid artifact_type: " + value + " (expected SKILL)");
         }
     }
 
