@@ -121,8 +121,7 @@ describe('ProjectRules page', () => {
 
     const editor = screen.getByLabelText('Project rules editor');
     fireEvent.change(editor, { target: { value: '# Updated team rules' } });
-    await user.click(screen.getByRole('combobox'));
-    await user.click(screen.getByText('Project defined'));
+    await user.click(screen.getByRole('button', { name: /Project defined/i }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
@@ -137,6 +136,36 @@ describe('ProjectRules page', () => {
     });
 
     expect(await screen.findByDisplayValue('# Updated team rules')).toBeInTheDocument();
+  });
+
+  it('renders frontmatter as a dedicated block in rules preview', async () => {
+    apiRequest.mockImplementation(async (path, options) => {
+      if (path === '/projects/project-1/rules' && !options) {
+        return {
+          id: 'project-1',
+          rules_markdown: `---
+scope: project-rules
+target_agent: codex
+runtime_file: AGENTS.md
+---
+
+# Project rules
+
+## Delivery
+- keep tests green
+`,
+          rules_materialization_policy: 'PROJECT_DEFINED',
+          resource_version: 3,
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    const { container } = renderRulesPage();
+
+    expect(await screen.findByDisplayValue(/scope: project-rules/)).toBeInTheDocument();
+    expect(container.querySelector('.frontmatter-block')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: 'Project rules' })).toBeInTheDocument();
   });
 
   it('shows project rules action for team member and navigates to dedicated route', async () => {

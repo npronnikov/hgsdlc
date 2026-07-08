@@ -6,13 +6,16 @@ import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
+import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
 import ru.hgd.sdlc.application.project.port.in.ProjectAutonomyQueryUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueryUseCase;
+import ru.hgd.sdlc.domain.catalog.skill.SkillProvider;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
@@ -27,6 +30,7 @@ public class ProjectController {
     private final ExecutionListUseCase executionListUseCase;
     private final ProjectRestMapper mapper;
     private final AuthorizationService authorizationService;
+    private final ProjectRulesTemplateService projectRulesTemplateService;
 
     public ProjectController(
             ProjectQueryUseCase projectQueryUseCase,
@@ -34,7 +38,8 @@ public class ProjectController {
             ProjectCommandUseCase projectCommandUseCase,
             ExecutionListUseCase executionListUseCase,
             ProjectRestMapper mapper,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ProjectRulesTemplateService projectRulesTemplateService
     ) {
         this.projectQueryUseCase = projectQueryUseCase;
         this.projectAutonomyQueryUseCase = projectAutonomyQueryUseCase;
@@ -42,6 +47,7 @@ public class ProjectController {
         this.executionListUseCase = executionListUseCase;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
+        this.projectRulesTemplateService = projectRulesTemplateService;
     }
 
     @GetMapping
@@ -73,6 +79,22 @@ public class ProjectController {
     ) {
         authorizationService.requireProjectRulesEdit(projectId, user);
         return mapper.toProjectRulesResponse(projectQueryUseCase.get(mapper.toGetProjectQuery(projectId)));
+    }
+
+    @GetMapping("/{projectId}/rules/templates/{provider}")
+    public ProjectRulesTemplateResponse getRulesTemplate(
+            @PathVariable UUID projectId,
+            @PathVariable String provider,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireProjectRulesEdit(projectId, user);
+        SkillProvider parsed;
+        try {
+            parsed = SkillProvider.from(provider);
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException("Unsupported provider: " + provider);
+        }
+        return ProjectRulesTemplateResponse.from(projectRulesTemplateService.loadTemplate(parsed));
     }
 
     @PatchMapping("/{projectId}")

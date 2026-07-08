@@ -15,30 +15,10 @@ import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 import { applyCatalogIdInput, applyCatalogScopeChange } from '../utils/catalogIdScope.js';
 import { confirmOrganizationReplacement, hasPublishedOrganizationConflict } from '../utils/catalogPublishGuard.js';
+import { splitMarkdownFrontmatter } from '../utils/frontmatter.js';
 import { v4 as uuidv4 } from 'uuid';
 
 const { Title, Text } = Typography;
-
-const splitFrontmatter = (markdown = '') => {
-  const normalized = markdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const lines = normalized.split('\n');
-  if (lines.length === 0 || lines[0].trim() !== '---') {
-    return { frontmatter: null, body: markdown };
-  }
-  let endIndex = -1;
-  for (let i = 1; i < lines.length; i += 1) {
-    if (lines[i].trim() === '---') {
-      endIndex = i;
-      break;
-    }
-  }
-  if (endIndex === -1) {
-    return { frontmatter: null, body: markdown };
-  }
-  const frontmatter = lines.slice(1, endIndex).join('\n').trimEnd();
-  const body = lines.slice(endIndex + 1).join('\n');
-  return { frontmatter, body };
-};
 
 const codingAgentOptions = [
   { value: 'qwen', label: 'qwen' },
@@ -212,7 +192,7 @@ export default function SkillEditor() {
   const previewRef = useRef(null);
   const isSyncingScroll = useRef(false);
 
-  const previewContent = useMemo(() => splitFrontmatter(editorValue), [editorValue]);
+  const previewContent = useMemo(() => splitMarkdownFrontmatter(editorValue), [editorValue]);
   const normalizePublicationStatus = (publication, status) => (
     publication || (status === 'published' ? 'published' : '')
   );
