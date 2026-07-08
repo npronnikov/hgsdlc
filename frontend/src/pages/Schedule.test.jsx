@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import Schedule from './Schedule.jsx';
 import { apiRequest } from '../api/request.js';
+import {
+  PR_PUBLISH_MODE_TOOLTIP,
+} from '../hooks/usePublishModes.js';
 
 vi.mock('../api/request.js', () => ({
   apiRequest: vi.fn(),
@@ -67,6 +71,9 @@ describe('Schedule page', () => {
       if (path === '/settings/runtime') {
         throw new Error('Only ADMIN and FLOW_CONFIGURATOR can edit settings');
       }
+      if (path === '/settings/publish-modes?context=schedule') {
+        throw new Error('Only ADMIN and FLOW_CONFIGURATOR can view publish modes');
+      }
       throw new Error(`Unexpected API path: ${path}`);
     });
 
@@ -74,5 +81,63 @@ describe('Schedule page', () => {
 
     expect(await screen.findByText('Roadmap')).toBeInTheDocument();
     expect(screen.getByText('nightly-sync')).toBeInTheDocument();
+  });
+
+  it('uses backend publish modes in the create dialog', async () => {
+    const user = userEvent.setup();
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/projects') {
+        return [{ id: 'project-1', name: 'Roadmap', status: 'active', default_branch: 'main' }];
+      }
+      if (path === '/flows') {
+        return [{
+          flow_id: 'flow-1',
+          canonical_name: 'nightly-sync',
+          status: 'published',
+          lifecycle_status: 'active',
+          coding_agent: 'qwen',
+        }];
+      }
+      if (path === '/run-schedules') {
+        return [];
+      }
+      if (path === '/settings/runtime') {
+        return { coding_agent: 'qwen' };
+      }
+      if (path === '/settings/publish-modes?context=schedule') {
+        return {
+          options: [
+            { code: 'branch', label: 'Branch', enabled: true },
+            { code: 'direct_push', label: 'Direct push', enabled: true },
+            { code: 'pr', label: 'PR', enabled: false },
+          ],
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    renderPage();
+
+    await screen.findByText('New schedule');
+    await user.click(screen.getByText('New schedule'));
+
+    const publishModeField = within(screen.getByText('Publish mode').closest('.ant-form-item'));
+    fireEvent.mouseDown(publishModeField.getByRole('combobox'));
+
+    const branchOption = (await screen.findAllByText('Branch'))
+      .find((node) => node.closest('.ant-select-item-option'))
+      ?.closest('.ant-select-item-option');
+    expect(branchOption).toBeInTheDocument();
+    expect(await screen.findByText('Direct push')).toBeInTheDocument();
+    const prOption = (await screen.findAllByText('PR'))
+      .find((node) => node.closest('.ant-select-item-option'))
+      ?.closest('.ant-select-item-option');
+    expect(prOption).toBeInTheDocument();
+    expect(prOption).toHaveClass('ant-select-item-option-disabled');
+    expect(within(prOption).getByText('PR').closest('.publish-mode-option-label--disabled')).toBeInTheDocument();
+    const prBadge = within(prOption).getByLabelText(PR_PUBLISH_MODE_TOOLTIP);
+    await user.hover(prBadge);
+    expect(await screen.findByText(PR_PUBLISH_MODE_TOOLTIP)).toBeInTheDocument();
+    expect(screen.queryByText('Local')).not.toBeInTheDocument();
   });
 });

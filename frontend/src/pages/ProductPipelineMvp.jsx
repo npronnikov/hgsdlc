@@ -11,6 +11,7 @@ import HumanFormViewer, { isHumanForm, validateHumanForm } from '../components/H
 import { v4 as uuidv4 } from 'uuid';
 import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
 import { writeLastRunId } from '../utils/lastRunStorage.js';
+import { getFirstEnabledPublishMode, usePublishModes } from '../hooks/usePublishModes.js';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -323,6 +324,7 @@ export default function ProductPipeline() {
   const [flowNodeOrder, setFlowNodeOrder] = useState([]);
   const [progressMessageIndex, setProgressMessageIndex] = useState(0);
   const [elapsedNowMs, setElapsedNowMs] = useState(() => Date.now());
+  const publishModeOptions = usePublishModes('run_launch');
 
   const [launching, setLaunching] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -594,6 +596,10 @@ export default function ProductPipeline() {
     try {
       const project = projects.find((item) => item.id === selectedProject);
       const targetBranch = String(project?.default_branch || 'main').trim() || 'main';
+      const publishMode = getFirstEnabledPublishMode(publishModeOptions);
+      if (!publishMode) {
+        throw new Error('Publish mode options are not available yet');
+      }
       const idempotencyKey = uuidv4();
       const [flowDetails, runResponse] = await Promise.all([
         apiRequest(`/flows/${selectedFlow}`),
@@ -605,7 +611,7 @@ export default function ProductPipeline() {
             flow_canonical_name: flowRecord.canonical_name,
             feature_request: task.trim(),
             ai_session_mode: 'isolated_attempt_sessions',
-            publish_mode: 'branch',
+            publish_mode: publishMode,
           }),
         }),
       ]);

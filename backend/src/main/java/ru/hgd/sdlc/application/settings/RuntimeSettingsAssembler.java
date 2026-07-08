@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -101,19 +102,16 @@ public class RuntimeSettingsAssembler {
     @Transactional(readOnly = true)
     public List<SettingsService.PublishModeOption> listAvailablePublishModes(String contextRaw) {
         String context = contextRaw == null ? "" : contextRaw.trim().toLowerCase(Locale.ROOT);
-        boolean includeLocal = "debug".equals(context);
+        boolean debugContext = "debug".equals(context);
         boolean prAvailable = isPrPublishModeAvailable();
         List<SettingsService.PublishModeOption> options = new ArrayList<>();
-        if (includeLocal) {
-            options.add(new SettingsService.PublishModeOption("local", "Local (commit only)"));
-        }
-        options.add(new SettingsService.PublishModeOption("branch", includeLocal ? "Branch (push branch)" : "Branch"));
-        options.add(new SettingsService.PublishModeOption(
-                "direct_push",
-                includeLocal ? "Direct Push (target branch)" : "Direct Push"
-        ));
-        if (prAvailable) {
-            options.add(new SettingsService.PublishModeOption("pr", includeLocal ? "PR (push + create PR)" : "Pull Request"));
+        if (debugContext) {
+            options.add(option(RunPublishMode.LOCAL, true));
+            options.add(option(RunPublishMode.BRANCH, true));
+        } else {
+            options.add(option(RunPublishMode.BRANCH, true));
+            options.add(option(RunPublishMode.DIRECT_PUSH, true));
+            options.add(option(RunPublishMode.PR, prAvailable));
         }
         return List.copyOf(options);
     }
@@ -282,6 +280,10 @@ public class RuntimeSettingsAssembler {
                 systemSettingStore.findSetting(SettingsService.CATALOG_SCM_API_TOKEN_KEY)
                         .map(SystemSetting::getSettingValue).orElse(""));
         return !apiBaseUrl.isBlank() && !apiToken.isBlank();
+    }
+
+    private SettingsService.PublishModeOption option(RunPublishMode mode, boolean enabled) {
+        return new SettingsService.PublishModeOption(mode.apiValue(), mode.label(), enabled);
     }
 
     // ── Map extraction helpers ────────────────────────────────────────────────

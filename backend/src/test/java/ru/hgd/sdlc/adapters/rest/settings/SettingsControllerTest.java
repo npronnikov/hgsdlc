@@ -107,7 +107,7 @@ class SettingsControllerTest {
     }
 
     @Test
-    void publishModesEndpointIncludesDirectPush() throws Exception {
+    void publishModesEndpointHidesLocalInRunLaunchContext() throws Exception {
         String token = loginAsTestUser();
 
         mockMvc.perform(get("/api/settings/publish-modes")
@@ -115,8 +115,15 @@ class SettingsControllerTest {
                         .queryParam("context", "run_launch"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
-                .andExpect(jsonPath("$.data.options[*].value")
-                        .value(org.hamcrest.Matchers.hasItem("direct_push")));
+                .andExpect(jsonPath("$.data.options[*].code")
+                        .value(org.hamcrest.Matchers.hasItems("branch", "direct_push", "pr")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='branch')].label")
+                        .value(org.hamcrest.Matchers.hasItem("Branch")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='direct_push')].label")
+                        .value(org.hamcrest.Matchers.hasItem("Direct push")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='pr')].label")
+                        .value(org.hamcrest.Matchers.hasItem("PR")))
+                .andExpect(jsonPath("$.data.options[?(@.code=='local')]").doesNotExist());
     }
 
     @Test

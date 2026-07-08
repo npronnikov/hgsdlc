@@ -63,20 +63,11 @@ public class CreateRunValidator {
     }
 
     public RunPublishMode resolvePublishMode(String rawPublishMode) {
-        String normalized = TextUtil.normalize(TextUtil.trimToNull(rawPublishMode));
-        if ("branch".equals(normalized)) {
-            return RunPublishMode.BRANCH;
+        try {
+            return RunPublishMode.fromApiValue(rawPublishMode);
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException(ex.getMessage());
         }
-        if ("local".equals(normalized)) {
-            return RunPublishMode.LOCAL;
-        }
-        if ("direct_push".equals(normalized)) {
-            return RunPublishMode.DIRECT_PUSH;
-        }
-        if ("pr".equals(normalized)) {
-            return RunPublishMode.PR;
-        }
-        throw new ValidationException("publish_mode must be local, branch, direct_push or pr");
     }
 
     public RunLaunchSource resolveLaunchSource(String rawLaunchSource) {

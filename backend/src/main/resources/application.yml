@@ -65,6 +65,26 @@ runtime:
   # Approximate budget for all execution_context artifact_ref entries with transfer_mode=by_value per node run.
   max-inline-artifact-tokens: 16384
 
+scm:
+  providers:
+    github:
+      default-provider: true
+      default-api-base-url: https://api.github.com
+      ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
+      api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
+    gitea:
+      default-api-base-url: https://api.gitverse.ru
+      ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
+      api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
+    bitbucket:
+      default-api-base-url: ""
+      ui-pr-path: ^/(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
+      api-pr-path: ^/(?:rest/api/1\.0/)?(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
+    bitbucket-cloud:
+      default-api-base-url: https://api.bitbucket.org/2.0
+      ui-pr-path: ^/([^/]+)/([^/]+)/pull-requests/(\d+)$
+      api-pr-path: ^/repositories/([^/]+)/([^/]+)/pullrequests/(\d+)$
+
 ---
 spring:
   config:

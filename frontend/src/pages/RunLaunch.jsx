@@ -11,6 +11,11 @@ import { parse as parseYaml } from 'yaml';
 import { v4 as uuidv4 } from 'uuid';
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 import { writeLastRunId } from '../utils/lastRunStorage.js';
+import {
+  getFirstEnabledPublishMode,
+  toPublishModeSelectOptions,
+  usePublishModes,
+} from '../hooks/usePublishModes.js';
 
 function normalizeAgent(value) {
   const normalized = String(value || '').trim().toLowerCase();
@@ -50,7 +55,6 @@ export default function RunLaunch() {
   const [selectedFlowCanonical, setSelectedFlowCanonical] = useState(null);
   const [launchConfig, setLaunchConfig] = useState(null);
   const [requiredEnvVars, setRequiredEnvVars] = useState([]);
-  const [publishModeOptions, setPublishModeOptions] = useState([{ value: 'branch', label: 'Branch' }]);
   const [outboundHooks, setOutboundHooks] = useState([]);
   const [launching, setLaunching] = useState(false);
   const projectIdValue = Form.useWatch('project_id', form);
@@ -58,22 +62,22 @@ export default function RunLaunch() {
   const featureRequestValue = Form.useWatch('feature_request', form);
   const publishModeValue = Form.useWatch('publish_mode', form);
   const aiSessionModeValue = Form.useWatch('ai_session_mode', form);
+  const publishModeOptions = usePublishModes('run_launch');
+  const publishModeSelectOptions = useMemo(
+    () => toPublishModeSelectOptions(publishModeOptions),
+    [publishModeOptions]
+  );
 
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [projectData, flowData, publishModesData, runtimeSettingsData, outboundHooksData] = await Promise.all([
+        const [projectData, flowData, runtimeSettingsData, outboundHooksData] = await Promise.all([
           apiRequest('/projects'),
           apiRequest('/flows'),
-          apiRequest('/settings/publish-modes?context=run_launch'),
           apiRequest('/settings/runtime').catch(() => null),
           apiRequest('/webhooks/outbound').catch(() => []),
         ]);
         setOutboundHooks(Array.isArray(outboundHooksData) ? outboundHooksData : []);
-        const availableModes = Array.isArray(publishModesData?.options)
-          ? publishModesData.options.filter((item) => item?.value && item?.label)
-          : [];
-        setPublishModeOptions(availableModes.length > 0 ? availableModes : [{ value: 'branch', label: 'Branch' }]);
         const activeProjects = (projectData || []).filter(
           (project) => (project?.status || '').toLowerCase() === 'active'
         );
@@ -101,7 +105,6 @@ export default function RunLaunch() {
           target_branch: initialProject?.default_branch || 'main',
           ai_session_mode: 'isolated_attempt_sessions',
           gate_mode: 'require_all_gates',
-          publish_mode: 'branch',
           pr_commit_strategy: 'squash',
         });
       } catch (err) {
@@ -123,9 +126,10 @@ export default function RunLaunch() {
   }, [selectedProjectId, projects, form]);
 
   useEffect(() => {
-    const availableValues = new Set((publishModeOptions || []).map((item) => item.value));
-    if (publishModeValue && !availableValues.has(publishModeValue)) {
-      form.setFieldValue('publish_mode', publishModeOptions?.[0]?.value || 'branch');
+    const selectedMode = (publishModeOptions || []).find((item) => item.value === publishModeValue);
+    const nextPublishMode = getFirstEnabledPublishMode(publishModeOptions);
+    if ((!publishModeValue || !selectedMode || selectedMode.enabled === false) && nextPublishMode) {
+      form.setFieldValue('publish_mode', nextPublishMode);
       form.setFieldValue('pr_commit_strategy', undefined);
     }
   }, [form, publishModeOptions, publishModeValue]);
@@ -346,10 +350,9 @@ export default function RunLaunch() {
                         label="Publish mode"
                         name="publish_mode"
                         rules={[{ required: true, message: 'Select publish mode' }]}
-                        initialValue="branch"
                       >
                         <Select
-                          options={publishModeOptions}
+                          options={publishModeSelectOptions}
                           onChange={(value) => {
                             if (value === 'pr' && !form.getFieldValue('pr_commit_strategy')) {
                               form.setFieldValue('pr_commit_strategy', 'squash');

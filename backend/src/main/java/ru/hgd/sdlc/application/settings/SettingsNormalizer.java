@@ -42,9 +42,6 @@ public class SettingsNormalizer {
         if (normalized.isBlank()) {
             return DEFAULT_CATALOG_SCM_PROVIDER;
         }
-        if (!normalized.equals("github") && !normalized.equals("gitea")) {
-            throw new ValidationException("scm_provider must be github or gitea");
-        }
         return normalized;
     }
 

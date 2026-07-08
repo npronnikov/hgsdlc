@@ -14,10 +14,12 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
-import ru.hgd.sdlc.application.publication.ScmApiClient;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.publication.port.out.PrResult;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -50,7 +52,8 @@ public class RunPublishService {
     private final ProcessExecutionPort processExecutionPort;
     private final SettingsService settingsService;
     private final TaskExecutor taskExecutor;
-    private final ScmApiClient scmApiClient;
+    private final ScmProviderRegistry scmProviderRegistry;
+    private final ScmPrService scmPrService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final RunBranchSyncService runBranchSyncService;
@@ -65,7 +68,8 @@ public class RunPublishService {
             ProcessExecutionPort processExecutionPort,
             SettingsService settingsService,
             TaskExecutor taskExecutor,
-            ScmApiClient scmApiClient,
+            ScmProviderRegistry scmProviderRegistry,
+            ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
             AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             RunBranchSyncService runBranchSyncService,
@@ -78,7 +82,8 @@ public class RunPublishService {
         this.processExecutionPort = processExecutionPort;
         this.settingsService = settingsService;
         this.taskExecutor = taskExecutor;
-        this.scmApiClient = scmApiClient;
+        this.scmProviderRegistry = scmProviderRegistry;
+        this.scmPrService = scmPrService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.runBranchSyncService = runBranchSyncService;
@@ -179,7 +184,7 @@ public class RunPublishService {
             if (run.getPublishMode() == RunPublishMode.PR) {
                 run = getRun(runId);
                 if (run.getPrStatus() != RunPublishStatus.SUCCEEDED) {
-                    ScmApiClient.PrResult pr = createOrFindPullRequest(run);
+                    PrResult pr = createOrFindPullRequest(run);
                     publishPipelineTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
                 }
             }
@@ -322,9 +327,9 @@ public class RunPublishService {
         }
     }
 
-    private ScmApiClient.PrResult createOrFindPullRequest(RunEntity run) {
+    private PrResult createOrFindPullRequest(RunEntity run) {
         if (TextUtil.trimToNull(run.getPrUrl()) != null && run.getPrNumber() != null) {
-            return new ScmApiClient.PrResult(run.getPrUrl(), run.getPrNumber());
+            return new PrResult(run.getPrUrl(), run.getPrNumber());
         }
         Project project = resolveProject(run.getProjectId());
         String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
@@ -341,8 +346,8 @@ public class RunPublishService {
                     "scm_api_token must be configured to create a pull request"
             );
         }
-        String provider = scmApiClient.normalizeScmProvider(settings.scmProvider());
-        String apiBaseUrl = scmApiClient.normalizeScmApiBaseUrl(provider, settings.scmApiBaseUrl());
+        String provider = scmProviderRegistry.normalizeScmProvider(settings.scmProvider());
+        String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(provider, settings.scmApiBaseUrl());
         if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
             throw new PublishException(
                     "create_pr",
@@ -352,12 +357,13 @@ public class RunPublishService {
         }
 
         try {
-            return scmApiClient.createOrFindPullRequest(
+            return scmPrService.createOrFindPullRequest(
                     repoUrl,
                     run.getTargetBranch(),
                     provider,
                     apiBaseUrl,
                     token,
+                    settings.gitUsername(),
                     run.getWorkBranch(),
                     "Runtime run " + run.getId() + ": " + run.getFlowCanonicalName(),
                     renderPublishPrBody(run)

@@ -246,8 +246,16 @@ public class SettingsController {
             @JsonProperty("scm_api_token") String scmApiToken,
             @JsonProperty("local_git_username") String localGitUsername,
             @JsonProperty("local_git_email") String localGitEmail,
+            @JsonProperty("scm_providers") List<ScmProviderOptionResponse> scmProviders,
             @JsonProperty("updated_at") Instant updatedAt,
             @JsonProperty("updated_by") String updatedBy
+    ) {}
+
+    public record ScmProviderOptionResponse(
+            @JsonProperty("value") String value,
+            @JsonProperty("label") String label,
+            @JsonProperty("default_provider") boolean defaultProvider,
+            @JsonProperty("default_api_base_url") String defaultApiBaseUrl
     ) {}
 
     public record AgentCommandResponse(
@@ -263,8 +271,9 @@ public class SettingsController {
     ) {}
 
     public record PublishModeOptionResponse(
-            @JsonProperty("value") String value,
-            @JsonProperty("label") String label
+            @JsonProperty("code") String code,
+            @JsonProperty("label") String label,
+            @JsonProperty("enabled") boolean enabled
     ) {}
 
     public record CatalogSettingsRequest(

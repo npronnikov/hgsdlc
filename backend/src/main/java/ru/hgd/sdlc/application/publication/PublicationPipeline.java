@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
+import ru.hgd.sdlc.application.publication.port.out.PrResult;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -23,20 +25,20 @@ public class PublicationPipeline {
     private final PublicationRepository publicationRepository;
     private final CatalogYamlWriter catalogYamlWriter;
     private final CatalogGitClient catalogGitClient;
-    private final ScmApiClient scmApiClient;
+    private final ScmPrService scmPrService;
     private final SettingsService settingsService;
 
     public PublicationPipeline(
             PublicationRepository publicationRepository,
             CatalogYamlWriter catalogYamlWriter,
             CatalogGitClient catalogGitClient,
-            ScmApiClient scmApiClient,
+            ScmPrService scmPrService,
             SettingsService settingsService
     ) {
         this.publicationRepository = publicationRepository;
         this.catalogYamlWriter = catalogYamlWriter;
         this.catalogGitClient = catalogGitClient;
-        this.scmApiClient = scmApiClient;
+        this.scmPrService = scmPrService;
         this.settingsService = settingsService;
     }
 
@@ -102,9 +104,17 @@ public class PublicationPipeline {
 
         job.setStep("create_pr");
         publicationRepository.saveJob(job);
-        ScmApiClient.PrResult prResult = scmApiClient.createPullRequest(
-                settings.repoUrl(), settings.defaultBranch(), settings.scmProvider(),
-                settings.scmApiBaseUrl(), settings.scmApiToken(), branchName, prTitleCanonicalName);
+        PrResult prResult = scmPrService.createOrFindPullRequest(
+                settings.repoUrl(),
+                settings.defaultBranch(),
+                settings.scmProvider(),
+                settings.scmApiBaseUrl(),
+                settings.scmApiToken(),
+                settings.gitUsername(),
+                branchName,
+                "Publish " + prTitleCanonicalName,
+                "Automated publication from SDLC"
+        );
         catalogGitClient.checkoutOrCreateBranch(repoPath, settings.defaultBranch());
         return new PublishResult(commitSha, prResult.url(), prResult.number(), branchName, true);
     }
@@ -126,10 +136,6 @@ public class PublicationPipeline {
             throw new ValidationException("catalog_default_branch is required");
         }
         String normalizedProvider = scmProvider.toLowerCase(Locale.ROOT);
-        if (!ScmApiClient.SCM_PROVIDER_GITHUB.equals(normalizedProvider)
-                && !ScmApiClient.SCM_PROVIDER_GITEA.equals(normalizedProvider)) {
-            throw new ValidationException("scm_provider must be github or gitea");
-        }
         if (scmApiBaseUrl.isBlank()) {
             throw new ValidationException("scm_api_base_url is required for PR mode");
         }

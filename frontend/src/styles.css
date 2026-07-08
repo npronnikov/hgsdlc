@@ -601,6 +601,44 @@ body {
   color: var(--overlay-item-selected-text) !important;
 }
 
+.ant-select-dropdown .ant-select-item-option-disabled {
+  background: var(--surface-3) !important;
+  color: var(--text-muted) !important;
+}
+
+.ant-select-dropdown .ant-select-item-option-disabled:hover {
+  background: var(--surface-3) !important;
+}
+
+.ant-select-dropdown .ant-select-item-option-disabled .publish-mode-option-label--disabled {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+  color: inherit;
+}
+
+.ant-select-dropdown .ant-select-item-option-disabled .publish-mode-option-label__text {
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+}
+
+.ant-select-dropdown .ant-select-item-option-disabled .publish-mode-option-label__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #f59e0b;
+  cursor: help;
+  font-weight: 700;
+}
+
+.ant-select-dropdown .ant-select-item-option-disabled .publish-mode-option-label__badge:hover {
+  color: #fbbf24;
+}
+
 .ant-dropdown .ant-dropdown-menu-item-divider {
   background: var(--overlay-divider) !important;
 }
@@ -5427,6 +5465,32 @@ body {
 :root[data-theme="dark"] .ant-select-dropdown .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
   background: var(--overlay-item-selected-bg) !important;
   color: var(--overlay-item-selected-text) !important;
+}
+
+:root[data-theme="dark"] .ant-select-dropdown .ant-select-item-option-disabled {
+  background: var(--surface-2) !important;
+  color: var(--text-muted) !important;
+}
+
+:root[data-theme="dark"] .ant-select-dropdown .ant-select-item-option-disabled:hover {
+  background: var(--surface-2) !important;
+}
+
+:root[data-theme="dark"] .ant-select-dropdown .ant-select-item-option-disabled .publish-mode-option-label--disabled {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+  color: inherit;
+}
+
+:root[data-theme="dark"] .ant-select-dropdown .ant-select-item-option-disabled .publish-mode-option-label__badge {
+  color: #fbbf24;
+}
+
+:root[data-theme="dark"] .ant-select-dropdown .ant-select-item-option-disabled .publish-mode-option-label__badge:hover {
+  color: #fcd34d;
 }
 
 /* Panels dropdown — selected: no background; hover: matches Recent Runs */

@@ -38,6 +38,11 @@ import {
 import { parse as parseYaml } from 'yaml';
 import { buildEnvObject, collectRequiredEnvVarsFromNodes } from '../utils/envVariables.js';
 import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
+import {
+  getFirstEnabledPublishMode,
+  toPublishModeSelectOptions,
+  usePublishModes,
+} from '../hooks/usePublishModes.js';
 
 const { Text } = Typography;
 
@@ -106,6 +111,7 @@ export default function Schedule() {
   const [projectFilter, setProjectFilter] = useState(null);
   const [searchText, setSearchText] = useState('');
   const [, setRuntimeCodingAgent] = useState(null);
+  const publishModeOptions = usePublishModes('schedule');
   const publishModeValue = Form.useWatch('publish_mode', form);
 
   const flowById = useMemo(
@@ -123,6 +129,10 @@ export default function Schedule() {
   const projectOptions = useMemo(
     () => projects.map((project) => ({ value: project.id, label: project.name })),
     [projects]
+  );
+  const publishModeSelectOptions = useMemo(
+    () => toPublishModeSelectOptions(publishModeOptions),
+    [publishModeOptions]
   );
   const flowOptions = useMemo(() => {
     const options = flows.map((flow) => ({
@@ -180,6 +190,17 @@ export default function Schedule() {
       form.setFieldValue('target_branch', project.default_branch || 'main');
     }
   }, [selectedProjectId, projectById, form]);
+
+  useEffect(() => {
+    if (editingSchedule) {
+      return;
+    }
+    const selectedMode = (publishModeOptions || []).find((item) => item.value === publishModeValue);
+    const nextPublishMode = getFirstEnabledPublishMode(publishModeOptions);
+    if ((!publishModeValue || !selectedMode || selectedMode.enabled === false) && nextPublishMode) {
+      form.setFieldValue('publish_mode', nextPublishMode);
+    }
+  }, [editingSchedule, form, publishModeOptions, publishModeValue]);
 
   useEffect(() => {
     if (!selectedFlowId) {
@@ -287,7 +308,6 @@ export default function Schedule() {
     form.setFieldsValue({
       project_id: selectedProjectId || undefined,
       ai_session_mode: 'isolated_attempt_sessions',
-      publish_mode: 'branch',
       gate_mode: 'require_all_gates',
       overlap_strategy: 'skip',
       timezone: DEFAULT_TIMEZONE,
@@ -319,7 +339,7 @@ export default function Schedule() {
       flow_id: flowId || undefined,
       feature_request: row.feature_request,
       ai_session_mode: 'isolated_attempt_sessions',
-      publish_mode: row.publish_mode || 'branch',
+      publish_mode: row.publish_mode,
       gate_mode: row.gate_mode || 'require_all_gates',
       work_branch: row.work_branch || undefined,
       pr_commit_strategy: row.pr_commit_strategy || 'squash',
@@ -621,15 +641,10 @@ export default function Schedule() {
             <Form.Item
               name="publish_mode"
               label="Publish mode"
-              initialValue="branch"
               rules={[{ required: true, message: 'Select publish mode' }]}
             >
               <Select
-                options={[
-                  { value: 'branch', label: 'Branch' },
-                  { value: 'direct_push', label: 'Direct push' },
-                  { value: 'pr', label: 'PR' },
-                ]}
+                options={publishModeSelectOptions}
               />
             </Form.Item>
 

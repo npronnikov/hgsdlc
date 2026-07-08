@@ -14,9 +14,10 @@ import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.publication.ScmApiClient;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -48,7 +49,8 @@ class RunPublishServiceTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         TaskExecutor taskExecutor = Runnable::run;
-        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
 
@@ -76,7 +78,8 @@ class RunPublishServiceTest {
                 processExecutionPort,
                 settingsService,
                 taskExecutor,
-                scmApiClient,
+                scmProviderRegistry,
+                scmPrService,
                 runWorkspacePaths,
                 quarantineService
         );
@@ -106,7 +109,8 @@ class RunPublishServiceTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         SettingsService settingsService = runtimeSettingsService("token-1");
         TaskExecutor taskExecutor = Runnable::run;
-        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
         AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
 
@@ -128,7 +132,8 @@ class RunPublishServiceTest {
                 processExecutionPort,
                 settingsService,
                 taskExecutor,
-                scmApiClient,
+                scmProviderRegistry,
+                scmPrService,
                 runWorkspacePaths,
                 quarantineService
         );
@@ -156,7 +161,8 @@ class RunPublishServiceTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         SettingsService settingsService = runtimeSettingsService("token-1");
         TaskExecutor taskExecutor = Runnable::run;
-        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
         AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
 
@@ -178,7 +184,8 @@ class RunPublishServiceTest {
                 processExecutionPort,
                 settingsService,
                 taskExecutor,
-                scmApiClient,
+                scmProviderRegistry,
+                scmPrService,
                 runWorkspacePaths,
                 quarantineService
         );
@@ -206,7 +213,8 @@ class RunPublishServiceTest {
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         SettingsService settingsService = runtimeSettingsService("token-1");
         TaskExecutor taskExecutor = Runnable::run;
-        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
         AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
 
@@ -221,7 +229,8 @@ class RunPublishServiceTest {
                 processExecutionPort,
                 settingsService,
                 taskExecutor,
-                scmApiClient,
+                scmProviderRegistry,
+                scmPrService,
                 runWorkspacePaths,
                 quarantineService
         );
@@ -267,7 +276,8 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = new DefaultProcessExecutionAdapter(runRepository);
         TaskExecutor taskExecutor = Runnable::run;
-        ScmApiClient scmApiClient = Mockito.mock(ScmApiClient.class);
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -279,7 +289,8 @@ class RunPublishServiceTest {
                 processExecutionPort,
                 settingsService,
                 taskExecutor,
-                scmApiClient,
+                scmProviderRegistry,
+                scmPrService,
                 runWorkspacePaths,
                 quarantineService
         );
@@ -298,7 +309,8 @@ class RunPublishServiceTest {
             ProcessExecutionPort processExecutionPort,
             SettingsService settingsService,
             TaskExecutor taskExecutor,
-            ScmApiClient scmApiClient,
+            ScmProviderRegistry scmProviderRegistry,
+            ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
             AgentWorkspaceQuarantineService quarantineService
     ) {
@@ -309,7 +321,8 @@ class RunPublishServiceTest {
                 processExecutionPort,
                 settingsService,
                 taskExecutor,
-                scmApiClient,
+                scmProviderRegistry,
+                scmPrService,
                 runWorkspacePaths,
                 quarantineService,
                 Mockito.mock(RunBranchSyncService.class),
