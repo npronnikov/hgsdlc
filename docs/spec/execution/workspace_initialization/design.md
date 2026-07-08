@@ -1,13 +1,18 @@
 ---
-version: "1.0"
-last_updated: 2026-05-31
+version: "2.0"
+last_updated: 2026-07-09
 ---
 
 # Дизайн: Workspace Initialization (Инициализация рабочего пространства)
 
 ## Обзор
 
-Инициализация рабочего пространства выполняется один раз для запуска в `WorkspaceInitService`. Материализация правил и навыков выполняется при каждом входе в AI-ноду внутри стратегии агента (`QwenCodingAgentStrategy`, `ClaudeCodingAgentStrategy` и т.д.). Файловые операции опосредованы `WorkspacePort` для соблюдения гексагональных границ.
+Текущая реализация разделена на два уровня:
+
+1. `RunWorkspaceBootstrap` готовит Run workspace один раз.
+2. `AiNodeExecutionService` + `CodingAgentPort.materializeWorkspace(...)` materialize node-scoped runtime state для каждой AI-ноды.
+
+Старая модель flow-level rules больше не используется.
 
 ---
 
@@ -15,140 +20,143 @@ last_updated: 2026-05-31
 
 | Класс | Ответственность |
 |-------|----------------|
-| `WorkspaceInitService` | Единовременная настройка рабочего пространства: checkout, создание директорий, манифест контекста |
-| `QwenCodingAgentStrategy` | `materializeWorkspace()` — записывает `QWEN.md` + навыки |
-| `ClaudeCodingAgentStrategy` | `materializeWorkspace()` — записывает `CLAUDE.md` + навыки |
-| `GigacodeCodingAgentStrategy` | `materializeWorkspace()` — записывает `GIGACODE.md` + навыки |
-| `WorkspacePort` | Интерфейс: `writeFile`, `readFile`, `fileExists`, `resolveProjectRoot` и др. |
-| `DefaultWorkspaceAdapter` | NIO-реализация `WorkspacePort` |
+| `RunWorkspaceBootstrap` | checkout/worktree, context manifest, `.git/info/exclude`, project rules bootstrap |
+| `AiNodeExecutionService` | orchestration AI execution, quarantine lifecycle, вызов materialization |
+| `CodingAgentPort` | materialize skills/subagents/prompt package для конкретного coding agent |
+| `AgentRulesFile` | mapping coding agent → rules filename |
+| `WorkspacePort` | абстракция над файловой системой |
 
 ---
 
 ## Структура директорий
 
-```
+```text
 <workspaceRoot>/
 └── runs/
     └── <runId>/
-        ├── project/                  ← Рабочее пространство проекта (git checkout)
+        ├── project/                    ← git checkout проекта
         │   ├── .git/
-        │   ├── <AGENT>.md            ← Материализованные правила (например, QWEN.md, CLAUDE.md)
+        │   ├── AGENTS.md               ← project rules для Codex, если policy=PROJECT_DEFINED
+        │   ├── CLAUDE.md / QWEN.md / GIGACODE.md
         │   ├── .<agent>/
-        │   │   └── skills/
-        │   │       └── <canonicalName>/
-        │   │           └── SKILL.md  (или файлы пакета)
-        │   └── <исходный код проекта>
-        └── run/                      ← Артефакты области запуска
-            ├── context/              ← context-manifest.json, файлы контекста выполнения
+        │   │   ├── settings.json       ← optional runtime settings
+        │   │   ├── skills/
+        │   │   │   └── <canonicalName>/
+        │   │   └── agents/             ← provider-specific subagent directory
+        │   └── <project source>
+        └── .hgsdlc/
+            ├── context/
             ├── nodes/
-            │   └── <nodeId>/
-            │       └── attempt-<n>/  ← step-summary.json, логи агента
+            │   └── <nodeId>/attempt-<n>/
             └── logs/
 ```
 
 ---
 
-## Алгоритм инициализации рабочего пространства
+## Bootstrap Run workspace
 
-```
-WorkspaceInitService.initWorkspace(runId, projectId, targetBranch):
+Алгоритм `RunWorkspaceBootstrap.ensureWorkspacePrepared(run)`:
 
-1. Разрешить пути:
-   runWorkspaceRoot = <workspaceRoot>/runs/<runId>
-   projectRoot      = runWorkspaceRoot/project
-   runScopeRoot     = runWorkspaceRoot/run
-
-2. Если projectRoot/.git не существует:
-   git clone <projectRepoUrl> projectRoot
-   git checkout <targetBranch>
-
-3. Создать директории:
-   runScopeRoot/context
-   runScopeRoot/nodes
-   runScopeRoot/logs
-
-4. Записать context-manifest.json в runScopeRoot/context
+```text
+1. resolve runWorkspaceRoot / projectRoot / runScopeRoot
+2. если projectRoot/.git отсутствует:
+   - checkout work branch
+   - append audit checkout_started / checkout_finished
+   - record base HEAD SHA
+   - materialize project rules (если policy=PROJECT_DEFINED)
+   - обновить .git/info/exclude и .gitignore для runtime metadata
+3. создать:
+   - .hgsdlc/context
+   - .hgsdlc/nodes
+   - .hgsdlc/logs
+4. записать context-manifest.json
+5. append audit workspace_prepared
 ```
 
 ---
 
-## Алгоритм материализации правил
+## Materialization project rules
 
-```
-materializeRules(projectRoot, flowModel, rulesPolicy):
+Project rules bootstrap выполняется в `RunWorkspaceBootstrap.materializeProjectRules(...)`.
 
-1. Подготовить директорию .<agent>/
+Условия:
 
-2. Разрешить правила flow из flow.rule_refs (проверить совместимость провайдера)
+- проект существует;
+- `rules_materialization_policy == PROJECT_DEFINED`;
+- `rules_markdown` непустой.
 
-3. Применить rules_policy:
+Тогда runtime пишет markdown в файл, определяемый `AgentRulesFile.forAgent(...)`:
 
-   flow_only:
-     если правила flow существуют → записать <AGENT>.md из объединённого содержимого правил
-                                      rules_source = "flow"
-     иначе                         → rules_source = "none"  (файл не записывается)
+| Агент | Rules file |
+|-------|------------|
+| `claude` | `CLAUDE.md` |
+| `qwen` | `QWEN.md` |
+| `gigacode` | `GIGACODE.md` |
+| `codex` | `AGENTS.md` |
 
-   project_only:
-     если <AGENT>.md или AGENT.md существует в projectRoot
-                          → rules_source = "project"  (без записи)
-     иначе                → rules_source = "none"
-
-   smart:
-     если правила flow существуют → записать <AGENT>.md; rules_source = "flow"
-     иначе если <AGENT>.md или AGENT.md существует → rules_source = "project"
-     иначе:
-       выполнить agent_init_command (блокирующий вызов)
-       если <AGENT>.md или AGENT.md теперь существует → rules_source = "init"
-       иначе → завершить ноду с RULES_NOT_FOUND_AFTER_INIT
-
-4. Аудит: rules_materialized (со значением rules_source)
-```
-
-Имя файла правил по агенту:
-
-| Агент | Файл правил |
-|-------|-----------|
-| Qwen | `QWEN.md` |
-| Claude | `CLAUDE.md` |
-| Gigacode | `GIGACODE.md` |
-| Codex | `CODEX.md` |
+Для `REPO_DEFINED` bootstrap не трогает существующий project rules file.
 
 ---
 
-## Алгоритм материализации навыков
+## Materialization agent settings JSON
 
+Перед запуском AI-ноды `AiNodeExecutionService` вызывает:
+
+```java
+runWorkspaceBootstrap.materializeAgentSettingsJson(run, projectRoot);
 ```
-materializeSkills(projectRoot, nodeModel):
 
-1. Полностью очистить директорию .<agent>/skills/
+Метод:
 
-2. Разрешить node.skill_refs (проверить совместимость провайдера)
-
-3. Для каждого навыка:
-   a. Создать .<agent>/skills/<canonicalName>/
-   b. Если у навыка есть файлы пакета в БД:
-        записать каждый файл по его объявленному относительному пути
-   c. Иначе:
-        записать SKILL.md из markdown-содержимого навыка
-
-4. Аудит: skills_materialized (со списком канонических имён)
-```
+- проверяет, что coding agent поддерживается;
+- читает флаги из `SettingsService`;
+- при включённой опции пишет `.<agent>/settings.json`;
+- добавляет audit `agent_settings_json_materialized`.
 
 ---
 
-## Проектные решения
+## Materialization AI node runtime state
 
-### Решение: Навыки полностью пересоздаются для каждой ноды, без инкрементального diff
-**Выбор:** Полностью очищать директорию навыков и записывать с нуля при каждом входе в AI-ноду.  
-**Обоснование:** Инкрементальный diff (добавить отсутствующие, удалить устаревшие) потребовал бы отслеживания того, какие навыки присутствовали в предыдущей ноде — дополнительное состояние, которое может устареть при доработке. Чистая пересборка всегда корректна, а файлы навыков малы (Markdown), поэтому затраты на I/O пренебрежимы.  
-**Альтернативы:** Diff и патч — отклонено из-за добавленной сложности и риска управления состоянием.
+Алгоритм `CodingAgentPort.materializeWorkspace(request)`:
 
-### Решение: Файл правил перезаписывается при каждом входе из источника flow
-**Выбор:** Для `rules_source = flow` `<AGENT>.md` всегда перезаписывается, даже если содержимое не изменилось.  
-**Обоснование:** Содержимое правил могло измениться между входами в ноды, если бы снимок flow был обновлён (маловероятно на практике, но возможно при горячей перезагрузке или draft-flow). Всегда перезаписывая, гарантируем, что агент получает текущее содержимое без проверки устаревания.  
-**Альтернативы:** Записывать только если содержимое изменилось (сравнение контрольных сумм) — отклонено, так как выгода минимальна и вводит источник путаницы.
+```text
+1. определить:
+   - root = projectRoot/.<agent>
+   - skillsRoot = root/skills
+   - agentsRoot = root/<provider-agents-dir>
+   - promptPath/stdoutPath/stderrPath
+2. создать root и skillsRoot
+3. очистить skillsRoot
+4. resolve node.skill_refs
+5. materialize skill packages в .<agent>/skills/<canonical_name>/*
+6. resolve node.subagent_refs
+7. materialize subagent definitions в provider-specific directory
+8. построить prompt package через AgentPromptBuilder
+9. записать prompt.md
+10. собрать shell command для агента
+```
 
-### Решение: Политика `smart` использует `agent_init_command` как fallback перед ошибкой
-**Выбор:** Выполнять настроенную shell-команду для начальной загрузки конфигурации агента перед объявлением сбоя.  
-**Обоснование:** Некоторые агенты (например, Qwen Code) требуют шага инициализации при первом запуске, создающего их конфигурационный файл. Без этого fallback эти агенты не могли бы использоваться с проектами, которые их предварительно не настраивали. Источник `init` делает путь начальной загрузки явным и проверяемым.  
-**Альтернативы:** Всегда требовать предсуществующей конфигурации проекта (поведение `project_only`) — отклонено, так как нарушает онбординг агента для новых проектов.
+Аудиты:
+
+- `skills_materialized`
+- `subagents_materialized`
+- `prompt_package_built`
+
+---
+
+## Важные решения
+
+### Решение: Project Rules bootstrap делается один раз на уровне Run
+
+**Выбор:** global repo instructions materialize в bootstrap, а не при каждой AI-ноде.  
+**Обоснование:** это project-owned state, а не node-scoped input.
+
+### Решение: Skills и subagents остаются node-scoped
+
+**Выбор:** каждый вход в AI-ноду полностью пересобирает runtime набор skills/subagents.  
+**Обоснование:** это исключает протекание состояния между нодами и упрощает restore/quarantine.
+
+### Решение: Codex читает `AGENTS.md`
+
+**Выбор:** mapping для Codex жёстко указывает `AGENTS.md`.  
+**Обоснование:** CLI Codex не использует `CODEX.md` как runtime rules file.

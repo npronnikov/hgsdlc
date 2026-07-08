@@ -262,8 +262,6 @@ start_node_id: implement
 failure_node_id: failed
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
-rule_refs:
-  - java-backend-rules@1.0     # правила применяются ко всем AI-нодам
 
 nodes:
 
@@ -301,6 +299,8 @@ nodes:
     type: terminal
 ```
 
+Глобальные репозиторные инструкции больше не задаются через `rule_refs` в Flow. Они живут на уровне проекта в `Project Rules` и materialize в rules file выбранного coding agent. Во Flow остаются только node-specific `skill_refs` и `subagent_refs`.
+
 ### Матрица переходов
 
 | Событие | Результат |
@@ -323,7 +323,7 @@ nodes:
 
 ---
 
-## 4. Каталог: как хранятся и управляются Flow, Rule, Skill
+## 4. Каталог и проектные правила: как хранятся и управляются Flow, Skill, Subagent и Project Rules
 
 ### Зачем нужен каталог
 
@@ -347,26 +347,26 @@ stateDiagram-v2
     PUBLISHED --> [*] : Иммутабелен, доступен в каталоге
 ```
 
-### Rule — правила для агента
+### Project Rules — правила проекта для конкретного агента
 
-Rule — это Markdown-документ, который полностью инжектируется в контекст агента для всего flow. Задаёт **ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода.
+Project Rules — это Markdown-документ проекта, который runtime materialize в файл, который реально читает coding agent: `AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode. Он задаёт **ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
 
-**Параметры Rule:**
+**Параметры Project Rules:**
 
 | Поле | Обязательно | Описание |
 |------|:-----------:|----------|
-| `canonical_name` | Да | Уникальный ключ: `имя@версия` |
-| `version` | Да | Semver строка |
-| `kind` | Да | Всегда `rule` |
-| `description` | Нет | Краткое описание назначения |
-| `status` | Да | `draft` / `published` |
-| тело (Markdown) | Да | Сам текст правил |
+| `name` | Да | Имя проекта для шаблона правил |
+| `scope` | Да | Всегда `project-rules` |
+| `target_agent` | Да | Целевой агент: `codex`, `claude`, `qwen`, `gigacode` |
+| `runtime_file` | Да | Файл, в который runtime materialize правила |
+| `description` | Да | Краткое назначение и ограничения репозитория |
+| тело (Markdown) | Да | Основной текст проектных инструкций |
 
-Как связывается с flow: `rule_refs: [java-backend-rules@1.0]` в заголовке flow. Все rule применяются к каждой AI-ноде — агент видит их как «системный контекст».
+Как связывается с runtime: не через Flow YAML, а через страницу проекта `/projects/:projectId/rules`. При policy `PROJECT_DEFINED` runtime пишет этот markdown в целевой rules file; при `REPO_DEFINED` используется файл из репозитория, если он уже существует.
 
 ### Skill — инструкция для конкретной задачи
 
-Skill — Markdown-документ с узкоспециализированной инструкцией. Если Rule отвечает на вопрос «как вообще нужно писать код в этом проекте», то Skill — «как конкретно выполнять эту задачу».
+Skill — Markdown-документ с узкоспециализированной инструкцией. Если Project Rules отвечают на вопрос «как вообще нужно писать код в этом проекте», то Skill — «как конкретно выполнять эту задачу».
 
 **Параметры Skill:**
 
@@ -401,9 +401,10 @@ status: published                # draft | published
 start_node_id: first-step
 failure_node_id: failed-terminal   # terminal-нода для implicit failure transition
 
-# ── ГЛОБАЛЬНЫЕ ПРАВИЛА ───────────────────────────────────────────
-rule_refs:                       # Применяются ко всем AI-нодам
-  - java-backend-rules@1.0
+# ── PROJECT RULES ────────────────────────────────────────────────
+# В Flow не указываются.
+# Repo-wide инструкции задаются на уровне проекта и materialize
+# в AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md
 
 # ── ГЛОБАЛЬНАЯ ПОЛИТИКА ВАЛИДАЦИИ ────────────────────────────────
 fail_on_missing_declared_output: true   # Ошибка если required artifact не создан
@@ -564,11 +565,11 @@ C4Context
     Person(operator, "Operator / Reviewer", "Запускает runs, работает с gates, проверяет результаты")
     Person(admin, "Admin", "Утверждает публикации, управляет настройками")
 
-    System(hgsdlc, "Human Guided SDLC", "Управляемый рантайм для AI coding-агентов.\nВерсионирует flow/skill/rule, исполняет сценарии,\nобеспечивает человеческий контроль и аудит.")
+    System(hgsdlc, "Human Guided SDLC", "Управляемый рантайм для AI coding-агентов.\nВерсионирует flow/skill/subagent, materialize project rules,\nобеспечивает человеческий контроль и аудит.")
 
     System_Ext(agent, "Coding Agent", "AI coding agent — запускается как subprocess\n(Claude Code / Qwen / Gigacode / Codex)")
     System_Ext(gitWorkspace, "Git Workspace", "Проектный git-репозиторий.\nРабочая директория агента.")
-    System_Ext(catalogRepo, "catalog-repo", "Git-каталог с опубликованными\nYAML-артефактами (flow/skill/rule)")
+    System_Ext(catalogRepo, "catalog-repo", "Git-каталог с опубликованными\nYAML-артефактами (flow/skill/subagent)")
     System_Ext(github, "GitHub / GitLab", "Хостинг PR для публикаций\nи финальных merge")
 
     Rel(operator, hgsdlc, "Web UI: runs, gates, артефакты")
@@ -591,8 +592,8 @@ C4Container
     Container(backend, "Backend API", "Java 21 + Spring Boot 3.3", "REST API, runtime-движок, publication pipeline, аутентификация")
     ContainerDb(db, "PostgreSQL 16", "База данных", "Runs, артефакты, gate instances, audit events, publication jobs, catalog versions")
     Container(workspace, "Git Workspace", "Файловая система", "Проектный git-репозиторий.\nАгент пишет сюда код.")
-    Container(catalogGit, "catalog-repo", "Git + YAML", "Иммутабельный каталог flow/skill/rule")
-    Container(agent, "Coding Agent", "CLI subprocess", "AI coding agent (Claude Code / Qwen / Gigacode / Codex).\nЧитает .qwen/QWEN.md и skills/")
+    Container(catalogGit, "catalog-repo", "Git + YAML", "Иммутабельный каталог flow/skill/subagent")
+    Container(agent, "Coding Agent", "CLI subprocess", "AI coding agent (Claude Code / Qwen / Gigacode / Codex).\nЧитает AGENTS.md/CLAUDE.md/QWEN.md/GIGACODE.md и .<agent>/skills/")
 
     Rel(user, frontend, "HTTPS, браузер")
     Rel(frontend, backend, "REST /api/*, Bearer token")
@@ -707,7 +708,7 @@ ru.hgd.sdlc/
 Следствие:
 
 - для Codex нужно использовать только неинтерактивный `codex exec ...`;
-- bootstrap правил нужно обеспечивать через `AGENTS.md` / `CODEX.md` или через materialized flow rules;
+- bootstrap правил нужно обеспечивать через `AGENTS.md` или через project-owned rules с policy `PROJECT_DEFINED`;
 - нельзя проектировать execution path, в котором Codex обязан сначала пройти через `"/init"` внутри headless process.
 - текущий runtime не сохраняет fake `agent_session_id` для первого запуска Codex;
 - rework с `session_policy=resume_previous_session` для Codex временно идёт через `codex exec resume --last`, пока runtime не начнёт сохранять реальный `thread_id`;
@@ -828,19 +829,25 @@ AiNodeExecutor.execute()
   │       transfer_mode=by_ref   → путь в промпт
   │       transfer_mode=by_value → inline content в промпт (лимит 64KB)
   │
-  ├─ 2. CodingAgentStrategy.materializeWorkspace()
-  │       a. rule_refs flow → читает RuleVersion.content → пишет .qwen/QWEN.md
-  │          audit: rules_materialized
-  │       b. skill_refs ноды → читает SkillVersion.content → пишет .qwen/skills/<id>.md
+  ├─ 2. RunWorkspaceBootstrap.ensureWorkspacePrepared()
+  │       a. project rules (policy=PROJECT_DEFINED) → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md
+  │          audit: project_rules_materialized
+  │       b. agent settings json → пишет .<agent>/settings.json (если включено)
+  │          audit: agent_settings_json_materialized
+  │
+  ├─ 3. CodingAgentStrategy.materializeWorkspace()
+  │       a. skill_refs ноды → читает SkillVersion.content → пишет .<agent>/skills/<canonical_name>/*
   │          audit: skills_materialized
+  │       b. subagent_refs ноды → пишет .<agent>/agents/* или эквивалентную директорию провайдера
+  │          audit: subagents_materialized
   │       c. AgentPromptBuilder.build(AgentInput) → итоговый промпт
   │       Реализации: ClaudeCodingAgentStrategy / QwenCodingAgentStrategy /
   │                   GigacodeCodingAgentStrategy / CodexCodingAgentStrategy
   │
-  ├─ 3. DefaultProcessExecutionAdapter.execute(["qwen", ...], workDir)
+  ├─ 4. DefaultProcessExecutionAdapter.execute(["qwen", ...], workDir)
   │       stdout/stderr → .hgsdlc/nodes/<nodeId>/attempt-<n>/agent.*.log
   │
-  └─ 4. validateNodeOutputs()
+  └─ 5. validateNodeOutputs()
           required produced_artifacts → проверить наличие
           required expected_mutations → проверить checksum изменился
           → ArtifactVersionEntity в БД
@@ -931,8 +938,8 @@ PublicationService.dispatchPublish():
   1. git clone <catalog-repo-url>
   2. Сформировать путь:
        flows/<id>/<version>/FLOW.yaml
-       rules/<id>/<version>/RULE.md
        skills/<id>/<version>/SKILL.md
+       subagents/<id>/<version>/<provider-file>
   3. Записать YAML или Markdown
   4. git add + git commit
   5. git push origin <publication-branch>
@@ -948,24 +955,27 @@ catalog-repo/
 │       └── 1.0/
 │           ├── FLOW.yaml
 │           └── metadata.yaml
-├── rules/
-│   └── java-backend-layering-and-validation/
+├── skills/
+│   └── restore-c4-architecture/
 │       └── 1.0/
-│           └── RULE.md
-└── skills/
-    └── restore-c4-architecture/
+│           └── SKILL.md
+└── subagents/
+    └── reviewer/
         └── 1.0/
-            └── SKILL.md
+            └── reviewer.toml
 ```
 
 ### Workspace artifact paths
 
 ```
 <workspace_root>/<project_id>/              ← project root
-├── .qwen/
-│   ├── QWEN.md                             ← конкатенированные rules
-│   └── skills/
-│       └── restore-c4-architecture@1.0.md ← skill файлы
+├── AGENTS.md                               ← project rules для Codex (если policy=PROJECT_DEFINED)
+├── .codex/
+│   ├── skills/
+│   │   └── restore-c4-architecture@1.0/
+│   │       └── SKILL.md
+│   └── agents/
+│       └── reviewer.toml
 ├── .hgsdlc/
 │   └── nodes/
 │       └── <nodeId>/
@@ -1154,7 +1164,7 @@ classDiagram
         note: Claude / Qwen / Gigacode / Codex реализации
     }
 
-    CodingAgentStrategyImpl --> WorkspacePort : пишет .qwen/QWEN.md и skills/
+    CodingAgentStrategyImpl --> WorkspacePort : пишет runtime skills/subagents в .<agent>/
     CodingAgentStrategyImpl --> ProcessExecutionPort : запускает agent subprocess
     GitReviewService --> ProcessExecutionPort : git diff, git status
     RunPublishService --> ProcessExecutionPort : git add, commit, push

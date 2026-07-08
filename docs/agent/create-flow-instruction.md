@@ -1,18 +1,18 @@
-# Инструкция для coding-агента: как делать Flow и Skill в Human Guided SDLC
+# Инструкция для coding-агента: как делать Flow, Skill и Subagent в Human Guided SDLC
 
-Документ собран по текущему проекту и рабочим примерам из `docs/examples`.
-
-Важно: в проекте папка называется `docs/examples` (не `docs/exampes`).
+Документ собран по текущему проекту и рабочим примерам из `docs/aidlc`.
 
 ## 1. Что есть что
 
 - `Flow` — сценарий выполнения задачи (YAML-граф из нод).
-- `Rule` — глобальные правила для всех AI-нод flow.
+- `Project Rules` — проектные инструкции для конкретного coding agent; задаются вне flow и materialize в runtime rules file (`AGENTS.md`, `CLAUDE.md`, `QWEN.md`, `GIGACODE.md`).
 - `Skill` — узкоспециализированная инструкция для конкретной AI-ноды.
+- `Subagent` — специализированный помощник, которого AI-нода может materialize и использовать локально.
 
 Принцип:
-- Rule отвечает на вопрос "как работать в проекте вообще".
+- Project Rules отвечают на вопрос "как работать в проекте вообще".
 - Skill отвечает на вопрос "как выполнить конкретный шаг".
+- Subagent отвечает на вопрос "кому делегировать специализированную подзадачу".
 
 ## Важно про feature_request
 
@@ -28,7 +28,7 @@ ${run.feature_request}
 
 ## 2. Где хранить артефакты
 
-Используй структуру как в `docs/examples`:
+Используй структуру как в `docs/aidlc`:
 
 ```text
 flows/<flow-id>/<version>/
@@ -38,11 +38,16 @@ flows/<flow-id>/<version>/
 skills/<skill-id>/<version>/
   SKILL.md
   metadata.yaml
+
+subagents/<subagent-id>/<version>/
+  <provider-file>
+  metadata.yaml
 ```
 
 Примеры в репозитории:
-- `docs/examples/flows/java-development-flow/1.0/FLOW.yaml`
-- `docs/examples/skills/generate-system-requirements/1.0/SKILL.md`
+- `docs/aidlc/flows/hgdlc-light-development-flow-codex/1.0/FLOW.yaml`
+- `docs/aidlc/skills/hgdlc-implementation-plan-codex/1.0/SKILL.md`
+- `docs/aidlc/subagents/aidlc-codex-code-reviewer/1.0/aidlc-codex-code-reviewer.toml`
 
 ## 3. Как создавать Flow: рабочий алгоритм
 
@@ -69,7 +74,6 @@ skills/<skill-id>/<version>/
 Рекомендуется всегда добавлять:
 
 - `description`
-- `rule_refs`
 - `fail_on_missing_declared_output`
 - `fail_on_missing_expected_mutation`
 
@@ -86,11 +90,16 @@ start_node_id: ai-analyze
 failure_node_id: terminal-fail
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
-rule_refs:
-  - java-backend-coding-standards@1.0
 
 nodes: []
 ```
+
+Важно:
+
+- `rule_refs` больше не поддерживается в Flow.
+- Репозиторные инструкции задаются на уровне проекта через `Project Rules` (`/projects/:projectId/rules`).
+- Для локальных инструкций AI-ноды используй `skill_refs`.
+- Для делегирования специализированным агентам используй `subagent_refs`.
 
 ## Шаг 3. Спроектируй ноды и переходы
 
@@ -432,7 +441,7 @@ source_path: "flows/my-feature-flow/1.0"
 
 ## 4. Полный пример Flow
 
-Пример на основе рабочих паттернов из `docs/examples/flows/*`:
+Пример на основе рабочих паттернов из `docs/aidlc/flows/*`:
 
 ```yaml
 id: feature-with-clarification
@@ -445,8 +454,6 @@ start_node_id: ai-ask
 failure_node_id: terminal-fail
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: false
-rule_refs:
-  - java-backend-coding-standards@1.0
 
 nodes:
   - id: ai-ask
@@ -557,7 +564,6 @@ start_node_id: ai-write
 failure_node_id: terminal-fail
 fail_on_missing_declared_output: true
 fail_on_missing_expected_mutation: true
-rule_refs: []
 
 nodes:
   - id: ai-write
@@ -812,6 +818,9 @@ description: >
 12. Использованы устаревшие поля `max_rework_iterations`, `next_node` или `allow_retry`.
 - Исправление: используй объект handler c `transition`, а для циклов — `max_loop_count`.
 
+13. Использован устаревший `rule_refs` в заголовке flow.
+- Исправление: убери `rule_refs`; глобальные инструкции теперь задаются через `Project Rules`, а node-specific инструкции — через `skill_refs`.
+
 ## 9. Проверочный чеклист перед публикацией
 
 Для Flow:
@@ -843,9 +852,9 @@ description: >
 
 ## 10. Рекомендуемая стратегия для нового агента
 
-1. Скопируй ближайший пример из `docs/examples/flows/*` или `docs/examples/skills/*`.
+1. Скопируй ближайший пример из `docs/aidlc/flows/*`, `docs/aidlc/skills/*` или `docs/aidlc/subagents/*`.
 2. Переименуй `id`, `canonical_name`, `title`, `description`.
-3. Адаптируй `instruction` и `skill_refs` под задачу.
+3. Адаптируй `instruction`, `skill_refs` и при необходимости `subagent_refs` под задачу.
 4. Проверь переходы и контракты артефактов.
 5. Убедись, что все handlers в объектной форме и у всех циклов на `ai`/`command` нодах есть `max_loop_count`.
 6. Только после этого публикуй.
