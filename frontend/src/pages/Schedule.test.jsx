@@ -5,7 +5,6 @@ import userEvent from '@testing-library/user-event';
 import Schedule from './Schedule.jsx';
 import { apiRequest } from '../api/request.js';
 import {
-  DISABLED_PUBLISH_MODE_TOOLTIP,
   PR_PUBLISH_MODE_TOOLTIP,
 } from '../hooks/usePublishModes.js';
 
@@ -111,7 +110,6 @@ describe('Schedule page', () => {
             { code: 'branch', label: 'Branch', enabled: true },
             { code: 'direct_push', label: 'Direct push', enabled: true },
             { code: 'pr', label: 'PR', enabled: false },
-            { code: 'local', label: 'Local', enabled: false },
           ],
         };
       }
@@ -140,14 +138,6 @@ describe('Schedule page', () => {
     const prBadge = within(prOption).getByLabelText(PR_PUBLISH_MODE_TOOLTIP);
     await user.hover(prBadge);
     expect(await screen.findByText(PR_PUBLISH_MODE_TOOLTIP)).toBeInTheDocument();
-    const localOption = (await screen.findAllByText('Local'))
-      .find((node) => node.closest('.ant-select-item-option'))
-      ?.closest('.ant-select-item-option');
-    expect(localOption).toBeInTheDocument();
-    expect(localOption).toHaveClass('ant-select-item-option-disabled');
-    expect(within(localOption).getByText('Local').closest('.publish-mode-option-label--disabled')).toBeInTheDocument();
-    const localBadge = within(localOption).getByLabelText(DISABLED_PUBLISH_MODE_TOOLTIP);
-    await user.hover(localBadge);
-    expect(await screen.findByText(DISABLED_PUBLISH_MODE_TOOLTIP)).toBeInTheDocument();
+    expect(screen.queryByText('Local')).not.toBeInTheDocument();
   });
 });

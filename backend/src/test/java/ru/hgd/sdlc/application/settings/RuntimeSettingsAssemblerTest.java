@@ -12,7 +12,7 @@ import java.util.Optional;
 class RuntimeSettingsAssemblerTest {
 
     @Test
-    void listAvailablePublishModesReturnsAllModesWithEnabledFlagsForRunLaunchContext() {
+    void listAvailablePublishModesHidesLocalInRunLaunchContext() {
         SystemSettingStore store = Mockito.mock(SystemSettingStore.class);
         SettingsNormalizer normalizer = new SettingsNormalizer();
         AgentTemplateLoader loader = new AgentTemplateLoader();
@@ -34,16 +34,16 @@ class RuntimeSettingsAssemblerTest {
         RuntimeSettingsAssembler assembler = new RuntimeSettingsAssembler(store, normalizer, loader);
         List<SettingsService.PublishModeOption> options = assembler.listAvailablePublishModes("run_launch");
 
-        Assertions.assertEquals(List.of("branch", "direct_push", "pr", "local"),
+        Assertions.assertEquals(List.of("branch", "direct_push", "pr"),
                 options.stream().map(SettingsService.PublishModeOption::code).toList());
         Assertions.assertTrue(options.stream().anyMatch(o -> "branch".equals(o.code()) && "Branch".equals(o.label()) && o.enabled()));
         Assertions.assertTrue(options.stream().anyMatch(o -> "direct_push".equals(o.code()) && "Direct push".equals(o.label()) && o.enabled()));
         Assertions.assertTrue(options.stream().anyMatch(o -> "pr".equals(o.code()) && "PR".equals(o.label()) && o.enabled()));
-        Assertions.assertTrue(options.stream().anyMatch(o -> "local".equals(o.code()) && "Local".equals(o.label()) && !o.enabled()));
+        Assertions.assertFalse(options.stream().anyMatch(o -> "local".equals(o.code())));
     }
 
     @Test
-    void listAvailablePublishModesUsesLocalOnlyInDebugContext() {
+    void listAvailablePublishModesShowsLocalOnlyInDebugContext() {
         SystemSettingStore store = Mockito.mock(SystemSettingStore.class);
         SettingsNormalizer normalizer = new SettingsNormalizer();
         AgentTemplateLoader loader = new AgentTemplateLoader();
@@ -51,12 +51,9 @@ class RuntimeSettingsAssemblerTest {
         RuntimeSettingsAssembler assembler = new RuntimeSettingsAssembler(store, normalizer, loader);
         List<SettingsService.PublishModeOption> options = assembler.listAvailablePublishModes("debug");
 
-        Assertions.assertEquals(List.of("local", "branch", "direct_push", "pr"),
+        Assertions.assertEquals(List.of("local"),
                 options.stream().map(SettingsService.PublishModeOption::code).toList());
         Assertions.assertTrue(options.stream().anyMatch(o -> "local".equals(o.code()) && o.enabled()));
-        Assertions.assertTrue(options.stream().anyMatch(o -> "branch".equals(o.code()) && o.enabled()));
-        Assertions.assertTrue(options.stream().anyMatch(o -> "direct_push".equals(o.code()) && !o.enabled()));
-        Assertions.assertTrue(options.stream().anyMatch(o -> "pr".equals(o.code()) && !o.enabled()));
     }
 
     @Test

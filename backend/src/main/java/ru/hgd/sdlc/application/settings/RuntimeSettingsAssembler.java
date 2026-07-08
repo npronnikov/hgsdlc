@@ -119,13 +119,10 @@ public class RuntimeSettingsAssembler {
         if (debugContext) {
             options.add(option(RunPublishMode.LOCAL, true));
             options.add(option(RunPublishMode.BRANCH, true));
-            options.add(option(RunPublishMode.DIRECT_PUSH, false));
-            options.add(option(RunPublishMode.PR, false));
         } else {
             options.add(option(RunPublishMode.BRANCH, true));
             options.add(option(RunPublishMode.DIRECT_PUSH, true));
             options.add(option(RunPublishMode.PR, prAvailable));
-            options.add(option(RunPublishMode.LOCAL, false));
         }
         return List.copyOf(options);
     }
