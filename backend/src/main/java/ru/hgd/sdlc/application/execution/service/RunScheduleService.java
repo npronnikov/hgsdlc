@@ -115,6 +115,7 @@ public class RunScheduleService {
                 .gateMode(gateMode)
                 .workBranch(workBranch)
                 .prCommitStrategy(prCommitStrategy)
+                .branchPrefix(normalizeBranchPrefix(command.branchPrefix()))
                 .envJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()))
                 .outboundHooksJson(toOutboundHooksJson(command.outboundHooks()))
                 .debugMode(Boolean.TRUE.equals(command.debugMode()))
@@ -166,6 +167,7 @@ public class RunScheduleService {
         schedule.setGateMode(gateMode);
         schedule.setWorkBranch(normalizeWorkBranch(command.workBranch(), schedule.getTargetBranch()));
         schedule.setPrCommitStrategy(prCommitStrategy);
+        schedule.setBranchPrefix(normalizeBranchPrefix(command.branchPrefix()));
         schedule.setEnvJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()));
         schedule.setOutboundHooksJson(toOutboundHooksJson(command.outboundHooks()));
         schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
@@ -323,7 +325,8 @@ public class RunScheduleService {
                 parseOutboundHooksJson(schedule.getOutboundHooksJson()),
                 schedule.isDebugMode(),
                 schedule.getId(),
-                scheduledFor
+                scheduledFor,
+                schedule.getBranchPrefix()
         );
     }
 
@@ -359,7 +362,8 @@ public class RunScheduleService {
                 command.outboundHooks(),
                 command.debugMode(),
                 null,
-                null
+                null,
+                command.branchPrefix()
         ));
         parseCron(command.cronExpr());
         parseZone(command.timezone());
@@ -440,6 +444,14 @@ public class RunScheduleService {
 
     private boolean hasActiveRun(UUID scheduleId) {
         return runRepository.existsActiveByScheduleIdAndStatuses(scheduleId, ACTIVE_RUN_STATUSES);
+    }
+
+    private String normalizeBranchPrefix(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String normalizeWorkBranch(String rawWorkBranch, String targetBranch) {

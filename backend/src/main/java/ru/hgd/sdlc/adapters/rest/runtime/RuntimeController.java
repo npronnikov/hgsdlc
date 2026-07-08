@@ -474,7 +474,8 @@ public class RuntimeController {
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
-            @JsonProperty("debug_mode") Boolean debugMode
+            @JsonProperty("debug_mode") Boolean debugMode,
+            @JsonProperty("branch_prefix") String branchPrefix
     ) {}
 
     public record ProjectRunCreateRequest(
@@ -488,7 +489,8 @@ public class RuntimeController {
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
-            @JsonProperty("debug_mode") Boolean debugMode
+            @JsonProperty("debug_mode") Boolean debugMode,
+            @JsonProperty("branch_prefix") String branchPrefix
     ) {}
 
     private RunCreateResponse createRunInternal(
@@ -552,7 +554,8 @@ public class RuntimeController {
                 request.prCommitStrategy(),
                 request.env(),
                 request.outboundHooks(),
-                request.debugMode()
+                request.debugMode(),
+                request.branchPrefix()
         );
     }
 

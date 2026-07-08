@@ -82,7 +82,8 @@ public class ExternalRuntimeController {
                         .toList(),
                 request.debugMode(),
                 null,
-                null
+                null,
+                request.branchPrefix()
         );
 
         RunEntity run = executionCommandUseCase.createRun(command, null);
@@ -113,7 +114,8 @@ public class ExternalRuntimeController {
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") java.util.List<ExternalRunOutboundHookRequest> outboundHooks,
-            @JsonProperty("debug_mode") Boolean debugMode
+            @JsonProperty("debug_mode") Boolean debugMode,
+            @JsonProperty("branch_prefix") String branchPrefix
     ) {}
 
     record ExternalRunOutboundHookRequest(@JsonProperty("hook_id") UUID hookId) {}

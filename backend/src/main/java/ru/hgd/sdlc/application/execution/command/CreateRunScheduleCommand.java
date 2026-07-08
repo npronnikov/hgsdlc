@@ -19,7 +19,8 @@ public record CreateRunScheduleCommand(
         Boolean debugMode,
         String cronExpr,
         String timezone,
-        String overlapStrategy
+        String overlapStrategy,
+        String branchPrefix
 ) {
     public CreateRunScheduleCommand {
         outboundHooks = outboundHooks == null ? List.of() : List.copyOf(outboundHooks);

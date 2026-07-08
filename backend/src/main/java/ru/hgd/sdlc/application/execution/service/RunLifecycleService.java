@@ -224,6 +224,7 @@ public class RunLifecycleService {
                 command.scheduleId(),
                 command.scheduledFor()
         );
+        runStateTxService.recordBranchPrefix(run.getId(), command.branchPrefix());
         hookDispatchService.registerRunHooks(
                 run.getId(),
                 command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()

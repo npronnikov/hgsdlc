@@ -330,6 +330,18 @@ public class RunStateTxService {
         runRepository.save(run);
     }
 
+    /** Сохраняет префикс типа задачи (feature/bugfix/…), заданный при запуске. Идемпотентно. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordBranchPrefix(UUID runId, String branchPrefix) {
+        String value = branchPrefix == null ? null : branchPrefix.trim();
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        RunEntity run = getRun(runId);
+        run.setBranchPrefix(value);
+        runRepository.save(run);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity cancelRun(UUID runId, String actorId) {
         RunEntity run = getRun(runId);

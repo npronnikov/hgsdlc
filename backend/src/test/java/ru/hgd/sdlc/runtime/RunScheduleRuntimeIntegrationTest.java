@@ -67,6 +67,18 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void dispatchedRunInheritsBranchPrefixFromSchedule() {
+        RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        schedule.setBranchPrefix("feature");
+        runScheduleRepository.save(schedule);
+
+        dispatchJob.dispatchDueSchedules();
+
+        RunEntity run = runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).orElseThrow();
+        Assertions.assertEquals("feature", run.getBranchPrefix());
+    }
+
+    @Test
     void startupAfterDowntimeDoesNotBackfillMissedWindows() {
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
         schedule.setNextFireAt(Instant.now().minus(3, ChronoUnit.DAYS));

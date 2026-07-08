@@ -26,7 +26,8 @@ public class RunScheduleRestMapper {
                 request.debugMode(),
                 request.cronExpr(),
                 request.timezone(),
-                request.overlapStrategy()
+                request.overlapStrategy(),
+                request.branchPrefix()
         );
     }
 
@@ -48,6 +49,7 @@ public class RunScheduleRestMapper {
                 schedule.getCronExpr(),
                 schedule.getTimezone(),
                 schedule.getOverlapStrategy() == null ? null : schedule.getOverlapStrategy().apiValue(),
+                schedule.getBranchPrefix(),
                 schedule.getStatus() == null ? null : schedule.getStatus().apiValue(),
                 schedule.isQueueOnePending(),
                 schedule.getLastRunId(),

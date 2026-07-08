@@ -101,7 +101,8 @@ public class RunScheduleController {
             @JsonProperty("debug_mode") Boolean debugMode,
             @JsonProperty("cron_expr") String cronExpr,
             @JsonProperty("timezone") String timezone,
-            @JsonProperty("overlap_strategy") String overlapStrategy
+            @JsonProperty("overlap_strategy") String overlapStrategy,
+            @JsonProperty("branch_prefix") String branchPrefix
     ) {
     }
 
@@ -122,6 +123,7 @@ public class RunScheduleController {
             @JsonProperty("cron_expr") String cronExpr,
             @JsonProperty("timezone") String timezone,
             @JsonProperty("overlap_strategy") String overlapStrategy,
+            @JsonProperty("branch_prefix") String branchPrefix,
             @JsonProperty("status") String status,
             @JsonProperty("queue_one_pending") boolean queueOnePending,
             @JsonProperty("last_run_id") UUID lastRunId,

@@ -66,7 +66,8 @@ class RunScheduleServiceTest {
                 false,
                 "bad cron",
                 "Europe/Moscow",
-                "skip"
+                "skip",
+                null
         );
 
         Assertions.assertThrows(ValidationException.class, () -> service.create(command, null));

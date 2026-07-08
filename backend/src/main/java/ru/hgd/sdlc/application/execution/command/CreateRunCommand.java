@@ -20,7 +20,8 @@ public record CreateRunCommand(
         List<RunOutboundHookEntry> outboundHooks,
         Boolean debugMode,
         UUID scheduleId,
-        Instant scheduledFor
+        Instant scheduledFor,
+        String branchPrefix
 ) {
     public CreateRunCommand(
             UUID projectId,
@@ -53,7 +54,8 @@ public record CreateRunCommand(
                 List.of(),
                 debugMode,
                 scheduleId,
-                scheduledFor
+                scheduledFor,
+                null
         );
     }
 
@@ -86,6 +88,7 @@ public record CreateRunCommand(
                 List.of(),
                 debugMode,
                 null,
+                null,
                 null
         );
     }
@@ -118,6 +121,7 @@ public record CreateRunCommand(
                 List.of(),
                 debugMode,
                 null,
+                null,
                 null
         );
     }
@@ -148,6 +152,7 @@ public record CreateRunCommand(
                 null,
                 List.of(),
                 debugMode,
+                null,
                 null,
                 null
         );
