@@ -41,7 +41,7 @@ sections:
   project_changes_header: "Expected files to create in project:"
 
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
-  structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\"{route_json_line},\n  \"actions\": [\"describe each main action taken\"]\n}\n```\n\nWrite only the JSON object to the file with no extra text."
+  structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\"{route_json_line},\n  \"actions\": [\"describe each main action taken\"]\n}\n```\n\nWrite only the JSON object to the file with no extra text. If this step selected or identified a concrete tracker task (e.g. a Jira key like PROCREDIT-1234), add a \"task_ref\" field to the object with that key; if no task was chosen, omit the \"task_ref\" field."
 
   # Always last. footer_no_skills is used when no skills are listed.
   footer: "Use connected skills."
