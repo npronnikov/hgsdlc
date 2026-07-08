@@ -45,6 +45,9 @@ public class RunScheduleEntity {
     @Column(name = "work_branch", length = 255)
     private String workBranch;
 
+    @Column(name = "branch_prefix", length = 64)
+    private String branchPrefix;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "pr_commit_strategy", length = 32)
     private PrCommitStrategy prCommitStrategy;

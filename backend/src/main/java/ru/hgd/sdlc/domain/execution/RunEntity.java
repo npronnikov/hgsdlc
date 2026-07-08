@@ -111,6 +111,12 @@ public class RunEntity {
     @Column(name = "scheduled_for")
     private Instant scheduledFor;
 
+    @Column(name = "task_ref", length = 64)
+    private String taskRef;
+
+    @Column(name = "branch_prefix", length = 64)
+    private String branchPrefix;
+
     @Column(name = "error_code", length = 128)
     private String errorCode;
 
