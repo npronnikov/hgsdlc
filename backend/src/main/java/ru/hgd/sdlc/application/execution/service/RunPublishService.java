@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunPublishNaming;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -45,6 +46,7 @@ public class RunPublishService {
     private static final String WORK_BRANCH_TOKEN = "{{WORK_BRANCH}}";
     private static final String TARGET_BRANCH_TOKEN = "{{TARGET_BRANCH}}";
     private static final String INITIAL_USER_REQUEST_TOKEN = "{{INITIAL_USER_REQUEST}}";
+    private static final String TASK_LABEL_TOKEN = "{{TASK_LABEL}}";
 
     private final ExecutionRunRepository runRepository;
     private final ProjectRepository projectRepository;
@@ -356,6 +358,12 @@ public class RunPublishService {
             );
         }
 
+        String effectiveBranch = RunPublishNaming.effectiveBranchName(
+                run.getWorkBranch(), run.getId(), run.getBranchPrefix(), run.getTaskRef());
+        String taskLabel = RunPublishNaming.taskLabel(run.getBranchPrefix(), run.getTaskRef());
+        String baseTitle = "Runtime run " + run.getId() + ": " + run.getFlowCanonicalName();
+        String prTitle = taskLabel == null ? baseTitle : taskLabel + ": " + baseTitle;
+
         try {
             return scmPrService.createOrFindPullRequest(
                     repoUrl,
@@ -364,8 +372,8 @@ public class RunPublishService {
                     apiBaseUrl,
                     token,
                     settings.gitUsername(),
-                    run.getWorkBranch(),
-                    "Runtime run " + run.getId() + ": " + run.getFlowCanonicalName(),
+                    effectiveBranch,
+                    prTitle,
                     renderPublishPrBody(run)
             );
         } catch (ValidationException ex) {
@@ -518,17 +526,27 @@ public class RunPublishService {
         return renderTemplate(publishPrBodyTemplate, run);
     }
 
-    private String renderTemplate(String template, RunEntity run) {
+    String renderTemplate(String template, RunEntity run) {
+        return renderTemplateStatic(template, run);
+    }
+
+    static String renderTemplateStatic(String template, RunEntity run) {
+        String taskLabel = RunPublishNaming.taskLabel(run.getBranchPrefix(), run.getTaskRef());
         String rendered = template
                 .replace(RUN_ID_TOKEN, run.getId() == null ? "" : run.getId().toString())
                 .replace(FLOW_CANONICAL_NAME_TOKEN, nullToEmpty(run.getFlowCanonicalName()))
                 .replace(WORK_BRANCH_TOKEN, nullToEmpty(run.getWorkBranch()))
                 .replace(TARGET_BRANCH_TOKEN, nullToEmpty(run.getTargetBranch()))
-                .replace(INITIAL_USER_REQUEST_TOKEN, nullToEmpty(run.getFeatureRequest()));
+                .replace(INITIAL_USER_REQUEST_TOKEN, nullToEmpty(run.getFeatureRequest()))
+                .replace(TASK_LABEL_TOKEN, taskLabel == null ? "" : taskLabel);
+        if (taskLabel == null) {
+            // убрать строку-остаток "Task: " (в теле коммита и PR)
+            rendered = rendered.replaceAll("(?m)^-?\\s*Task:\\s*$\\R?", "");
+        }
         return rendered.replace("\r\n", "\n").trim();
     }
 
-    private String nullToEmpty(String value) {
+    private static String nullToEmpty(String value) {
         return value == null ? "" : value;
     }
 

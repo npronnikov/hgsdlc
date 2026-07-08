@@ -6,6 +6,7 @@ Runtime run {{RUN_ID}}: {{FLOW_CANONICAL_NAME}}
 ```
 
 ### Context
+- Task: {{TASK_LABEL}}
 - Work branch: {{WORK_BRANCH}}
 - Target branch: {{TARGET_BRANCH}}
 

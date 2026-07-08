@@ -92,10 +92,14 @@ public class RunBranchSyncService {
     }
 
     public void pushWorkBranch(RunEntity run, String remoteName) {
+        String effective = RunPublishNaming.effectiveBranchName(
+                run.getWorkBranch(), run.getId(), run.getBranchPrefix(), run.getTaskRef());
         runGitOrThrow(
                 run,
                 "push_work_branch",
-                buildRemoteCommand(run, List.of("push", "--set-upstream", remoteName, run.getWorkBranch()))
+                buildRemoteCommand(run, List.of(
+                        "push", "--set-upstream", remoteName,
+                        run.getWorkBranch() + ":refs/heads/" + effective))
         );
     }
 
