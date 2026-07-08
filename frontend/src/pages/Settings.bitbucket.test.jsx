@@ -59,7 +59,6 @@ describe('Settings Git provider selection', () => {
           prompt_language: 'en',
           agent_launch_command: 'qwen --model {{MODEL}} {{PROMPT}}',
           agent_init_command: 'qwen -p "/init"',
-          rules_policy: 'smart',
           agent_settings_json: '',
           agent_settings_json_enabled: false,
           agent_login_shell_enabled: true,

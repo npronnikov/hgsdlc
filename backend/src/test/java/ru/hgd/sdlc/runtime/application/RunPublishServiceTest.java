@@ -266,7 +266,7 @@ class RunPublishServiceTest {
                 new com.fasterxml.jackson.databind.ObjectMapper(),
                 settingsService
         );
-        quarantineService.quarantineCurrentAgentWorkspace(run, repo, "project_only");
+        quarantineService.quarantineCurrentAgentWorkspace(run, repo);
         Files.createDirectories(repo.resolve(".qwen/skills/runtime-skill"));
         Files.writeString(repo.resolve(".qwen/settings.json"), "{\"mode\":\"runtime\"}\n", StandardCharsets.UTF_8);
         Files.writeString(repo.resolve(".qwen/skills/runtime-skill/SKILL.md"), "runtime\n", StandardCharsets.UTF_8);
