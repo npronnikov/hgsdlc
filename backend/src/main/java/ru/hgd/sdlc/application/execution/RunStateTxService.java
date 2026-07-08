@@ -326,7 +326,9 @@ public class RunStateTxService {
         if (run.getTaskRef() != null && !run.getTaskRef().isBlank()) {
             return;
         }
-        run.setTaskRef(value);
+        // runs.task_ref is VARCHAR(64); task_ref is agent-authored, so cap it to avoid a
+        // DataIntegrityViolationException failing the whole run.
+        run.setTaskRef(value.length() > 64 ? value.substring(0, 64) : value);
         runRepository.save(run);
     }
 
@@ -344,7 +346,9 @@ public class RunStateTxService {
         if (run.getBranchPrefix() != null && !run.getBranchPrefix().isBlank()) {
             return;
         }
-        run.setBranchPrefix(value);
+        // runs.branch_prefix is VARCHAR(64); cap it to avoid a DataIntegrityViolationException
+        // failing the whole run.
+        run.setBranchPrefix(value.length() > 64 ? value.substring(0, 64) : value);
         runRepository.save(run);
     }
 

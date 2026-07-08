@@ -41,8 +41,15 @@ public final class RunPublishNaming {
         if (task == null) {
             return null;
         }
+        // Collapse embedded whitespace/newlines so an agent-authored taskRef can't inject a
+        // fake commit trailer line into the commit body / PR title.
+        task = task.replaceAll("\\s+", " ");
         String prefix = trimToNull(branchPrefix);
-        return prefix == null ? task : prefix + "/" + task;
+        if (prefix == null) {
+            return task;
+        }
+        prefix = prefix.replaceAll("\\s+", " ");
+        return prefix + "/" + task;
     }
 
     private static String sanitizeSegment(String value) {

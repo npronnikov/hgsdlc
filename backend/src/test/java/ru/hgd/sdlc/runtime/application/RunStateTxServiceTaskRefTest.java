@@ -86,6 +86,21 @@ class RunStateTxServiceTaskRefTest {
     }
 
     @Test
+    void truncatesTaskRefLongerThanColumnLimit() {
+        RunStateTxService service = newService();
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        String longTaskRef = "A".repeat(100);
+        service.recordTaskRef(runId, longTaskRef);
+
+        assertEquals(64, run.getTaskRef().length());
+        assertEquals(longTaskRef.substring(0, 64), run.getTaskRef());
+        verify(runRepository, times(1)).save(run);
+    }
+
+    @Test
     void ignoresBlankOrNullTaskRef() {
         RunStateTxService service = newService();
         UUID runId = UUID.randomUUID();

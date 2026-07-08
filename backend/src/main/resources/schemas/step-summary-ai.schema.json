@@ -9,7 +9,7 @@
     "status": { "type": "string", "minLength": 1 },
     "route": { "type": "string", "minLength": 1 },
     "actions": { "type": "array", "items": { "type": "string" } },
-    "task_ref": { "type": "string" }
+    "task_ref": { "type": "string", "maxLength": 64 }
   },
   "additionalProperties": true
 }

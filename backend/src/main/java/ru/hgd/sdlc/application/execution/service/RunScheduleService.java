@@ -451,7 +451,12 @@ public class RunScheduleService {
             return null;
         }
         String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        // run_schedules.branch_prefix is VARCHAR(64); cap it so the persisted schedule value
+        // can never overflow the column.
+        return trimmed.length() > 64 ? trimmed.substring(0, 64) : trimmed;
     }
 
     private String normalizeWorkBranch(String rawWorkBranch, String targetBranch) {

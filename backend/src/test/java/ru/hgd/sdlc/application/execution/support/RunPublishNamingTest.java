@@ -47,4 +47,9 @@ class RunPublishNamingTest {
         assertThat(RunPublishNaming.taskLabel("feature", "  ")).isNull();
         assertThat(RunPublishNaming.taskLabel(null, null)).isNull();
     }
+
+    @Test
+    void taskLabel_collapsesEmbeddedNewlines() {
+        assertThat(RunPublishNaming.taskLabel("feature", "PRO\nCRED-1")).isEqualTo("feature/PRO CRED-1");
+    }
 }

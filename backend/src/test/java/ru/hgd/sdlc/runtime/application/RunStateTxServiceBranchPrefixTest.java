@@ -72,6 +72,21 @@ class RunStateTxServiceBranchPrefixTest {
     }
 
     @Test
+    void truncatesBranchPrefixLongerThanColumnLimit() {
+        RunStateTxService service = newService();
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        String longBranchPrefix = "b".repeat(100);
+        service.recordBranchPrefix(runId, longBranchPrefix);
+
+        assertEquals(64, run.getBranchPrefix().length());
+        assertEquals(longBranchPrefix.substring(0, 64), run.getBranchPrefix());
+        verify(runRepository, times(1)).save(run);
+    }
+
+    @Test
     void ignoresBlankOrNullBranchPrefix() {
         RunStateTxService service = newService();
         UUID runId = UUID.randomUUID();
