@@ -273,6 +273,7 @@ export default function Schedule() {
         publish_mode: values.publish_mode,
         gate_mode: values.gate_mode,
         work_branch: values.work_branch?.trim() || undefined,
+        branch_prefix: values.branch_prefix?.trim() || undefined,
         pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
         env: buildEnvObject(values.env || {}),
         debug_mode: Boolean(values.debug_mode),
@@ -342,6 +343,7 @@ export default function Schedule() {
       publish_mode: row.publish_mode,
       gate_mode: row.gate_mode || 'require_all_gates',
       work_branch: row.work_branch || undefined,
+      branch_prefix: row.branch_prefix || undefined,
       pr_commit_strategy: row.pr_commit_strategy || 'squash',
       env: parseEnvJson(row.env_json),
       debug_mode: Boolean(row.debug_mode),
@@ -669,6 +671,14 @@ export default function Schedule() {
 
             <Form.Item name="work_branch" label="Work branch">
               <Input placeholder="run/<runId> default" />
+            </Form.Item>
+
+            <Form.Item
+              name="branch_prefix"
+              label="Branch prefix"
+              tooltip="Префикс типа задачи для имени ветки/PR/коммита, напр. feature или bugfix"
+            >
+              <Input placeholder="feature" allowClear />
             </Form.Item>
 
             {publishModeValue === 'pr' && (

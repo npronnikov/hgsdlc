@@ -209,6 +209,7 @@ export default function RunLaunch() {
           gate_mode: values.gate_mode,
           publish_mode: values.publish_mode,
           work_branch: values.work_branch?.trim() || undefined,
+          branch_prefix: values.branch_prefix?.trim() || undefined,
           pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
           env: buildEnvObject(values.env || {}),
           outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
@@ -386,6 +387,15 @@ export default function RunLaunch() {
                         name="work_branch"
                       >
                         <Input placeholder="run/&lt;runId&gt; (default)" />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={12}>
+                      <Form.Item
+                        label="Branch prefix"
+                        name="branch_prefix"
+                        tooltip="Префикс типа задачи для имени ветки/PR/коммита, напр. feature или bugfix"
+                      >
+                        <Input placeholder="feature" allowClear />
                       </Form.Item>
                     </Col>
                   </Row>
