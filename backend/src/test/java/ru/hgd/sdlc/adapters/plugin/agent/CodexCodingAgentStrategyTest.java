@@ -14,6 +14,7 @@ class CodexCodingAgentStrategyTest {
                 null,
                 null,
                 null,
+                null,
                 null
         );
 
@@ -34,6 +35,7 @@ class CodexCodingAgentStrategyTest {
                 null,
                 null,
                 null,
+                null,
                 null
         );
 
@@ -49,6 +51,7 @@ class CodexCodingAgentStrategyTest {
     @Test
     void resumeWithoutSessionIdFallsBackToLastSession() {
         CodexCodingAgentStrategy strategy = new CodexCodingAgentStrategy(
+                null,
                 null,
                 null,
                 null,

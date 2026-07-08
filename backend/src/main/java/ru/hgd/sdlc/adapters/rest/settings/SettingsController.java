@@ -303,6 +303,7 @@ public class SettingsController {
             @JsonProperty("mode") String mode,
             @JsonProperty("requested_by") String requestedBy,
             @JsonProperty("scanned_skills") int scannedSkills,
+            @JsonProperty("scanned_subagents") int scannedSubagents,
             @JsonProperty("scanned_flows") int scannedFlows,
             @JsonProperty("inserted") int inserted,
             @JsonProperty("updated") int updated,

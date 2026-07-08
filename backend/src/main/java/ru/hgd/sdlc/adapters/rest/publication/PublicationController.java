@@ -5,12 +5,14 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.adapters.rest.catalog.skill.SkillResponse;
+import ru.hgd.sdlc.adapters.rest.catalog.subagent.SubagentResponse;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowResponse;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -108,6 +110,44 @@ public class PublicationController {
         return mapper.toSkillResponse(updated);
     }
 
+    @PostMapping("/subagents/{subagentId}/versions/{version}/approve")
+    public SubagentResponse approveSubagent(
+            @PathVariable String subagentId,
+            @PathVariable String version,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requirePublicationAccess(user);
+        SubagentVersion updated = publicationCommandUseCase.approveSubagentPublication(subagentId, version, user);
+        return mapper.toSubagentResponse(updated);
+    }
+
+    @PostMapping("/subagents/{subagentId}/versions/{version}/reject")
+    public SubagentResponse rejectSubagent(
+            @PathVariable String subagentId,
+            @PathVariable String version,
+            @AuthenticationPrincipal User user,
+            @RequestBody(required = false) RejectRequest request
+    ) {
+        authorizationService.requirePublicationAccess(user);
+        SubagentVersion updated = publicationCommandUseCase.rejectSubagentPublication(
+                subagentId,
+                version,
+                user,
+                request == null ? null : request.reason()
+        );
+        return mapper.toSubagentResponse(updated);
+    }
+
+    @PostMapping("/subagents/{subagentId}/versions/{version}/retry")
+    public SubagentResponse retrySubagent(
+            @PathVariable String subagentId,
+            @PathVariable String version,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requirePublicationAccess(user);
+        SubagentVersion updated = publicationCommandUseCase.retrySubagentPublication(subagentId, version, user);
+        return mapper.toSubagentResponse(updated);
+    }
     @PostMapping("/flows/{flowId}/versions/{version}/approve")
     public FlowResponse approveFlow(
             @PathVariable String flowId,

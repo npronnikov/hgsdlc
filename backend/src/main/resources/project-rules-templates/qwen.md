@@ -3,6 +3,9 @@
 # Materialized to QWEN.md.
 # Keep metadata short; Qwen primarily follows the markdown body below.
 name: <project-name>
+scope: project-rules
+target_agent: qwen
+runtime_file: QWEN.md
 description: >-
   <what this repository does and what the agent should optimize for>
 ---

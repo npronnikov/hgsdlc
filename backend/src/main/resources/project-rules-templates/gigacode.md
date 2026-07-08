@@ -3,6 +3,9 @@
 # Materialized to GIGACODE.md.
 # Keep metadata short; Gigacode primarily follows the markdown body below.
 name: <project-name>
+scope: project-rules
+target_agent: gigacode
+runtime_file: GIGACODE.md
 description: >-
   <what this repository does and what the agent should optimize for>
 ---

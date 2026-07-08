@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
@@ -55,6 +56,21 @@ public class CatalogContentResolver {
         }
         String fallbackPath = "skills/" + skillVersion.getSkillId() + "/" + skillVersion.getVersion();
         return readFromMirror(resolveSourcePath(skillVersion.getSourcePath(), fallbackPath), "SKILL.md");
+    }
+
+    public String resolveSubagentDefinition(SubagentVersion subagentVersion) {
+        if (subagentVersion == null) {
+            throw new ValidationException("Subagent version is required");
+        }
+        if (isTeamScope(subagentVersion.getScope())) {
+            return requireContent(subagentVersion.getDefinitionContent(), "definition_content", subagentVersion.getCanonicalName());
+        }
+        if (hasInlineContent(subagentVersion.getDefinitionContent())) {
+            return subagentVersion.getDefinitionContent();
+        }
+        String fallbackPath = "subagents/" + subagentVersion.getSubagentId() + "/" + subagentVersion.getVersion();
+        String defaultFileName = isCodex(subagentVersion) ? subagentVersion.getSubagentId() + ".toml" : subagentVersion.getSubagentId() + ".md";
+        return readFromMirror(resolveSourcePath(subagentVersion.getSourcePath(), fallbackPath), defaultFileName);
     }
 
     private String readFromMirror(String sourcePath, String defaultFileName) {
@@ -126,5 +142,9 @@ public class CatalogContentResolver {
         Path root = Paths.get(workspaceRoot).toAbsolutePath().normalize();
         String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
         return root.resolve(".catalog-repo").resolve(suffix);
+    }
+
+    private boolean isCodex(SubagentVersion subagentVersion) {
+        return subagentVersion.getCodingAgent() != null && "CODEX".equals(subagentVersion.getCodingAgent().name());
     }
 }

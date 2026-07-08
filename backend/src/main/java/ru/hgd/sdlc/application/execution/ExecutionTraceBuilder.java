@@ -32,6 +32,9 @@ public class ExecutionTraceBuilder {
         payload.put("rendered_prompt", promptPackage.prompt());
         payload.put("resolved_context", resolvedContext);
         payload.put("skill_refs", node.getSkillRefs() == null ? List.of() : node.getSkillRefs());
+        if (node.getSubagentRefs() != null && !node.getSubagentRefs().isEmpty()) {
+            payload.put("subagent_refs", node.getSubagentRefs());
+        }
         payload.put("runtime_files", Map.of(
                 "prompt_path", promptPath,
                 "skills_root", skillsRoot

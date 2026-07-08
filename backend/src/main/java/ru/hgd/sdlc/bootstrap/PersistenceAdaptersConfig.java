@@ -15,6 +15,8 @@ import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.TagJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.catalog.subagent.SubagentJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.catalog.subagent.SubagentRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.*;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
@@ -36,6 +38,7 @@ import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
@@ -91,6 +94,14 @@ public class PersistenceAdaptersConfig {
             TagJpaRepository tagRepository
     ) {
         return new SkillRepositoryImpl(skillRepository, skillFileRepository, tagRepository);
+    }
+
+    @Bean
+    public SubagentRepository subagentRepository(
+            SubagentJpaRepository subagentRepository,
+            TagJpaRepository tagRepository
+    ) {
+        return new SubagentRepositoryImpl(subagentRepository, tagRepository);
     }
 
     @Bean

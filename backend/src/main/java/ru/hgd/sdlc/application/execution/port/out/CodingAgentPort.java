@@ -6,12 +6,15 @@ import ru.hgd.sdlc.application.execution.exception.*;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.support.AgentRulesFile;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -25,6 +28,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public abstract class CodingAgentPort {
     private final SkillRepository skillRepository;
+    private final SubagentRepository subagentRepository;
     private final AuditTxService auditTxService;
     private final AgentPromptBuilder agentPromptBuilder;
     private final CatalogContentResolver catalogContentResolver;
@@ -67,6 +71,7 @@ public abstract class CodingAgentPort {
 
         Path root = projectRoot.resolve("." + codingAgent());
         Path skillsRoot = root.resolve("skills");
+        Path agentsRoot = root.resolve(SubagentFileTarget.directoryFor(codingAgent()));
         Path promptPath = nodeExecutionRoot.resolve("prompt.md");
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
         Path stderrPath = nodeExecutionRoot.resolve("agent.stderr.log");
@@ -76,6 +81,7 @@ public abstract class CodingAgentPort {
         deleteDirectoryContents(skillsRoot);
 
         List<SkillVersion> skills = resolveNodeSkills(flowModel, node);
+        List<SubagentVersion> subagents = resolveNodeSubagents(flowModel, node);
 
         for (SkillVersion skill : skills) {
             Path skillDir = skillsRoot.resolve(skill.getCanonicalName());
@@ -110,6 +116,34 @@ public abstract class CodingAgentPort {
                 "skill_refs", node.getSkillRefs() == null ? List.of() : node.getSkillRefs()
             )
         );
+
+        if (!subagents.isEmpty()) {
+            createDirectoriesOrThrow(agentsRoot);
+            deleteDirectoryContents(agentsRoot);
+            for (SubagentVersion subagent : subagents) {
+                String fileName = SubagentFileTarget.fileNameFor(codingAgent(), subagent.getSubagentId());
+                Path subagentFile = agentsRoot.resolve(fileName).normalize();
+                if (!subagentFile.startsWith(agentsRoot)) {
+                    throw new CodingAgentException("SUBAGENT_FILE_PATH_INVALID", "Subagent file path escapes agents root: " + fileName);
+                }
+                writeFileOrThrow(
+                        subagentFile,
+                        catalogContentResolver.resolveSubagentDefinition(subagent).getBytes(StandardCharsets.UTF_8)
+                );
+            }
+            auditTxService.appendAudit(
+                run.getId(),
+                request.execution().getId(),
+                null,
+                "subagents_materialized",
+                ActorType.SYSTEM,
+                "runtime",
+                Map.of(
+                    "agents_root", agentsRoot.toString(),
+                    "subagent_refs", node.getSubagentRefs() == null ? List.of() : node.getSubagentRefs()
+                )
+            );
+        }
 
         AgentPromptBuilder.AgentPromptPackage promptPackage = agentPromptBuilder.build(
             run,
@@ -166,6 +200,29 @@ public abstract class CodingAgentPort {
         return skills;
     }
 
+    private List<SubagentVersion> resolveNodeSubagents(FlowModel flowModel, NodeModel node) throws CodingAgentException {
+        String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
+        List<String> refs = node.getSubagentRefs() == null ? List.of() : node.getSubagentRefs();
+        List<SubagentVersion> subagents = new ArrayList<>();
+        for (String ref : refs) {
+            if (ref == null || ref.isBlank()) {
+                continue;
+            }
+            SubagentVersion subagent = subagentRepository.findFirstByCanonicalName(ref)
+                .orElseThrow(() -> new CodingAgentException(
+                    "SUBAGENT_NOT_FOUND",
+                    "Subagent not found: " + ref
+                ));
+            if (!codingAgent.equals(TextUtil.normalize(subagent.getCodingAgent().name()))) {
+                throw new CodingAgentException(
+                    "SUBAGENT_PROVIDER_MISMATCH",
+                    "Subagent provider must match flow coding_agent " + codingAgent + ": " + ref
+                );
+            }
+            subagents.add(subagent);
+        }
+        return subagents;
+    }
     private void createDirectoriesOrThrow(Path directory) throws CodingAgentException {
         if (directory == null) {
             return;

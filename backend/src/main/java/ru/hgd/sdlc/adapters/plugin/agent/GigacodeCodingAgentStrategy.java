@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.agent;
 
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -9,6 +10,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 public class GigacodeCodingAgentStrategy extends CodingAgentPort {
     public GigacodeCodingAgentStrategy(
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
@@ -17,6 +19,7 @@ public class GigacodeCodingAgentStrategy extends CodingAgentPort {
     ) {
         super(
                 skillRepository,
+                subagentRepository,
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,

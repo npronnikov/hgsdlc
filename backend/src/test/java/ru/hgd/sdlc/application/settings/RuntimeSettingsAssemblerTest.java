@@ -51,9 +51,10 @@ class RuntimeSettingsAssemblerTest {
         RuntimeSettingsAssembler assembler = new RuntimeSettingsAssembler(store, normalizer, loader);
         List<SettingsService.PublishModeOption> options = assembler.listAvailablePublishModes("debug");
 
-        Assertions.assertEquals(List.of("local"),
+        Assertions.assertEquals(List.of("local", "branch"),
                 options.stream().map(SettingsService.PublishModeOption::code).toList());
         Assertions.assertTrue(options.stream().anyMatch(o -> "local".equals(o.code()) && o.enabled()));
+        Assertions.assertTrue(options.stream().anyMatch(o -> "branch".equals(o.code()) && o.enabled()));
     }
 
     @Test

@@ -150,6 +150,7 @@ public class SettingsRestMapper {
                 result.mode(),
                 result.requestedBy(),
                 result.scannedSkills(),
+                result.scannedSubagents(),
                 result.scannedFlows(),
                 result.inserted(),
                 result.updated(),

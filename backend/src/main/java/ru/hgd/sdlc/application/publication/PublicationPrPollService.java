@@ -6,6 +6,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
@@ -17,6 +18,9 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentApprovalStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -37,6 +41,7 @@ public class PublicationPrPollService {
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
+    private final SubagentRepository subagentRepository;
     private final WorkflowRepository workflowRepository;
     private final SettingsService settingsService;
     private final SettingsRepository systemSettingRepository;
@@ -47,6 +52,7 @@ public class PublicationPrPollService {
     public PublicationPrPollService(
             PublicationRepository publicationRepository,
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             WorkflowRepository workflowRepository,
             SettingsService settingsService,
             SettingsRepository systemSettingRepository,
@@ -56,6 +62,7 @@ public class PublicationPrPollService {
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
+        this.subagentRepository = subagentRepository;
         this.workflowRepository = workflowRepository;
         this.settingsService = settingsService;
         this.systemSettingRepository = systemSettingRepository;
@@ -144,6 +151,27 @@ public class PublicationPrPollService {
                 skill.setChecksum(checksum);
                 skillRepository.save(skill);
             }
+            case SUBAGENT -> {
+                SubagentVersion subagent = subagentRepository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion()).orElse(null);
+                if (subagent == null) {
+                    return;
+                }
+                subagent.setStatus(SubagentStatus.PUBLISHED);
+                subagent.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
+                subagent.setPublicationStatus(PublicationStatus.PUBLISHED);
+                subagent.setPublishedAt(subagent.getPublishedAt() == null ? Instant.now() : subagent.getPublishedAt());
+                subagent.setSourceRef(defaultBranch);
+                subagent.setSourcePath("subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion());
+                if (mergeCommitSha != null && !mergeCommitSha.isBlank()) {
+                    subagent.setPublishedCommitSha(mergeCommitSha);
+                }
+                String checksum = subagent.getChecksum();
+                if (checksum == null || checksum.isBlank()) {
+                    checksum = ChecksumUtil.sha256(subagent.getDefinitionContent());
+                }
+                subagent.setChecksum(checksum);
+                subagentRepository.save(subagent);
+            }
             case FLOW -> {
                 FlowVersion flow = workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion()).orElse(null);
                 if (flow == null) {
@@ -176,6 +204,12 @@ public class PublicationPrPollService {
                         skill.setPublicationStatus(PublicationStatus.FAILED);
                         skill.setLastPublishError(error);
                         skillRepository.save(skill);
+                    });
+            case SUBAGENT -> subagentRepository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
+                    .ifPresent((subagent) -> {
+                        subagent.setPublicationStatus(PublicationStatus.FAILED);
+                        subagent.setLastPublishError(error);
+                        subagentRepository.save(subagent);
                     });
             case FLOW -> workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(request.getEntityId(), request.getVersion())
                     .ifPresent((flow) -> {

@@ -80,6 +80,13 @@ public class CatalogValidationService {
         }
     }
 
+    public void validateSubagent(ParsedMetadata metadata) {
+        if (metadata.content() == null || metadata.content().isBlank()) {
+            throw new ValidationException("Catalog subagent definition is empty: " + metadata.canonicalName());
+        }
+        metadata.require("coding_agent");
+    }
+
     private void putIfMissing(ObjectNode node, String fieldName, String value) {
         if (value == null || value.isBlank()) {
             return;

@@ -28,6 +28,10 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "subagent_refs": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "response_schema": { "type": "object" },
     "produced_artifacts": {
       "type": "array",

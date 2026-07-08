@@ -86,6 +86,7 @@ const RULES = [
   { re: /expected_mutations only supports project scope: (.+)/i, msg: (_, id) => `expected_mutations supports only scope=project: ${id}` },
   { re: /expected_mutations node_id is only allowed for glob paths: (.+)/i, msg: (_, id) => `expected_mutations node_id is allowed only for glob paths: ${id}` },
   { re: /skill_refs only allowed for AI nodes: (.+)/i, msg: (_, id) => `skill_refs are allowed only for AI nodes: ${id}` },
+  { re: /subagent_refs only allowed for AI nodes: (.+)/i, msg: (_, id) => `subagent_refs are allowed only for AI nodes: ${id}` },
   { re: /Start AI node requires instruction: (.+)/i, msg: (_, id) => `Start AI node requires instruction: ${id}` },
   { re: /Executor node requires on_success: (.+)/i, msg: (_, id) => `Executor node requires on_success: ${id}` },
   { re: /human_input gate requires on_submit: (.+)/i, msg: (_, id) => `human_input gate requires on_submit: ${id}` },

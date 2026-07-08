@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -57,6 +58,20 @@ public class PublicationPipeline {
                 (repoPath) -> catalogYamlWriter.writeSkillFiles(repoPath, sourceDir, skill, settings.defaultBranch()));
     }
 
+    public PublishResult publishSubagent(SubagentVersion subagent, PublicationJob job) throws IOException, InterruptedException {
+        if (isTeamScope(subagent.getScope())) {
+            job.setStep("db_finalize");
+            job.setBranchName(null);
+            publicationRepository.saveJob(job);
+            return new PublishResult(null, null, null, DB_SOURCE_REF, false);
+        }
+        CatalogGitSettings settings = loadCatalogGitSettings();
+        String sourceDir = "subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion();
+        String branchPrefix = "publish/subagent/" + subagent.getSubagentId() + "/" + subagent.getVersion().replace('.', '-');
+        String commitMessage = "publish(subagent): " + subagent.getCanonicalName();
+        return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, subagent.getCanonicalName(),
+                (repoPath) -> catalogYamlWriter.writeSubagentFiles(repoPath, sourceDir, subagent, settings.defaultBranch()));
+    }
     public PublishResult publishFlow(FlowVersion flow, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(flow.getScope())) {
             job.setStep("db_finalize");

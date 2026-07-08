@@ -3,6 +3,9 @@
 # Materialized to CLAUDE.md.
 # Keep this block concise; the main guidance should live in the markdown sections.
 name: <project-name>
+scope: project-rules
+target_agent: claude
+runtime_file: CLAUDE.md
 description: >-
   <what this repository does and when these repository instructions matter>
 allowed-tools: <optional>

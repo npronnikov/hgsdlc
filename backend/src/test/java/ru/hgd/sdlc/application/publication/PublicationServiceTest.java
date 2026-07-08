@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
@@ -30,6 +31,7 @@ class PublicationServiceTest {
 
     private PublicationRepository publicationRepository;
     private SkillRepository skillRepository;
+    private SubagentRepository subagentRepository;
     private WorkflowRepository workflowRepository;
     private SettingsService settingsService;
     private PublicationTxService publicationTxService;
@@ -39,6 +41,7 @@ class PublicationServiceTest {
     void setUp() {
         publicationRepository = Mockito.mock(PublicationRepository.class);
         skillRepository = Mockito.mock(SkillRepository.class);
+        subagentRepository = Mockito.mock(SubagentRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
         settingsService = Mockito.mock(SettingsService.class);
         publicationTxService = Mockito.mock(PublicationTxService.class);
@@ -50,7 +53,7 @@ class PublicationServiceTest {
                 settingsService
         );
         service = new PublicationService(
-                publicationRepository, skillRepository, workflowRepository, publicationPipeline, publicationTxService
+                publicationRepository, skillRepository, subagentRepository, workflowRepository, publicationPipeline, publicationTxService
         );
     }
 

@@ -25,6 +25,8 @@ const FlowEditor = lazy(() => import('./pages/FlowEditor.jsx'));
 const ProjectRules = lazy(() => import('./pages/ProjectRules.jsx'));
 const Skills = lazy(() => import('./pages/Skills.jsx'));
 const SkillEditor = lazy(() => import('./pages/SkillEditor.jsx'));
+const Subagents = lazy(() => import('./pages/Subagents.jsx'));
+const SubagentEditor = lazy(() => import('./pages/SubagentEditor.jsx'));
 const Requests = lazy(() => import('./pages/Requests.jsx'));
 const RunLaunch = lazy(() => import('./pages/RunLaunch.jsx'));
 const RunConsole = lazy(() => import('./pages/RunConsole.jsx'));
@@ -202,6 +204,31 @@ export default function App() {
               element={(
                 <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
                   <SkillEditor />
+                </RequireAnyRole>
+              )}
+            />
+            <Route path="subagents" element={<Subagents />} />
+            <Route
+              path="subagents/create"
+              element={(
+                <RequireAnyRole roles={['ADMIN', 'FLOW_CONFIGURATOR']}>
+                  <SubagentEditor />
+                </RequireAnyRole>
+              )}
+            />
+            <Route
+              path="subagents/:subagentId"
+              element={(
+                <RequireAnyRole roles={CATALOG_VIEWER_ROLES}>
+                  <SubagentEditor />
+                </RequireAnyRole>
+              )}
+            />
+            <Route
+              path="subagent-editor"
+              element={(
+                <RequireAnyRole roles={CATALOG_EDITOR_ROLES}>
+                  <SubagentEditor />
                 </RequireAnyRole>
               )}
             />

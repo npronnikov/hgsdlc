@@ -3,6 +3,9 @@
 # Materialized to AGENTS.md.
 # Keep this block minimal to avoid context bloat in AGENTS.md.
 name: <project-name>
+scope: project-rules
+target_agent: codex
+runtime_file: AGENTS.md
 description: >-
   <what this repository does and the main execution constraints>
 ---

@@ -2269,6 +2269,30 @@ body {
   flex-wrap: wrap;
 }
 
+.subagents-header-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: nowrap;
+  width: min(980px, calc(100vw - 300px));
+  max-width: 100%;
+}
+
+.subagents-header-controls .catalog-toolbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+}
+
+.catalog-toolbar-actions {
+  flex: 0 0 auto;
+}
+
+.catalog-toolbar-actions .ant-btn {
+  white-space: nowrap;
+}
+
 .skills-list-footer {
   margin-top: 16px;
   display: grid;
@@ -2714,9 +2738,11 @@ body {
 }
 
 @media (max-width: 980px) {
-  .skills-header-controls {
+  .skills-header-controls,
+  .subagents-header-controls {
     width: 100%;
     justify-content: flex-start;
+    flex-wrap: wrap;
   }
 
   .catalog-toolbar-inline {

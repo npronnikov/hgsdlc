@@ -135,3 +135,5 @@ databaseChangeLog:
       file: db/changelog/072-flows-drop-rule-refs.sql
   - include:
       file: db/changelog/073-drop-rules-policy-settings.sql
+  - include:
+      file: db/changelog/074-subagents-catalog.sql

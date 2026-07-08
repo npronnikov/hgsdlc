@@ -17,6 +17,7 @@ import {
   SettingOutlined,
   SunOutlined,
   TeamOutlined,
+  UserSwitchOutlined,
 } from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.jsx';
@@ -45,6 +46,7 @@ function buildNavItems(userRoles) {
     { key: '/projects', icon: <ProjectOutlined />, label: 'Projects' },
     { key: '/flows', icon: <ApartmentOutlined />, label: 'Flows' },
     { key: '/skills', icon: <RobotOutlined />, label: 'Skills' },
+    { key: '/subagents', icon: <UserSwitchOutlined />, label: 'Subagents' },
   ];
   if (canUseBenchmark({ roles: userRoles })) {
     items.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: 'Benchmark' });
@@ -72,6 +74,8 @@ const routeMeta = {
   '/flow-editor': { title: 'Flow Editor', menuKey: '/flows' },
   '/skills': { title: 'Skills', menuKey: '/skills' },
   '/skill-editor': { title: 'Skill Editor', menuKey: '/skills' },
+  '/subagents': { title: 'Subagents', menuKey: '/subagents' },
+  '/subagent-editor': { title: 'Subagent Editor', menuKey: '/subagents' },
   '/benchmark': { title: 'Benchmark', menuKey: '/benchmark' },
   '/requests': { title: 'Catalog Requests', menuKey: '/requests' },
   '/product-pipeline': { title: 'Idea to Dev', menuKey: '/product-pipeline' },
@@ -122,6 +126,7 @@ export default function AppShell() {
   const userRoles = getUserRoles(user);
   const navItems = buildNavItems(userRoles);
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
+  const subagentIdFromPath = location.pathname.startsWith('/subagents/') ? location.pathname.split('/')[2] : null;
   const flowIdFromPath = location.pathname.startsWith('/flows/') ? location.pathname.split('/')[2] : null;
   const {
     isBenchmarkLabRoute,
@@ -130,6 +135,7 @@ export default function AppShell() {
     canonicalPath: benchmarkLabCanonicalPath,
   } = parseBenchmarkLabLocation(location.pathname);
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
+  const isSubagentEditorRoute = location.pathname.startsWith('/subagents/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
   const isProjectAutonomyRoute = /^\/projects\/[^/]+\/autonomy$/.test(location.pathname);
@@ -155,6 +161,7 @@ export default function AppShell() {
     || (isProjectAutonomyRoute ? { title: 'Project Autonomy', menuKey: '/projects' } : null)
     || (isProjectRulesRoute ? { title: 'Project Rules', menuKey: '/projects' } : null)
     || (isSkillEditorRoute ? { title: 'Skills', menuKey: '/skills' } : null)
+    || (isSubagentEditorRoute ? { title: 'Subagents', menuKey: '/subagents' } : null)
     || (isFlowEditorRoute ? { title: 'Flows', menuKey: '/flows' } : null)
     || (isBenchmarkLabRoute ? { title: 'Benchmark Lab', menuKey: '/benchmark' } : null)
     || { title: 'Overview', menuKey: '/overview' };
@@ -162,6 +169,7 @@ export default function AppShell() {
   const title = meta.title;
   const initials = user?.username ? user.username.slice(0, 2).toUpperCase() : 'HG';
   const showSkillIdCrumb = isSkillEditorRoute && skillIdFromPath && skillIdFromPath !== 'create';
+  const showSubagentIdCrumb = isSubagentEditorRoute && subagentIdFromPath && subagentIdFromPath !== 'create';
   const showFlowIdCrumb = isFlowEditorRoute && flowIdFromPath && flowIdFromPath !== 'create';
   const displayName = user?.username || 'User';
   const bottomNavItems = [
@@ -493,12 +501,18 @@ export default function AppShell() {
                       <button type="button" onClick={() => navigate(location.pathname)}>{skillIdFromPath}</button>
                     </>
                   )}
-                    {showFlowIdCrumb && (
-                      <>
-                        <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname)}>{flowIdFromPath}</button>
-                      </>
-                    )}
+                  {showSubagentIdCrumb && (
+                    <>
+                      <span>/</span>
+                      <button type="button" onClick={() => navigate(location.pathname)}>{subagentIdFromPath}</button>
+                    </>
+                  )}
+                  {showFlowIdCrumb && (
+                    <>
+                      <span>/</span>
+                      <button type="button" onClick={() => navigate(location.pathname)}>{flowIdFromPath}</button>
+                    </>
+                  )}
                     {isRunConsoleRoute && runIdFromQuery && (
                       <>
                         <span>/</span>

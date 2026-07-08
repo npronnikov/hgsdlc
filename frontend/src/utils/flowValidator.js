@@ -77,7 +77,7 @@ function computeCyclicExecutorEdges(nodes, startNodeId) {
   return cyclicEdges;
 }
 
-export function validateFlow(nodes, meta, skillsCatalog) {
+export function validateFlow(nodes, meta, skillsCatalog, subagentsCatalog) {
   const errors = [];
   const nodeIds = nodes.map((node) => node.id);
   const uniqueIds = new Set(nodeIds);
@@ -116,6 +116,7 @@ export function validateFlow(nodes, meta, skillsCatalog) {
   }
 
   const skillsByCanonical = new Map((skillsCatalog || []).map((skill) => [skill.canonical, skill]));
+  const subagentsByCanonical = new Map((subagentsCatalog || []).map((subagent) => [subagent.canonical, subagent]));
   nodes.forEach((node) => {
     const data = node.data || {};
     const kind = normalizeNodeKind(data);
@@ -125,6 +126,9 @@ export function validateFlow(nodes, meta, skillsCatalog) {
     }
     if (data.skillRefs && data.skillRefs.length > 0 && kind !== 'ai') {
       errors.push(`skill_refs are allowed only for AI nodes: ${node.id}`);
+    }
+    if (data.subagentRefs && data.subagentRefs.length > 0 && kind !== 'ai') {
+      errors.push(`subagent_refs are allowed only for AI nodes: ${node.id}`);
     }
     if (data.skillRefs && skillsByCanonical.size > 0) {
       data.skillRefs.forEach((ref) => {
@@ -138,6 +142,21 @@ export function validateFlow(nodes, meta, skillsCatalog) {
         }
         if (meta.codingAgent && skill.codingAgent !== meta.codingAgent) {
           errors.push(`Skill ref does not match coding_agent: ${ref}`);
+        }
+      });
+    }
+    if (data.subagentRefs && subagentsByCanonical.size > 0) {
+      data.subagentRefs.forEach((ref) => {
+        const subagent = subagentsByCanonical.get(ref);
+        if (!subagent) {
+          errors.push(`Subagent ref not found: ${ref}`);
+          return;
+        }
+        if (subagent.status !== 'published') {
+          errors.push(`Subagent ref not published: ${ref}`);
+        }
+        if (meta.codingAgent && subagent.codingAgent !== meta.codingAgent) {
+          errors.push(`Subagent ref does not match coding_agent: ${ref}`);
         }
       });
     }

@@ -140,6 +140,90 @@ class FlowValidatorTest {
     }
 
     @Test
+    void subagentRefsAllowedForAiNodes() {
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("Do work")
+                .subagentRefs(List.of("reviewer@1.0"))
+                .handlers(aiHandlers("done"))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("done")
+                .nodes(List.of(ai, done))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
+    @Test
+    void subagentRefsRejectedForCommandNodes() {
+        NodeModel command = NodeModel.builder()
+                .id("command")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .subagentRefs(List.of("reviewer@1.0"))
+                .handlers(Map.of("on_success", hc("done")))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("command")
+                .failureNodeId("done")
+                .nodes(List.of(command, done))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("subagent_refs only allowed for AI nodes: command")));
+    }
+
+    @Test
+    void subagentRefsRejectedForTerminalNodes() {
+        NodeModel terminal = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .subagentRefs(List.of("reviewer@1.0"))
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("done")
+                .failureNodeId("done")
+                .nodes(List.of(terminal))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("subagent_refs not allowed for terminal node: done")));
+    }
+
+    @Test
     void humanInputRequiresAtLeastOneModifiablePredecessorArtifact() {
         NodeModel producer = NodeModel.builder()
                 .id("producer")

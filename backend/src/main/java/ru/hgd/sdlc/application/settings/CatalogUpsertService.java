@@ -7,8 +7,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.domain.catalog.skill.*;
+import ru.hgd.sdlc.domain.catalog.subagent.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -30,17 +32,20 @@ public class CatalogUpsertService {
     private static final List<String> ALLOWED_FLOW_KINDS = List.of("analysis", "code", "delivery", "full-cycle");
 
     private final SkillRepository skillRepository;
+    private final SubagentRepository subagentRepository;
     private final WorkflowRepository flowVersionRepository;
     private final SkillPackageService skillPackageService;
     private final CatalogValidationService validationService;
 
     public CatalogUpsertService(
             SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
             WorkflowRepository flowVersionRepository,
             SkillPackageService skillPackageService,
             CatalogValidationService validationService
     ) {
         this.skillRepository = skillRepository;
+        this.subagentRepository = subagentRepository;
         this.flowVersionRepository = flowVersionRepository;
         this.skillPackageService = skillPackageService;
         this.validationService = validationService;
@@ -71,6 +76,31 @@ public class CatalogUpsertService {
         applySkillFields(created, metadata, provider, actorId);
         SkillVersion saved = skillRepository.save(created);
         replaceSkillFilesFromCatalog(saved, metadata.skillPackageFiles());
+        return UpsertOutcome.insertedOne();
+    }
+
+    @Transactional
+    public UpsertOutcome upsertSubagent(ParsedMetadata metadata, String actorId) {
+        validationService.validateSubagent(metadata);
+        SubagentProvider provider = SubagentProvider.from(metadata.require("coding_agent"));
+        Optional<SubagentVersion> existingOptional = subagentRepository.findFirstByCanonicalName(metadata.canonicalName());
+        if (existingOptional.isPresent()) {
+            SubagentVersion existing = existingOptional.get();
+            if (existing.getStatus() == SubagentStatus.PUBLISHED) {
+                String incomingChecksum = metadata.checksum();
+                String existingChecksum = normalizeChecksum(existing.getChecksum());
+                if (incomingChecksum.equals(existingChecksum)) {
+                    return UpsertOutcome.skippedOne();
+                }
+                throw new ValidationException("Published subagent already exists with different checksum: " + metadata.canonicalName());
+            }
+            applySubagentFields(existing, metadata, provider, actorId);
+            subagentRepository.save(existing);
+            return UpsertOutcome.updatedOne();
+        }
+        SubagentVersion created = SubagentVersion.builder().id(UUID.randomUUID()).build();
+        applySubagentFields(created, metadata, provider, actorId);
+        subagentRepository.save(created);
         return UpsertOutcome.insertedOne();
     }
 
@@ -126,6 +156,34 @@ public class CatalogUpsertService {
         target.setForkedFrom(metadata.optional("forked_from"));
         target.setForkedBy(metadata.optional("forked_by"));
         target.setLifecycleStatus(parseSkillLifecycle(metadata.optional("lifecycle_status")));
+        target.setSavedBy(actorId);
+        target.setSavedAt(Instant.now());
+    }
+
+    private void applySubagentFields(SubagentVersion target, ParsedMetadata metadata, SubagentProvider provider, String actorId) {
+        target.setSubagentId(metadata.id());
+        target.setVersion(metadata.version());
+        target.setCanonicalName(metadata.canonicalName());
+        target.setStatus(SubagentStatus.PUBLISHED);
+        target.setName(metadata.displayName());
+        target.setDescription(metadata.optional("description") == null ? "" : metadata.optional("description"));
+        target.setCodingAgent(provider);
+        target.setDefinitionContent(metadata.content());
+        target.setChecksum(metadata.checksum());
+        target.setTeamCode(metadata.optional("team_code"));
+        target.setPlatformCode(parseOptionalPlatformCode(metadata.optional("platform_code")));
+        target.setTags(metadata.tags());
+        target.setScope(parseCatalogScope(metadata.optional("scope"), metadata.id()));
+        target.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
+        target.setApprovedBy(metadata.optional("approved_by"));
+        target.setApprovedAt(parseInstant(metadata.optional("approved_at")));
+        target.setPublishedAt(parseInstant(metadata.optional("published_at")));
+        target.setSourceRef(metadata.optional("source_ref"));
+        target.setSourcePath(metadata.sourcePath());
+        target.setForkedFrom(metadata.optional("forked_from"));
+        target.setForkedBy(metadata.optional("forked_by"));
+        target.setLifecycleStatus(parseSubagentLifecycle(metadata.optional("lifecycle_status")));
+        target.setPublicationStatus(ru.hgd.sdlc.domain.publication.PublicationStatus.PUBLISHED);
         target.setSavedBy(actorId);
         target.setSavedAt(Instant.now());
     }
@@ -202,6 +260,13 @@ public class CatalogUpsertService {
         return SkillLifecycleStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
     }
 
+    private SubagentLifecycleStatus parseSubagentLifecycle(String value) {
+        if (value == null || value.isBlank()) {
+            return SubagentLifecycleStatus.ACTIVE;
+        }
+        return SubagentLifecycleStatus.valueOf(value.trim().toUpperCase(Locale.ROOT));
+    }
+
     private FlowLifecycleStatus parseFlowLifecycle(String value) {
         if (value == null || value.isBlank()) {
             return FlowLifecycleStatus.ACTIVE;
@@ -219,6 +284,14 @@ public class CatalogUpsertService {
             throw new ValidationException("Unsupported platform_code: " + value);
         }
         return platformCode;
+    }
+
+    private String parseOptionalPlatformCode(String value) {
+        String normalized = normalizeOptional(value);
+        if (normalized == null) {
+            return null;
+        }
+        return parsePlatformCode(normalized);
     }
 
     private String parseSkillKind(String value) {

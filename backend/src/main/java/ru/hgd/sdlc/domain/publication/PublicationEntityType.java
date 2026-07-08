@@ -2,6 +2,7 @@ package ru.hgd.sdlc.domain.publication;
 
 public enum PublicationEntityType {
     SKILL,
+    SUBAGENT,
     FLOW;
 
     public static PublicationEntityType from(String value) {
