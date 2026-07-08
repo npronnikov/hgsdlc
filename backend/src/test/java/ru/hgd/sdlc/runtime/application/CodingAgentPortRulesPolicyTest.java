@@ -432,6 +432,68 @@ class CodingAgentPortRulesPolicyTest {
     }
 
     @Test
+    void materializeWritesReferencedGigacodeSubagentsIntoGigacodeWorkspace() throws Exception {
+        TestHarness harness = new TestHarness("smart", "gigacode");
+        RunEntity run = newRun();
+        NodeExecutionEntity execution = newExecution(run.getId());
+        FlowModel flow = flowModel(List.of(), "gigacode");
+        NodeModel node = NodeModel.builder()
+                .id("ai-review-request")
+                .instruction("Do work")
+                .skillRefs(List.of())
+                .subagentRefs(List.of("aidlc-gigacode-code-reviewer@1.0"))
+                .build();
+        SubagentVersion subagent = SubagentVersion.builder()
+                .id(UUID.randomUUID())
+                .subagentId("aidlc-gigacode-code-reviewer")
+                .canonicalName("aidlc-gigacode-code-reviewer@1.0")
+                .version("1.0")
+                .codingAgent(SubagentProvider.GIGACODE)
+                .definitionContent("# AIDLC GigaCode Code Reviewer")
+                .build();
+        Mockito.when(harness.subagentRepository.findFirstByCanonicalName("aidlc-gigacode-code-reviewer@1.0"))
+                .thenReturn(Optional.of(subagent));
+        Mockito.when(harness.catalogContentResolver.resolveSubagentDefinition(subagent))
+                .thenReturn("# AIDLC GigaCode Code Reviewer");
+
+        Path projectRoot = tempDir.resolve("project-gigacode-subagents");
+        Path nodeRoot = tempDir.resolve("node-gigacode-subagents");
+        Files.createDirectories(projectRoot);
+        Files.createDirectories(nodeRoot);
+        Files.writeString(projectRoot.resolve("AGENT.md"), "project rules", StandardCharsets.UTF_8);
+
+        harness.materialize(new CodingAgentPort.MaterializationRequest(
+                run,
+                flow,
+                node,
+                execution,
+                List.of(),
+                projectRoot,
+                nodeRoot,
+                List.of(),
+                AgentSessionCommandMode.NEW_SESSION,
+                null,
+                null,
+                "smart"
+        ));
+
+        Path subagentFile = projectRoot.resolve(".gigacode/agents/aidlc-gigacode-code-reviewer.md");
+        Assertions.assertTrue(Files.exists(subagentFile));
+        Assertions.assertEquals("# AIDLC GigaCode Code Reviewer", Files.readString(subagentFile, StandardCharsets.UTF_8));
+        Mockito.verify(harness.auditTxService).appendAudit(
+                Mockito.eq(run.getId()),
+                Mockito.eq(execution.getId()),
+                Mockito.isNull(),
+                Mockito.eq("subagents_materialized"),
+                Mockito.any(),
+                Mockito.eq("runtime"),
+                Mockito.argThat((payload) -> payload instanceof Map<?, ?> payloadMap
+                        && payloadMap.get("agents_root").toString().endsWith(".gigacode/agents")
+                        && List.of("aidlc-gigacode-code-reviewer@1.0").equals(payloadMap.get("subagent_refs")))
+        );
+    }
+
+    @Test
     void materializeDoesNotCreateAgentsDirectoryWhenNodeHasNoSubagentRefs() throws Exception {
         TestHarness harness = new TestHarness("smart");
         RunEntity run = newRun();
@@ -491,10 +553,14 @@ class CodingAgentPortRulesPolicyTest {
     }
 
     private FlowModel flowModel(List<String> ruleRefs) {
+        return flowModel(ruleRefs, "qwen");
+    }
+
+    private FlowModel flowModel(List<String> ruleRefs, String codingAgent) {
         return FlowModel.builder()
                 .id("flow-1")
                 .canonicalName("flow.sample")
-                .codingAgent("qwen")
+                .codingAgent(codingAgent)
                 .ruleRefs(ruleRefs)
                 .build();
     }
@@ -517,12 +583,18 @@ class CodingAgentPortRulesPolicyTest {
         private final WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         private final SettingsService settingsService = Mockito.mock(SettingsService.class);
         private final CodingAgentPort port;
+        private final String codingAgent;
 
         private TestHarness(String rulesPolicy) {
-            Mockito.when(settingsService.getRuntimeAgentRulesPolicy("qwen")).thenReturn(rulesPolicy);
-            Mockito.when(settingsService.getRuntimeAgentLaunchCommand("qwen"))
-                    .thenReturn("qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}");
-            Mockito.when(settingsService.getRuntimeAgentInitCommand("qwen")).thenReturn("qwen init");
+            this(rulesPolicy, "qwen");
+        }
+
+        private TestHarness(String rulesPolicy, String codingAgent) {
+            this.codingAgent = codingAgent;
+            Mockito.when(settingsService.getRuntimeAgentRulesPolicy(codingAgent)).thenReturn(rulesPolicy);
+            Mockito.when(settingsService.getRuntimeAgentLaunchCommand(codingAgent))
+                    .thenReturn(codingAgent + " --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}");
+            Mockito.when(settingsService.getRuntimeAgentInitCommand(codingAgent)).thenReturn(codingAgent + " init");
             Mockito.when(agentPromptBuilder.build(
                     Mockito.any(),
                     Mockito.any(),
@@ -555,7 +627,8 @@ class CodingAgentPortRulesPolicyTest {
                     agentPromptBuilder,
                     catalogContentResolver,
                     workspacePort,
-                    settingsService
+                    settingsService,
+                    codingAgent
             );
         }
 
@@ -585,6 +658,7 @@ class CodingAgentPortRulesPolicyTest {
     }
 
     private static final class TestCodingAgentPort extends CodingAgentPort {
+        private final String codingAgent;
 
         private TestCodingAgentPort(
                 RuleRepository ruleRepository,
@@ -594,7 +668,8 @@ class CodingAgentPortRulesPolicyTest {
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
                 WorkspacePort workspacePort,
-                SettingsService settingsService
+                SettingsService settingsService,
+                String codingAgent
         ) {
             super(
                     ruleRepository,
@@ -606,11 +681,12 @@ class CodingAgentPortRulesPolicyTest {
                     workspacePort,
                     settingsService
             );
+            this.codingAgent = codingAgent;
         }
 
         @Override
         public String codingAgent() {
-            return "qwen";
+            return codingAgent;
         }
 
         @Override

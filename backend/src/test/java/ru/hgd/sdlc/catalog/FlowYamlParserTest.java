@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
+import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
@@ -13,6 +14,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 class FlowYamlParserTest {
 
@@ -336,6 +338,26 @@ class FlowYamlParserTest {
         Assertions.assertFalse(aiArchive.getExecutionContext().stream().anyMatch(entry ->
                         "openspec/changes/*/specs/*/spec.md".equals(entry.getPath())),
                 "ai-archive must not consume multiple spec.md files via scalar artifact_ref");
+    }
+
+    @Test
+    void gigacodeSubagentSmokeFlowParsesAndValidates() throws IOException {
+        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
+        String yaml = Files.readString(workspaceRoot.resolve(
+                "docs/aidlc/flows/gigacode-subagent-smoke-flow/1.0/FLOW.yaml"));
+        FlowModel model = parser.parse(yaml);
+
+        List<String> errors = new FlowValidator().validate(model);
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+        Assertions.assertEquals("gigacode", model.getCodingAgent());
+
+        NodeModel aiNode = model.getNodes().stream()
+                .filter(node -> "ai".equals(node.getType()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("vllm/GigaCode-Agentic-v1.6-131k", aiNode.getModel());
+        Assertions.assertEquals(List.of("aidlc-gigacode-code-reviewer@1.0"), aiNode.getSubagentRefs());
+        Assertions.assertEquals("terminal-done", aiNode.getHandlerTransition("on_success"));
     }
 
     @Test
