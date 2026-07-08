@@ -1,0 +1,200 @@
+package ru.hgd.sdlc.application.publication;
+
+import org.springframework.stereotype.Component;
+
+import ru.hgd.sdlc.application.publication.port.out.PrResult;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.PrState;
+import ru.hgd.sdlc.application.publication.port.out.RepoCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.ScmApiClient;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.*;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+@Component
+public class GithubScmApiClient implements ScmApiClient {
+
+    private static final String SCM_PROVIDER = "github";
+    private static final String DISPLAY_NAME = "GitHub";
+
+    private final Pattern uiPrPath;
+    private final Pattern apiPrPath;
+    private final String defaultApiBaseUrl;
+    private final boolean defaultProvider;
+
+    public GithubScmApiClient(ScmProviderProperties scmProviderProperties) {
+        ScmProviderProperties.Provider config = scmProviderProperties.requireProvider(SCM_PROVIDER);
+        this.uiPrPath = config.uiPrPathPattern();
+        this.apiPrPath = config.apiPrPathPattern();
+        this.defaultApiBaseUrl = config.getDefaultApiBaseUrl();
+        this.defaultProvider = config.isDefaultProvider();
+    }
+
+    @Override
+    public String provider() {
+        return SCM_PROVIDER;
+    }
+
+    @Override
+    public String displayName() {
+        return DISPLAY_NAME;
+    }
+
+    @Override
+    public boolean isDefaultProvider() {
+        return defaultProvider;
+    }
+
+    @Override
+    public String defaultApiBaseUrl() {
+        return defaultApiBaseUrl;
+    }
+
+    @Override
+    public Pattern pullRequestPathPattern() {
+        return uiPrPath;
+    }
+
+    @Override
+    public Pattern apiPullRequestPathPattern() {
+        return apiPrPath;
+    }
+
+    @Override
+    public PrResult createOrFindPullRequest(
+            String repoUrl,
+            String defaultBranch,
+            String scmProvider,
+            String scmApiBaseUrl,
+            String scmApiToken,
+            String gitUsername,
+            String branchName,
+            String title,
+            String body
+    ) {
+        if (scmApiToken == null || scmApiToken.isBlank()) {
+            throw new ValidationException("scm_api_token is required for PR mode");
+        }
+        if (scmApiBaseUrl == null || scmApiBaseUrl.isBlank()) {
+            throw new ValidationException("scm_api_base_url is required for PR mode");
+        }
+        RepoCoordinates repo = parseRepoCoordinates(repoUrl);
+        try {
+            Map<String, Object> payload = Map.of(
+                    "title", title,
+                    "head", branchName,
+                    "base", defaultBranch,
+                    "body", body
+            );
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(scmApiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls"))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Authorization", "Bearer " + scmApiToken)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload)))
+                    .build();
+            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                return parsePrResult(response.body());
+            }
+            if (response.statusCode() == 422 || response.statusCode() == 409) {
+                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, scmApiBaseUrl);
+                if (existingPr.isPresent()) {
+                    return existingPr.get();
+                }
+            }
+            throw new ValidationException("PR creation failed: HTTP " + response.statusCode() + " " + TextUtil.truncate(response.body(), 1000));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ValidationException("PR creation failed: " + ex.getMessage());
+        } catch (IOException ex) {
+            throw new ValidationException("PR creation failed: " + ex.getMessage());
+        }
+    }
+
+    @Override
+    public PrState fetchPrState(
+            PrCoordinates pr,
+            String token,
+            String provider,
+            String apiBaseUrl,
+            String gitUsername
+    ) throws IOException, InterruptedException {
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(URI.create(apiBaseUrl + "/repos/" + pr.owner() + "/" + pr.repo() + "/pulls/" + pr.number()))
+                .GET()
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28");
+        if (token != null && !token.isBlank()) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        HttpResponse<String> response = HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            return null;
+        }
+        return parsePrState(response.body());
+    }
+
+    PrState parsePrState(String body) throws IOException {
+        Map<?, ?> parsed = JSON.readValue(body, Map.class);
+        String state = stringValue(parsed.get("state"));
+        boolean merged = Boolean.TRUE.equals(parsed.get("merged"));
+        boolean closed = Boolean.TRUE.equals(parsed.get("closed"))
+                || merged
+                || "closed".equalsIgnoreCase(state)
+                || "declined".equalsIgnoreCase(state);
+        String mergeCommitSha = stringValue(parsed.get("merge_commit_sha"));
+        return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha);
+    }
+
+    private Optional<PrResult> findExistingPullRequest(
+            RepoCoordinates repo,
+            String targetBranch,
+            String workBranch,
+            String token,
+            String apiBaseUrl
+    ) {
+        try {
+            String head = repo.owner() + ":" + workBranch;
+            String query = "state=open&head=" + urlEncode(head) + "&base=" + urlEncode(targetBranch);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(apiBaseUrl + "/repos/" + repo.owner() + "/" + repo.repo() + "/pulls?" + query))
+                    .timeout(Duration.ofSeconds(30))
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Authorization", "Bearer " + token)
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .GET()
+                    .build();
+            HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                return Optional.empty();
+            }
+            List<?> list = JSON.readValue(response.body(), List.class);
+            if (list == null || list.isEmpty() || !(list.get(0) instanceof Map<?, ?> first)) {
+                return Optional.empty();
+            }
+            Object url = first.get("html_url");
+            Object number = first.get("number");
+            return Optional.of(new PrResult(
+                    url == null ? null : String.valueOf(url),
+                    number instanceof Number n ? n.intValue() : null
+            ));
+        } catch (Exception ex) {
+            return Optional.empty();
+        }
+    }
+}

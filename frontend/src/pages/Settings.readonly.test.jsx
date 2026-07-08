@@ -75,6 +75,11 @@ describe('Settings read-only mode for non-admin users', () => {
           scm_api_token: 'secret',
           local_git_username: 'hgsdlc',
           local_git_email: 'hgsdlc@example.com',
+          scm_providers: [
+            { value: 'github', label: 'GitHub', default_provider: true, default_api_base_url: 'https://api.github.com' },
+            { value: 'gitea', label: 'GitVerse', default_provider: false, default_api_base_url: 'https://api.gitverse.ru' },
+            { value: 'bitbucket', label: 'Bitbucket Server', default_provider: false, default_api_base_url: '' },
+          ],
         };
       }
       if (path === '/settings/api-keys') {
@@ -134,6 +139,11 @@ describe('Settings read-only mode for non-admin users', () => {
           workspace_root: '/tmp/workspace',
           coding_agent: 'qwen',
           ai_timeout_seconds: 900,
+          scm_providers: [
+            { value: 'github', label: 'GitHub', default_provider: true, default_api_base_url: 'https://api.github.com' },
+            { value: 'gitea', label: 'GitVerse', default_provider: false, default_api_base_url: 'https://api.gitverse.ru' },
+            { value: 'bitbucket', label: 'Bitbucket Server', default_provider: false, default_api_base_url: '' },
+          ],
         };
       }
       if (path === '/settings/api-keys') {

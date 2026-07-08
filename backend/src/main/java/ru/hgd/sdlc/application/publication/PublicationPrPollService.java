@@ -8,6 +8,10 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.rule.port.out.RuleRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.PrState;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
@@ -39,26 +43,32 @@ public class PublicationPrPollService {
     private final SkillRepository skillRepository;
     private final RuleRepository ruleRepository;
     private final WorkflowRepository workflowRepository;
+    private final SettingsService settingsService;
     private final SettingsRepository systemSettingRepository;
     private final CatalogGitClient catalogGitClient;
-    private final ScmApiClient scmApiClient;
+    private final ScmProviderRegistry scmProviderRegistry;
+    private final ScmPrService scmPrService;
 
     public PublicationPrPollService(
             PublicationRepository publicationRepository,
             SkillRepository skillRepository,
             RuleRepository ruleRepository,
             WorkflowRepository workflowRepository,
+            SettingsService settingsService,
             SettingsRepository systemSettingRepository,
             CatalogGitClient catalogGitClient,
-            ScmApiClient scmApiClient
+            ScmProviderRegistry scmProviderRegistry,
+            ScmPrService scmPrService
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
         this.ruleRepository = ruleRepository;
         this.workflowRepository = workflowRepository;
+        this.settingsService = settingsService;
         this.systemSettingRepository = systemSettingRepository;
         this.catalogGitClient = catalogGitClient;
-        this.scmApiClient = scmApiClient;
+        this.scmProviderRegistry = scmProviderRegistry;
+        this.scmPrService = scmPrService;
     }
 
     @Scheduled(
@@ -72,27 +82,26 @@ public class PublicationPrPollService {
             return;
         }
 
-        String provider = scmApiClient.normalizeScmProvider(valueOrDefault(SettingsService.CATALOG_SCM_PROVIDER_KEY, ScmApiClient.SCM_PROVIDER_GITHUB));
-        String apiBaseUrl = scmApiClient.normalizeScmApiBaseUrl(
+        SettingsService.RuntimeSettings runtimeSettings = settingsService.getRuntimeSettings();
+        String provider = scmProviderRegistry.normalizeScmProvider(runtimeSettings.scmProvider());
+        String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(
                 provider,
-                valueOrDefault(
-                        SettingsService.CATALOG_SCM_API_BASE_URL_KEY,
-                        ScmApiClient.SCM_PROVIDER_GITHUB.equals(provider) ? ScmApiClient.DEFAULT_GITHUB_API_BASE_URL : ""
-                )
+                runtimeSettings.scmApiBaseUrl()
         );
-        String token = valueOrDefault(SettingsService.CATALOG_SCM_API_TOKEN_KEY, "");
+        String token = runtimeSettings.scmApiToken() == null ? "" : runtimeSettings.scmApiToken();
         String defaultBranch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
+        String gitUsername = runtimeSettings.gitUsername();
         for (PublicationRequest request : publishing) {
             Optional<String> prUrlOpt = latestPrUrl(request.getId());
             if (prUrlOpt.isEmpty()) {
                 continue;
             }
-            ScmApiClient.PrCoordinates pr = scmApiClient.parsePrUrl(prUrlOpt.get());
+            PrCoordinates pr = scmPrService.parsePrUrl(prUrlOpt.get());
             if (pr == null) {
                 continue;
             }
             try {
-                ScmApiClient.PrState state = scmApiClient.fetchPrState(pr, token, provider, apiBaseUrl);
+                PrState state = scmPrService.fetchPrState(pr, token, provider, apiBaseUrl, gitUsername);
                 if (state == null) {
                     continue;
                 }

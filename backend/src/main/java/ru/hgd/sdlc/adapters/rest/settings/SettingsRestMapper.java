@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.publication.port.out.ScmProviderOption;
+import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.CatalogService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.command.RepairCatalogCommand;
@@ -12,6 +14,12 @@ import java.util.List;
 
 @Component
 public class SettingsRestMapper {
+    private final ScmProviderRegistry scmProviderRegistry;
+
+    public SettingsRestMapper(ScmProviderRegistry scmProviderRegistry) {
+        this.scmProviderRegistry = scmProviderRegistry;
+    }
+
     public ListPublishModesQuery toListPublishModesQuery(String context) {
         return new ListPublishModesQuery(context);
     }
@@ -96,8 +104,20 @@ public class SettingsRestMapper {
                 maskSecret(settings.scmApiToken()),
                 settings.localGitUsername(),
                 settings.localGitEmail(),
+                scmProviderRegistry.availableProviders().stream()
+                        .map(this::toScmProviderOptionResponse)
+                        .toList(),
                 settings.updatedAt(),
                 settings.updatedBy()
+        );
+    }
+
+    private SettingsController.ScmProviderOptionResponse toScmProviderOptionResponse(ScmProviderOption option) {
+        return new SettingsController.ScmProviderOptionResponse(
+                option.value(),
+                option.label(),
+                option.defaultProvider(),
+                option.defaultApiBaseUrl()
         );
     }
 

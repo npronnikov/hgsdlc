@@ -874,17 +874,25 @@ export default function Settings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [initialValues, setInitialValues] = useState(null);
+  const [scmProviderOptions, setScmProviderOptions] = useState([]);
   const [repairModalOpen, setRepairModalOpen] = useState(false);
   const [commandAgent, setCommandAgent] = useState(null);
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState(defaultAgentSettingsJsonTemplate('qwen'));
   const [codingAgentValue, setCodingAgentValue] = useState('qwen');
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
+  const selectedScmProvider = Form.useWatch('scm_provider', form);
+  const selectedScmProviderOption = scmProviderOptions.find((option) => option.value === selectedScmProvider);
 
   const load = async () => {
     setLoading(true);
     try {
       const data = await apiRequest('/settings/runtime');
+      const providers = Array.isArray(data?.scm_providers) ? data.scm_providers : [];
+      const selectedProvider = providers.find((provider) => provider.value === data?.scm_provider)
+        || providers.find((provider) => provider.default_provider)
+        || providers[0]
+        || null;
       const values = {
         workspace_root: data?.workspace_root || '/tmp/workspace',
         coding_agent: data?.coding_agent || 'qwen',
@@ -901,13 +909,14 @@ export default function Settings() {
         catalog_default_branch: data?.catalog_default_branch || 'main',
         catalog_verify_checksum: data?.catalog_verify_checksum ?? true,
         git_username: data?.git_username || '',
-        scm_provider: data?.scm_provider || 'github',
-        scm_api_base_url: data?.scm_api_base_url || 'https://api.github.com',
+        scm_provider: data?.scm_provider || selectedProvider?.value || '',
+        scm_api_base_url: data?.scm_api_base_url || selectedProvider?.default_api_base_url || '',
         scm_api_token: data?.scm_api_token || '',
         local_git_username: data?.local_git_username || '',
         local_git_email: data?.local_git_email || '',
       };
       setInitialValues(values);
+      setScmProviderOptions(providers);
       setCommandAgent(values.coding_agent);
       setCodingAgentValue(values.coding_agent);
       setAgentSettingsDefaults(data?.agent_settings_json_template || defaultAgentSettingsJsonTemplate(values.coding_agent));
@@ -930,13 +939,14 @@ export default function Settings() {
         catalog_default_branch: 'main',
         catalog_verify_checksum: true,
         git_username: '',
-        scm_provider: 'github',
-        scm_api_base_url: 'https://api.github.com',
+        scm_provider: '',
+        scm_api_base_url: '',
         scm_api_token: '',
         local_git_username: '',
         local_git_email: '',
       };
       setInitialValues(fallback);
+      setScmProviderOptions([]);
       setCommandAgent('qwen');
       setCodingAgentValue('qwen');
       setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate('qwen'));
@@ -1287,16 +1297,23 @@ export default function Settings() {
                       <Form.Item name="scm_provider" noStyle>
                         <Select
                           style={{ width: 180 }}
-                          options={[
-                            { value: 'github', label: 'GitHub' },
-                            { value: 'gitea', label: 'Gitea' },
-                          ]}
+                          options={scmProviderOptions.map((provider) => ({
+                            value: provider.value,
+                            label: provider.label,
+                          }))}
+                          onChange={(value) => {
+                            const nextProvider = scmProviderOptions.find((provider) => provider.value === value);
+                            const currentBaseUrl = form.getFieldValue('scm_api_base_url');
+                            if (!currentBaseUrl || currentBaseUrl === selectedScmProviderOption?.default_api_base_url) {
+                              form.setFieldValue('scm_api_base_url', nextProvider?.default_api_base_url || '');
+                            }
+                          }}
                         />
                       </Form.Item>
                     </SettingRow>
-                    <SettingRowExpanded label="API base URL" hint="e.g. https://api.github.com or https://gitea.example.com/api/v1">
+                    <SettingRowExpanded label="API base URL" hint="Use the API base URL for the selected SCM provider">
                       <Form.Item name="scm_api_base_url" noStyle>
-                        <Input placeholder="https://api.github.com" />
+                        <Input placeholder={selectedScmProviderOption?.default_api_base_url || 'API base URL'} />
                       </Form.Item>
                     </SettingRowExpanded>
                     <SettingRow label="SCM username">

@@ -317,6 +317,46 @@ class SettingsServiceTest {
     }
 
     @Test
+    void updateCatalogSettingsAcceptsBitbucketProvider() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+        service.updateCatalogSettings(
+                "https://example.com/catalog.git",
+                "main",
+                true,
+                "branch",
+                "private-key",
+                "public-key",
+                "passphrase",
+                "certificate",
+                "certificate-key",
+                "git-bot",
+                null,
+                "bitbucket",
+                "",
+                "token-1",
+                "local-user",
+                "local-user@example.com",
+                "tester"
+        );
+
+        Assertions.assertEquals("bitbucket", storage.get(SettingsService.CATALOG_SCM_PROVIDER_KEY).getSettingValue());
+        Assertions.assertEquals("", storage.get(SettingsService.CATALOG_SCM_API_BASE_URL_KEY).getSettingValue());
+    }
+
+    @Test
     void updateRuntimeSettingsDoesNotChangeCatalogSettings() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
