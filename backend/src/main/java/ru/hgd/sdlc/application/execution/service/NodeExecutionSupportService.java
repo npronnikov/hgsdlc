@@ -249,6 +249,10 @@ public class NodeExecutionSupportService {
         return stepSummaryService.extractStepSummaryRoute(stepSummaryJson);
     }
 
+    public String extractStepSummaryTaskRef(String stepSummaryJson) {
+        return stepSummaryService.extractStringFromJson(stepSummaryJson, "task_ref");
+    }
+
     public String extractStringFromJson(String json, String field) {
         return stepSummaryService.extractStringFromJson(json, field);
     }

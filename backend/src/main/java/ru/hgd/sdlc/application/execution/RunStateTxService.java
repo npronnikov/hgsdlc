@@ -312,6 +312,24 @@ public class RunStateTxService {
         runRepository.save(run);
     }
 
+    /**
+     * Сохраняет выбранный агентом номер задачи. Идемпотентно: первый непустой выигрывает,
+     * повторные вызовы (в т.ч. следующие AI-ноды) не перезаписывают значение.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordTaskRef(UUID runId, String taskRef) {
+        String value = taskRef == null ? null : taskRef.trim();
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        RunEntity run = getRun(runId);
+        if (run.getTaskRef() != null && !run.getTaskRef().isBlank()) {
+            return;
+        }
+        run.setTaskRef(value);
+        runRepository.save(run);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity cancelRun(UUID runId, String actorId) {
         RunEntity run = getRun(runId);

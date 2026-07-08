@@ -8,7 +8,8 @@
     "attempt": { "type": "integer", "minimum": 1 },
     "status": { "type": "string", "minLength": 1 },
     "route": { "type": "string", "minLength": 1 },
-    "actions": { "type": "array", "items": { "type": "string" } }
+    "actions": { "type": "array", "items": { "type": "string" } },
+    "task_ref": { "type": "string" }
   },
   "additionalProperties": true
 }

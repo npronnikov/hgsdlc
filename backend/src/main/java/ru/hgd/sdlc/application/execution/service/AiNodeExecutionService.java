@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
@@ -57,6 +58,7 @@ public class AiNodeExecutionService {
     private final StepContextResolver stepContextResolver;
     private final NodeExecutionSupportService nodeExecutionSupportService;
     private final NodeExecutionTxService nodeExecutionTxService;
+    private final RunStateTxService runStateTxService;
     private final AuditTxService auditTxService;
     private final ExecutionTraceBuilder executionTraceBuilder;
     private final ProcessExecutionPort processExecutionPort;
@@ -77,6 +79,7 @@ public class AiNodeExecutionService {
             StepContextResolver stepContextResolver,
             NodeExecutionSupportService nodeExecutionSupportService,
             NodeExecutionTxService nodeExecutionTxService,
+            RunStateTxService runStateTxService,
             AuditTxService auditTxService,
             ExecutionTraceBuilder executionTraceBuilder,
             ProcessExecutionPort processExecutionPort,
@@ -96,6 +99,7 @@ public class AiNodeExecutionService {
         this.stepContextResolver = stepContextResolver;
         this.nodeExecutionSupportService = nodeExecutionSupportService;
         this.nodeExecutionTxService = nodeExecutionTxService;
+        this.runStateTxService = runStateTxService;
         this.auditTxService = auditTxService;
         this.executionTraceBuilder = executionTraceBuilder;
         this.processExecutionPort = processExecutionPort;
@@ -343,6 +347,11 @@ public class AiNodeExecutionService {
                             "step_summary_path", nodeExecutionSupportService.resolveStepSummaryPath(run, execution).toString()));
         } else {
             nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, NodeKind.AI, node.getId(), execution.getAttemptNo());
+        }
+
+        String taskRef = nodeExecutionSupportService.extractStepSummaryTaskRef(stepSummaryJson);
+        if (taskRef != null && !taskRef.isBlank()) {
+            runStateTxService.recordTaskRef(run.getId(), taskRef);
         }
 
         String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);

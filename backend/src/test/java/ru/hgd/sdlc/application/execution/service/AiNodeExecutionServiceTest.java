@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
@@ -41,6 +42,7 @@ class AiNodeExecutionServiceTest {
     private StepContextResolver stepContextResolver;
     private NodeExecutionSupportService nodeExecutionSupportService;
     private NodeExecutionTxService nodeExecutionTxService;
+    private RunStateTxService runStateTxService;
     private AuditTxService auditTxService;
     private ExecutionTraceBuilder executionTraceBuilder;
     private ProcessExecutionPort processExecutionPort;
@@ -62,6 +64,7 @@ class AiNodeExecutionServiceTest {
         stepContextResolver = Mockito.mock(StepContextResolver.class);
         nodeExecutionSupportService = Mockito.mock(NodeExecutionSupportService.class);
         nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
+        runStateTxService = Mockito.mock(RunStateTxService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
         executionTraceBuilder = new ExecutionTraceBuilder();
         processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
@@ -82,6 +85,7 @@ class AiNodeExecutionServiceTest {
                 stepContextResolver,
                 nodeExecutionSupportService,
                 nodeExecutionTxService,
+                runStateTxService,
                 auditTxService,
                 executionTraceBuilder,
                 processExecutionPort,
