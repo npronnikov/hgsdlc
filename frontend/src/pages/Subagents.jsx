@@ -141,6 +141,7 @@ export default function Subagents() {
         codingAgent: subagent.coding_agent,
         teamCode: subagent.team_code,
         scope: subagent.scope,
+        platformCode: subagent.platform_code,
         status: subagent.status,
         lifecycleStatus: subagent.lifecycle_status,
         tags: subagent.tags || [],
@@ -345,8 +346,9 @@ export default function Subagents() {
                 </div>
                 {subagent.description && <Text type="secondary" className="resource-card-description">{subagent.description}</Text>}
                 <div className="subagent-card-meta-line">
+                  <span>subagent</span>
                   <span>{subagent.scope || 'scope: —'}</span>
-                  <span>{subagent.codingAgent || 'agent: —'}</span>
+                  <span>{subagent.platformCode || 'platform: —'}</span>
                 </div>
                 {(subagent.tags || []).length > 0 && (
                   <div className="resource-tags-row subagent-card-tags-row">

@@ -38,6 +38,7 @@ const skillKindOptions = [
   { value: 'refactor', label: 'Refactor' },
   { value: 'qa', label: 'Qa' },
   { value: 'ops', label: 'Ops' },
+  { value: 'plan', label: 'Plan' },
 ];
 const scopeOptions = [
   { value: 'organization', label: 'Organization' },

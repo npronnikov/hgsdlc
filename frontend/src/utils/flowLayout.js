@@ -1,6 +1,5 @@
-import { MarkerType } from 'reactflow';
 import dagre from 'dagre';
-import { toNodeData } from './flowSerializer.js';
+import { buildEdges, toNodeData } from './flowSerializer.js';
 
 // Must match the rendered `.flow-node` box (fixed width + clamped 2-line title) so dagre reserves
 // exactly the space a node occupies — otherwise wide nodes overlap their neighbours in LR layout.
@@ -31,42 +30,6 @@ function alignNodesOnAxis(nodes, direction) {
       x: baselineX,
     },
   }));
-}
-
-function buildEdgesFromSnapshot(nodes) {
-  const edges = [];
-  const nodeIds = new Set(nodes.map((n) => n.id));
-
-  const addEdge = (source, target, label, routeType) => {
-    if (!source || !target || !nodeIds.has(target)) return;
-    edges.push({
-      id: `${source}-${target}-${label}`,
-      source,
-      target,
-      label,
-      type: 'flowEdge',
-      markerEnd: { type: MarkerType.ArrowClosed },
-      className: `edge-${routeType}`,
-      data: { label, routeType },
-    });
-  };
-
-  nodes.forEach((node) => {
-    const d = node.data || {};
-    if (d.onSuccess) addEdge(node.id, d.onSuccess, 'on_success', 'main');
-    if (d.onFailure) addEdge(node.id, d.onFailure, 'on_failure', 'outcome');
-    if (d.onSubmit) addEdge(node.id, d.onSubmit, 'on_submit', 'main');
-    if (d.onApprove) addEdge(node.id, d.onApprove, 'on_approve', 'main');
-    if (d.onRework?.transition) addEdge(node.id, d.onRework.transition, 'on_rework', 'rework');
-    if (Array.isArray(d.customHandlers)) {
-      d.customHandlers.forEach((handler) => {
-        if (!handler?.name || !handler?.transition) return;
-        addEdge(node.id, handler.transition, handler.name, 'custom');
-      });
-    }
-  });
-
-  return edges;
 }
 
 function layoutWithDagre(nodes, edges, direction = 'LR') {
@@ -114,7 +77,7 @@ export function buildFlowLayout(flowSnapshot, direction = 'LR') {
     },
   }));
 
-  const edges = buildEdgesFromSnapshot(rfNodes);
+  const edges = buildEdges(rfNodes);
   const laidOutNodes = rfNodes.length > 0 ? layoutWithDagre(rfNodes, edges, direction) : rfNodes;
 
   return { nodes: laidOutNodes, edges };

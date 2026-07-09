@@ -38,7 +38,10 @@
       "Bash(./sed *)",
       "Bash(python3 -c ':*)",
       "Bash(grep -n \"roles\\\\|authorities\\\\|me\" /Users/nick/IdeaProjects/human-guided-development/backend/src/main/java/ru/hgd/sdlc/security/*.java)",
-      "Bash(xargs cat:*)"
+      "Bash(xargs cat:*)",
+      "Bash(mkdir -p bmad-review-adversarial-general/1.0 bmad-review-edge-case-hunter/1.0)",
+      "Bash(mv bmad-review-adversarial-general/SKILL.md bmad-review-adversarial-general/1.0/SKILL.md)",
+      "Bash(mv bmad-review-edge-case-hunter/SKILL.md bmad-review-edge-case-hunter/1.0/SKILL.md)"
     ],
     "deny": [
       "Read(./.env)",

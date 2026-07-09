@@ -9,6 +9,7 @@ const LOOP_SPAN_MIN = 88;
 const LOOP_SPAN_MAX = 164;
 const LOOP_DISTANCE_FACTOR = 0.18;
 const LOOP_APPROACH_OFFSET = 28;
+const LOOP_PARALLEL_GAP = 32;
 const VERTICAL_LOOP_EXTRA_OUTSET = 72;
 
 function buildLoopBackPath({
@@ -17,13 +18,16 @@ function buildLoopBackPath({
   targetX,
   targetY,
   isVerticalFlow,
+  parallelEdgeIndex = 0,
 }) {
+  const parallelOffset = Math.max(0, parallelEdgeIndex) * LOOP_PARALLEL_GAP;
+
   if (isVerticalFlow) {
     const loopSpan = Math.min(
       LOOP_SPAN_MAX,
       Math.max(LOOP_SPAN_MIN, Math.abs(sourceY - targetY) * LOOP_DISTANCE_FACTOR)
     );
-    const outerX = Math.max(sourceX, targetX) + loopSpan + VERTICAL_LOOP_EXTRA_OUTSET;
+    const outerX = Math.max(sourceX, targetX) + loopSpan + VERTICAL_LOOP_EXTRA_OUTSET + parallelOffset;
     const approachY = targetY - LOOP_APPROACH_OFFSET;
     return {
       path: `M ${sourceX},${sourceY} L ${outerX},${sourceY} L ${outerX},${approachY} L ${targetX},${approachY} L ${targetX},${targetY}`,
@@ -36,7 +40,7 @@ function buildLoopBackPath({
     LOOP_SPAN_MAX,
     Math.max(LOOP_SPAN_MIN, Math.abs(sourceX - targetX) * LOOP_DISTANCE_FACTOR)
   );
-  const outerY = Math.max(sourceY, targetY) + loopSpan;
+  const outerY = Math.max(sourceY, targetY) + loopSpan + parallelOffset;
   const approachX = targetX - LOOP_APPROACH_OFFSET;
   return {
     path: `M ${sourceX},${sourceY} L ${sourceX},${outerY} L ${approachX},${outerY} L ${approachX},${targetY} L ${targetX},${targetY}`,
@@ -60,6 +64,7 @@ export function FlowEdge({
 }) {
   const isVerticalFlow = sourcePosition === Position.Bottom && targetPosition === Position.Top;
   const isBackwardEdge = isVerticalFlow ? sourceY > targetY : sourceX > targetX;
+  const loopBackEdgeIndex = data?.loopBackEdgeIndex ?? data?.parallelEdgeIndex;
   const edgeGeometry = isBackwardEdge
     ? buildLoopBackPath({
       sourceX,
@@ -67,6 +72,7 @@ export function FlowEdge({
       targetX,
       targetY,
       isVerticalFlow,
+      parallelEdgeIndex: loopBackEdgeIndex,
     })
     : (() => {
       const [path, labelPosX, labelPosY] = getSmoothStepPath({

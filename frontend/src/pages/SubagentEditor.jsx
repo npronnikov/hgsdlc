@@ -275,7 +275,7 @@ export default function SubagentEditor() {
   };
 
   const saveSubagent = async ({ publish = false, release = false } = {}) => {
-    if (!validateBeforeSave()) return;
+    if (!validateBeforeSave()) return false;
     const normalizedSubagentId = subagentId.trim();
     if (
       publish
@@ -283,7 +283,7 @@ export default function SubagentEditor() {
       && hasPublishedOrganizationConflict(versionOptions)
       && !(await confirmOrganizationReplacement('Subagent', normalizedSubagentId))
     ) {
-      return;
+      return false;
     }
     setSaving(true);
     try {
@@ -317,11 +317,49 @@ export default function SubagentEditor() {
       applyLoadedSubagent(response);
       await loadVersions(response.subagent_id || normalizedSubagentId);
       setPublishDialogOpen(false);
+      return true;
     } catch (err) {
       message.errorFrom(err, publish ? 'Failed to publish subagent' : 'Failed to save subagent');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const beginEditDraft = () => {
+    if (!canEditCurrentDraft) return;
+    setIsEditing(true);
+  };
+
+  const startDraftFromPublished = () => {
+    if (!canManageCatalog) {
+      return;
+    }
+    if (!latestPublishedVersion) {
+      message.error('A published subagent is required to create a new version');
+      return;
+    }
+    const sourceVersion = latestPublishedVersion;
+    const sourceId = selectedSubagentId || subagentId;
+    if (sourceId && sourceVersion) {
+      setForkedFrom(`${sourceId}@${sourceVersion}`);
+    }
+    setBaseVersion(sourceVersion);
+    setCurrentStatus('draft');
+    setPublicationStatus('draft');
+    setIsEditing(true);
+    if (draftForMajor) {
+      setResourceVersion(draftForMajor.resourceVersion ?? 0);
+      setSubagentVersion(draftForMajor.value || nextDraftVersion);
+      return;
+    }
+    setResourceVersion(0);
+    setSubagentVersion(nextDraftVersion);
+  };
+
+  const openPublishDialog = () => {
+    setPublishVariant('minor');
+    setPublishDialogOpen(true);
   };
 
   const startCreate = () => {
@@ -353,18 +391,51 @@ export default function SubagentEditor() {
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space wrap>
-            <Button onClick={startCreate} disabled={!canManageCatalog}>New Subagent</Button>
             {publishedPrUrl && (
               <Button href={publishedPrUrl} target="_blank" rel="noreferrer">Open PR</Button>
             )}
           </Space>
           <Space wrap>
-            {!isEditing && canEditCurrentDraft && <Button onClick={() => setIsEditing(true)}>Edit</Button>}
-            {isEditing && (
+            {canManageCatalog && !isEditing && (
+              currentStatus === 'draft' ? (
+                <>
+                  <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>
+                    Edit
+                  </Button>
+                  {scope === 'team' ? (
+                    <Button
+                      color="primary"
+                      variant="outlined"
+                      disabled={!canEditCurrentDraft}
+                      loading={saving}
+                      onClick={async () => {
+                        const ok = await saveSubagent({ publish: true });
+                        if (ok) setIsEditing(false);
+                      }}
+                    >
+                      Publish
+                    </Button>
+                  ) : (
+                    <Button
+                      color="primary"
+                      variant="outlined"
+                      onClick={openPublishDialog}
+                      disabled={!canEditCurrentDraft}
+                    >
+                      Request publication
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <Button type="primary" onClick={startDraftFromPublished}>
+                  {`Create new version ${nextDraftVersion}`}
+                </Button>
+              )
+            )}
+            {canManageCatalog && isEditing && (
               <>
                 <Button onClick={() => (isNewSubagent ? startCreate() : loadSubagent(selectedSubagentId))}>Cancel</Button>
-                <Button onClick={() => saveSubagent()} loading={saving}>Save draft</Button>
-                <Button type="primary" onClick={() => setPublishDialogOpen(true)} loading={saving}>Publish</Button>
+                <Button type="primary" onClick={() => saveSubagent()} loading={saving}>Save</Button>
               </>
             )}
           </Space>
@@ -593,12 +664,12 @@ export default function SubagentEditor() {
       </div>
 
       <Modal
-        title="Publish subagent"
+        title="Request publication"
         open={publishDialogOpen}
         onCancel={() => setPublishDialogOpen(false)}
         onOk={() => saveSubagent({ publish: true, release: publishVariant === 'major' })}
         confirmLoading={saving}
-        okText="Publish"
+        okText="Request publication"
       >
         <Space direction="vertical" style={{ width: '100%' }}>
           <Select

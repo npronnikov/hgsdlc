@@ -186,7 +186,7 @@ export default function ProjectSettings() {
           ))}
         </nav>
 
-        <div className="settings-content">
+        <div className={`settings-content${activeSection === PROJECT_RULES_SECTION ? ' project-rules-settings-content' : ''}`}>
           <div className="settings-section-header">
             <h1>{activeSection}</h1>
             <p>{sectionMeta?.desc}</p>

@@ -43,6 +43,16 @@ function renderCreatePage() {
   );
 }
 
+function renderExistingPage() {
+  return render(
+    <MemoryRouter initialEntries={['/subagents/reviewer']}>
+      <Routes>
+        <Route path="/subagents/:subagentId" element={<SubagentEditor />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 describe('SubagentEditor idempotency', () => {
   beforeEach(() => {
     apiRequest.mockReset();
@@ -83,7 +93,7 @@ describe('SubagentEditor idempotency', () => {
     await user.type(screen.getByPlaceholderText('reviewer'), 'reviewer');
     await user.type(screen.getByPlaceholderText('Brief description of the Subagent purpose'), 'Reviews code changes');
     await user.type(screen.getByPlaceholderText('platform-team'), 'TEAM');
-    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       expect(apiRequest).toHaveBeenCalledWith(
@@ -96,5 +106,59 @@ describe('SubagentEditor idempotency', () => {
         }),
       );
     });
+  });
+});
+
+describe('SubagentEditor publication actions', () => {
+  beforeEach(() => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/subagents/tags') {
+        return [];
+      }
+      if (path === '/subagents/reviewer') {
+        return {
+          subagent_id: 'reviewer',
+          name: 'Reviewer',
+          description: 'Reviews code changes',
+          coding_agent: 'qwen',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          scope: 'organization',
+          lifecycle_status: 'active',
+          status: 'published',
+          publication_status: 'published',
+          version: '1.0',
+          resource_version: 5,
+          definition_content: '# Reviewer',
+        };
+      }
+      if (path === '/subagents/reviewer/versions') {
+        return [
+          {
+            version: '1.0',
+            status: 'published',
+            publication_status: 'published',
+            resource_version: 5,
+            scope: 'organization',
+          },
+        ];
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+  });
+
+  it('creates a new draft version from a published subagent', async () => {
+    const user = userEvent.setup();
+    renderExistingPage();
+
+    await user.click(await screen.findByRole('button', { name: 'Create new version 1.1' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('button', { name: 'Request publication' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Publish' })).not.toBeInTheDocument();
   });
 });

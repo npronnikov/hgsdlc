@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -355,6 +356,59 @@ class FlowYamlParserTest {
         Assertions.assertEquals("vllm/GigaCode-Agentic-v1.6-131k", aiNode.getModel());
         Assertions.assertEquals(List.of("aidlc-gigacode-code-reviewer@1.0"), aiNode.getSubagentRefs());
         Assertions.assertEquals("terminal-done", aiNode.getHandlerTransition("on_success"));
+    }
+
+    @Test
+    void bmadQuickDevReviewLoopUsesDynamicRouting() throws IOException {
+        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
+        String yaml = Files.readString(workspaceRoot.resolve(
+                "docs/aidlc/flows/bmad-quick-dev/1.1/FLOW.yaml"));
+        FlowModel model = parser.parse(yaml);
+
+        List<String> errors = new FlowValidator().validate(model);
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+
+        NodeModel aiReview = model.getNodes().stream()
+                .filter(node -> "ai-review".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("static", aiReview.getRoutingType());
+        Assertions.assertEquals("human-approve-review", aiReview.getHandlerTransition("on_success"));
+
+        NodeModel reviewGate = model.getNodes().stream()
+                .filter(node -> "human-approve-review".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("human_approval", reviewGate.getType());
+        Assertions.assertEquals("ai-route-rework", reviewGate.getHandlerTransition("on_approve"));
+        Assertions.assertEquals("ai-review", reviewGate.getHandlerTransition("on_rework"));
+
+        NodeModel reworkRouter = model.getNodes().stream()
+                .filter(node -> "ai-route-rework".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("dynamic", reworkRouter.getRoutingType());
+        Assertions.assertEquals("ai-implement", reworkRouter.getHandlerTransition("on_bad_spec"));
+        Assertions.assertEquals("ai-plan", reworkRouter.getHandlerTransition("on_bad_intent"));
+        Assertions.assertEquals("ai-present", reworkRouter.getHandlerTransition("on_present"));
+    }
+
+    @Test
+    void bmadQuickDevInstructionsHaveValidTemplateSyntax() throws IOException {
+        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
+        String yaml = Files.readString(workspaceRoot.resolve(
+                "docs/aidlc/flows/bmad-quick-dev/1.1/FLOW.yaml"));
+        FlowModel model = parser.parse(yaml);
+        InstructionTemplateRenderer renderer = new InstructionTemplateRenderer();
+
+        for (NodeModel node : model.getNodes()) {
+            if (renderer.hasTemplateSyntax(node.getInstruction())) {
+                Assertions.assertDoesNotThrow(
+                        () -> renderer.validateTemplateSyntax("instruction", node.getInstruction()),
+                        () -> "Invalid instruction template syntax in node " + node.getId()
+                );
+            }
+        }
     }
 
     @Test

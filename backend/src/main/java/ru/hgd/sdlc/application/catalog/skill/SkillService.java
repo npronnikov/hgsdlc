@@ -33,8 +33,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private static final Pattern SKILL_ID_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-_]*$");
     private static final String TEAM_SCOPE = "team";
     private static final String ORGANIZATION_SCOPE = "organization";
-    private static final String TEAM_ID_PREFIX = "team-";
-    private static final List<String> ALLOWED_SKILL_KINDS = List.of("analysis", "code", "review", "refactor", "qa", "ops");
+    private static final List<String> ALLOWED_SKILL_KINDS = List.of("analysis", "code", "review", "refactor", "qa", "ops", "plan");
 
     private final SkillRepository repository;
     private final MarkdownFrontmatterParser frontmatterParser;

@@ -96,12 +96,27 @@ class SkillServiceTest {
         Assertions.assertThrows(IllegalStateException.class, () -> service.save(command));
     }
 
+    @Test
+    void saveAcceptsPlanSkillKind() {
+        Mockito.when(mockSkillPackageService.prepareForSave(Mockito.any()))
+                .thenThrow(new IllegalStateException("sentinel-reached-package-service"));
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveSkillCommand command = buildSkillCommand("plan-skill", "organization", user, "plan");
+
+        Assertions.assertThrows(IllegalStateException.class, () -> service.save(command));
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private SaveSkillCommand buildSkillCommand(String skillId, String scope, User user) {
+        return buildSkillCommand(skillId, scope, user, null);
+    }
+
+    private SaveSkillCommand buildSkillCommand(String skillId, String scope, User user, String skillKind) {
         return new SaveSkillCommand(
                 skillId, "Test Skill", "A description", skillId,
-                "claude", "TEAM01", "BACK", null, null, scope,
+                "claude", "TEAM01", "BACK", null, skillKind, scope,
                 null, null, null, null, null,
                 List.of(new SkillFilePayload("SKILL.md", "# Skill\n\ncoding_agent: claude\n", null)),
                 false, false, null, 0L, user

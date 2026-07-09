@@ -119,6 +119,68 @@ function extractCustomHandlers(node) {
   return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export function addParallelEdgeMetadata(edges) {
+  const groups = new Map();
+
+  edges.forEach((edge) => {
+    const key = `${edge.source}::${edge.target}`;
+    if (!groups.has(key)) {
+      groups.set(key, []);
+    }
+    groups.get(key).push(edge);
+  });
+
+  groups.forEach((group) => {
+    group.forEach((edge, index) => {
+      edge.data = {
+        ...edge.data,
+        parallelEdgeIndex: index,
+        parallelEdgeCount: group.length,
+      };
+    });
+  });
+
+  return edges;
+}
+
+function getEdgeDirection(nodes) {
+  return nodes.find((node) => node?.data?.edgeDirection)?.data.edgeDirection || 'TB';
+}
+
+function buildNodeRankMap(nodes, direction) {
+  const axis = direction === 'LR' ? 'x' : 'y';
+  const axisValues = nodes.map((node) => Number(node?.position?.[axis]));
+  const hasDistinctAxisValues = new Set(axisValues.filter(Number.isFinite)).size > 1;
+  const ranks = new Map();
+
+  nodes.forEach((node, index) => {
+    const axisValue = axisValues[index];
+    ranks.set(node.id, hasDistinctAxisValues && Number.isFinite(axisValue) ? axisValue : index);
+  });
+
+  return ranks;
+}
+
+export function addLoopBackEdgeMetadata(edges, nodes) {
+  const direction = getEdgeDirection(nodes);
+  const ranks = buildNodeRankMap(nodes, direction);
+  const loopBackEdges = edges.filter((edge) => {
+    const sourceRank = ranks.get(edge.source);
+    const targetRank = ranks.get(edge.target);
+    return Number.isFinite(sourceRank) && Number.isFinite(targetRank) && sourceRank > targetRank;
+  });
+
+  loopBackEdges.forEach((edge, index) => {
+    edge.data = {
+      ...edge.data,
+      loopBackEdgeIndex: index,
+      loopBackEdgeCount: loopBackEdges.length,
+    };
+  });
+
+  return edges;
+}
+
 export function buildEdges(nodes) {
   const edges = [];
   const nodeIds = new Set(nodes.map((node) => node.id));
@@ -163,7 +225,7 @@ export function buildEdges(nodes) {
     }
   });
 
-  return edges;
+  return addLoopBackEdgeMetadata(addParallelEdgeMetadata(edges), nodes);
 }
 
 export function toNodeData(node, isStart) {

@@ -244,6 +244,17 @@ export default function RunLaunch() {
     && publishModeValue
   );
 
+  const handleLaunchShortcut = (event) => {
+    if (event.key !== 'Enter' || (!event.metaKey && !event.ctrlKey)) {
+      return;
+    }
+    event.preventDefault();
+    if (!canLaunch || launching) {
+      return;
+    }
+    handleLaunch();
+  };
+
   return (
     <div className="run-launch-page">
       <HeaderActionsPortal>
@@ -263,7 +274,7 @@ export default function RunLaunch() {
         <Col xs={24} lg={12} className="run-launch-left">
           <div className="run-launch-left-column">
             <Card className="run-launch-form-card">
-              <Form layout="vertical" form={form}>
+              <Form layout="vertical" form={form} onKeyDown={handleLaunchShortcut}>
                 <div className="run-launch-section">
                   <div className="run-launch-section-title">Launch Parameters</div>
                   <Row gutter={12}>
