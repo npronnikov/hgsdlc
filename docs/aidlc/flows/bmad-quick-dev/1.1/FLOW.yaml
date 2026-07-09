@@ -552,7 +552,7 @@ nodes:
     on_bad_spec:
       transition: ai-implement
       max_loop_count: 10
-      keep_changes: false
+      keep_changes: true
       session_policy: new_session
     on_bad_intent:
       transition: ai-plan

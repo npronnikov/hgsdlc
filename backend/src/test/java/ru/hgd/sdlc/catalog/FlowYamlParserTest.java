@@ -359,6 +359,38 @@ class FlowYamlParserTest {
     }
 
     @Test
+    void qwenSubagentSmokeFlowUsesDefaultModelAndApprovalGate() throws IOException {
+        Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
+        String yaml = Files.readString(workspaceRoot.resolve(
+                "docs/aidlc/flows/qwen-subagent-smoke-flow/1.0/FLOW.yaml"));
+        FlowModel model = parser.parse(yaml);
+
+        List<String> errors = new FlowValidator().validate(model);
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+        Assertions.assertEquals("qwen", model.getCodingAgent());
+
+        NodeModel aiNode = model.getNodes().stream()
+                .filter(node -> "ai-review-request".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertNull(aiNode.getModel());
+        Assertions.assertEquals(List.of(
+                "aidlc-qwen-review-blind-hunter@1.0",
+                "aidlc-qwen-review-edge-case-hunter@1.0",
+                "aidlc-qwen-review-acceptance-auditor@1.0"
+        ), aiNode.getSubagentRefs());
+        Assertions.assertEquals("human-approval-review", aiNode.getHandlerTransition("on_success"));
+
+        NodeModel approvalGate = model.getNodes().stream()
+                .filter(node -> "human-approval-review".equals(node.getId()))
+                .findFirst()
+                .orElseThrow();
+        Assertions.assertEquals("human_approval", approvalGate.getType());
+        Assertions.assertEquals("terminal-done", approvalGate.getHandlerTransition("on_approve"));
+        Assertions.assertEquals("ai-review-request", approvalGate.getHandlerTransition("on_rework"));
+    }
+
+    @Test
     void bmadQuickDevReviewLoopUsesDynamicRouting() throws IOException {
         Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
         String yaml = Files.readString(workspaceRoot.resolve(
