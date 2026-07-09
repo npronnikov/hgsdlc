@@ -1,19 +1,20 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.Resource;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -28,7 +29,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -40,11 +40,6 @@ import java.util.concurrent.ConcurrentMap;
 public class RunPublishService {
     private static final Logger log = LoggerFactory.getLogger(RunPublishService.class);
     private static final String DEFAULT_PUSH_USER = "x-access-token";
-    private static final String RUN_ID_TOKEN = "{{RUN_ID}}";
-    private static final String FLOW_CANONICAL_NAME_TOKEN = "{{FLOW_CANONICAL_NAME}}";
-    private static final String WORK_BRANCH_TOKEN = "{{WORK_BRANCH}}";
-    private static final String TARGET_BRANCH_TOKEN = "{{TARGET_BRANCH}}";
-    private static final String INITIAL_USER_REQUEST_TOKEN = "{{INITIAL_USER_REQUEST}}";
 
     private final ExecutionRunRepository runRepository;
     private final ProjectRepository projectRepository;
@@ -57,8 +52,10 @@ public class RunPublishService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final RunBranchSyncService runBranchSyncService;
-    private final String publishCommitMessageTemplate;
-    private final String publishPrBodyTemplate;
+    private final ProjectPublicationTemplateService projectPublicationTemplateService;
+    private final StepContextResolver stepContextResolver;
+    private final ObjectMapper objectMapper;
+    private final InstructionTemplateRenderer templateRenderer;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
 
     public RunPublishService(
@@ -73,8 +70,10 @@ public class RunPublishService {
             RunWorkspacePaths runWorkspacePaths,
             AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             RunBranchSyncService runBranchSyncService,
-            @Value("classpath:runtime/publish-commit-message-template.txt") Resource publishCommitMessageTemplateResource,
-            @Value("classpath:runtime/publish-pr-body-template.md") Resource publishPrBodyTemplateResource
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            StepContextResolver stepContextResolver,
+            ObjectMapper objectMapper,
+            InstructionTemplateRenderer templateRenderer
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
@@ -87,14 +86,10 @@ public class RunPublishService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.runBranchSyncService = runBranchSyncService;
-        this.publishCommitMessageTemplate = readTemplate(
-                publishCommitMessageTemplateResource,
-                "Failed to load runtime publish commit message template"
-        );
-        this.publishPrBodyTemplate = readTemplate(
-                publishPrBodyTemplateResource,
-                "Failed to load runtime publish PR body template"
-        );
+        this.projectPublicationTemplateService = projectPublicationTemplateService;
+        this.stepContextResolver = stepContextResolver;
+        this.objectMapper = objectMapper;
+        this.templateRenderer = templateRenderer;
     }
 
     public void dispatchPublish(UUID runId) {
@@ -365,7 +360,7 @@ public class RunPublishService {
                     token,
                     settings.gitUsername(),
                     run.getWorkBranch(),
-                    "Runtime run " + run.getId() + ": " + run.getFlowCanonicalName(),
+                    renderPublishPrTitle(run),
                     renderPublishPrBody(run)
             );
         } catch (ValidationException ex) {
@@ -511,33 +506,77 @@ public class RunPublishService {
     }
 
     private String renderPublishCommitMessage(RunEntity run) {
-        return renderTemplate(publishCommitMessageTemplate, run);
+        return renderPublicationTemplate(
+                "publish_commit_message",
+                projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId()).publishCommitMessageTemplate(),
+                run,
+                "commit"
+        );
+    }
+
+    private String renderPublishPrTitle(RunEntity run) {
+        return renderPublicationTemplate(
+                "publish_pr_title",
+                projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId()).publishPrTitleTemplate(),
+                run,
+                "create_pr"
+        );
     }
 
     private String renderPublishPrBody(RunEntity run) {
-        return renderTemplate(publishPrBodyTemplate, run);
+        return renderPublicationTemplate(
+                "publish_pr_body",
+                projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId()).publishPrBodyTemplate(),
+                run,
+                "create_pr"
+        );
     }
 
-    private String renderTemplate(String template, RunEntity run) {
-        String rendered = template
-                .replace(RUN_ID_TOKEN, run.getId() == null ? "" : run.getId().toString())
-                .replace(FLOW_CANONICAL_NAME_TOKEN, nullToEmpty(run.getFlowCanonicalName()))
-                .replace(WORK_BRANCH_TOKEN, nullToEmpty(run.getWorkBranch()))
-                .replace(TARGET_BRANCH_TOKEN, nullToEmpty(run.getTargetBranch()))
-                .replace(INITIAL_USER_REQUEST_TOKEN, nullToEmpty(run.getFeatureRequest()));
-        return rendered.replace("\r\n", "\n").trim();
-    }
-
-    private String nullToEmpty(String value) {
-        return value == null ? "" : value;
-    }
-
-    private String readTemplate(Resource templateResource, String errorMessage) {
-        try (InputStream inputStream = templateResource.getInputStream()) {
-            return new String(inputStream.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException exception) {
-            throw new IllegalStateException(errorMessage, exception);
+    private String renderPublicationTemplate(String templateName, String template, RunEntity run, String step) {
+        try {
+            String rendered = templateRenderer.renderTemplate(templateName, template, publicationModel(run));
+            return rendered.replace("\r\n", "\n").trim();
+        } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
+            throw new PublishException(step, ex.getErrorCode(), ex.getMessage());
         }
+    }
+
+    private Map<String, Object> publicationModel(RunEntity run) {
+        FlowModel flowModel = parseFlowSnapshot(run);
+        Map<String, Object> model = new LinkedHashMap<>(stepContextResolver.resolve(run, flowModel));
+        Map<String, Object> runModel = new LinkedHashMap<>(asMap(model.get("run")));
+        runModel.put("work_branch", run.getWorkBranch());
+        model.put("run", runModel);
+        return model;
+    }
+
+    private FlowModel parseFlowSnapshot(RunEntity run) {
+        String snapshot = TextUtil.trimToNull(run.getFlowSnapshotJson());
+        if (snapshot == null) {
+            return FlowModel.builder().build();
+        }
+        try {
+            return objectMapper.readValue(snapshot, FlowModel.class);
+        } catch (Exception ex) {
+            throw new PublishException(
+                    "publish",
+                    "FLOW_SNAPSHOT_INVALID",
+                    "Failed to parse flow snapshot: " + ex.getMessage()
+            );
+        }
+    }
+
+    private Map<String, Object> asMap(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    result.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+            return result;
+        }
+        return Map.of();
     }
 
     private static class PublishException extends RuntimeException {

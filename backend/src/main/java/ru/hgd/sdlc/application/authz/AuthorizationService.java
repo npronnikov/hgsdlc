@@ -196,6 +196,14 @@ public class AuthorizationService {
         return project;
     }
 
+    public Project requireProjectPublicationTemplateEdit(UUID projectId, User user) {
+        Project project = requireProjectEdit(projectId, user);
+        if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot edit project publication templates");
+        }
+        return project;
+    }
+
     public Project requireProjectArchive(UUID projectId, User user) {
         return requireProjectEdit(projectId, user);
     }

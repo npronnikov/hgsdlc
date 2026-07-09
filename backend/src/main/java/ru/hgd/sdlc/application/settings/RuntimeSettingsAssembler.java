@@ -107,7 +107,6 @@ public class RuntimeSettingsAssembler {
         List<SettingsService.PublishModeOption> options = new ArrayList<>();
         if (debugContext) {
             options.add(option(RunPublishMode.LOCAL, true));
-            options.add(option(RunPublishMode.BRANCH, true));
         } else {
             options.add(option(RunPublishMode.BRANCH, true));
             options.add(option(RunPublishMode.DIRECT_PUSH, true));

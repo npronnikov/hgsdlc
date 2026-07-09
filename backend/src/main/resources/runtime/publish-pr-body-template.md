@@ -1,13 +1,13 @@
-Runtime run {{RUN_ID}}: {{FLOW_CANONICAL_NAME}}
+Runtime run ${run.id}: ${run.flow}
 
 ### Initial user request
 ```text
-{{INITIAL_USER_REQUEST}}
+${run.feature_request}
 ```
 
 ### Context
-- Work branch: {{WORK_BRANCH}}
-- Target branch: {{TARGET_BRANCH}}
+- Work branch: ${run.work_branch!''}
+- Target branch: ${run.target_branch}
 
 ---
 Automated PR created by runtime publishing

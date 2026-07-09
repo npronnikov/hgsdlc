@@ -33,6 +33,10 @@ vi.mock('./pages/ProjectRules.jsx', () => ({
   default: () => <div>Project rules page</div>,
 }));
 
+vi.mock('./pages/ProjectSettings.jsx', () => ({
+  default: () => <div>Project settings page</div>,
+}));
+
 vi.mock('./pages/SkillEditor.jsx', () => ({
   default: () => <div>Skill detail page</div>,
 }));
@@ -111,12 +115,13 @@ describe('App product owner catalog access', () => {
     expect(screen.queryByText('Overview page')).not.toBeInTheDocument();
   });
 
-  it('blocks product owner from project rules route', async () => {
+  it('redirects product owner from legacy project rules route to projects', async () => {
     renderAt('#/projects/project-1/rules');
 
     await waitFor(() => {
-      expect(screen.getByText('Overview page')).toBeInTheDocument();
+      expect(screen.getByText('Projects page')).toBeInTheDocument();
     });
     expect(screen.queryByText('Project rules page')).not.toBeInTheDocument();
+    expect(screen.queryByText('Project settings page')).not.toBeInTheDocument();
   });
 });

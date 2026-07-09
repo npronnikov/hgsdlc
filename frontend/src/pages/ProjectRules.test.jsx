@@ -168,7 +168,7 @@ runtime_file: AGENTS.md
     expect(screen.getByRole('heading', { name: 'Project rules' })).toBeInTheDocument();
   });
 
-  it('shows project rules action for team member and navigates to dedicated route', async () => {
+  it('does not show dedicated project rules action in project menu', async () => {
     const user = userEvent.setup();
     apiRequest.mockImplementation(async (path, options) => {
       if (path === '/projects' && !options) {
@@ -194,9 +194,9 @@ runtime_file: AGENTS.md
 
     await screen.findByText('Alpha');
     await user.click(container.querySelector('.resource-card-menu'));
-    await user.click(await screen.findByText('Rules'));
 
-    expect(navigateMock).toHaveBeenCalledWith('/projects/project-1/rules');
+    expect(screen.queryByText('Rules')).not.toBeInTheDocument();
+    expect(await screen.findByText('Project Settings')).toBeInTheDocument();
   });
 
   it('does not show project rules action for product owner', async () => {

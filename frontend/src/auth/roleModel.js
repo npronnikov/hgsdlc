@@ -76,6 +76,10 @@ export function canEditSettings(user) {
   return isPlatformOperator(user);
 }
 
+export function canEditProjectSettings(user) {
+  return isPlatformOperator(user) || isTeamMember(user);
+}
+
 function buildPath(pathname, params = {}) {
   const searchParams = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {

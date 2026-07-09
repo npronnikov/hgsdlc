@@ -7,12 +7,12 @@ import AppShell from './components/AppShell.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Login from './pages/Login.jsx';
 import {
-  canEditProjectRules,
   canManageUsers,
   canUseBenchmark,
   canUseProductLaunch,
   canUseRunList,
   canUseRunConsole,
+  canEditProjectSettings,
   hasAnyRole,
 } from './auth/roleModel.js';
 // Code-splitting (H5): страницы грузятся лениво, чтобы не тянуть весь UI
@@ -20,9 +20,9 @@ import {
 // Login оставлен eager — он нужен на первом рендере.
 const Overview = lazy(() => import('./pages/Overview.jsx'));
 const Projects = lazy(() => import('./pages/Projects.jsx'));
+const ProjectSettings = lazy(() => import('./pages/ProjectSettings.jsx'));
 const Flows = lazy(() => import('./pages/Flows.jsx'));
 const FlowEditor = lazy(() => import('./pages/FlowEditor.jsx'));
-const ProjectRules = lazy(() => import('./pages/ProjectRules.jsx'));
 const Skills = lazy(() => import('./pages/Skills.jsx'));
 const SkillEditor = lazy(() => import('./pages/SkillEditor.jsx'));
 const Subagents = lazy(() => import('./pages/Subagents.jsx'));
@@ -83,14 +83,6 @@ function RequireAnyRole({ roles, children }) {
   return children;
 }
 
-function RequireProjectRules({ children }) {
-  const { user } = useAuth();
-  if (!canEditProjectRules(user)) {
-    return <Navigate to="/overview" replace />;
-  }
-  return children;
-}
-
 function RequireProductLaunch({ children }) {
   const { user } = useAuth();
   if (!canUseProductLaunch(user)) {
@@ -123,10 +115,23 @@ function RequireBenchmark({ children }) {
   return children;
 }
 
+function RequireProjectSettings({ children }) {
+  const { user } = useAuth();
+  if (!canEditProjectSettings(user)) {
+    return <Navigate to="/projects" replace />;
+  }
+  return children;
+}
+
 function LegacyBenchmarkLabRedirect() {
   const { caseId } = useParams();
   const location = useLocation();
   return <Navigate to={`/benchmark/${caseId}${location.search || ''}`} replace />;
+}
+
+function LegacyProjectRulesRedirect() {
+  const { projectId } = useParams();
+  return <Navigate to={`/projects/${projectId}/settings`} replace />;
 }
 
 export default function App() {
@@ -149,10 +154,14 @@ export default function App() {
             <Route path="projects" element={<Projects />} />
             <Route
               path="projects/:projectId/rules"
+              element={<LegacyProjectRulesRedirect />}
+            />
+            <Route
+              path="projects/:projectId/settings"
               element={(
-                <RequireProjectRules>
-                  <ProjectRules />
-                </RequireProjectRules>
+                <RequireProjectSettings>
+                  <ProjectSettings />
+                </RequireProjectSettings>
               )}
             />
             <Route path="flows" element={<Flows />} />

@@ -120,7 +120,7 @@ export default function AppShell() {
   const [collapsed, setCollapsed] = useState(true);
   const [benchmarkLabProjectLabel, setBenchmarkLabProjectLabel] = useState(null);
   const [autonomyProjectLabel, setAutonomyProjectLabel] = useState(null);
-  const [rulesProjectLabel, setRulesProjectLabel] = useState(null);
+  const [settingsProjectLabel, setSettingsProjectLabel] = useState(null);
   const [logoAnimation, setLogoAnimation] = useState(null);
   const [entering, setEntering] = useState(() => consumeJustLoggedIn());
   const userRoles = getUserRoles(user);
@@ -139,9 +139,9 @@ export default function AppShell() {
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
   const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
   const isProjectAutonomyRoute = /^\/projects\/[^/]+\/autonomy$/.test(location.pathname);
-  const isProjectRulesRoute = /^\/projects\/[^/]+\/rules$/.test(location.pathname);
+  const isProjectSettingsRoute = /^\/projects\/[^/]+\/settings$/.test(location.pathname);
   const projectIdFromAutonomyPath = isProjectAutonomyRoute ? location.pathname.split('/')[2] : null;
-  const projectIdFromRulesPath = isProjectRulesRoute ? location.pathname.split('/')[2] : null;
+  const projectIdFromSettingsPath = isProjectSettingsRoute ? location.pathname.split('/')[2] : null;
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
@@ -159,7 +159,7 @@ export default function AppShell() {
           : 'Human Gate';
   const meta = routeMeta[location.pathname]
     || (isProjectAutonomyRoute ? { title: 'Project Autonomy', menuKey: '/projects' } : null)
-    || (isProjectRulesRoute ? { title: 'Project Rules', menuKey: '/projects' } : null)
+    || (isProjectSettingsRoute ? { title: 'Project Settings', menuKey: '/projects' } : null)
     || (isSkillEditorRoute ? { title: 'Skills', menuKey: '/skills' } : null)
     || (isSubagentEditorRoute ? { title: 'Subagents', menuKey: '/subagents' } : null)
     || (isFlowEditorRoute ? { title: 'Flows', menuKey: '/flows' } : null)
@@ -257,8 +257,8 @@ export default function AppShell() {
   }, [isProjectAutonomyRoute, projectIdFromAutonomyPath]);
 
   useEffect(() => {
-    if (!isProjectRulesRoute || !projectIdFromRulesPath) {
-      setRulesProjectLabel(null);
+    if (!isProjectSettingsRoute || !projectIdFromSettingsPath) {
+      setSettingsProjectLabel(null);
       return;
     }
     let active = true;
@@ -269,21 +269,21 @@ export default function AppShell() {
           return;
         }
         const project = Array.isArray(projects)
-          ? projects.find((item) => item?.id === projectIdFromRulesPath)
+          ? projects.find((item) => item?.id === projectIdFromSettingsPath)
           : null;
-        setRulesProjectLabel(project?.name || projectIdFromRulesPath);
+        setSettingsProjectLabel(project?.name || projectIdFromSettingsPath);
       } catch (_) {
         if (!active) {
           return;
         }
-        setRulesProjectLabel(projectIdFromRulesPath);
+        setSettingsProjectLabel(projectIdFromSettingsPath);
       }
     };
     loadProjectLabel();
     return () => {
       active = false;
     };
-  }, [isProjectRulesRoute, projectIdFromRulesPath]);
+  }, [isProjectSettingsRoute, projectIdFromSettingsPath]);
 
   useEffect(() => {
     if (isLegacyBenchmarkLabRoute && benchmarkLabCanonicalPath) {
@@ -482,14 +482,14 @@ export default function AppShell() {
                     Autonomy Dashboard
                   </button>
                 </>
-              ) : isProjectRulesRoute ? (
+              ) : isProjectSettingsRoute ? (
                 <>
                   <button type="button" onClick={() => navigate('/projects')}>
-                    {rulesProjectLabel || projectIdFromRulesPath || 'Project'}
+                    {settingsProjectLabel || projectIdFromSettingsPath || 'Project'}
                   </button>
                   <span>/</span>
                   <button type="button" onClick={() => navigate(location.pathname + location.search)}>
-                    Rules
+                    Settings
                   </button>
                 </>
               ) : (
