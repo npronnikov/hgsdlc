@@ -88,6 +88,7 @@ public class AgentPromptBuilder {
                 isDynamicRouting(node),
                 workflowProgress == null ? List.of() : workflowProgress,
                 summarizeNodeSkills(node),
+                summarizeNodeSubagents(node),
                 node.getId(),
                 execution.getAttemptNo()
         );
@@ -104,7 +105,7 @@ public class AgentPromptBuilder {
                 .replace(EXPECTED_OUTPUTS_SECTION_TOKEN,  buildExpectedOutputsSection(a.outputFiles(), a.projectChangePaths(), a.hasProjectChanges(), texts))
                 .replace(STRUCTURED_OUTPUT_SECTION_TOKEN, buildStructuredOutputSection(
                         a.stepId(), a.attemptNo(), a.dynamicRouting(), texts))
-                .replace(FOOTER_SECTION_TOKEN,            buildFooterSection(a.skills(), texts));
+                .replace(FOOTER_SECTION_TOKEN,            buildFooterSection(a.skills(), a.subagents(), texts));
         return normalizePrompt(rendered);
     }
 
@@ -211,14 +212,27 @@ public class AgentPromptBuilder {
         return ".hgsdlc/nodes/" + normalizedStepId + "/attempt-" + attemptNo + "/step-summary.json";
     }
 
-    private String buildFooterSection(List<String> skills, PromptTexts texts) {
-        if (skills == null || skills.isEmpty()) {
+    private String buildFooterSection(List<String> skills, List<String> subagents, PromptTexts texts) {
+        boolean hasSkills = skills != null && !skills.isEmpty();
+        boolean hasSubagents = subagents != null && !subagents.isEmpty();
+        if (!hasSkills && !hasSubagents) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append(texts.skillsListHeader()).append("\n");
-        for (String skill : skills) {
-            sb.append("- ").append(skill).append("\n");
+        if (hasSkills) {
+            sb.append(texts.skillsListHeader()).append("\n");
+            for (String skill : skills) {
+                sb.append("- ").append(skill).append("\n");
+            }
+            if (hasSubagents) {
+                sb.append("\n");
+            }
+        }
+        if (hasSubagents) {
+            sb.append(texts.subagentsListHeader()).append("\n");
+            for (String subagent : subagents) {
+                sb.append("- ").append(subagent).append("\n");
+            }
         }
         sb.append("\n");
         return sb.toString();
@@ -252,9 +266,8 @@ public class AgentPromptBuilder {
                     text(root, "/sections/output_files_header"),
                     text(root, "/sections/project_changes_header"),
                     text(root, "/sections/structured_output"),
-                    text(root, "/sections/footer"),
-                    text(root, "/sections/footer_no_skills"),
                     text(root, "/sections/skills_list_header"),
+                    text(root, "/sections/subagents_list_header"),
                     text(root, "/inputs/use_upstream_artifact_by_path"),
                     text(root, "/inputs/use_upstream_artifact_by_key_and_path"),
                     text(root, "/inputs/use_upstream_artifact_by_value")
@@ -407,6 +420,18 @@ public class AgentPromptBuilder {
                 .toList();
     }
 
+    private List<String> summarizeNodeSubagents(NodeModel node) {
+        if (node == null || node.getSubagentRefs() == null) {
+            return List.of();
+        }
+        return node.getSubagentRefs().stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .distinct()
+                .toList();
+    }
+
     private boolean hasRequiredMutations(List<PathRequirement> mutations) {
         if (mutations == null) {
             return false;
@@ -484,6 +509,7 @@ public class AgentPromptBuilder {
             boolean dynamicRouting,
             List<WorkflowProgressEntry> workflowProgress,
             List<String> skills,
+            List<String> subagents,
             String stepId,
             int attemptNo
     ) {}
@@ -501,9 +527,8 @@ public class AgentPromptBuilder {
             String outputFilesHeader,
             String projectChangesHeader,
             String structuredOutput,
-            String footer,
-            String footerNoSkills,
             String skillsListHeader,
+            String subagentsListHeader,
             String useUpstreamArtifactByPath,
             String useUpstreamArtifactByKeyAndPath,
             String useUpstreamArtifactByValue

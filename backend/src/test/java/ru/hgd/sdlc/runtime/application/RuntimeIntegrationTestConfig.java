@@ -125,6 +125,7 @@ public class RuntimeIntegrationTestConfig {
                         false,
                         request.workflowProgress() == null ? List.of() : request.workflowProgress(),
                         request.node().getSkillRefs() == null ? List.of() : request.node().getSkillRefs(),
+                        request.node().getSubagentRefs() == null ? List.of() : request.node().getSubagentRefs(),
                         request.node().getId(),
                         request.execution().getAttemptNo()
                 );

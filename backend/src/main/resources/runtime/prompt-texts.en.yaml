@@ -43,10 +43,10 @@ sections:
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
   structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\"{route_json_line},\n  \"actions\": [\"describe each main action taken\"]\n}\n```\n\nWrite only the JSON object to the file with no extra text."
 
-  # Always last. footer_no_skills is used when no skills are listed.
-  footer: "Use connected skills."
-  footer_no_skills: "Use connected skills."
+  # Inserted last when node skill_refs are present.
   skills_list_header: "Use connected skills:"
+  # Inserted last when node subagent_refs are present.
+  subagents_list_header: "Use connected subagents:"
 
 inputs:
   # Added for artifact_ref when artifact key cannot be resolved. Placeholder: {path}
