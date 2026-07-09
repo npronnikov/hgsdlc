@@ -1,19 +1,24 @@
 package ru.hgd.sdlc.runtime.application;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
-import org.springframework.core.io.ClassPathResource;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.core.task.TaskExecutor;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
@@ -32,6 +37,7 @@ import java.nio.file.Files;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.time.Instant;
+import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -242,6 +248,139 @@ class RunPublishServiceTest {
     }
 
     @Test
+    void finalCommitUsesProjectTemplateWithStepSummary() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.LOCAL);
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"ai_clarify\",\"node_kind\":\"ai\"}]}");
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        TaskExecutor taskExecutor = Runnable::run;
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+        ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
+        StepContextResolver stepContextResolver = Mockito.mock(StepContextResolver.class);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(templateService.resolveEffectiveTemplates(run.getProjectId())).thenReturn(templates(
+                run.getProjectId(),
+                "${step.ai_clarify.ticket}: ${run.flow}",
+                "Title ${run.id}",
+                "Body ${run.feature_request}"
+        ));
+        Mockito.when(stepContextResolver.resolve(Mockito.same(run), Mockito.any())).thenReturn(Map.of(
+                "run", Map.of(
+                        "id", runId.toString(),
+                        "flow", run.getFlowCanonicalName(),
+                        "target_branch", run.getTargetBranch(),
+                        "feature_request", run.getFeatureRequest(),
+                        "created_by", run.getCreatedBy()
+                ),
+                "env", Map.of(),
+                "step", Map.of("ai_clarify", Map.of("ticket", "HG-42"))
+        ));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("rev-parse")) {
+                return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
+            }
+            return ok();
+        });
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                quarantineService,
+                templateService,
+                stepContextResolver
+        );
+
+        service.publishRun(runId);
+
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> captor =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(captor.capture());
+        boolean commitMessageRendered = captor.getAllValues().stream()
+                .map(ProcessExecutionPort.ProcessExecutionRequest::command)
+                .anyMatch(command -> command.contains("commit")
+                        && command.contains("-m")
+                        && command.contains("HG-42: flow@1.0"));
+        org.junit.jupiter.api.Assertions.assertTrue(commitMessageRendered);
+        Mockito.verify(publishPipelineTxService).markPublishCommitSucceeded(runId, "abc123");
+    }
+
+    @Test
+    void missingTemplateVariableFailsPublish() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.LOCAL);
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"ai_clarify\",\"node_kind\":\"ai\"}]}");
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        TaskExecutor taskExecutor = Runnable::run;
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+        ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
+        StepContextResolver stepContextResolver = Mockito.mock(StepContextResolver.class);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(templateService.resolveEffectiveTemplates(run.getProjectId())).thenReturn(templates(
+                run.getProjectId(),
+                "${step.ai_clarify.ticket}",
+                "Title ${run.id}",
+                "Body ${run.feature_request}"
+        ));
+        Mockito.when(stepContextResolver.resolve(Mockito.same(run), Mockito.any())).thenReturn(Map.of(
+                "run", Map.of("id", runId.toString(), "flow", run.getFlowCanonicalName()),
+                "env", Map.of(),
+                "step", Map.of()
+        ));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                quarantineService,
+                templateService,
+                stepContextResolver
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("commit"),
+                Mockito.eq("TEMPLATE_VAR_UNRESOLVED"),
+                Mockito.contains("unresolved")
+        );
+        Mockito.verify(publishPipelineTxService, Mockito.never()).markPublishCommitSucceeded(Mockito.any(), Mockito.any());
+    }
+
+    @Test
     void localPublishCommitExcludesRuntimeOwnedAgentFilesAndPreservesTrackedOriginals() throws Exception {
         Path repo = Files.createTempDirectory("publish-quarantine");
         git(repo, "init");
@@ -315,6 +454,36 @@ class RunPublishServiceTest {
             RunWorkspacePaths runWorkspacePaths,
             AgentWorkspaceQuarantineService quarantineService
     ) {
+        return newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                quarantineService,
+                defaultTemplateService(),
+                defaultStepContextResolver()
+        );
+    }
+
+    private RunPublishService newService(
+            ExecutionRunRepository runRepository,
+            ProjectRepository projectRepository,
+            PublishPipelineTxService publishPipelineTxService,
+            ProcessExecutionPort processExecutionPort,
+            SettingsService settingsService,
+            TaskExecutor taskExecutor,
+            ScmProviderRegistry scmProviderRegistry,
+            ScmPrService scmPrService,
+            RunWorkspacePaths runWorkspacePaths,
+            AgentWorkspaceQuarantineService quarantineService,
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            StepContextResolver stepContextResolver
+    ) {
         return new RunPublishService(
                 runRepository,
                 projectRepository,
@@ -327,8 +496,59 @@ class RunPublishServiceTest {
                 runWorkspacePaths,
                 quarantineService,
                 Mockito.mock(RunBranchSyncService.class),
-                new ClassPathResource("runtime/publish-commit-message-template.txt"),
-                new ClassPathResource("runtime/publish-pr-body-template.md")
+                projectPublicationTemplateService,
+                stepContextResolver,
+                new ObjectMapper(),
+                new InstructionTemplateRenderer()
+        );
+    }
+
+    private ProjectPublicationTemplateService defaultTemplateService() {
+        ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
+        Mockito.when(templateService.resolveEffectiveTemplates(Mockito.any())).thenAnswer(invocation -> templates(
+                invocation.getArgument(0),
+                "Runtime publish: run ${run.id}\n\nFlow: ${run.flow}\nWork branch: ${run.work_branch!''}\nTarget branch: ${run.target_branch}\nInitial user request:\n${run.feature_request}",
+                "Runtime run ${run.id}: ${run.flow}",
+                "Runtime run ${run.id}: ${run.flow}\n\n${run.feature_request}"
+        ));
+        return templateService;
+    }
+
+    private StepContextResolver defaultStepContextResolver() {
+        StepContextResolver resolver = Mockito.mock(StepContextResolver.class);
+        Mockito.when(resolver.resolve(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+            RunEntity run = invocation.getArgument(0);
+            return Map.of(
+                    "run", Map.of(
+                            "id", run.getId() == null ? "" : run.getId().toString(),
+                            "flow", run.getFlowCanonicalName(),
+                            "target_branch", run.getTargetBranch(),
+                            "feature_request", run.getFeatureRequest(),
+                            "created_by", run.getCreatedBy()
+                    ),
+                    "env", Map.of(),
+                    "step", Map.of()
+            );
+        });
+        return resolver;
+    }
+
+    private ProjectPublicationTemplatesResult templates(
+            UUID projectId,
+            String commitTemplate,
+            String prTitleTemplate,
+            String prBodyTemplate
+    ) {
+        return new ProjectPublicationTemplatesResult(
+                projectId,
+                commitTemplate,
+                prTitleTemplate,
+                prBodyTemplate,
+                "Approve ${gate.id}",
+                false,
+                false,
+                false,
+                false
         );
     }
 

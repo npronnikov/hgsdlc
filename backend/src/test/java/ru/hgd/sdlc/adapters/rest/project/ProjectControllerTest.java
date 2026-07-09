@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.project;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -11,6 +12,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -157,5 +160,81 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("archived"));
+    }
+
+    @Test
+    void getPublicationTemplatesReturnsDefaultsForAccessibleProject() throws Exception {
+        settingsService.updateWorkspaceRoot(tempDir.toAbsolutePath().toString(), "test");
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/templates-default.git");
+
+        mockMvc.perform(get("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.publish_commit_message_template").value(org.hamcrest.Matchers.containsString("${run.id}")))
+                .andExpect(jsonPath("$.data.publish_pr_title_template").value(org.hamcrest.Matchers.containsString("${run.id}")))
+                .andExpect(jsonPath("$.data.publish_pr_body_template").value(org.hamcrest.Matchers.containsString("${run.feature_request}")))
+                .andExpect(jsonPath("$.data.human_approval_commit_message_template").value(org.hamcrest.Matchers.containsString("${gate.id}")))
+                .andExpect(jsonPath("$.data.publish_commit_message_is_default").value(true))
+                .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(true))
+                .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(true))
+                .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(true));
+    }
+
+    @Test
+    void updatePublicationTemplatesPersistsMarkdownOverrides() throws Exception {
+        settingsService.updateWorkspaceRoot(tempDir.toAbsolutePath().toString(), "test");
+        String token = loginAsAdmin();
+        Project project = createProject("https://example.com/templates-save.git");
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "publish_commit_message_template", "Commit ${run.id}",
+                "publish_pr_title_template", "Title ${run.id}",
+                "publish_pr_body_template", "Body ${run.feature_request}",
+                "human_approval_commit_message_template", "Approve ${gate.id}"
+        ));
+
+        mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.publish_commit_message_is_default").value(false))
+                .andExpect(jsonPath("$.data.publish_pr_title_is_default").value(false))
+                .andExpect(jsonPath("$.data.publish_pr_body_is_default").value(false))
+                .andExpect(jsonPath("$.data.human_approval_commit_message_is_default").value(false));
+
+        Path dir = tempDir.resolve(".hgsdlc/project-settings")
+                .resolve(project.getId().toString())
+                .resolve("publication-templates");
+        org.junit.jupiter.api.Assertions.assertEquals("Commit ${run.id}", Files.readString(dir.resolve("publish-commit-message.md")));
+        org.junit.jupiter.api.Assertions.assertEquals("Title ${run.id}", Files.readString(dir.resolve("publish-pr-title.md")));
+        org.junit.jupiter.api.Assertions.assertEquals("Body ${run.feature_request}", Files.readString(dir.resolve("publish-pr-body.md")));
+        org.junit.jupiter.api.Assertions.assertEquals("Approve ${gate.id}", Files.readString(dir.resolve("human-approval-commit-message.md")));
+    }
+
+    @Test
+    void productOwnerCannotUpdatePublicationTemplates() throws Exception {
+        settingsService.updateWorkspaceRoot(tempDir.toAbsolutePath().toString(), "test");
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "product_owner_templates_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.PRODUCT_OWNER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/templates-forbidden.git", ownTeam.getId());
+
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "publish_commit_message_template", "Commit ${run.id}",
+                "publish_pr_title_template", "Title ${run.id}",
+                "publish_pr_body_template", "Body ${run.feature_request}",
+                "human_approval_commit_message_template", "Approve ${gate.id}"
+        ));
+
+        mockMvc.perform(put("/api/projects/{projectId}/publication-templates", project.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden());
     }
 }

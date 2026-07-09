@@ -115,4 +115,36 @@ class InstructionTemplateRendererTest {
 
         Assertions.assertTrue(rendered.contains("Ticket: ABC-1"));
     }
+
+    @Test
+    void renderTemplateUsesFreemarkerModel() {
+        String rendered = renderer.renderTemplate(
+                "publication",
+                "Run ${run.id} ticket ${step.ai_clarify.ticket}",
+                Map.of(
+                        "run", Map.of("id", "run-1"),
+                        "step", Map.of("ai_clarify", Map.of("ticket", "HG-42"))
+                )
+        );
+
+        Assertions.assertEquals("Run run-1 ticket HG-42", rendered);
+    }
+
+    @Test
+    void renderTemplateFailsOnMissingPublicationVariable() {
+        InstructionTemplateRenderer.TemplateRenderException ex = Assertions.assertThrows(
+                InstructionTemplateRenderer.TemplateRenderException.class,
+                () -> renderer.renderTemplate("publication", "${step.ai_clarify.ticket}", Map.of("step", Map.of()))
+        );
+
+        Assertions.assertEquals("TEMPLATE_VAR_UNRESOLVED", ex.getErrorCode());
+    }
+
+    @Test
+    void validateTemplateSyntaxDoesNotRequireModelValues() {
+        Assertions.assertDoesNotThrow(() -> renderer.validateTemplateSyntax(
+                "publication",
+                "${step.custom_node.custom_field}: ${run.flow}"
+        ));
+    }
 }

@@ -1,0 +1,107 @@
+import {
+  afterEach, beforeEach, describe, expect, it, vi,
+} from 'vitest';
+import {
+  render, screen, waitFor,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import ProjectSettings from './ProjectSettings.jsx';
+import { apiRequest } from '../api/request.js';
+
+vi.mock('@monaco-editor/react', () => ({
+  default: ({ value, onChange, 'aria-label': ariaLabel }) => (
+    <textarea
+      aria-label={ariaLabel || 'monaco-editor'}
+      value={value ?? ''}
+      onChange={(event) => onChange?.(event.target.value)}
+    />
+  ),
+}));
+
+vi.mock('../utils/monacoTheme.js', async () => {
+  const actual = await vi.importActual('../utils/monacoTheme.js');
+  return {
+    ...actual,
+    configureMonacoThemes: () => {},
+    getMonacoThemeName: () => 'vs',
+  };
+});
+
+vi.mock('../api/request.js', () => ({
+  apiRequest: vi.fn(),
+}));
+
+vi.mock('../auth/AuthContext.jsx', () => ({
+  useAuth: () => ({ user: { roles: ['TEAM_MEMBER'] } }),
+}));
+
+vi.mock('../theme/ThemeContext.jsx', () => ({
+  useThemeMode: () => ({ isDark: false }),
+}));
+
+vi.mock('../components/HeaderActionsPortal.jsx', () => ({
+  default: ({ children }) => <>{children}</>,
+}));
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/projects/project-1/settings']}>
+      <Routes>
+        <Route path="/projects/:projectId/settings" element={<ProjectSettings />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('ProjectSettings', () => {
+  beforeEach(() => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (path, options) => {
+      if (path === '/projects/project-1/publication-templates' && !options) {
+        return {
+          project_id: 'project-1',
+          publish_commit_message_template: 'Commit ${run.id}',
+          publish_pr_title_template: 'Title ${run.id}',
+          publish_pr_body_template: 'Body ${run.feature_request}',
+          human_approval_commit_message_template: 'Approve ${gate.id}',
+          publish_commit_message_is_default: true,
+          publish_pr_title_is_default: true,
+          publish_pr_body_is_default: true,
+          human_approval_commit_message_is_default: true,
+        };
+      }
+      if (path === '/projects/project-1/publication-templates' && options?.method === 'PUT') {
+        return JSON.parse(options.body);
+      }
+      throw new Error(`Unexpected API call: ${path}`);
+    });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('loads and saves commit message templates', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole('heading', { name: 'Commit message templates' });
+    expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/publication-templates');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/publication-templates', expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({
+          publish_commit_message_template: 'Commit ${run.id}',
+          publish_pr_title_template: 'Title ${run.id}',
+          publish_pr_body_template: 'Body ${run.feature_request}',
+          human_approval_commit_message_template: 'Approve ${gate.id}',
+        }),
+      }));
+    });
+  });
+});

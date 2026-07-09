@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Dropdown, Form, Input, Modal, Select, Space } from 'antd';
 import { message } from '../ui/notifications.js';
-import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
 import {
   canCreateProject,
+  canEditProjectSettings,
   isAdmin,
   isFlowConfigurator,
 } from '../auth/roleModel.js';
@@ -141,6 +142,9 @@ export default function Projects() {
   };
 
   const projectMenuItems = (project) => ([
+    ...(canEditProjectSettings(user)
+      ? [{ key: 'settings', label: 'Project Settings', icon: <SettingOutlined /> }]
+      : []),
     { key: 'edit', label: 'Edit', icon: <EditOutlined /> },
     {
       key: 'delete',
@@ -152,6 +156,10 @@ export default function Projects() {
   ]);
 
   const handleMenuClick = (project, key) => {
+    if (key === 'settings') {
+      navigate(`/projects/${project.id}/settings`);
+      return;
+    }
     if (key === 'edit') {
       openEdit(project);
       return;

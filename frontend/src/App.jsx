@@ -12,6 +12,7 @@ import {
   canUseProductLaunch,
   canUseRunList,
   canUseRunConsole,
+  canEditProjectSettings,
   hasAnyRole,
 } from './auth/roleModel.js';
 // Code-splitting (H5): страницы грузятся лениво, чтобы не тянуть весь UI
@@ -19,6 +20,7 @@ import {
 // Login оставлен eager — он нужен на первом рендере.
 const Overview = lazy(() => import('./pages/Overview.jsx'));
 const Projects = lazy(() => import('./pages/Projects.jsx'));
+const ProjectSettings = lazy(() => import('./pages/ProjectSettings.jsx'));
 const Flows = lazy(() => import('./pages/Flows.jsx'));
 const FlowEditor = lazy(() => import('./pages/FlowEditor.jsx'));
 const Rules = lazy(() => import('./pages/Rules.jsx'));
@@ -113,6 +115,14 @@ function RequireBenchmark({ children }) {
   return children;
 }
 
+function RequireProjectSettings({ children }) {
+  const { user } = useAuth();
+  if (!canEditProjectSettings(user)) {
+    return <Navigate to="/projects" replace />;
+  }
+  return children;
+}
+
 function LegacyBenchmarkLabRedirect() {
   const { caseId } = useParams();
   const location = useLocation();
@@ -137,6 +147,14 @@ export default function App() {
             <Route index element={<Navigate to="/overview" replace />} />
             <Route path="overview" element={<Overview />} />
             <Route path="projects" element={<Projects />} />
+            <Route
+              path="projects/:projectId/settings"
+              element={(
+                <RequireProjectSettings>
+                  <ProjectSettings />
+                </RequireProjectSettings>
+              )}
+            />
             <Route path="flows" element={<Flows />} />
             <Route
               path="flows/create"

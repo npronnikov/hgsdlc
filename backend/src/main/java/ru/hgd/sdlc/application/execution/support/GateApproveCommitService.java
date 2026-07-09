@@ -1,7 +1,12 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -10,7 +15,10 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -20,15 +28,27 @@ public class GateApproveCommitService {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
+    private final ProjectPublicationTemplateService projectPublicationTemplateService;
+    private final StepContextResolver stepContextResolver;
+    private final ObjectMapper objectMapper;
+    private final InstructionTemplateRenderer templateRenderer;
 
     public GateApproveCommitService(
             RunGitCommandRunner gitCommandRunner,
             RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService
+            SettingsService settingsService,
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            StepContextResolver stepContextResolver,
+            ObjectMapper objectMapper,
+            InstructionTemplateRenderer templateRenderer
     ) {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
         this.settingsService = settingsService;
+        this.projectPublicationTemplateService = projectPublicationTemplateService;
+        this.stepContextResolver = stepContextResolver;
+        this.objectMapper = objectMapper;
+        this.templateRenderer = templateRenderer;
     }
 
     public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
@@ -47,7 +67,8 @@ public class GateApproveCommitService {
                 "approve_add"
         ));
 
-        String message = buildApproveCommitMessage(run, gate, comment, approverUsername);
+        String normalizedComment = normalizeGateComment(comment);
+        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername);
         CommandResult commitResult = runGit(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
@@ -128,23 +149,77 @@ public class GateApproveCommitService {
     private String buildApproveCommitMessage(
             RunEntity run,
             GateInstanceEntity gate,
-            String comment,
+            String normalizedComment,
             String approverUsername
     ) {
-        StringBuilder message = new StringBuilder();
-        message.append("hgdlc(approve): gate=").append(gate.getId()).append(" run=").append(run.getId()).append("\n\n")
-                .append("Gate-Id: ").append(gate.getId()).append('\n')
-                .append("Run-Id: ").append(run.getId()).append('\n')
-                .append("Decision: approve");
-        String normalizedApproverUsername = TextUtil.trimToNull(approverUsername);
-        if (normalizedApproverUsername != null) {
-            message.append('\n').append("Approved-By: ").append(normalizedApproverUsername);
+        String template = projectPublicationTemplateService
+                .resolveEffectiveTemplates(run.getProjectId())
+                .humanApprovalCommitMessageTemplate();
+        try {
+            String rendered = templateRenderer.renderTemplate(
+                    "human_approval_commit_message",
+                    template,
+                    approvalTemplateModel(run, gate, normalizedComment, approverUsername)
+            ).replace("\r\n", "\n").trim();
+            if (rendered.isBlank()) {
+                throw new ValidationException("Human approval commit message template rendered an empty message");
+            }
+            return rendered;
+        } catch (InstructionTemplateRenderer.TemplateRenderException ex) {
+            throw new ValidationException("Human approval commit message template failed: " + ex.getMessage());
         }
-        String normalizedComment = normalizeGateComment(comment);
+    }
+
+    private Map<String, Object> approvalTemplateModel(
+            RunEntity run,
+            GateInstanceEntity gate,
+            String normalizedComment,
+            String approverUsername
+    ) {
+        Map<String, Object> model = new LinkedHashMap<>(stepContextResolver.resolve(run, parseFlowSnapshot(run)));
+        Map<String, Object> runModel = new LinkedHashMap<>(asMap(model.get("run")));
+        runModel.put("work_branch", run.getWorkBranch());
+        model.put("run", runModel);
+        Map<String, Object> gateModel = new LinkedHashMap<>();
+        gateModel.put("id", gate.getId() == null ? null : gate.getId().toString());
+        gateModel.put("node_id", gate.getNodeId());
+        gateModel.put("kind", gate.getGateKind() == null ? null : gate.getGateKind().name().toLowerCase(Locale.ROOT));
+        gateModel.put("status", gate.getStatus() == null ? null : gate.getStatus().name().toLowerCase(Locale.ROOT));
         if (normalizedComment != null) {
-            message.append("\n\nGate-Comment:\n").append(normalizedComment);
+            gateModel.put("comment", normalizedComment);
         }
-        return message.toString();
+        model.put("gate", gateModel);
+        String normalizedApproverUsername = TextUtil.trimToNull(approverUsername);
+        model.put("approver", normalizedApproverUsername == null ? Map.of() : Map.of("username", normalizedApproverUsername));
+        if (normalizedComment != null) {
+            model.put("comment", normalizedComment);
+        }
+        return model;
+    }
+
+    private FlowModel parseFlowSnapshot(RunEntity run) {
+        String snapshot = TextUtil.trimToNull(run.getFlowSnapshotJson());
+        if (snapshot == null) {
+            return FlowModel.builder().build();
+        }
+        try {
+            return objectMapper.readValue(snapshot, FlowModel.class);
+        } catch (Exception ex) {
+            throw new ValidationException("Failed to parse flow snapshot: " + ex.getMessage());
+        }
+    }
+
+    private Map<String, Object> asMap(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() != null) {
+                    result.put(String.valueOf(entry.getKey()), entry.getValue());
+                }
+            }
+            return result;
+        }
+        return Map.of();
     }
 
     private String normalizeGateComment(String comment) {

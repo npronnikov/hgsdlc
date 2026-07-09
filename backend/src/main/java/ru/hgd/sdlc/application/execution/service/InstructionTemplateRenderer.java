@@ -46,8 +46,12 @@ public class InstructionTemplateRenderer {
         if (!hasTemplateSyntax(instruction)) {
             return instruction;
         }
+        return renderTemplate(TEMPLATE_NAME, instruction, model);
+    }
+
+    public String renderTemplate(String templateName, String templateText, Map<String, Object> model) {
         try {
-            Template template = new Template(TEMPLATE_NAME, instruction, configuration);
+            Template template = new Template(templateName, templateText == null ? "" : templateText, configuration);
             StringWriter writer = new StringWriter();
             template.process(model == null ? Map.of() : model, writer);
             return writer.toString();
@@ -73,6 +77,24 @@ public class InstructionTemplateRenderer {
             throw new TemplateRenderException(
                     "TEMPLATE_SYNTAX_ERROR",
                     "Instruction template rendering failed: " + simplify(ex.getMessage()),
+                ex
+            );
+        }
+    }
+
+    public void validateTemplateSyntax(String templateName, String templateText) {
+        try {
+            new Template(templateName, templateText == null ? "" : templateText, configuration);
+        } catch (ParseException ex) {
+            throw new TemplateRenderException(
+                    "TEMPLATE_SYNTAX_ERROR",
+                    "Instruction template syntax error: " + simplify(ex.getMessage()),
+                    ex
+            );
+        } catch (IOException ex) {
+            throw new TemplateRenderException(
+                    "TEMPLATE_SYNTAX_ERROR",
+                    "Instruction template syntax error: " + simplify(ex.getMessage()),
                     ex
             );
         }

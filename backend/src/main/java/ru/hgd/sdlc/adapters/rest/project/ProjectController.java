@@ -6,9 +6,11 @@ import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.in.ProjectAutonomyQueryUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectQueryUseCase;
+import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
@@ -25,6 +27,7 @@ public class ProjectController {
     private final ProjectAutonomyQueryUseCase projectAutonomyQueryUseCase;
     private final ProjectCommandUseCase projectCommandUseCase;
     private final ExecutionListUseCase executionListUseCase;
+    private final ProjectPublicationTemplateService publicationTemplateService;
     private final ProjectRestMapper mapper;
     private final AuthorizationService authorizationService;
 
@@ -33,6 +36,7 @@ public class ProjectController {
             ProjectAutonomyQueryUseCase projectAutonomyQueryUseCase,
             ProjectCommandUseCase projectCommandUseCase,
             ExecutionListUseCase executionListUseCase,
+            ProjectPublicationTemplateService publicationTemplateService,
             ProjectRestMapper mapper,
             AuthorizationService authorizationService
     ) {
@@ -40,6 +44,7 @@ public class ProjectController {
         this.projectAutonomyQueryUseCase = projectAutonomyQueryUseCase;
         this.projectCommandUseCase = projectCommandUseCase;
         this.executionListUseCase = executionListUseCase;
+        this.publicationTemplateService = publicationTemplateService;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
     }
@@ -95,6 +100,28 @@ public class ProjectController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/{projectId}/publication-templates")
+    public ProjectPublicationTemplatesResponse getPublicationTemplates(
+            @PathVariable UUID projectId,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireProjectView(projectId, user);
+        return ProjectPublicationTemplatesResponse.from(publicationTemplateService.getTemplates(projectId));
+    }
+
+    @PutMapping("/{projectId}/publication-templates")
+    public ProjectPublicationTemplatesResponse updatePublicationTemplates(
+            @PathVariable UUID projectId,
+            @RequestBody ProjectPublicationTemplatesRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireProjectPublicationTemplateEdit(projectId, user);
+        return ProjectPublicationTemplatesResponse.from(publicationTemplateService.updateTemplates(
+                projectId,
+                request == null ? null : request.toCommand()
+        ));
+    }
+
     @GetMapping("/{projectId}/runs")
     public List<RunSummaryResponse> runs(
             @PathVariable UUID projectId,
@@ -130,6 +157,48 @@ public class ProjectController {
             @JsonProperty("summary") AutonomySummaryResponse summary,
             @JsonProperty("flows") List<AutonomyFlowRowResponse> flows
     ) {
+    }
+
+    public record ProjectPublicationTemplatesRequest(
+            @JsonProperty("publish_commit_message_template") String publishCommitMessageTemplate,
+            @JsonProperty("publish_pr_title_template") String publishPrTitleTemplate,
+            @JsonProperty("publish_pr_body_template") String publishPrBodyTemplate,
+            @JsonProperty("human_approval_commit_message_template") String humanApprovalCommitMessageTemplate
+    ) {
+        ProjectPublicationTemplateService.UpdateCommand toCommand() {
+            return new ProjectPublicationTemplateService.UpdateCommand(
+                    publishCommitMessageTemplate,
+                    publishPrTitleTemplate,
+                    publishPrBodyTemplate,
+                    humanApprovalCommitMessageTemplate
+            );
+        }
+    }
+
+    public record ProjectPublicationTemplatesResponse(
+            @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("publish_commit_message_template") String publishCommitMessageTemplate,
+            @JsonProperty("publish_pr_title_template") String publishPrTitleTemplate,
+            @JsonProperty("publish_pr_body_template") String publishPrBodyTemplate,
+            @JsonProperty("human_approval_commit_message_template") String humanApprovalCommitMessageTemplate,
+            @JsonProperty("publish_commit_message_is_default") boolean publishCommitMessageIsDefault,
+            @JsonProperty("publish_pr_title_is_default") boolean publishPrTitleIsDefault,
+            @JsonProperty("publish_pr_body_is_default") boolean publishPrBodyIsDefault,
+            @JsonProperty("human_approval_commit_message_is_default") boolean humanApprovalCommitMessageIsDefault
+    ) {
+        static ProjectPublicationTemplatesResponse from(ProjectPublicationTemplatesResult result) {
+            return new ProjectPublicationTemplatesResponse(
+                    result.projectId(),
+                    result.publishCommitMessageTemplate(),
+                    result.publishPrTitleTemplate(),
+                    result.publishPrBodyTemplate(),
+                    result.humanApprovalCommitMessageTemplate(),
+                    result.publishCommitMessageIsDefault(),
+                    result.publishPrTitleIsDefault(),
+                    result.publishPrBodyIsDefault(),
+                    result.humanApprovalCommitMessageIsDefault()
+            );
+        }
     }
 
     public record AutonomyPeriodResponse(
