@@ -22,7 +22,6 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,7 +111,7 @@ class ScmApiClientTest {
             RequestCapture capture = capture(exchange);
             requests.add(capture);
             Assertions.assertEquals("POST", exchange.getRequestMethod());
-            Assertions.assertEquals("application/vnd.gitverse.object+json;version=1", firstHeader(exchange, "Accept"));
+            Assertions.assertEquals("application/json", firstHeader(exchange, "Accept"));
             Assertions.assertEquals("application/json", firstHeader(exchange, "Content-Type"));
             Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
             Assertions.assertTrue(capture.body().contains("\"title\":\"Publish Catalog\""));
@@ -154,10 +153,14 @@ class ScmApiClientTest {
             Assertions.assertEquals("POST", exchange.getRequestMethod());
             Assertions.assertEquals("application/json", firstHeader(exchange, "Accept"));
             Assertions.assertEquals("application/json", firstHeader(exchange, "Content-Type"));
-            Assertions.assertEquals("Basic " + basicAuth("git-bot", "secret"), firstHeader(exchange, "Authorization"));
+            Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
             Assertions.assertTrue(capture.body().contains("\"fromRef\""));
             Assertions.assertTrue(capture.body().contains("\"toRef\""));
             Assertions.assertTrue(capture.body().contains("\"refs/heads/feature/bitbucket\""));
+            Assertions.assertFalse(capture.body().contains("\"state\""));
+            Assertions.assertFalse(capture.body().contains("\"open\""));
+            Assertions.assertFalse(capture.body().contains("\"closed\""));
+            Assertions.assertFalse(capture.body().contains("\"locked\""));
             respond(exchange, 201, """
                     {
                       "id": 101,
@@ -206,6 +209,8 @@ class ScmApiClientTest {
             Assertions.assertEquals("OPEN", query.get("state"));
             Assertions.assertEquals("OUTGOING", query.get("direction"));
             Assertions.assertEquals("refs/heads/main", query.get("at"));
+            Assertions.assertEquals("100", query.get("limit"));
+            Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
             respond(exchange, 200, """
                     {
                       "size": 1,
@@ -258,7 +263,7 @@ class ScmApiClientTest {
         server.createContext("/rest/api/1.0/projects/PRJ/repos/catalog/pull-requests/101", exchange -> {
             Assertions.assertEquals("GET", exchange.getRequestMethod());
             Assertions.assertEquals("application/json", firstHeader(exchange, "Accept"));
-            Assertions.assertEquals("Basic " + basicAuth("git-bot", "secret"), firstHeader(exchange, "Authorization"));
+            Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
             respond(exchange, 200, """
                     {
                       "id": 101,
@@ -316,10 +321,6 @@ class ScmApiClientTest {
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
         exchange.close();
-    }
-
-    private String basicAuth(String username, String token) {
-        return Base64.getEncoder().encodeToString((username + ":" + token).getBytes(StandardCharsets.UTF_8));
     }
 
     private Map<String, String> parseQuery(String rawQuery) {

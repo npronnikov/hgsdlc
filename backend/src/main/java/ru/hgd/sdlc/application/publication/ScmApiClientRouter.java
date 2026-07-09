@@ -61,19 +61,11 @@ public class ScmApiClientRouter implements ScmProviderRegistry, ScmPrService {
             for (ScmApiClient client : orderedClients) {
                 Matcher apiMatcher = client.apiPullRequestPathPattern().matcher(path);
                 if (apiMatcher.matches()) {
-                    return new PrCoordinates(
-                            apiMatcher.group(1),
-                            apiMatcher.group(2),
-                            Integer.parseInt(apiMatcher.group(3))
-                    );
+                    return client.pullRequestCoordinates(apiMatcher, path);
                 }
                 Matcher uiMatcher = client.pullRequestPathPattern().matcher(path);
                 if (uiMatcher.matches()) {
-                    return new PrCoordinates(
-                            uiMatcher.group(1),
-                            uiMatcher.group(2),
-                            Integer.parseInt(uiMatcher.group(3))
-                    );
+                    return client.pullRequestCoordinates(uiMatcher, path);
                 }
             }
             return null;
