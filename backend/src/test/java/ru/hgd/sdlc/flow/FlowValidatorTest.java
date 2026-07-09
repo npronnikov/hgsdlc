@@ -847,6 +847,91 @@ class FlowValidatorTest {
     }
 
     @Test
+    void nonCyclicCustomHandlerRejectsReentryPolicyFields() {
+        Map<String, HandlerConfig> routeHandlers = new LinkedHashMap<>();
+        routeHandlers.put("on_present", HandlerConfig.builder()
+                .transition("present")
+                .maxLoopCount(10)
+                .keepChanges(true)
+                .sessionPolicy("new_session")
+                .build());
+        NodeModel route = NodeModel.builder()
+                .id("route")
+                .type("ai")
+                .routingType("dynamic")
+                .executionContext(List.of())
+                .instruction("route")
+                .handlers(routeHandlers)
+                .build();
+        NodeModel present = NodeModel.builder()
+                .id("present")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("route")
+                .failureNodeId("present")
+                .nodes(List.of(route, present))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("max_loop_count is allowed only for cyclic transition on_present")));
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("keep_changes is allowed only for cyclic transition on_present")));
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("session_policy is allowed only for cyclic transition on_present")));
+    }
+
+    @Test
+    void cyclicCustomHandlerAllowsReentryPolicyFields() {
+        NodeModel writer = NodeModel.builder()
+                .id("writer")
+                .type("ai")
+                .routingType("static")
+                .executionContext(List.of())
+                .instruction("write")
+                .handlers(aiHandlers("route"))
+                .build();
+        Map<String, HandlerConfig> routeHandlers = new LinkedHashMap<>();
+        routeHandlers.put("on_bad_spec", HandlerConfig.builder()
+                .transition("writer")
+                .maxLoopCount(10)
+                .keepChanges(true)
+                .sessionPolicy("new_session")
+                .build());
+        routeHandlers.put("on_present", hc("done"));
+        NodeModel route = NodeModel.builder()
+                .id("route")
+                .type("ai")
+                .routingType("dynamic")
+                .executionContext(List.of())
+                .instruction("route")
+                .handlers(routeHandlers)
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("writer")
+                .failureNodeId("done")
+                .nodes(List.of(writer, route, done))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
+    @Test
     void aiRetryPolicyWithValidShapePassesValidation() {
         ObjectNode retryPolicy = JsonNodeFactory.instance.objectNode();
         retryPolicy.put("attempts", 2);

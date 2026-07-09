@@ -182,10 +182,21 @@ public class FlowValidator {
                 continue;
             }
             assertTarget(node.getId(), handlerName, handler.getTransition(), nodesById, errors);
-            // max_loop_count required for cyclic edges
             String edgeKey = node.getId() + "::" + handlerName;
-            if (cyclicEdges.contains(edgeKey) && handler.getMaxLoopCount() == null) {
+            boolean cyclicEdge = cyclicEdges.contains(edgeKey);
+            if (cyclicEdge && handler.getMaxLoopCount() == null) {
                 errors.add("max_loop_count is required for cyclic transition " + handlerName + " on node: " + node.getId());
+            }
+            if (!cyclicEdge && handler.getMaxLoopCount() != null) {
+                errors.add("max_loop_count is allowed only for cyclic transition " + handlerName + " on node: " + node.getId());
+            }
+            if (!cyclicEdge && !TransitionName.ON_REWORK.equals(handlerName)) {
+                if (handler.getKeepChanges() != null) {
+                    errors.add("keep_changes is allowed only for cyclic transition " + handlerName + " on node: " + node.getId());
+                }
+                if (handler.getSessionPolicy() != null) {
+                    errors.add("session_policy is allowed only for cyclic transition " + handlerName + " on node: " + node.getId());
+                }
             }
             if (TransitionName.ON_REWORK.equals(handlerName)) {
                 validateReworkHandler(node, nodeKind, handler, errors);
