@@ -1806,6 +1806,27 @@ body {
   overflow: hidden;
 }
 
+.node-detail-user-request {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.node-detail-user-request > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.node-detail-user-request-copy.ant-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+  color: var(--text-tertiary);
+  flex: 0 0 auto;
+}
+
 .node-detail-skills-section {
   flex: 1 1 auto;
   min-height: 0;

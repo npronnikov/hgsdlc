@@ -21,6 +21,7 @@ import {
   CheckCircleOutlined,
   CloudUploadOutlined,
   CloseCircleOutlined,
+  CopyOutlined,
   LinkOutlined,
   LoadingOutlined,
   MinusCircleOutlined,
@@ -518,6 +519,21 @@ function NodeDetailPanel({
   const isHumanGateNode = normalizedNodeKind === 'human_input' || normalizedNodeKind === 'human_approval';
   const isArtifactsTabEligibleNode = isAiNode || isCommandNode || isHumanInputNode;
   const runStartedAtLabel = formatDateTime(run?.started_at);
+  const fullUserRequest = String(run?.feature_request || '');
+  const hasUserRequest = fullUserRequest.trim().length > 0;
+
+  const copyFullUserRequest = useCallback(async () => {
+    if (!hasUserRequest) {
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(fullUserRequest);
+      message.success('User request copied');
+    } catch (err) {
+      message.errorFrom(err, 'Failed to copy user request');
+    }
+  }, [fullUserRequest, hasUserRequest]);
 
   useEffect(() => {
     let cancelled = false;
@@ -811,7 +827,19 @@ function NodeDetailPanel({
         children: (
           <Descriptions size="small" column={1} bordered>
             <Descriptions.Item label="User Request">
-              {formatRunConsoleUserRequest(run?.feature_request)}
+              <span className="node-detail-user-request">
+                <span>{formatRunConsoleUserRequest(run?.feature_request)}</span>
+                <Button
+                  aria-label="Copy full user request"
+                  className="node-detail-user-request-copy"
+                  disabled={!hasUserRequest}
+                  icon={<CopyOutlined />}
+                  onClick={copyFullUserRequest}
+                  size="small"
+                  title="Copy full user request"
+                  type="text"
+                />
+              </span>
             </Descriptions.Item>
             <Descriptions.Item label="Run Status">
               {run?.status ? <StatusTag value={run.status} /> : '—'}
