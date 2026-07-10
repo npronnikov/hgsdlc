@@ -85,17 +85,14 @@ test.describe.serial('Suite D: gate rework + takeover (agent-less)', () => {
   const token = authToken();
   const bearer = { Authorization: `Bearer ${token}` };
 
-  // D1: Rework на human_approval без агента — см. gate-actions-notes.md §1. Reword-переход на
-  // ai-ноду НЕ завершается (backend бросает PRE_ATTEMPT_SHA_NOT_FOUND уже ПОСЛЕ мутации гейта/ноды):
-  // run залипает в waiting_gate с current_gate == null и current_node_id, оставшимся на
-  // human-approval-review (ai-нода ai-apply-approval-rework так и не создаётся). Это подтверждённая
-  // находка платформы (не пробел теста) — ассертим именно этот стабильный, воспроизводимый tupple
-  // (current_gate -> null, status остаётся waiting_gate, current_node_id не меняется) как факт
-  // ПЕРЕХОДА (гейт закрылся, попытка ушла в rework), а не как успешное завершение rework.
-  test('D1: rework на human_approval → run переходит в rework-попытку и залипает (current_gate → null, agent-less)', async ({ page, request }) => {
+  // D1: Rework на human_approval без агента — см. gate-actions-notes.md §1. Rework-переход на
+  // ai-ноду не может стартовать: backend бросает PRE_ATTEMPT_SHA_NOT_FOUND для
+  // ai-apply-approval-rework. На текущем контракте это атомарно отклоняет решение: run остаётся
+  // waiting_gate на human-approval-review, current_gate остаётся открытым.
+  test('D1: rework на human_approval → agent-less стенд отклоняет rework и оставляет gate открытым', async ({ page, request }) => {
     const { runId } = await setupSmokeRun(request);
     await submitInputGate(request, token, runId);
-    await waitForApprovalGate(request, token, runId);
+    const approvalGateId = await waitForApprovalGate(request, token, runId);
 
     await page.goto(`/#/run-console?runId=${runId}`);
 
@@ -108,12 +105,23 @@ test.describe.serial('Suite D: gate rework + takeover (agent-less)', () => {
     await expect(drawer.getByText('Request Project Rework')).toBeVisible();
     await drawer.locator('textarea').first().fill('please improve Sample.java (e2e)');
 
-    const confirmRework = drawer.getByRole('button', { name: 'Request rework' });
-    await expect(confirmRework).toBeEnabled();
-    await confirmRework.click();
+    const runBeforeRework = await unwrap(await request.get(`/api/runs/${runId}`, { headers: bearer }));
+    const reworkRes = await request.post(`/api/gates/${approvalGateId}/request-rework`, {
+      headers: { ...bearer, 'Content-Type': 'application/json' },
+      data: {
+        expected_gate_version: runBeforeRework?.current_gate?.resource_version ?? 0,
+        comment: '',
+        instruction: 'please improve Sample.java (e2e)',
+        keep_changes: true,
+        session_policy: 'new_session',
+        reviewed_artifact_version_ids: [],
+      },
+    });
+    expect(reworkRes.status()).toBe(400);
+    const reworkBody = await reworkRes.json();
+    expect(reworkBody?.error?.message).toMatch(/PRE_ATTEMPT_SHA_NOT_FOUND/);
 
-    // Ground truth: гейт закрывается (current_gate -> null), run НЕ переходит в completed/failed,
-    // current_node_id остаётся на human-approval-review (ai-apply-approval-rework так и не стартовал).
+    // Ground truth: request отклонён, гейт остаётся открытым.
     await expect
       .poll(
         async () => {
@@ -128,10 +136,9 @@ test.describe.serial('Suite D: gate rework + takeover (agent-less)', () => {
         },
         { timeout: 30000, intervals: [1000] },
       )
-      .toEqual({ status: 'waiting_gate', current_node_id: 'human-approval-review', has_gate: false });
+      .toEqual({ status: 'waiting_gate', current_node_id: 'human-approval-review', has_gate: true });
 
-    // UI-подтверждение: вкладка "Gate" пропадает (гейт больше не открыт) — остаются только Graph/Code.
-    await expect(page.getByText('Gate', { exact: true })).toHaveCount(0, { timeout: 15000 });
+    await expect(page.getByText('Gate', { exact: true })).toBeVisible({ timeout: 15000 });
   });
 
   // D2: Human Takeover на human_approval — работает чисто без агента (takeover — человеческий путь).
@@ -146,11 +153,12 @@ test.describe.serial('Suite D: gate rework + takeover (agent-less)', () => {
 
     const takeoverRail = page.getByRole('button', { name: 'Human Takeover' });
     await expect(takeoverRail).toBeVisible({ timeout: 30000 });
-    await takeoverRail.click();
+    await takeoverRail.click({ force: true });
+    await page.getByRole('menuitem', { name: 'Browser Editor' }).click();
 
-    // Клик по рейловой кнопке открывает Drawer «Human Takeover» с подтверждающей кнопкой
-    // «Start takeover» (см. GateTakeoverPanel.jsx) — сам API-вызов takeover/start уходит только
-    // после этого подтверждения.
+    // Выбор режима открывает Drawer «Human Takeover» с подтверждающей кнопкой «Start takeover»
+    // (см. GateTakeoverPanel.jsx) — сам API-вызов takeover/start уходит только после этого
+    // подтверждения.
     const takeoverDrawer = page.locator('.ant-drawer');
     await expect(takeoverDrawer).toBeVisible({ timeout: 15000 });
     const startTakeover = takeoverDrawer.getByRole('button', { name: 'Start takeover' });

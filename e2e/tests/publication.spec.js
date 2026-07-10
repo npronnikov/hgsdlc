@@ -1,4 +1,4 @@
-// Suite E — rule publication pipeline. Точные тела запросов/эндпоинты/поля сверены с живым
+// Suite E — subagent publication pipeline. Точные тела запросов/эндпоинты/поля сверены с живым
 // стендом, см. e2e/fixtures/publication-notes.md.
 //
 // ВАЖНО (см. notes §0): бриф ошибочно предполагал (a) путь /api/publication/... и (b) что
@@ -8,7 +8,7 @@
 //
 // ВАЖНО (см. notes §2-3): единственный live-проходимый на этом стенде happy-path —
 // scope=team + publish:true от privileged-пользователя (ADMIN/FLOW_CONFIGURATOR — только они
-// вообще могут сохранять правила) — это ВСЕГДА прямая публикация (direct-publish), т.к.
+// вообще могут сохранять catalog-сущность) — это ВСЕГДА прямая публикация (direct-publish), т.к.
 // team-scope publish пайплайн коротит на db_finalize без реального git/PR. Organization-scope
 // approve пайплайн реален (self-approval guard, approval_count), но требует настоящий
 // scm_api_token/GitHub API для финального publish — на этом стенде токен не настроен, поэтому
@@ -36,23 +36,22 @@ async function unwrap(res) {
   return json?.data ?? json;
 }
 
-function ruleSaveBody(ruleId, { scope, publish, resourceVersion }) {
+function subagentSaveBody(subagentId, { scope, publish, resourceVersion }) {
   return {
-    title: 'E2E Publication Rule',
-    description: 'Suite E e2e rule for publication pipeline test',
-    rule_id: ruleId,
+    name: 'E2E Publication Subagent',
+    description: 'Suite E e2e subagent for publication pipeline test',
+    subagent_id: subagentId,
     coding_agent: 'claude',
-    team_code: null,
+    team_code: 'DEFAULT',
     platform_code: 'BACK',
     tags: [],
-    rule_kind: 'coding-style',
     scope,
     lifecycle_status: 'active',
     forked_from: null,
     forked_by: null,
     source_ref: null,
     source_path: null,
-    rule_markdown: '---\n{}\n---\nSpike rule body for publication pipeline test.',
+    definition_content: '---\nname: e2e-publication-subagent\ndescription: Suite E e2e subagent\n---\n\nReview publication pipeline changes.',
     publish,
     release: false,
     base_version: null,
@@ -60,32 +59,32 @@ function ruleSaveBody(ruleId, { scope, publish, resourceVersion }) {
   };
 }
 
-async function saveRule(request, token, ruleId, opts) {
-  const res = await request.post(`/api/rules/${ruleId}/save`, {
+async function saveSubagent(request, token, subagentId, opts) {
+  const res = await request.post(`/api/subagents/${subagentId}/save`, {
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
       'Idempotency-Key': randomUUID(),
     },
-    data: ruleSaveBody(ruleId, opts),
+    data: subagentSaveBody(subagentId, opts),
   });
   if (!res.ok()) {
-    throw new Error(`saveRule(${ruleId}) failed: HTTP ${res.status()} ${await res.text()}`);
+    throw new Error(`saveSubagent(${subagentId}) failed: HTTP ${res.status()} ${await res.text()}`);
   }
   return unwrap(res);
 }
 
-test.describe.serial('Suite E: rule publication', () => {
+test.describe.serial('Suite E: subagent publication', () => {
   const adminToken = adminAuthToken();
-  const teamRuleId = `e2e-rule-${Date.now()}`;
-  const orgRuleId = `e2e-rule-org-${Date.now()}`;
+  const teamSubagentId = `e2e-subagent-${Date.now()}`;
+  const orgSubagentId = `e2e-subagent-org-${Date.now()}`;
 
-  test('E1: draft rule (team scope) → publish:true → direct-publish → status published (ground truth + UI)', async ({
+  test('E1: draft subagent (team scope) → publish:true → direct-publish → status published (ground truth + UI)', async ({
     page,
     request,
   }) => {
-    // 1) Создать draft rule (team scope, publish:false, resource_version:0).
-    const draft = await saveRule(request, adminToken, teamRuleId, {
+    // 1) Создать draft subagent (team scope, publish:false, resource_version:0).
+    const draft = await saveSubagent(request, adminToken, teamSubagentId, {
       scope: 'team',
       publish: false,
       resourceVersion: 0,
@@ -98,7 +97,7 @@ test.describe.serial('Suite E: rule publication', () => {
     // (см. notes §2). Для scope=team + admin (privileged user) это триггерит прямую
     // публикацию (direct-publish) через тот же publication pipeline, минуя ручной approve
     // (approve для team-scope структурно недостижим — см. notes §2-3.3).
-    const published = await saveRule(request, adminToken, teamRuleId, {
+    const published = await saveSubagent(request, adminToken, teamSubagentId, {
       scope: 'team',
       publish: true,
       resourceVersion: draft.resource_version,
@@ -108,11 +107,11 @@ test.describe.serial('Suite E: rule publication', () => {
     // lifecycle_status — независимое измерение, не меняется публикацией.
     expect(published.lifecycle_status).toBe('active');
 
-    // 3) Ground truth: GET /api/rules/{ruleId} подтверждает состояние независимо от save-ответа.
+    // 3) Ground truth: GET /api/subagents/{subagentId} подтверждает состояние независимо от save-ответа.
     await expect
       .poll(
         async () => {
-          const res = await request.get(`/api/rules/${teamRuleId}`, {
+          const res = await request.get(`/api/subagents/${teamSubagentId}`, {
             headers: { Authorization: `Bearer ${adminToken}` },
           });
           const data = await unwrap(res);
@@ -122,35 +121,35 @@ test.describe.serial('Suite E: rule publication', () => {
       )
       .toBe('published');
 
-    // 4) Браузерная проверка на /#/rules: карточка правила показывает published-статус.
-    // Список по умолчанию фильтрует lifecycleStatus=active — наше правило активно, видно.
+    // 4) Браузерная проверка на /#/subagents: карточка subagent показывает published-статус.
+    // Список по умолчанию фильтрует lifecycleStatus=active — наша сущность активна, видно.
     // ВАЖНО: агент прибиваем в URL (?codingAgent=claude). Иначе страница авто-подставляет
-    // дефолтного агента стенда из /settings/runtime (напр. qwen), и наше claude-правило
-    // отфильтровывается → "No rules found". Правило всегда создаётся как claude (ruleSaveBody).
-    await page.goto('/#/rules?codingAgent=claude');
+    // дефолтного агента стенда из /settings/runtime (напр. qwen), и наша claude-сущность
+    // отфильтровывается. Subagent всегда создаётся как claude (subagentSaveBody).
+    await page.goto('/#/subagents?codingAgent=claude');
     const searchInput = page.getByPlaceholder(/search/i).first();
-    await searchInput.fill(teamRuleId);
-    const card = page.locator('.resource-card.rule-card', { hasText: teamRuleId });
+    await searchInput.fill(teamSubagentId);
+    const card = page.locator('.resource-card.subagent-card', { hasText: teamSubagentId });
     await expect(card).toBeVisible({ timeout: 15000 });
     await expect(card).toHaveClass(/status-published/);
-    await expect(card.locator('.minimal-card-status')).toHaveText('Published');
+    await expect(card.locator('.subagent-card-status')).toHaveText('Published');
   });
 
-  test('E1b: draft rule (organization scope) → publish:true → pending_approval → approve (non-author) → approval recorded (self-approval blocked, final publish env-limited)', async ({
+  test('E1b: draft subagent (organization scope) → publish:true → pending_approval → approve (non-author) → approval recorded (self-approval blocked, final publish env-limited)', async ({
     request,
   }) => {
     // Approver отдельный от автора (admin) — self-approval запрещён (notes §3.1).
     await createUser(request, {
-      username: 'e2e-rule-approver',
-      password: 'e2e-rule-approver-pass',
+      username: 'e2e-subagent-approver',
+      password: 'e2e-subagent-approver-pass',
       globalRole: 'FLOW_CONFIGURATOR',
     });
-    const approverStatePath = await loginState(request, 'e2e-rule-approver', 'e2e-rule-approver-pass');
+    const approverStatePath = await loginState(request, 'e2e-subagent-approver', 'e2e-subagent-approver-pass');
     const approverState = JSON.parse(readFileSync(approverStatePath, 'utf8'));
     const approverToken = approverState.origins?.[0]?.localStorage?.find((it) => it.name === 'authToken')?.value;
 
     // 1) draft (organization scope) — organization forces the real pending_approval pipeline.
-    const draft = await saveRule(request, adminToken, orgRuleId, {
+    const draft = await saveSubagent(request, adminToken, orgSubagentId, {
       scope: 'organization',
       publish: false,
       resourceVersion: 0,
@@ -159,7 +158,7 @@ test.describe.serial('Suite E: rule publication', () => {
     expect(draft.publication_status).toBe('draft');
 
     // 2) submit — publish:true → pending_approval (see notes §2).
-    const submitted = await saveRule(request, adminToken, orgRuleId, {
+    const submitted = await saveSubagent(request, adminToken, orgSubagentId, {
       scope: 'organization',
       publish: true,
       resourceVersion: draft.resource_version,
@@ -171,30 +170,24 @@ test.describe.serial('Suite E: rule publication', () => {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     const requests = await unwrap(requestsRes);
-    const ourRequest = requests.find((r) => r.entity_type === 'rule' && r.entity_id === orgRuleId);
-    expect(ourRequest, 'publication request for our rule must exist').toBeTruthy();
+    const ourRequest = requests.find((r) => r.entity_type === 'subagent' && r.entity_id === orgSubagentId);
+    expect(ourRequest, 'publication request for our subagent must exist').toBeTruthy();
     expect(ourRequest.author).toBe('admin');
 
     // 4) Self-approval blocked for the author.
     const selfApproveRes = await request.post(
-      `/api/publications/rules/${orgRuleId}/versions/${submitted.version}/approve`,
+      `/api/publications/subagents/${orgSubagentId}/versions/${submitted.version}/approve`,
       { headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json' } },
     );
     expect(selfApproveRes.status()).toBe(400);
     const selfApproveBody = await selfApproveRes.json();
     expect(selfApproveBody?.error?.message).toMatch(/self-approval/i);
 
-    // 5) Non-author approver: approveRulePublication is @Transactional and calls the publish
-    // pipeline synchronously inside the same transaction. On this stand the publish step always
-    // fails (no real scm_api_token/GitHub repo configured — see notes §3.2), and because the
-    // whole method is one transaction, the ValidationException rolls back EVERYTHING — including
-    // the PublicationRequest's PENDING_APPROVAL→APPROVED transition and approval_count increment
-    // (see notes §3.2.1, corrected: verified live that approval_count stays 0 and the request
-    // stays pending_approval after a failed approve, despite the HTTP response momentarily
-    // reflecting an uncommitted post-approval state). So the end-to-end "approve" contract on
-    // this stand is a full no-op besides raising a documented 400 — not a partial state change.
+    // 5) Non-author approver: approveSubagentPublication approves the request, then starts the
+    // publish pipeline. On this stand the publish step fails (no scm_api_token/GitHub repo
+    // configured), and the failure is persisted through REQUIRES_NEW tx boundaries.
     const approveRes = await request.post(
-      `/api/publications/rules/${orgRuleId}/versions/${submitted.version}/approve`,
+      `/api/publications/subagents/${orgSubagentId}/versions/${submitted.version}/approve`,
       { headers: { Authorization: `Bearer ${approverToken}`, 'Content-Type': 'application/json' } },
     );
     // Environment-limited: publish step fails for lack of scm_api_token (documented, expected).
@@ -202,21 +195,21 @@ test.describe.serial('Suite E: rule publication', () => {
     const approveBody = await approveRes.json();
     expect(approveBody?.error?.message).toMatch(/scm_api_token/i);
 
-    // Ground truth: transaction rollback means the request is still pending_approval with
-    // approval_count 0 — the failed publish attempt left no partial trace.
-    const requestsAfterRes = await request.get('/api/publications/requests?status=pending_approval', {
+    // Ground truth: failed publish attempt leaves request/subagent in failed publication state.
+    const requestsAfterRes = await request.get('/api/publications/requests?status=failed', {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     const requestsAfter = await unwrap(requestsAfterRes);
-    const ourRequestAfter = requestsAfter.find((r) => r.entity_type === 'rule' && r.entity_id === orgRuleId);
-    expect(ourRequestAfter, 'publication request still pending after rolled-back approve').toBeTruthy();
-    expect(ourRequestAfter.approval_count).toBe(0);
+    const ourRequestAfter = requestsAfter.find((r) => r.entity_type === 'subagent' && r.entity_id === orgSubagentId);
+    expect(ourRequestAfter, 'publication request failed after environment-limited publish').toBeTruthy();
+    expect(ourRequestAfter.approval_count).toBe(1);
+    expect(ourRequestAfter.last_error).toMatch(/scm_api_token/i);
 
-    const ruleAfterRes = await request.get(`/api/rules/${orgRuleId}`, {
+    const subagentAfterRes = await request.get(`/api/subagents/${orgSubagentId}`, {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    const ruleAfter = await unwrap(ruleAfterRes);
-    expect(ruleAfter.publication_status).toBe('pending_approval');
-    expect(ruleAfter.last_publish_error).toBeNull();
+    const subagentAfter = await unwrap(subagentAfterRes);
+    expect(subagentAfter.publication_status).toBe('failed');
+    expect(subagentAfter.last_publish_error).toMatch(/scm_api_token/i);
   });
 });

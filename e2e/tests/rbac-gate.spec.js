@@ -55,7 +55,7 @@ test.describe.serial('Suite C: RBAC gate inbox', () => {
 
     // Обязателен реальный edit required-артефакта (input/questionnaire.json), иначе Submit — no-op
     // (см. rbac-notes.md §5 / flow-gate-notes.md §4).
-    await page.getByRole('button', { name: /input\/questionnaire\.json/ }).click();
+    await page.locator('button[title="input/questionnaire.json"]').click();
     await page.locator('textarea').first().fill('rbac gate e2e change summary');
     // .check() — полноценная симуляция pointer-события; голый DOM click/dispatchEvent на
     // antd Radio не гарантированно триггерит React state (см. rbac-notes.md §5).
