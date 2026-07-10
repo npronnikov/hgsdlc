@@ -32,7 +32,11 @@
 - Frontend currently has no dedicated test runner in `package.json`; at minimum verify `npm run build` succeeds.
 
 ## Commit & Pull Request Guidelines
-- Mirror existing history style: `type(scope): short summary` (examples: `feat: ...`, `refactor(execution): ...`, `test(p1): ...`, `docs: ...`).
+- Use Conventional Commits: `type(scope): short summary`.
+- Allowed `type` values: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `ui`.
+- `scope` is optional and names a component or domain, for example `flow`, `authz`, `run-code-editor`, `sync`.
+- Write the summary in imperative mood, lowercase unless a proper name requires otherwise, and without a trailing period.
+- Examples: `feat(authz): add team-scoped access`, `fix(run-code-editor): preserve draft`, `docs: update contributing guide`.
 - Keep commits atomic and imperative; avoid mixing refactor and feature work in one commit.
 - PRs should include: problem statement, key changes, test evidence (command output summary), and linked issue/task.
 - For UI changes, attach screenshots or short recordings from `frontend`.

@@ -116,6 +116,20 @@ Hibernate работает в режиме `validate` — если таблиц�
 - Frontend: компоненты в `frontend/src/components/`, страницы в `frontend/src/pages/`
 - Frontend API-запросы идут через `apiRequest()` из `frontend/src/api/request.js` — добавляет Bearer-токен автоматически
 
+## Соглашение о названиях коммитов
+
+Используется формат Conventional Commits:
+
+```text
+<type>(<scope>): <краткое описание>
+```
+
+- `type` — один из: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `ui`
+- `scope` — компонент или домен (`flow`, `authz`, `run-code-editor`, `sync`, ...), опционален
+- описание — в повелительном наклонении, без точки в конце
+
+Примеры: `feat(authz): add team-scoped access`, `fix(run-code-editor): preserve draft`, `docs: update contributing guide`.
+
 ## Частые проблемы
 
 - `Schema-validation: missing table [X]` → SQL-миграция не добавлена в `db.changelog-master.yaml`
