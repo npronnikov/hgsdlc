@@ -9,7 +9,7 @@
 1. [Зачем это нужно: проблема и решение](#1-зачем-это-нужно-проблема-и-решение)
 2. [Основные понятия системы](#2-основные-понятия-системы)
 3. [Flow — программируемый сценарий для агента](#3-flow--программируемый-сценарий-для-агента)
-4. [Каталог: как хранятся и управляются Flow, Rule, Skill](#4-каталог-как-хранятся-и-управляются-flow-rule-skill)
+4. [Каталог и проектные правила: как хранятся и управляются Flow, Skill, Subagent и Project Rules](#4-каталог-и-проектные-правила-как-хранятся-и-управляются-flow-skill-subagent-и-project-rules)
 5. [Клиентский путь: от задачи до результата](#5-клиентский-путь-от-задачи-до-результата)
 
 **Часть II — Реализация**
@@ -46,9 +46,9 @@
 
 | Свойство | Что это значит на практике |
 |----------|---------------------------|
-| **Управляемость поведения** | Правила (Rules) задаются явно и применяются к каждому запуску. Инструкции (Skills) версионируются. Один и тот же агент всегда работает по одним правилам |
+| **Управляемость поведения** | Project Rules задаются на уровне проекта и materialize в rules file выбранного coding agent. Skills и subagents подключаются к конкретным AI-нодам. Один и тот же запуск получает воспроизводимый набор инструкций |
 | **Структурированный контроль результата** | После каждой значимой ноды — точка проверки (Gate). Человек видит git-diff, артефакты, логи. Принимает или отправляет на доработку с конкретной инструкцией |
-| **Воспроизводимость** | Flow — это повторяемый сценарий. Запущенный сегодня и через месяц даст сопоставимый результат, потому что правила и инструкции версионированы |
+| **Воспроизводимость** | Flow — это повторяемый сценарий. Запущенный сегодня и через месяц даст сопоставимый результат, потому что сценарий, skills, subagents и project rules фиксируются на уровне run |
 | **Командная работа** | Роли разделены: кто-то пишет flow, кто-то запускает, кто-то проверяет. Сценарий живёт в каталоге, а не в голове одного человека |
 | **Наблюдаемость** | Каждое действие агента, каждое решение оператора пишется в аудит-лог с монотонной последовательностью |
 
@@ -64,9 +64,11 @@
 
 **Flow** — декларативный YAML-сценарий: граф нод, описывающий что должен делать агент и где нужна проверка человека. Это центральная сущность системы — «программа» для агента.
 
-**Rule** — Markdown-документ с правилами, которые агент обязан соблюдать в данном flow. Например: «использовать DDD-слоёвку», «не писать бизнес-логику в контроллерах». Применяется ко всем AI-нодам flow целиком.
+**Project Rules** — Markdown-инструкции проекта для конкретного coding agent. Runtime materialize их в файл, который реально читает агент: `AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode. Это не часть Flow YAML.
 
 **Skill** — Markdown-документ с инструкцией для конкретной задачи. Например: «как строить C4-диаграммы», «как писать unit-тесты в этом проекте». Подключается к отдельной ноде.
+
+**Subagent** — provider-specific описание вспомогательного агента. Подключается к отдельной AI-ноде через `subagent_refs` и materialize в директорию выбранного coding agent.
 
 **Run** — один запуск flow на конкретном проекте. Имеет статус, текущую ноду, историю выполнения, артефакты.
 
@@ -78,7 +80,7 @@
 
 **Checkpoint** — git-коммит, автоматически создаваемый перед запуском AI-ноды. Позволяет откатить workspace к состоянию «до агента» если результат не устроил.
 
-**Catalog** — git-репозиторий с опубликованными версиями flow, rule, skill. Артефакты в каталоге иммутабельны и версионированы.
+**Catalog** — git-репозиторий с опубликованными версиями flow, skill и subagent. Артефакты в каталоге иммутабельны и версионированы.
 
 **Project** — проект (git-репозиторий) в котором будет весить разработка с применением данной системы.
 
@@ -86,13 +88,14 @@
 
 ```
 Catalog (git-repo)
-├── Flow@1.0  ──── ссылается на ──→  Rule@1.0  (правила для всего flow)
-│                                    Skill@1.0  (инструкции для ноды)
+├── Flow@1.0  ──── node refs ──→  Skill@1.0
+│                                  Subagent@1.0
 │
 Project (git-repo с кодом)
+├── Project Rules ── materialize ──→ AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md
 └── Run  ──── исполняет ──→  Flow@1.0 (слепок на момент создания)
       │
-      ├── Node: ai  ──→ checkpoint + агент → Artifact
+      ├── Node: ai  ──→ project rules + skill_refs + subagent_refs + checkpoint + агент → Artifact
       ├── Node: human_approval  ──→ Gate  ← оператор: approve / rework
       ├── Node: human_input     ──→ Gate  ← оператор: вводит данные
       └── Node: terminal  ──→  commit / PR
@@ -117,13 +120,14 @@ Flow — это не просто «список шагов». Это спосо
 
 ### Типы нод
 
-**`ai`** — запуск coding-агента. Агент получает промпт, материализованный из правил, инструкций и контекста, и работает в рабочей директории проекта.
+**`ai`** — запуск coding-агента. Агент получает промпт, project rules, node-specific skills/subagents и execution context, затем работает в рабочей директории проекта.
 
 ```
 Что задаётся:
 - instruction          — что конкретно нужно сделать на этом шаге
 - model                — опциональная модель для конкретной AI-ноды
 - skill_refs           — какие инструкции дать агенту дополнительно
+- subagent_refs        — каких вспомогательных агентов materialize для этой ноды
 - execution_context    — какие файлы/данные передать в контекст
 - produced_artifacts   — что агент должен создать
 - expected_mutations   — какие файлы должен изменить
@@ -327,7 +331,7 @@ nodes:
 
 ### Зачем нужен каталог
 
-Каталог — это библиотека проверенных сценариев. Вместо того чтобы каждый разработчик писал свои промпты, команда поддерживает набор версионированных flow, правил и инструкций, которые можно использовать повторно.
+Каталог — это библиотека проверенных сценариев. Вместо того чтобы каждый разработчик писал свои промпты, команда поддерживает набор версионированных flow, skills и subagents, которые можно использовать повторно.
 
 Ключевые свойства:
 - **Версионирование:** `my-flow@1.0` и `my-flow@2.0` — разные артефакты, оба доступны
@@ -351,16 +355,13 @@ stateDiagram-v2
 
 Project Rules — это Markdown-документ проекта, который runtime materialize в файл, который реально читает coding agent: `AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode. Он задаёт **ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
 
-**Параметры Project Rules:**
+**Данные Project Rules:**
 
 | Поле | Обязательно | Описание |
 |------|:-----------:|----------|
-| `name` | Да | Имя проекта для шаблона правил |
-| `scope` | Да | Всегда `project-rules` |
-| `target_agent` | Да | Целевой агент: `codex`, `claude`, `qwen`, `gigacode` |
-| `runtime_file` | Да | Файл, в который runtime materialize правила |
-| `description` | Да | Краткое назначение и ограничения репозитория |
-| тело (Markdown) | Да | Основной текст проектных инструкций |
+| `rules_markdown` | Нет | Основной текст проектных инструкций |
+| `rules_materialization_policy` | Да | `REPO_DEFINED` или `PROJECT_DEFINED` |
+| coding agent проекта | Да | Определяет целевой файл: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md` |
 
 Как связывается с runtime: не через Flow YAML, а через страницу проекта `/projects/:projectId/rules`. При policy `PROJECT_DEFINED` runtime пишет этот markdown в целевой rules file; при `REPO_DEFINED` используется файл из репозитория, если он уже существует.
 
@@ -382,6 +383,22 @@ Skill — Markdown-документ с узкоспециализированн�
 | дополнительные файлы | Нет | Skill может иметь несколько файлов (primary + attachments) |
 
 Как связывается с flow: `skill_refs: [write-unit-tests@1.0]` в конкретной ноде. Агент получает skill как отдельный файл рядом с промптом.
+
+### Subagent — вспомогательный агент для конкретной AI-ноды
+
+Subagent — provider-specific определение вспомогательного агента. Он нужен, когда AI-нода должна передать часть работы специализированному помощнику: ревьюеру, архитектору, тестировщику, аналитику.
+
+**Параметры Subagent:**
+
+| Поле | Обязательно | Описание |
+|------|:-----------:|----------|
+| `canonical_name` | Да | Уникальный ключ: `имя@версия` |
+| `version` | Да | Semver строка |
+| `provider` | Да | Целевой coding agent/provider |
+| `status` | Да | `draft` / `published` |
+| provider-specific файл | Да | Конфигурация subagent в формате выбранного provider |
+
+Как связывается с flow: `subagent_refs: [reviewer@1.0]` в конкретной AI-ноде. Runtime пересоздаёт node-scoped subagents при каждом входе в AI-ноду, поэтому subagents не протекают между шагами flow.
 
 ### Flow — параметры YAML
 
@@ -431,6 +448,9 @@ nodes:
     skill_refs:                  # Только для ai
       - write-unit-tests@1.0
 
+    subagent_refs:               # Только для ai
+      - reviewer@1.0
+
     produced_artifacts:          # Что нода создаёт
       - path: src/Foo.java
         scope: project           # project | run
@@ -465,23 +485,52 @@ nodes:
 
 ### Роли в системе
 
-| Раздел / действие | FLOW_CONFIGURATOR | PRODUCT_OWNER | TECH_APPROVER | ADMIN |
-|------|------|------|------|------|
-| Overview | ✓ | ✓ | ✓ | ✓ |
-| Projects (просмотр) | ✓ | ✓ | ✓ | ✓ |
-| Projects (создание) | ✓ | ✓ | — | ✓ |
-| Flows (просмотр) | ✓ | ✓ | ✓ | ✓ |
-| Flows (редактирование) | ✓ | — | — | ✓ |
-| Rules (просмотр) | ✓ | ✓ | ✓ | ✓ |
-| Rules (редактирование) | ✓ | — | — | ✓ |
-| Skills (просмотр) | ✓ | ✓ | ✓ | ✓ |
-| Skills (редактирование) | ✓ | — | — | ✓ |
-| Requests (просмотр очереди) | ✓ | ✓ | ✓ | ✓ |
-| Requests (approve/reject/retry) | — | — | ✓ | ✓ |
-| Run Launch | ✓ | ✓ | ✓ | ✓ |
-| Runs | ✓ | ✓ | ✓ | ✓ |
-| Runtime Settings | ✓ | ✓ | ✓ | ✓ |
-| Users | — | — | — | ✓ |
+В системе есть две группы ролей.
+
+**Глобальные роли:**
+
+| Роль | Назначение |
+|------|------------|
+| `ADMIN` | Управляет пользователями, настройками, публикациями и всеми проектами |
+| `FLOW_CONFIGURATOR` | Настраивает каталог, проекты, project rules, runtime и может работать как платформенный оператор |
+
+**Командные роли:**
+
+| Роль | Назначение |
+|------|------------|
+| `PRODUCT_OWNER` | Работает с проектами и runs своей команды через product UI, но не редактирует project rules и не управляет run console |
+| `TEAM_MEMBER` | Работает с runs и gates своей команды, обычно является исполнителем gate-решений |
+
+`TECH_APPROVER` — устаревшая legacy-роль. В текущей модели она нормализуется в `TEAM_MEMBER` и не должна использоваться в новых flow.
+
+### Доступ к ключевым действиям
+
+| Действие | ADMIN | FLOW_CONFIGURATOR | PRODUCT_OWNER | TEAM_MEMBER |
+|----------|:-----:|:-----------------:|:-------------:|:-----------:|
+| Overview, runs, open gates | ✓ | ✓ | своя команда | своя команда |
+| Создание проекта | ✓ | ✓ | своя команда | своя команда |
+| Редактирование проекта | ✓ | ✓ | своя команда | своя команда |
+| Project Rules | ✓ | ✓ | просмотр | просмотр |
+| Flows / Skills / Subagents: просмотр | ✓ | ✓ | ✓ | ✓ |
+| Flows / Skills / Subagents: редактирование и публикация | ✓ | ✓ | — | — |
+| Runtime Settings | ✓ | ✓ | просмотр | просмотр |
+| Publication queue | ✓ | ✓ | — | — |
+| Users | ✓ | — | — | — |
+| Product run launch | ✓ | ✓ | своя команда | — |
+| Run Console launch / operate | ✓ | ✓ | — | своя команда |
+
+Для `human_approval` и `human_input` нод доступ к решению задаётся в Flow через `allowed_roles`.
+
+```yaml
+- id: approve-plan
+  type: human_approval
+  allowed_roles:
+    - PRODUCT_OWNER
+  on_approve:
+    transition: implement
+```
+
+Если `allowed_roles` не указан, gate по умолчанию доступен роли `TEAM_MEMBER`. `ADMIN` и `FLOW_CONFIGURATOR` считаются platform operators и могут отвечать на gate независимо от `allowed_roles`.
 
 ### Сквозной пример: «Добавь фичу с вопросами, требованиями и ревью»
 
@@ -664,7 +713,7 @@ graph TB
 ```
 ru.hgd.sdlc/
 ├── domain/        # JPA-сущности, value objects (без Spring/Jackson)
-│   ├── catalog/   # rule/, skill/, workflow/ (FlowVersion и др.)
+│   ├── catalog/   # skill/, subagent/, workflow/ (FlowVersion и др.)
 │   ├── execution/ # Run, Gate, Artifact, AuditLog, NodeExecution
 │   ├── auth/  benchmark/  project/  publication/  settings/  webhook/  ...
 │
@@ -1118,7 +1167,7 @@ classDiagram
         +executeIdempotent(key, requestHash, supplier) Response
         +isAlreadyProcessed(key) boolean
     }
-    note for IdempotencyService "Защищает: flows.save, rules.save\nskills.save, runs.create\nHeader: Idempotency-Key: UUID"
+    note for IdempotencyService "Защищает: flows.save, skills.save\nsubagents.save, project-rules.save, runs.create\nHeader: Idempotency-Key: UUID"
 
     class RunEntity {
         +long resourceVersion
@@ -1246,11 +1295,11 @@ cd frontend && npm install && npm run dev
 
 | Что изучить | Файл |
 |-------------|------|
-| Lifecycle Run | [RunLifecycleService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java) |
-| Tick-loop | [RunStepService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
-| Сборка промпта | [AgentPromptBuilder.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/AgentPromptBuilder.java) |
-| Стратегия агента (пример) | [ClaudeCodingAgentStrategy.java](../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/ClaudeCodingAgentStrategy.java) |
-| Исполнители нод | [adapters/plugin/executor/](../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
-| Gate decisions | [GateDecisionService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) |
-| Publish pipeline | [RunPublishService.java](../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
-| Реальный flow | [catalog-repo/.../FLOW.yaml](../catalog-repo/flows/restore-architecture-flow/1.0/FLOW.yaml) |
+| Lifecycle Run | [RunLifecycleService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java) |
+| Tick-loop | [RunStepService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
+| Сборка промпта | [AgentPromptBuilder.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/AgentPromptBuilder.java) |
+| Стратегия агента (пример) | [ClaudeCodingAgentStrategy.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/ClaudeCodingAgentStrategy.java) |
+| Исполнители нод | [adapters/plugin/executor/](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
+| Gate decisions | [GateDecisionService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) |
+| Publish pipeline | [RunPublishService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
+| Реальный flow | [restore-architecture-flow/FLOW.yaml](../aidlc/flows/restore-architecture-flow/1.0/FLOW.yaml) |
