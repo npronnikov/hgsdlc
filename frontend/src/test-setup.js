@@ -11,6 +11,29 @@ afterEach(() => {
   cleanup();
 });
 
+// jsdom logs "Not implemented" when libraries pass pseudoElt; app dependencies
+// only need the computed style object, so ignore the pseudo argument in tests.
+const realGetComputedStyle = window.getComputedStyle.bind(window);
+window.getComputedStyle = (element) => realGetComputedStyle(element);
+
+// FileEditorPane measures text with a 2d canvas context. jsdom ships the method
+// as a not-implemented stub, so provide the tiny subset used by the component.
+if (window.HTMLCanvasElement) {
+  Object.defineProperty(window.HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    writable: true,
+    value(type) {
+      if (type !== '2d') {
+        return null;
+      }
+      return {
+        font: '',
+        measureText: (text) => ({ width: String(text ?? '').length * 7 }),
+      };
+    },
+  });
+}
+
 // jsdom не реализует matchMedia / ResizeObserver, а antd их использует —
 // добавляем минимальные заглушки, чтобы компоненты рендерились в тестах.
 if (!window.matchMedia) {

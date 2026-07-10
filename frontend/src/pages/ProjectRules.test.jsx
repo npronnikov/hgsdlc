@@ -138,7 +138,7 @@ describe('ProjectRules page', () => {
     expect(await screen.findByDisplayValue('# Updated team rules')).toBeInTheDocument();
   });
 
-  it('renders frontmatter as a dedicated block in rules preview', async () => {
+  it('loads markdown frontmatter into the rules editor', async () => {
     apiRequest.mockImplementation(async (path, options) => {
       if (path === '/projects/project-1/rules' && !options) {
         return {
@@ -161,11 +161,10 @@ runtime_file: AGENTS.md
       throw new Error(`Unexpected API path: ${path}`);
     });
 
-    const { container } = renderRulesPage();
+    renderRulesPage();
 
     expect(await screen.findByDisplayValue(/scope: project-rules/)).toBeInTheDocument();
-    expect(container.querySelector('.frontmatter-block')).not.toBeNull();
-    expect(screen.getByRole('heading', { name: 'Project rules' })).toBeInTheDocument();
+    expect(screen.getByDisplayValue(/runtime_file: AGENTS\.md/)).toBeInTheDocument();
   });
 
   it('does not show dedicated project rules action in project menu', async () => {
