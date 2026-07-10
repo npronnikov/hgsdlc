@@ -1,12 +1,14 @@
 import { Suspense, useEffect, useState } from 'react';
-import { Layout, Menu, Space, Avatar, Typography, Dropdown, Spin } from 'antd';
+import { Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, Modal, Button, Alert } from 'antd';
 import {
   ApartmentOutlined,
   BulbOutlined,
   CalendarOutlined,
+  CopyOutlined,
   DeploymentUnitOutlined,
   ExperimentOutlined,
   GithubOutlined,
+  InfoCircleOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MoonOutlined,
@@ -19,6 +21,7 @@ import {
   TeamOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
+import ReactMarkdown from 'react-markdown';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.jsx';
 import {
@@ -32,6 +35,7 @@ import {
 } from '../auth/roleModel.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { apiRequest } from '../api/request.js';
+import { message } from '../ui/notifications.js';
 import { consumeJustLoggedIn } from '../loginTransition.js';
 import {
   buildBenchmarkLabBreadcrumbLabels,
@@ -123,6 +127,11 @@ export default function AppShell() {
   const [settingsProjectLabel, setSettingsProjectLabel] = useState(null);
   const [logoAnimation, setLogoAnimation] = useState(null);
   const [entering, setEntering] = useState(() => consumeJustLoggedIn());
+  const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState(null);
+  const [appVersionLoading, setAppVersionLoading] = useState(false);
+  const [appVersionError, setAppVersionError] = useState(null);
+  const [commitCopied, setCommitCopied] = useState(false);
   const userRoles = getUserRoles(user);
   const navItems = buildNavItems(userRoles);
   const skillIdFromPath = location.pathname.startsWith('/skills/') ? location.pathname.split('/')[2] : null;
@@ -183,7 +192,46 @@ export default function AppShell() {
       label: isDark ? 'Light theme' : 'Dark theme',
     },
     { key: 'logout', icon: <LogoutOutlined />, label: 'Logout' },
+    { type: 'divider' },
+    { key: 'version', icon: <InfoCircleOutlined />, label: 'Version' },
   ];
+
+  const loadAppVersion = async () => {
+    setAppVersionLoading(true);
+    setAppVersionError(null);
+    try {
+      const data = await apiRequest('/system/version');
+      setAppVersion(data);
+    } catch (err) {
+      setAppVersion(null);
+      setAppVersionError(err);
+      message.errorFrom(err, 'Failed to load application version');
+    } finally {
+      setAppVersionLoading(false);
+    }
+  };
+
+  const openVersionModal = () => {
+    setVersionModalOpen(true);
+    setCommitCopied(false);
+    if (!appVersion && !appVersionLoading) {
+      loadAppVersion();
+    }
+  };
+
+  const copyCommitHash = async () => {
+    const commitSha = appVersion?.commit_sha;
+    if (!commitSha || commitSha === 'unknown') {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(commitSha);
+      setCommitCopied(true);
+      message.success('Commit hash copied');
+    } catch (err) {
+      message.errorFrom(err, 'Failed to copy commit hash');
+    }
+  };
 
   useEffect(() => {
     if (!entering) return undefined;
@@ -356,6 +404,7 @@ export default function AppShell() {
   }, [logoAnimation]);
 
   return (
+    <>
     <Layout className={`hg-layout${entering ? ' entering' : ''}`}>
       <Sider
         width={240}
@@ -398,7 +447,7 @@ export default function AppShell() {
         />
         <div className={`sider-controls ${collapsed ? 'is-collapsed' : ''}`}>
           <Dropdown
-            trigger={['hover']}
+            trigger={['hover', 'click']}
             menu={{
               items: userMenuItems,
               onClick: ({ key }) => {
@@ -406,6 +455,8 @@ export default function AppShell() {
                   logout();
                 } else if (key === 'toggle-theme') {
                   toggleMode();
+                } else if (key === 'version') {
+                  openVersionModal();
                 } else {
                   navigate(key);
                 }
@@ -547,5 +598,66 @@ export default function AppShell() {
         </Content>
       </Layout>
     </Layout>
+    <Modal
+      title="HG SDLC Version"
+      open={versionModalOpen}
+      onCancel={() => setVersionModalOpen(false)}
+      footer={null}
+      width={720}
+      className="app-version-modal"
+    >
+      {appVersionLoading ? (
+        <div className="app-version-loading">
+          <Spin />
+        </div>
+      ) : appVersionError ? (
+        <Alert
+          type="error"
+          showIcon
+          message="Failed to load application version"
+          action={(
+            <Button size="small" onClick={loadAppVersion}>
+              Retry
+            </Button>
+          )}
+        />
+      ) : appVersion ? (
+        <div className="app-version-content">
+          <section className="app-version-summary" aria-label="Application version">
+            <div className="app-version-field">
+              <span className="app-version-label">Application</span>
+              <strong>{appVersion.version || 'unknown'}</strong>
+            </div>
+            <div className="app-version-field">
+              <span className="app-version-label">Nightly</span>
+              <strong>{appVersion.nightly ? 'Yes' : 'No'}</strong>
+            </div>
+            <div className="app-version-field app-version-commit">
+              <span className="app-version-label">Build commit</span>
+              <div className="app-version-commit-line">
+                <code>{appVersion.commit_sha_short || 'unknown'}</code>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<CopyOutlined />}
+                  aria-label="Copy commit hash"
+                  onClick={copyCommitHash}
+                  disabled={!appVersion.commit_sha || appVersion.commit_sha === 'unknown'}
+                >
+                  {commitCopied ? 'Copied' : 'Copy'}
+                </Button>
+              </div>
+            </div>
+          </section>
+          <section className="app-version-release-notes" aria-label="Release notes">
+            <Typography.Title level={5}>Release notes</Typography.Title>
+            <div className="app-version-markdown">
+              <ReactMarkdown>{appVersion.release_notes || 'No release notes available.'}</ReactMarkdown>
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </Modal>
+    </>
   );
 }

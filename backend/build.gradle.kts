@@ -1,4 +1,5 @@
 import org.springframework.boot.gradle.tasks.run.BootRun
+import java.io.ByteArrayOutputStream
 
 plugins {
     java
@@ -77,6 +78,42 @@ dependencyManagement {
 tasks.withType<Test> {
     useJUnitPlatform()
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }
+}
+
+val generatedBuildInfoDir = layout.buildDirectory.dir("generated/resources")
+
+val generateBuildInfo by tasks.registering {
+    outputs.dir(generatedBuildInfoDir)
+    doLast {
+        val stdout = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
+        val result = exec {
+            commandLine("git", "rev-parse", "HEAD")
+            standardOutput = stdout
+            errorOutput = stderr
+            isIgnoreExitValue = true
+        }
+        val commitSha = if (result.exitValue == 0) stdout.toString().trim() else "unknown"
+        val normalizedCommitSha = commitSha.ifBlank { "unknown" }
+        val buildInfoFile = generatedBuildInfoDir.get().file("build-info/application-build.properties").asFile
+        buildInfoFile.parentFile.mkdirs()
+        buildInfoFile.writeText(
+            """
+            build.commit=$normalizedCommitSha
+            build.commit.short=${normalizedCommitSha.take(7)}
+            """.trimIndent() + "\n"
+        )
+    }
+}
+
+sourceSets {
+    named("main") {
+        resources.srcDir(generatedBuildInfoDir)
+    }
+}
+
+tasks.named("processResources") {
+    dependsOn(generateBuildInfo)
 }
 
 tasks.withType<BootRun> {

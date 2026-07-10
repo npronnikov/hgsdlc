@@ -50,6 +50,33 @@ class ApiSmokeTest {
                 .andExpect(jsonPath("$.data.user.username").value("test"));
     }
 
+    @Test
+    void appVersionReturnsReleaseNotesAndBuildCommit() throws Exception {
+        String token = loginToken();
+
+        mockMvc.perform(get("/api/system/version")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.version").value("1.1.0"))
+                .andExpect(jsonPath("$.data.nightly").value(true))
+                .andExpect(jsonPath("$.data.release_notes").value(org.hamcrest.Matchers.containsString("role model")))
+                .andExpect(jsonPath("$.data.commit_sha").exists())
+                .andExpect(jsonPath("$.data.commit_sha_short").exists());
+    }
+
+    private String loginToken() throws Exception {
+        String payload = objectMapper.writeValueAsString(new LoginPayload("test", "test"));
+        String response = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        return objectMapper.readTree(response).path("data").path("token").asText();
+    }
+
     private record LoginPayload(String username, String password) {
     }
 }
