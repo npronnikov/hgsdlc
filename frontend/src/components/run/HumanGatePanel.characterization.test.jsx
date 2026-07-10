@@ -5,6 +5,31 @@ import { apiRequest } from '../../api/request.js';
 
 const authState = { user: { roles: ['TEAM_MEMBER', 'PRODUCT_OWNER'] }, loading: false };
 
+async function findDocsSpecButton() {
+  const candidates = await screen.findAllByTitle('docs/spec.md');
+  const button = candidates.find((node) => node.tagName === 'BUTTON');
+  if (!button) {
+    throw new Error('docs/spec.md button not found');
+  }
+  return button;
+}
+
+function getChangedFilesList() {
+  const list = document.querySelector('.code-changed-files');
+  if (!list) {
+    throw new Error('Changed files list not found');
+  }
+  return list;
+}
+
+function getChangedFileButton(path) {
+  const button = getChangedFilesList().querySelector(`button[title="${path}"]`);
+  if (!button) {
+    throw new Error(`Changed file button not found: ${path}`);
+  }
+  return button;
+}
+
 vi.mock('../../api/request.js', () => ({ apiRequest: vi.fn() }));
 vi.mock('../../auth/AuthContext.jsx', () => ({ useAuth: () => authState }));
 vi.mock('../../theme/ThemeContext.jsx', () => ({ useThemeMode: () => ({ isDark: false }) }));
@@ -81,15 +106,16 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     // По умолчанию активна вкладка Editable: виден только editable-файл (ждёт действия),
     // не-editable файл скрыт (он доступен на вкладке Changes).
-    const specRow = await screen.findByTitle('docs/spec.md');
+    await waitFor(() => expect(getChangedFileButton('docs/spec.md')).toBeInTheDocument());
+    const specRow = getChangedFileButton('docs/spec.md');
     expect(within(specRow).queryByTestId('action-badge')).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByTitle('src/other.js')).toBeNull());
+    expect(getChangedFilesList().querySelector('button[title="src/other.js"]')).toBeNull();
     // Переключение на Changes показывает только прочие изменения; editable-файл остаётся
     // отдельным action-target на вкладке Editable и не дублируется в Changes.
     fireEvent.click(screen.getByText(/^Changes/));
-    const otherRow = await screen.findByTitle('src/other.js');
+    const otherRow = await waitFor(() => getChangedFileButton('src/other.js'));
     expect(within(otherRow).queryByTestId('action-badge')).toBeNull();
-    await waitFor(() => expect(screen.queryByTitle('docs/spec.md')).toBeNull());
+    expect(getChangedFilesList().querySelector('button[title="docs/spec.md"]')).toBeNull();
   });
 
   it('human_input: submit-input шлёт только изменённый артефакт с корректным base64', async () => {
@@ -97,7 +123,8 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     // focus_file_path уже авто-открыт workbench'ом на загрузке (docs/spec.md встречается и в
     // списке файлов, и в шапке редактора) — кликаем по кнопке файла в списке однозначно.
-    fireEvent.click(await screen.findByTitle('docs/spec.md'));
+    await waitFor(() => expect(document.querySelector('.code-changed-files')).toBeTruthy());
+    fireEvent.click(getChangedFileButton('docs/spec.md'));
     fireEvent.click(await screen.findByText('Source'));
     // редактируем содержимое артефакта в замоканном Monaco (editable textarea в source-режиме)
     const editor = await screen.findByTestId('monaco-editor');
@@ -120,7 +147,7 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   it('human_input: submit без изменений не шлёт запрос (предупреждение)', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    await screen.findByTitle('docs/spec.md');
+    await waitFor(() => expect(getChangedFileButton('docs/spec.md')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /submit input/i }));
     // submit-input не вызывался
     await waitFor(() => {
@@ -135,7 +162,7 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     // focus_file_path ('docs/spec.md') авто-открывается на загрузке и сразу засчитывается
     // как просмотренный. Список теперь показывает все 2 файла (фильтр убран), поэтому прогресс
     // просмотра — "1/2" (авто-открыт один из двух).
-    await screen.findByTitle('docs/spec.md');
+    await waitFor(() => expect(getChangedFileButton('docs/spec.md')).toBeInTheDocument());
     await waitFor(() => {
       expect(screen.getByText('1/2')).toBeInTheDocument();
     });
@@ -234,7 +261,7 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
   it('не рендерит карточку «Node instruction» (дублировала NodeDetailPanel)', async () => {
     mockInputGate();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    await screen.findByTitle('docs/spec.md');
+    await waitFor(() => expect(getChangedFileButton('docs/spec.md')).toBeInTheDocument());
     expect(screen.queryByText('Node instruction')).not.toBeInTheDocument();
     expect(screen.queryByText('Fill in the spec.')).not.toBeInTheDocument();
   });

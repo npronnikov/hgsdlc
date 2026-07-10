@@ -18,9 +18,6 @@ export default defineConfig({
     include: ['src/**/*.test.jsx'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/*.test.mjs'],
     css: false,
-    // CI-раннеры сильно перегружены (collect ~60s). asyncUtilTimeout поднят до 20s
-    // (см. test-setup.js) — per-test лимит должен быть заведомо больше одного такого ожидания.
-    testTimeout: 30000,
     hookTimeout: 30000,
   },
 });
