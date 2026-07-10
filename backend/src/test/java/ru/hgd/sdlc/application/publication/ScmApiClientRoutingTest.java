@@ -57,6 +57,10 @@ class ScmApiClientRoutingTest {
                     new PrCoordinates("PRJ", "catalog", 105),
                     prService.parsePrUrl("https://bitbucket.example.com/PRJ/catalog/pull-requests/105")
             );
+            Assertions.assertEquals(
+                    new PrCoordinates("~john", "catalog", 106),
+                    prService.parsePrUrl("https://bitbucket.example.com/users/john/repos/catalog/pull-requests/106")
+            );
         }
     }
 

@@ -20,6 +20,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
@@ -72,6 +73,19 @@ public class BitbucketScmApiClient implements ScmApiClient {
     }
 
     @Override
+    public PrCoordinates pullRequestCoordinates(Matcher matcher, String path) {
+        String owner = matcher.group(1);
+        if (path.startsWith("/users/") && !owner.startsWith("~")) {
+            owner = "~" + owner;
+        }
+        return new PrCoordinates(
+                owner,
+                matcher.group(2),
+                Integer.parseInt(matcher.group(3))
+        );
+    }
+
+    @Override
     public PrResult createOrFindPullRequest(
             String repoUrl,
             String defaultBranch,
@@ -96,14 +110,14 @@ public class BitbucketScmApiClient implements ScmApiClient {
                     .timeout(Duration.ofSeconds(30))
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
-                    .header("Authorization", "Basic " + encodeBasicAuth(authUser(gitUsername), scmApiToken))
+                    .header("Authorization", "Bearer " + scmApiToken)
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(bitbucketPullRequestPayload(repo, defaultBranch, branchName, title, body))))
                     .build();
             HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return parsePrResult(response.body());
             }
-            if (response.statusCode() == 422 || response.statusCode() == 409) {
+            if (response.statusCode() == 409) {
                 Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, gitUsername, scmApiBaseUrl);
                 if (existingPr.isPresent()) {
                     return existingPr.get();
@@ -131,7 +145,7 @@ public class BitbucketScmApiClient implements ScmApiClient {
                 .GET()
                 .header("Accept", "application/json");
         if (token != null && !token.isBlank()) {
-            builder.header("Authorization", "Basic " + encodeBasicAuth(authUser(gitUsername), token));
+            builder.header("Authorization", "Bearer " + token);
         }
         HttpResponse<String> response = HttpClient.newHttpClient().send(builder.build(), HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -151,12 +165,12 @@ public class BitbucketScmApiClient implements ScmApiClient {
         try {
             int start = 0;
             while (true) {
-                String query = "state=OPEN&direction=OUTGOING&at=" + urlEncode(branchRef(targetBranch)) + "&limit=1000&start=" + start;
+                String query = "state=OPEN&direction=OUTGOING&at=" + urlEncode(branchRef(targetBranch)) + "&limit=100&start=" + start;
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(apiBaseUrl + "/rest/api/1.0/projects/" + repo.owner() + "/repos/" + repo.repo() + "/pull-requests?" + query))
                         .timeout(Duration.ofSeconds(30))
                         .header("Accept", "application/json")
-                        .header("Authorization", "Basic " + encodeBasicAuth(authUser(gitUsername), token))
+                        .header("Authorization", "Bearer " + token)
                         .GET()
                         .build();
                 HttpResponse<String> response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
@@ -229,10 +243,6 @@ public class BitbucketScmApiClient implements ScmApiClient {
         return Map.of(
                 "title", title,
                 "description", body,
-                "state", "OPEN",
-                "open", true,
-                "closed", false,
-                "locked", false,
                 "fromRef", bitbucketRef(repo, branchName),
                 "toRef", bitbucketRef(repo, defaultBranch)
         );

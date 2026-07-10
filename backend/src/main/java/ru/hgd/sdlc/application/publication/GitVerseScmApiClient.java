@@ -20,6 +20,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
@@ -27,7 +28,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
 
     private static final String SCM_PROVIDER = "gitea";
     private static final String DISPLAY_NAME = "GitVerse";
-    private static final String ACCEPT_HEADER = "application/vnd.gitverse.object+json;version=1";
+    private static final String ACCEPT_HEADER = "application/json";
 
     private final Pattern uiPrPath;
     private final Pattern apiPrPath;
@@ -70,6 +71,15 @@ public class GitVerseScmApiClient implements ScmApiClient {
     @Override
     public Pattern apiPullRequestPathPattern() {
         return apiPrPath;
+    }
+
+    @Override
+    public PrCoordinates pullRequestCoordinates(Matcher matcher, String path) {
+        return new PrCoordinates(
+                matcher.group(1),
+                matcher.group(2),
+                Integer.parseInt(matcher.group(3))
+        );
     }
 
     @Override

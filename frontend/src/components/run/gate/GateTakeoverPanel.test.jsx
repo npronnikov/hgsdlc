@@ -14,7 +14,7 @@ const base = {
 describe('GateTakeoverEmptyDiff', () => {
   it('показывает кликабельную подсказку про Code-вкладку и зовёт onOpenCodeTab', () => {
     const onOpenCodeTab = vi.fn();
-    render(<GateTakeoverEmptyDiff onOpenCodeTab={onOpenCodeTab} />);
+    render(<GateTakeoverEmptyDiff onOpenCodeTab={onOpenCodeTab} takeoverMode="local" />);
     expect(screen.getByText('Diff is empty for now')).toBeInTheDocument();
     const codeLink = screen.getByRole('button', { name: /Code tab/i });
     fireEvent.click(codeLink);
@@ -22,7 +22,7 @@ describe('GateTakeoverEmptyDiff', () => {
   });
 
   it('без onOpenCodeTab не падает (подсказка про Code остаётся текстом)', () => {
-    render(<GateTakeoverEmptyDiff />);
+    render(<GateTakeoverEmptyDiff takeoverMode="local" />);
     expect(screen.getByText('Diff is empty for now')).toBeInTheDocument();
     expect(screen.getByText(/Code tab/i)).toBeInTheDocument();
   });

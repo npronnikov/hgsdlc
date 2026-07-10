@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JSON;
@@ -71,6 +72,15 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
     @Override
     public Pattern apiPullRequestPathPattern() {
         return apiPrPath;
+    }
+
+    @Override
+    public PrCoordinates pullRequestCoordinates(Matcher matcher, String path) {
+        return new PrCoordinates(
+                matcher.group(1),
+                matcher.group(2),
+                Integer.parseInt(matcher.group(3))
+        );
     }
 
     @Override

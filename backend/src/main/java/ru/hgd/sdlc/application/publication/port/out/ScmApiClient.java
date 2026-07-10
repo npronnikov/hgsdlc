@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.publication.port.out;
 
 import java.io.IOException;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public interface ScmApiClient {
@@ -16,6 +17,8 @@ public interface ScmApiClient {
     Pattern pullRequestPathPattern();
 
     Pattern apiPullRequestPathPattern();
+
+    PrCoordinates pullRequestCoordinates(Matcher matcher, String path);
 
     PrResult createOrFindPullRequest(
             String repoUrl,
