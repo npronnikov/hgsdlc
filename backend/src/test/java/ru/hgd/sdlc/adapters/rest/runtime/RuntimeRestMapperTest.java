@@ -1,8 +1,10 @@
-package ru.hgd.sdlc.adapters.rest.runtime;
+package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 
 import java.util.List;

@@ -41,10 +41,13 @@
     "gate_id" : null,
     "node_execution_id" : null,
     "payload" : {
-      "project_root" : "<path>/workspace/<uuid>/main",
-      "repo_url" : "file://<path>/remote-repo.git/",
-      "target_branch" : "main",
-      "work_branch" : "run/<uuid>"
+      "repositories" : [ {
+        "alias" : "main",
+        "project_root" : "<path>/workspace/<uuid>/main",
+        "repo_url" : "file://<path>/remote-repo.git/",
+        "target_branch" : "main",
+        "work_branch" : "run/<uuid>"
+      } ]
     },
     "run_id" : "<uuid>",
     "sequence_no" : 3
@@ -75,14 +78,18 @@
     "gate_id" : null,
     "node_execution_id" : null,
     "payload" : {
-      "head" : "<hex>",
-      "project_root" : "<path>/workspace/<uuid>/main",
-      "stderr" : "Cloning into '<path>/workspace/<uuid>/main'...\n",
-      "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stderr.log",
-      "stdout" : "",
-      "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stdout.log",
-      "target_branch" : "main",
-      "work_branch" : "run/<uuid>"
+      "repositories" : [ {
+        "alias" : "main",
+        "head" : "<hex>",
+        "project_root" : "<path>/workspace/<uuid>/main",
+        "status" : "checked_out",
+        "stderr" : "Cloning into '<path>/workspace/<uuid>/main'...\n",
+        "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stderr.log",
+        "stdout" : "",
+        "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stdout.log",
+        "target_branch" : "main",
+        "work_branch" : "run/<uuid>"
+      } ]
     },
     "run_id" : "<uuid>",
     "sequence_no" : 5
@@ -125,9 +132,12 @@
     "gate_id" : null,
     "node_execution_id" : "<uuid>",
     "payload" : {
-      "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/base",
-      "created" : true,
-      "pre_attempt_sha" : "<hex>"
+      "repositories" : [ {
+        "alias" : "main",
+        "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/base",
+        "created" : true,
+        "pre_attempt_sha" : "<hex>"
+      } ]
     },
     "run_id" : "<uuid>",
     "sequence_no" : 8
@@ -264,7 +274,12 @@
     "gate_id" : "<uuid>",
     "node_execution_id" : "<uuid>",
     "payload" : {
-      "commit_sha" : "<hex>"
+      "commit_sha" : "<hex>",
+      "repositories" : [ {
+        "alias" : "main",
+        "commit_sha" : "<hex>",
+        "status" : "committed"
+      } ]
     },
     "run_id" : "<uuid>",
     "sequence_no" : 17

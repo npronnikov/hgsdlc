@@ -132,7 +132,9 @@ public class GateApproveCommitService {
                 .resolve(".runtime")
                 .resolve("gate-approve")
                 .resolve(gate.getId().toString());
-        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        boolean committed = false;
+        for (RunRepositoryWorkspace repository : repositories) {
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             Path workingDirectory = repository.root();
             ensureGitIdentity(run.getId(), workingDirectory, repositoryOperationRoot);
@@ -147,39 +149,63 @@ public class GateApproveCommitService {
                 results.add(new RepositoryCommitResult(repository.alias(), "skipped_clean", null));
                 continue;
             }
-            ensureSuccess("git add -A", runGit(
-                    run.getId(),
-                    gitAddAllCommand(run, workingDirectory),
-                    workingDirectory,
-                    repositoryOperationRoot,
-                    "approve_add"
-            ));
-            ensureSuccess("git commit", runGit(
-                    run.getId(),
-                    List.of("git", "commit", "-m", message),
-                    workingDirectory,
-                    repositoryOperationRoot,
-                    "approve_commit"
-            ));
-            CommandResult shaResult = runGit(
-                    run.getId(),
-                    List.of("git", "rev-parse", "--verify", "HEAD"),
-                    workingDirectory,
-                    repositoryOperationRoot,
-                    "approve_rev_parse"
-            );
-            ensureSuccess("git rev-parse", shaResult);
-            String commitSha = TextUtil.trimToNull(shaResult.stdout());
-            if (commitSha == null) {
-                throw new ValidationException("Failed to resolve approve commit sha");
-            }
-            results.add(new RepositoryCommitResult(
-                    repository.alias(),
-                    "committed",
-                    commitSha.split("\\R", 2)[0].trim()
-            ));
+            results.add(commitRepository(run, repository, repositoryOperationRoot, message, false));
+            committed = true;
+        }
+        if (!committed && !repositories.isEmpty()) {
+            RunRepositoryWorkspace repository = repositories.stream()
+                    .filter(RunRepositoryWorkspace::primary)
+                    .findFirst()
+                    .orElse(repositories.get(0));
+            Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
+            RepositoryCommitResult emptyCommit = commitRepository(run, repository, repositoryOperationRoot, message, true);
+            results = new java.util.ArrayList<>(results.stream()
+                    .filter(result -> !result.alias().equals(repository.alias()))
+                    .toList());
+            results.add(0, emptyCommit);
         }
         return results;
+    }
+
+    private RepositoryCommitResult commitRepository(
+            RunEntity run,
+            RunRepositoryWorkspace repository,
+            Path repositoryOperationRoot,
+            String message,
+            boolean allowEmpty
+    ) {
+        Path workingDirectory = repository.root();
+        ensureSuccess("git add -A", runGit(
+                run.getId(),
+                gitAddAllCommand(run, workingDirectory),
+                workingDirectory,
+                repositoryOperationRoot,
+                "approve_add"
+        ));
+        ensureSuccess("git commit", runGit(
+                run.getId(),
+                List.of("git", "commit", "--allow-empty", "-m", message),
+                workingDirectory,
+                repositoryOperationRoot,
+                "approve_commit"
+        ));
+        CommandResult shaResult = runGit(
+                run.getId(),
+                List.of("git", "rev-parse", "--verify", "HEAD"),
+                workingDirectory,
+                repositoryOperationRoot,
+                "approve_rev_parse"
+        );
+        ensureSuccess("git rev-parse", shaResult);
+        String commitSha = TextUtil.trimToNull(shaResult.stdout());
+        if (commitSha == null) {
+            throw new ValidationException("Failed to resolve approve commit sha");
+        }
+        return new RepositoryCommitResult(
+                repository.alias(),
+                allowEmpty ? "committed_empty" : "committed",
+                commitSha.split("\\R", 2)[0].trim()
+        );
     }
 
     private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {

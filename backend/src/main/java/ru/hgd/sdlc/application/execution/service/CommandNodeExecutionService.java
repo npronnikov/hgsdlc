@@ -107,7 +107,7 @@ public class CommandNodeExecutionService {
                 node.getProducedArtifacts());
         CommandResult commandResult;
         try {
-            commandResult = executeCommand(run, node, stdoutPath, stderrPath);
+            commandResult = executeCommand(run, flowModel, node, stdoutPath, stderrPath);
         } catch (RunCancelledException ex) {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
             return false;
@@ -246,7 +246,7 @@ public class CommandNodeExecutionService {
         return List.of("bash", "-lc", instruction);
     }
 
-    private CommandResult executeCommand(RunEntity run, NodeModel node, Path stdoutPath, Path stderrPath) {
+    private CommandResult executeCommand(RunEntity run, FlowModel flowModel, NodeModel node, Path stdoutPath, Path stderrPath) {
         List<String> command = resolveCommandArgs(node);
         if (command == null) {
             workspaceFs.writeFile(stdoutPath, new byte[0]);
@@ -254,7 +254,7 @@ public class CommandNodeExecutionService {
             return new CommandResult(0, "", "", stdoutPath.toString(), stderrPath.toString());
         }
         String instruction = TextUtil.trimToNull(node.getInstruction());
-        Path workingDirectory = runWorkspacePaths.resolveAgentWorkingDirectory(run);
+        Path workingDirectory = resolveWorkingDirectory(run, flowModel, command);
         try {
             CommandResult commandResult = runProcess(
                     run.getId(),
@@ -284,6 +284,28 @@ public class CommandNodeExecutionService {
         } catch (IOException ex) {
             throw new RunStepService.NodeFailureException("COMMAND_EXECUTION_FAILED", ex.getMessage(), false);
         }
+    }
+
+    private Path resolveWorkingDirectory(
+            RunEntity run,
+            FlowModel flowModel,
+            List<String> command
+    ) {
+        Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        if (flowModel != null && flowModel.isMultirepositoryEnabled()) {
+            return runRoot;
+        }
+        String commandText = String.join(" ", command);
+        if (referencesRunWorkspace(commandText)) {
+            return runRoot;
+        }
+        return runWorkspacePaths.resolveProjectRoot(run);
+    }
+
+    private boolean referencesRunWorkspace(String commandText) {
+        String normalized = commandText == null ? "" : commandText.replace('\\', '/');
+        return normalized.contains(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/")
+                || normalized.contains(".hgsdlc/");
     }
 
     private CommandResult runProcess(

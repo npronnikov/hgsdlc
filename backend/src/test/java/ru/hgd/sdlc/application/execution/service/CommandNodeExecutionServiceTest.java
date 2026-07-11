@@ -104,7 +104,7 @@ class CommandNodeExecutionServiceTest {
                 List.of("bash", "-lc", "echo Implement template rendering"),
                 requestCaptor.getValue().command()
         );
-        Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
+        Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
     }
 
     @Test
@@ -162,7 +162,7 @@ class CommandNodeExecutionServiceTest {
                 List.of("bash", "-lc", "echo rendered-from-summary"),
                 requestCaptor.getValue().command()
         );
-        Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
+        Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
     }
 
     @Test

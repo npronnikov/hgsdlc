@@ -4,9 +4,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.RepositoryAlias;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -31,15 +29,16 @@ public class RunRepositoryWorkspaceService {
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         var repositories = runRepositoryRepository.findByRunIdOrderByPrimaryDescAliasAsc(run.getId());
         if (repositories.isEmpty()) {
-            Project project = run.getProjectId() == null
+            String repoUrl = run.getProjectId() == null
                     ? null
                     : projectRepository.findById(run.getProjectId())
-                            .orElseThrow(() -> new NotFoundException("Project not found: " + run.getProjectId()));
+                            .map(project -> project.getRepoUrl())
+                            .orElse(null);
             return List.of(new RunRepositoryWorkspace(
                     run.getId(),
                     RepositoryAlias.PRIMARY,
-                    runWorkspacePaths.resolvePrimaryRepositoryRoot(run),
-                    project == null ? null : project.getRepoUrl(),
+                    runWorkspacePaths.resolveProjectRoot(run),
+                    repoUrl,
                     run.getTargetBranch(),
                     run.getWorkBranch(),
                     run.getBaseHeadSha(),

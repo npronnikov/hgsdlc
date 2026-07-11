@@ -133,7 +133,12 @@
       "gate_id" : "<uuid>",
       "node_execution_id" : "<uuid>",
       "payload" : {
-        "commit_sha" : "<hex>"
+        "commit_sha" : "<hex>",
+        "repositories" : [ {
+          "alias" : "main",
+          "commit_sha" : "<hex>",
+          "status" : "committed"
+        } ]
       },
       "run_id" : "<uuid>",
       "sequence_no" : 17
@@ -270,9 +275,12 @@
       "gate_id" : null,
       "node_execution_id" : "<uuid>",
       "payload" : {
-        "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/base",
-        "created" : true,
-        "pre_attempt_sha" : "<hex>"
+        "repositories" : [ {
+          "alias" : "main",
+          "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/base",
+          "created" : true,
+          "pre_attempt_sha" : "<hex>"
+        } ]
       },
       "run_id" : "<uuid>",
       "sequence_no" : 8

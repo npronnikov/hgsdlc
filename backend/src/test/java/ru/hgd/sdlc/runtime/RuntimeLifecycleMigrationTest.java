@@ -93,7 +93,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 Integer.class
         );
 
-        assertEquals(0, projectRepositoryCount);
+        assertEquals(1, projectRepositoryCount);
         assertEquals(0, runRepositoryCount);
     }
 

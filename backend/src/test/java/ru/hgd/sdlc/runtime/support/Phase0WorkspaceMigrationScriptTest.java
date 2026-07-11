@@ -14,11 +14,18 @@ import java.util.UUID;
 
 class Phase0WorkspaceMigrationScriptTest {
 
-    private static final Path SCRIPT = Path.of(
-            "src/main/resources/runtime/scripts/migrate-single-repo-workspaces-to-container.sh");
+    private static final Path SCRIPT = resolveScriptPath();
 
     @TempDir
     Path tempDir;
+
+    private static Path resolveScriptPath() {
+        Path backendRelative = Path.of("src/main/resources/runtime/scripts/migrate-single-repo-workspaces-to-container.sh");
+        if (Files.exists(backendRelative)) {
+            return backendRelative;
+        }
+        return Path.of("backend/src/main/resources/runtime/scripts/migrate-single-repo-workspaces-to-container.sh");
+    }
 
     @Test
     void migrationScriptDefaultsToDryRun() throws Exception {

@@ -235,6 +235,7 @@ public class RunCodeViewService {
         ResolvedWorkspacePath resolvedPath = resolveRunWorkspacePath(run, sanitized);
         Path resolved = resolvedPath.path();
         RepositoryPath repositoryPath = resolveRepositoryPath(run, sanitized);
+        boolean repositoryAware = runRepositoryWorkspaceService != null;
 
         if (workspacePort.exists(resolved) && !workspacePort.isDirectory(resolved)) {
             Long size = safeSize(resolved);
@@ -258,8 +259,12 @@ public class RunCodeViewService {
         // leak past the too_large/is_binary contract otherwise.
         String baseRef = baseRefOf(selection.base());
         if (baseRef != null) {
-            RunGitReviewCore.RevisionBlob baseBlob = gitReviewCore.describeRevisionBlob(
-                    run, repositoryPath.repository(), baseRef, gitPath);
+            RunGitReviewCore.RevisionBlob baseBlob = repositoryAware
+                    ? gitReviewCore.describeRevisionBlob(run, repositoryPath.repository(), baseRef, gitPath)
+                    : gitReviewCore.describeRevisionBlob(run, baseRef, gitPath);
+            if (baseBlob == null) {
+                baseBlob = new RunGitReviewCore.RevisionBlob(false, 0L, false);
+            }
             if (baseBlob.exists() && baseBlob.size() > MAX_CONTENT_BYTES) {
                 return new RunFileDiffResult(runId, sanitized, selection.label(), "", "", "", false, true);
             }
@@ -268,8 +273,9 @@ public class RunCodeViewService {
             }
         }
 
-        RunGitReviewCore.FileDiff diff = gitReviewCore.buildFileDiff(
-                run, repositoryPath.repository(), selection.base(), gitPath);
+        RunGitReviewCore.FileDiff diff = repositoryAware
+                ? gitReviewCore.buildFileDiff(run, repositoryPath.repository(), selection.base(), gitPath)
+                : gitReviewCore.buildFileDiff(run, selection.base(), gitPath);
         return new RunFileDiffResult(
                 runId, sanitized, selection.label(),
                 diff.patch(), diff.originalContent(), diff.modifiedContent(), false, false
@@ -461,6 +467,12 @@ public class RunCodeViewService {
     }
 
     private List<RepositoryChangesResult> collectRepositoryChanges(RunEntity run, RunGitReviewCore.DiffBase base) {
+        if (runRepositoryWorkspaceService == null) {
+            return List.of(RepositoryChangesResult.from(
+                    RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                    gitReviewCore.listChanges(run, base)
+            ));
+        }
         return repositoriesForRun(run).stream()
                 .map(repository -> RepositoryChangesResult.from(
                         repository.alias(),

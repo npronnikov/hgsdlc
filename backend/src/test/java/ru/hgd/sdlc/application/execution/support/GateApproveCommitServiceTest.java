@@ -221,4 +221,106 @@ class GateApproveCommitServiceTest {
                 results.stream().map(GateApproveCommitService.RepositoryCommitResult::status).toList());
         org.junit.jupiter.api.Assertions.assertEquals("frontend-sha", results.get(1).commitSha());
     }
+
+    @Test
+    void commitApproveRepositoriesCreatesEmptyPrimaryCommitWhenAllRepositoriesAreClean() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(projectId)
+                .targetBranch("main")
+                .flowSnapshotJson("{}")
+                .featureRequest("Approve clean workspace")
+                .workBranch("work/demo")
+                .workspaceRoot("/workspace/run")
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeExecutionId(UUID.randomUUID())
+                .nodeId("approve-change")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.AWAITING_DECISION)
+                .openedAt(Instant.now())
+                .build();
+        Path mainRoot = Path.of("/workspace/run/main");
+        Path frontendRoot = Path.of("/workspace/run/frontend");
+
+        RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        ProjectPublicationTemplateService templateService = Mockito.mock(ProjectPublicationTemplateService.class);
+        StepContextResolver stepContextResolver = Mockito.mock(StepContextResolver.class);
+        RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace/run"));
+        Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/workspace/run"))).thenReturn(Path.of("/workspace/run/.hgsdlc"));
+        SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
+        Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
+        Mockito.when(runtimeSettings.localGitUsername()).thenReturn("runtime");
+        Mockito.when(runtimeSettings.localGitEmail()).thenReturn("runtime@example.com");
+        Mockito.when(templateService.resolveEffectiveTemplates(projectId)).thenReturn(new ProjectPublicationTemplatesResult(
+                projectId,
+                "Commit ${run.id}",
+                "Title ${run.id}",
+                "Body ${run.id}",
+                "approval(${gate.node_id})",
+                false,
+                false,
+                false,
+                false
+        ));
+        Mockito.when(stepContextResolver.resolve(Mockito.eq(run), Mockito.any())).thenReturn(Map.of(
+                "run", Map.of("id", runId.toString()),
+                "env", Map.of(),
+                "step", Map.of()
+        ));
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(
+                new RunRepositoryWorkspace(runId, "main", mainRoot, "https://example.com/main.git", "main", "work/demo", null, true),
+                new RunRepositoryWorkspace(runId, "frontend", frontendRoot, "https://example.com/frontend.git", "main", "work/demo", null, false)
+        ));
+        Mockito.when(gitCommandRunner.runGitCommand(
+                Mockito.eq(runId),
+                Mockito.anyList(),
+                Mockito.any(Path.class),
+                Mockito.any(Path.class),
+                Mockito.any(Path.class)
+        )).thenAnswer(invocation -> {
+            List<String> command = invocation.getArgument(1);
+            if (command.contains("rev-parse")) {
+                return new CommandResult(0, "main-sha\n", "", "", "");
+            }
+            return new CommandResult(0, "", "", "", "");
+        });
+
+        GateApproveCommitService service = new GateApproveCommitService(
+                gitCommandRunner,
+                runWorkspacePaths,
+                settingsService,
+                templateService,
+                stepContextResolver,
+                new ObjectMapper(),
+                new InstructionTemplateRenderer(),
+                runRepositoryWorkspaceService
+        );
+
+        List<GateApproveCommitService.RepositoryCommitResult> results =
+                service.commitApproveRepositories(run, gate, "Looks good", "alice");
+
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("committed_empty", "skipped_clean"),
+                results.stream().map(GateApproveCommitService.RepositoryCommitResult::status).toList());
+        org.junit.jupiter.api.Assertions.assertEquals("main-sha", results.get(0).commitSha());
+
+        ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(gitCommandRunner, Mockito.atLeastOnce()).runGitCommand(
+                Mockito.eq(runId),
+                commandCaptor.capture(),
+                Mockito.any(Path.class),
+                Mockito.any(Path.class),
+                Mockito.any(Path.class)
+        );
+        org.junit.jupiter.api.Assertions.assertTrue(commandCaptor.getAllValues().stream()
+                .anyMatch(command -> command.contains("commit") && command.contains("--allow-empty")));
+    }
 }
