@@ -244,7 +244,8 @@ public class RunGitReviewCore {
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
             result.add(new GitChangeEntry(
-                    trackedChange.path(), trackedChange.status(), added, removed, binary,
+                    trackedChange.path(), workspacePathFor(run, trackedChange.path()),
+                    trackedChange.status(), added, removed, binary,
                     isProduced(trackedChange.path(), producedSet)
             ));
         }
@@ -267,7 +268,8 @@ public class RunGitReviewCore {
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
-            result.add(new GitChangeEntry(path, "untracked", added, removed, binary, isProduced(path, producedSet)));
+            result.add(new GitChangeEntry(
+                    path, workspacePathFor(run, path), "untracked", added, removed, binary, isProduced(path, producedSet)));
         }
 
         return result;
@@ -301,11 +303,21 @@ public class RunGitReviewCore {
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
             result.add(new GitChangeEntry(
-                    trackedChange.path(), trackedChange.status(), added, removed, binary,
+                    trackedChange.path(), workspacePathFor(run, trackedChange.path()),
+                    trackedChange.status(), added, removed, binary,
                     isProduced(trackedChange.path(), producedSet)
             ));
         }
         return result;
+    }
+
+    private String workspacePathFor(RunEntity run, String repoRelativePath) {
+        Path projectRoot = resolveProjectRoot(run);
+        Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        if (projectRoot.equals(runRoot)) {
+            return repoRelativePath;
+        }
+        return RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/" + repoRelativePath;
     }
 
     public boolean isUntrackedPath(RunEntity run, String path) {

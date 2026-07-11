@@ -136,6 +136,39 @@ class FlowYamlParserTest {
     }
 
     @Test
+    void missingMultirepositoryDefaultsToFalse() {
+        FlowModel model = parser.parse(terminalOnlyFlowYaml("parser-test-default-multirepo"));
+
+        Assertions.assertEquals(Boolean.FALSE, model.getMultirepository());
+        Assertions.assertFalse(model.isMultirepositoryEnabled());
+    }
+
+    @Test
+    void multirepositoryFlagParsesWhenEnabled() {
+        String yaml = """
+                id: parser-test-multirepo
+                version: "1.0"
+                canonical_name: parser-test-multirepo@1.0
+                title: Multirepo Flow
+                start_node_id: complete
+                failure_node_id: complete
+                multirepository: true
+                nodes:
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+
+        FlowModel model = parser.parse(yaml);
+
+        Assertions.assertEquals(Boolean.TRUE, model.getMultirepository());
+        Assertions.assertTrue(model.isMultirepositoryEnabled());
+    }
+
+    @Test
     void numericVersionNormalizedToString() {
         String yaml = """
                 id: ver-test

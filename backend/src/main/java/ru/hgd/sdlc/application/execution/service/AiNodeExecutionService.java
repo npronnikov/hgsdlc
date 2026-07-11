@@ -138,11 +138,12 @@ public class AiNodeExecutionService {
         }
         AgentInvocationContext agentInvocationContext;
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
+        Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
         boolean runtimeWorkspacePrepared = false;
         try {
             quarantineWorkspace(run, projectRoot);
             runtimeWorkspacePrepared = true;
-            materializeWorkspaceSettings(run, projectRoot);
+            materializeWorkspaceSettings(run, workingRoot);
             try {
                 agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
                         run,
@@ -151,6 +152,7 @@ public class AiNodeExecutionService {
                         execution,
                         resolvedContext,
                         projectRoot,
+                        workingRoot,
                         runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
                         workflowProgress,
                         agentSessionSelection.commandMode(),

@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
@@ -43,6 +44,7 @@ public class GatePayloadBuilder {
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final GitReviewService gitReviewService;
     private final AuditTxService auditTxService;
+    private final RunScopeSnapshotService runScopeSnapshotService;
 
     public GatePayloadBuilder(
             HumanInputArtifactResolver humanInputArtifactResolver,
@@ -53,7 +55,8 @@ public class GatePayloadBuilder {
             JsonPayloads jsonPayloads,
             ExecutionArtifactVersionRepository artifactVersionRepository,
             GitReviewService gitReviewService,
-            AuditTxService auditTxService
+            AuditTxService auditTxService,
+            RunScopeSnapshotService runScopeSnapshotService
     ) {
         this.humanInputArtifactResolver = humanInputArtifactResolver;
         this.artifactPathResolver = artifactPathResolver;
@@ -64,6 +67,7 @@ public class GatePayloadBuilder {
         this.artifactVersionRepository = artifactVersionRepository;
         this.gitReviewService = gitReviewService;
         this.auditTxService = auditTxService;
+        this.runScopeSnapshotService = runScopeSnapshotService;
     }
 
     public String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -75,7 +79,7 @@ public class GatePayloadBuilder {
             payload.put("rework_keep_changes_selectable", true);
             payload.put("rework_discard_available", true);
         }
-        appendGitSummaryPayload(run, payload, nodeKind);
+        appendGitSummaryPayload(run, payload, nodeKind, execution);
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
             List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution);
             if (!humanInputArtifacts.isEmpty()) {
@@ -143,7 +147,12 @@ public class GatePayloadBuilder {
         }
     }
 
-    private void appendGitSummaryPayload(RunEntity run, Map<String, Object> payload, String nodeKind) {
+    private void appendGitSummaryPayload(
+            RunEntity run,
+            Map<String, Object> payload,
+            String nodeKind,
+            NodeExecutionEntity execution
+    ) {
         List<GitChangeEntry> changes = gitReviewService.listGitChanges(run);
         int addedLines = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removedLines = changes.stream().mapToInt(GitChangeEntry::removed).sum();
@@ -152,10 +161,17 @@ public class GatePayloadBuilder {
         // Не добавлять сюда produced, чтобы не расходить два источника git-changes.
         payload.put("git_changes", changes.stream().map(entry -> jsonPayloads.mapOf(
                 "path", entry.path(),
+                "workspace_path", entry.workspacePath(),
                 "status", entry.status(),
                 "added", entry.added(),
                 "removed", entry.removed(),
                 "is_binary", entry.binary())).toList());
+        List<RunScopeChangeEntry> runScopeChanges = runScopeSnapshotService.listRunScopeChanges(run, execution);
+        payload.put("run_scope_changes", runScopeChanges.stream().map(entry -> jsonPayloads.mapOf(
+                "path", entry.path(),
+                "status", entry.status(),
+                "size_bytes", entry.sizeBytes(),
+                "checksum", entry.checksum())).toList());
         payload.put("git_summary", jsonPayloads.mapOf(
                 "files_changed", changes.size(),
                 "added_lines", addedLines,
@@ -199,16 +215,13 @@ public class GatePayloadBuilder {
     private List<Map<String, Object>> resolveHumanInputOutputArtifacts(
             RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         List<Map<String, Object>> result = new ArrayList<>();
+        Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot);
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         for (HumanInputEditableArtifact artifact : humanInputArtifactResolver.resolve(run, node, execution)) {
             Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path());
             String content = readFileContent(outputPath);
-            String workspacePath;
-            try {
-                workspacePath = projectRoot.relativize(outputPath).toString().replace('\\', '/');
-            } catch (Exception ex) {
-                workspacePath = outputPath.toAbsolutePath().normalize().toString().replace('\\', '/');
-            }
+            String workspacePath = toWorkspaceDisplayPath(outputPath, runScopeRoot, projectRoot);
             result.add(jsonPayloads.mapOf(
                     "artifact_key", artifact.artifactKey(),
                     "path", artifact.path(),
@@ -221,6 +234,24 @@ public class GatePayloadBuilder {
                     "content", content));
         }
         return result;
+    }
+
+    private String toWorkspaceDisplayPath(Path outputPath, Path runScopeRoot, Path projectRoot) {
+        Path normalizedOutput = outputPath.toAbsolutePath().normalize();
+        Path normalizedRunScopeRoot = runScopeRoot.toAbsolutePath().normalize();
+        if (normalizedOutput.startsWith(normalizedRunScopeRoot)) {
+            String runScopeRelative = normalizedRunScopeRoot.relativize(normalizedOutput).toString().replace('\\', '/');
+            return ".hgsdlc/" + runScopeRelative;
+        }
+        Path normalizedProjectRoot = projectRoot.toAbsolutePath().normalize();
+        try {
+            if (normalizedOutput.startsWith(normalizedProjectRoot)) {
+                return normalizedProjectRoot.relativize(normalizedOutput).toString().replace('\\', '/');
+            }
+        } catch (Exception ex) {
+            // fall through to absolute fallback below
+        }
+        return normalizedOutput.toString().replace('\\', '/');
     }
 
     private String readFileContent(Path path) {

@@ -31,6 +31,7 @@ export function createGateCodeDataSource(gateId, opts = {}) {
       return apiRequest(`/gates/${gateId}/changes`).then((data) => {
         const summary = data.git_summary || {};
         const baseChanges = Array.isArray(data.git_changes) ? data.git_changes : [];
+        const runChanges = Array.isArray(data.run_scope_changes) ? data.run_scope_changes : [];
         const byPath = new Map(baseChanges.map((change) => [change.path, change]));
         for (const artifact of artifacts) {
           const path = String(artifact?.path || '').trim();
@@ -49,6 +50,23 @@ export function createGateCodeDataSource(gateId, opts = {}) {
         }
         return {
           changes: Array.from(byPath.values()),
+          run_changes: runChanges
+            .map((change) => {
+              const path = String(change?.path || '').trim();
+              if (!path) return null;
+              const displayPath = path.startsWith('.hgsdlc/') ? path : `.hgsdlc/${path}`;
+              return {
+                path: displayPath,
+                status: change.status || 'present',
+                added: 0,
+                removed: 0,
+                is_binary: false,
+                is_run_scope: true,
+                size_bytes: change.size_bytes,
+                checksum: change.checksum || '',
+              };
+            })
+            .filter(Boolean),
           files_changed: summary.files_changed || 0,
           added: summary.added_lines || 0,
           removed: summary.removed_lines || 0,

@@ -98,14 +98,15 @@ public class RuntimeIntegrationTestConfig {
         public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
             try {
                 Path projectRoot = request.projectRoot();
+                Path workingRoot = request.workingRoot();
                 Path nodeExecutionRoot = request.nodeExecutionRoot();
                 NodeExecutionEntity execution = request.execution();
-                createDirectories(projectRoot.resolve(".stub").resolve("skills"));
+                createDirectories(workingRoot.resolve(".stub").resolve("skills"));
                 createDirectories(nodeExecutionRoot);
 
-                Path rulesPath = projectRoot.resolve(".stub").resolve("STUB.md");
+                Path rulesPath = workingRoot.resolve(".stub").resolve("STUB.md");
                 Path promptPath = nodeExecutionRoot.resolve("prompt.md");
-                Path skillsRoot = projectRoot.resolve(".stub").resolve("skills");
+                Path skillsRoot = workingRoot.resolve(".stub").resolve("skills");
                 Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
                 Path stderrPath = nodeExecutionRoot.resolve("agent.stderr.log");
 
@@ -155,7 +156,7 @@ public class RuntimeIntegrationTestConfig {
                                 + "echo '{\"type\":\"result\",\"result\":\" done\"}'; exit 0";
 
                 return new AgentInvocationContext(
-                        projectRoot,
+                        workingRoot,
                         List.of("bash", "-lc", script),
                         promptPath,
                         rulesPath,

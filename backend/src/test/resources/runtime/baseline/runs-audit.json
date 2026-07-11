@@ -41,7 +41,7 @@
     "gate_id" : null,
     "node_execution_id" : null,
     "payload" : {
-      "project_root" : "<path>/workspace/<uuid>",
+      "project_root" : "<path>/workspace/<uuid>/main",
       "repo_url" : "file://<path>/remote-repo.git/",
       "target_branch" : "main",
       "work_branch" : "run/<uuid>"
@@ -76,8 +76,8 @@
     "node_execution_id" : null,
     "payload" : {
       "head" : "<hex>",
-      "project_root" : "<path>/workspace/<uuid>",
-      "stderr" : "Cloning into '<path>/workspace/<uuid>'...\n",
+      "project_root" : "<path>/workspace/<uuid>/main",
+      "stderr" : "Cloning into '<path>/workspace/<uuid>/main'...\n",
       "stderr_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stderr.log",
       "stdout" : "",
       "stdout_path" : "<path>/workspace/<uuid>/.hgsdlc/logs/checkout.stdout.log",
@@ -95,7 +95,7 @@
     "gate_id" : null,
     "node_execution_id" : null,
     "payload" : {
-      "project_root" : "<path>/workspace/<uuid>",
+      "project_root" : "<path>/workspace/<uuid>/main",
       "run_scope_root" : "<path>/workspace/<uuid>/.hgsdlc",
       "workspace_root" : "<path>/workspace/<uuid>"
     },
@@ -175,7 +175,7 @@
       "artifact_key" : "README",
       "artifact_version_id" : "<uuid>",
       "kind" : "mutation",
-      "path" : "<path>/workspace/<uuid>/README.md",
+      "path" : "<path>/workspace/<uuid>/main/README.md",
       "scope" : "project",
       "version_no" : 1
     },

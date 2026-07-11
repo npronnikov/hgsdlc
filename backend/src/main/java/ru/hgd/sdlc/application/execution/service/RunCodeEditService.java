@@ -53,10 +53,7 @@ public class RunCodeEditService {
         }
         String sanitized = gitReviewCore.sanitizePath(path);
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
-        Path resolved = projectRoot.resolve(sanitized).normalize();
-        if (!resolved.startsWith(projectRoot)) {
-            throw new ValidationException("path escapes repository root");
-        }
+        Path resolved = resolveWorkspacePath(run, projectRoot, sanitized);
         if (run.getStatus() == RunStatus.RUNNING) {
             throw new ConflictException("workspace_busy: run is executing an AI node");
         }
@@ -80,5 +77,21 @@ public class RunCodeEditService {
         }
         String newHash = ContentHashing.sha256Hex(content);
         return new SaveRunFileResult(newHash);
+    }
+
+    private Path resolveWorkspacePath(RunEntity run, Path projectRoot, String sanitized) {
+        Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        Path workspacePath = runRoot.resolve(sanitized).normalize();
+        if (!workspacePath.startsWith(runRoot)) {
+            throw new ValidationException("path escapes workspace root");
+        }
+        if (workspacePort.exists(workspacePath)) {
+            return workspacePath;
+        }
+        Path projectPath = projectRoot.resolve(sanitized).normalize();
+        if (!projectPath.startsWith(projectRoot)) {
+            throw new ValidationException("path escapes repository root");
+        }
+        return projectPath;
     }
 }

@@ -145,6 +145,43 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
+    void codeEditorUsesRunWorkspaceRootForContainerLayout() throws Exception {
+        Path runRoot = repo("container-layout");
+        Path mainRepo = runRoot.resolve("main");
+        String baseSha = initRepoWithChanges(mainRepo);
+        Path artifact = runRoot.resolve(".hgsdlc/nodes/demo-node/attempt-1/step-summary.json");
+        Files.createDirectories(artifact.getParent());
+        Files.writeString(artifact, "{\"ok\":true}\n", StandardCharsets.UTF_8);
+        RunEntity run = createRun(runRoot, baseSha);
+
+        MvcResult treeResult = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.workspace_ready").value(true))
+                .andReturn();
+        JsonNode nodes = objectMapper.readTree(treeResult.getResponse().getContentAsString())
+                .path("data").path("nodes");
+        Map<String, JsonNode> byName = new HashMap<>();
+        nodes.forEach((n) -> byName.put(n.path("name").asText(), n));
+        Assertions.assertTrue(byName.containsKey("main"), "main repo folder visible at workspace root");
+        Assertions.assertTrue(byName.containsKey(".hgsdlc"), ".hgsdlc run artifacts visible at workspace root");
+        Assertions.assertEquals("main", byName.get("main").path("path").asText());
+        Assertions.assertEquals(".hgsdlc", byName.get(".hgsdlc").path("path").asText());
+
+        mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
+                        .param("path", "main/README.md")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("line1\nline2\n"));
+
+        mockMvc.perform(get("/api/runs/{runId}/file", run.getId())
+                        .param("path", ".hgsdlc/nodes/demo-node/attempt-1/step-summary.json")
+                        .header("Authorization", "Bearer " + authToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content").value("{\"ok\":true}\n"));
+    }
+
+    @Test
     void treeHidesGitignoredPath() throws Exception {
         Path repo = repo("gitignore");
         String baseSha = initRepoWithChanges(repo);

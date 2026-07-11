@@ -80,7 +80,7 @@ public class RunBranchSyncService {
         runGitOrThrow(
                 run,
                 "handoff_add",
-                List.of("git", "-C", projectRoot(run).toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**")
+                gitAddAllCommand(run)
         );
         runGitOrThrow(
                 run,
@@ -131,7 +131,7 @@ public class RunBranchSyncService {
         runGitOrThrow(
                 run,
                 "clean_work_branch",
-                List.of("git", "-C", projectRoot(run).toString(), "clean", "-fd", "-e", ".hgsdlc/")
+                gitCleanCommand(run)
         );
     }
 
@@ -209,6 +209,22 @@ public class RunBranchSyncService {
 
     private Path projectRoot(RunEntity run) {
         return runWorkspacePaths.resolveProjectRoot(run);
+    }
+
+    private List<String> gitAddAllCommand(RunEntity run) {
+        Path root = projectRoot(run);
+        if (root.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
+        }
+        return List.of("git", "-C", root.toString(), "add", "-A", "--", ".");
+    }
+
+    private List<String> gitCleanCommand(RunEntity run) {
+        Path root = projectRoot(run);
+        if (root.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "-C", root.toString(), "clean", "-fd", "-e", ".hgsdlc/");
+        }
+        return List.of("git", "-C", root.toString(), "clean", "-fd");
     }
 
     private String trimStdout(CommandResult result) {

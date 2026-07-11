@@ -151,7 +151,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      mkdir -p features/calculator && echo "# Requirements" > features/calculator/requirements.md
+                      mkdir -p main/features/calculator && echo "# Requirements" > main/features/calculator/requirements.md
                     produced_artifacts:
                       - scope: project
                         path: "features/*/requirements.md"
@@ -195,7 +195,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      mkdir -p features/old && echo "# Old" > features/old/requirements.md
+                      mkdir -p main/features/old && echo "# Old" > main/features/old/requirements.md
                     produced_artifacts: []
                     expected_mutations: []
                     on_success:
@@ -253,7 +253,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      mkdir -p features/calculator && echo "# Old" > features/calculator/requirements.md
+                      mkdir -p main/features/calculator && echo "# Old" > main/features/calculator/requirements.md
                     produced_artifacts: []
                     expected_mutations: []
                     on_success:
@@ -267,7 +267,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      echo "# Updated" > features/calculator/requirements.md
+                      echo "# Updated" > main/features/calculator/requirements.md
                     produced_artifacts:
                       - scope: project
                         path: "features/*/requirements.md"
@@ -311,9 +311,9 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      mkdir -p features/alpha features/beta
-                      echo "# Alpha" > features/alpha/requirements.md
-                      echo "# Beta" > features/beta/requirements.md
+                      mkdir -p main/features/alpha main/features/beta
+                      echo "# Alpha" > main/features/alpha/requirements.md
+                      echo "# Beta" > main/features/beta/requirements.md
                     produced_artifacts:
                       - scope: project
                         path: "features/*/requirements.md"
@@ -357,7 +357,7 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      mkdir -p features/old && echo "# Old" > features/old/requirements.md
+                      mkdir -p main/features/old && echo "# Old" > main/features/old/requirements.md
                     produced_artifacts: []
                     expected_mutations: []
                     on_success:
@@ -415,8 +415,8 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      mkdir -p features
-                      for i in $(seq 1 1025); do echo x > features/f_$i.req; done
+                      mkdir -p main/features
+                      for i in $(seq 1 1025); do echo x > main/features/f_$i.req; done
                     produced_artifacts:
                       - scope: project
                         path: "features/*.req"

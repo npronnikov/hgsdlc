@@ -33,19 +33,22 @@ public class ArtifactPathResolver {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final WorkspacePort workspacePort;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
+    private final ProjectWorkspacePathResolver projectWorkspacePathResolver;
 
     public ArtifactPathResolver(
             RunWorkspacePaths runWorkspacePaths,
             WorkspaceFs workspaceFs,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             WorkspacePort workspacePort,
-            ExecutionArtifactVersionRepository artifactVersionRepository
+            ExecutionArtifactVersionRepository artifactVersionRepository,
+            ProjectWorkspacePathResolver projectWorkspacePathResolver
     ) {
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspaceFs = workspaceFs;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.workspacePort = workspacePort;
         this.artifactVersionRepository = artifactVersionRepository;
+        this.projectWorkspacePathResolver = projectWorkspacePathResolver;
     }
 
     public ArtifactScope toArtifactScope(String scopeRaw) {
@@ -99,7 +102,7 @@ public class ArtifactPathResolver {
     public Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw,
             String fileName) {
         if ("project".equals(defaultScope(scopeRaw))) {
-            return runWorkspacePaths.resolvePath(run, scopeRaw, fileName);
+            return projectWorkspacePathResolver.resolveProjectPath(run, fileName).absolutePath();
         }
         Path nodeDir = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
         Path resolved = nodeDir.resolve(fileName).normalize();
@@ -109,16 +112,22 @@ public class ArtifactPathResolver {
         return resolved;
     }
 
+    public ProjectWorkspacePathResolution resolveProjectProducedArtifactGlob(RunEntity run, String fileName) {
+        return projectWorkspacePathResolver.resolveProjectGlob(run, fileName);
+    }
+
     public Path resolveArtifactRefPath(RunEntity run, String sourceNodeId, String scopeRaw, String fileName) {
         if ("project".equals(defaultScope(scopeRaw))) {
             if (runWorkspacePaths.isGlobPattern(fileName)) {
+                ProjectWorkspacePathResolution resolvedGlob =
+                        projectWorkspacePathResolver.resolveProjectGlob(run, fileName);
                 if (sourceNodeId != null && !sourceNodeId.isBlank()) {
                     return resolveArtifactRefGlobMatchFromDb(
-                            run.getId(), sourceNodeId, runWorkspacePaths.resolveProjectRoot(run), fileName);
+                            run.getId(), sourceNodeId, resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
                 }
-                return resolveArtifactRefGlobMatch(runWorkspacePaths.resolveProjectRoot(run), fileName);
+                return resolveArtifactRefGlobMatch(resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
             }
-            return runWorkspacePaths.resolvePath(run, "project", fileName);
+            return projectWorkspacePathResolver.resolveProjectPath(run, fileName).absolutePath();
         }
         if (sourceNodeId == null || sourceNodeId.isBlank()) {
             throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
@@ -176,13 +185,23 @@ public class ArtifactPathResolver {
             return List.of();
         }
         if (!runWorkspacePaths.isGlobPattern(requirement.getPath())) {
+            if ("project".equals(defaultScope(requirement.getScope()))) {
+                return List.of(projectWorkspacePathResolver.resolveProjectPath(run, requirement.getPath()).absolutePath());
+            }
             return List.of(runWorkspacePaths.resolvePath(run, requirement.getScope(), requirement.getPath()));
         }
+        if (!"project".equals(defaultScope(requirement.getScope()))) {
+            Path base = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
+            return resolveGlobMatches(base, requirement.getPath());
+        }
+        ProjectWorkspacePathResolution resolvedGlob =
+                projectWorkspacePathResolver.resolveProjectGlob(run, requirement.getPath());
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         if (requirement.getNodeId() != null && !requirement.getNodeId().isBlank()) {
-            return resolveDbGlobMatches(run.getId(), requirement.getNodeId(), projectRoot, requirement.getPath());
+            return resolveDbGlobMatches(
+                    run.getId(), requirement.getNodeId(), resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
         }
-        return resolveGlobMatches(projectRoot, requirement.getPath());
+        return resolveGlobMatches(projectRoot, resolvedGlob.repoRelativePath());
     }
 
     private List<Path> resolveGlobMatches(Path base, String pattern) {

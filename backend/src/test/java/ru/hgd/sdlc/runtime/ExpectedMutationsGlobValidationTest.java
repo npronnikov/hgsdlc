@@ -151,7 +151,7 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
     }
 
     private String literalMutationFlowYaml(String flowId, boolean mutateFile) {
-        String instruction = mutateFile ? "echo \"updated\" >> README.md" : "true";
+        String instruction = mutateFile ? "echo \"updated\" >> main/README.md" : "true";
         return """
                 id: %s
                 version: "1.0"
@@ -218,8 +218,8 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      mkdir -p openspec/changes/feature
-                      cat <<'EOF' > openspec/changes/feature/tasks.md
+                      mkdir -p main/openspec/changes/feature
+                      cat <<'EOF' > main/openspec/changes/feature/tasks.md
                       # Tasks
                       seed
                       EOF
@@ -239,7 +239,7 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: false
                     execution_context: []
                     instruction: |
-                      echo "updated" >> openspec/changes/feature/tasks.md
+                      echo "updated" >> main/openspec/changes/feature/tasks.md
                     produced_artifacts: []
                     expected_mutations:
                       - scope: project
@@ -270,8 +270,8 @@ class ExpectedMutationsGlobValidationTest extends RuntimeIntegrationTestBase {
     private String fsGlobMutationFlowYaml(String flowId, boolean createMatch) {
         String instruction = createMatch
                 ? """
-                  mkdir -p features/alpha
-                  echo "# Alpha" > features/alpha/requirements.md
+                  mkdir -p main/features/alpha
+                  echo "# Alpha" > main/features/alpha/requirements.md
                   """
                 : "echo \"noop\"";
         return """

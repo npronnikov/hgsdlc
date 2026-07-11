@@ -99,6 +99,96 @@ describe('useGate', () => {
     expect(result.current.defaultFocusPath).toBe('input/questionnaire.json');
   });
 
+  it('human_approval: defaultFocusPath выбирает первый declared run-scope produced artifact текущей gate-ноды', async () => {
+    const approvalGate = {
+      ...APPROVAL_GATE,
+      node_id: 'review',
+      payload: { user_instructions: 'review' },
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          run_id: 'run-1',
+          status: 'waiting_gate',
+          current_node_id: 'review',
+          ai_session_mode: 'shared_run_session',
+          current_gate: approvalGate,
+          flow_snapshot: {
+            nodes: [
+              {
+                id: 'review',
+                produced_artifacts: [
+                  { scope: 'run', path: 'report.md', required: true },
+                  { scope: 'run', path: 'extra.md', required: false },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      if (path === '/gates/gate-1/changes') {
+        return {
+          git_changes: [],
+          run_scope_changes: [
+            { path: 'nodes/review/attempt-1/report.md', status: 'present', size_bytes: 6 },
+          ],
+          git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0 },
+        };
+      }
+      return {};
+    });
+
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+
+    await waitFor(() => expect(result.current.defaultFocusPath).toBe('.hgsdlc/nodes/review/attempt-1/report.md'));
+    expect(result.current.defaultWorkbenchPanel).toBe('run');
+  });
+
+  it('human_approval: defaultFocusPath выбирает first produced project change when present', async () => {
+    const approvalGate = {
+      ...APPROVAL_GATE,
+      node_id: 'review',
+      payload: { user_instructions: 'review' },
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          run_id: 'run-1',
+          status: 'waiting_gate',
+          current_node_id: 'review',
+          ai_session_mode: 'shared_run_session',
+          current_gate: approvalGate,
+          flow_snapshot: {
+            nodes: [
+              {
+                id: 'review',
+                produced_artifacts: [
+                  { scope: 'project', path: 'docs/spec.md', required: true },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      if (path === '/gates/gate-1/changes') {
+        return {
+          git_changes: [
+            { path: 'docs/spec.md', status: 'modified', produced: true },
+            { path: 'src/other.js', status: 'modified' },
+          ],
+          run_scope_changes: [{ path: 'nodes/review/attempt-1/report.md', status: 'present', size_bytes: 6 }],
+          git_summary: { files_changed: 2, added_lines: 0, removed_lines: 0 },
+        };
+      }
+      return {};
+    });
+
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+
+    await waitFor(() => expect(result.current.defaultFocusPath).toBe('docs/spec.md'));
+    expect(result.current.defaultWorkbenchPanel).toBe('changes');
+  });
+
   it('submitInput блокирует отправку и называет необизменённые обязательные файлы', async () => {
     const inputGate = {
       gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',

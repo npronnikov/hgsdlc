@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -49,6 +50,7 @@ public class HumanTakeoverService {
     private final RunStateTxService runStateTxService;
     private final GateTxService gateTxService;
     private final NodeExecutionTxService nodeExecutionTxService;
+    private final GateApproveCommitService gateApproveCommitService;
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
     private final GateTransitionService gateTransitionService;
     private final AuditTxService auditTxService;
@@ -65,6 +67,7 @@ public class HumanTakeoverService {
             RunStateTxService runStateTxService,
             GateTxService gateTxService,
             NodeExecutionTxService nodeExecutionTxService,
+            GateApproveCommitService gateApproveCommitService,
             GateStepSummaryBuilder gateStepSummaryBuilder,
             GateTransitionService gateTransitionService,
             AuditTxService auditTxService,
@@ -80,6 +83,7 @@ public class HumanTakeoverService {
         this.runStateTxService = runStateTxService;
         this.gateTxService = gateTxService;
         this.nodeExecutionTxService = nodeExecutionTxService;
+        this.gateApproveCommitService = gateApproveCommitService;
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
         this.gateTransitionService = gateTransitionService;
         this.auditTxService = auditTxService;
@@ -242,6 +246,34 @@ public class HumanTakeoverService {
                 throw ex;
             }
         }
+
+        String approveCommitSha = gateApproveCommitService.commitApprove(
+                ctx.run(),
+                ctx.gate(),
+                command.comment(),
+                user == null ? null : user.getUsername()
+        );
+        auditTxService.appendAudit(
+                ctx.run().getId(),
+                ctx.gate().getNodeExecutionId(),
+                ctx.gate().getId(),
+                "gate_approve_commit_created",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf("commit_sha", approveCommitSha)
+        );
+        auditTxService.appendAudit(
+                ctx.run().getId(),
+                ctx.gate().getNodeExecutionId(),
+                ctx.gate().getId(),
+                AuditEvent.GATE_APPROVED,
+                ActorType.HUMAN,
+                actorId,
+                jsonPayloads.mapOf(
+                        "comment", TextUtil.trimToNull(command.comment()),
+                        "reviewed_artifact_version_ids", java.util.List.of()
+                )
+        );
 
         // The workspace reset above is destructive but idempotent (reset --hard to the same
         // remote head), and it runs while the run is still HUMAN_TAKEOVER, so a failure there

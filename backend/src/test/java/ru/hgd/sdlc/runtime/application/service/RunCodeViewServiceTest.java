@@ -89,6 +89,71 @@ class RunCodeViewServiceTest {
     }
 
     @Test
+    void treeStartsAtRunWorkspaceRootForContainerLayout() {
+        Path runRoot = Path.of("/ws/run-1").toAbsolutePath();
+        Path repoRoot = runRoot.resolve("main");
+        Path hgsdlcRoot = runRoot.resolve(".hgsdlc");
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).baseHeadSha("base-sha").build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(repoRoot);
+        when(runWorkspacePaths.resolveRunScopeRoot(runRoot)).thenReturn(hgsdlcRoot);
+        when(workspacePort.exists(runRoot)).thenReturn(true);
+        when(workspacePort.exists(repoRoot)).thenReturn(true);
+        when(workspacePort.exists(repoRoot.resolve(".git"))).thenReturn(true);
+        when(workspacePort.isDirectory(runRoot)).thenReturn(true);
+        when(workspacePort.isDirectory(repoRoot)).thenReturn(true);
+        when(workspacePort.isDirectory(hgsdlcRoot)).thenReturn(true);
+        when(core.listChanges(eq(run), any())).thenReturn(List.of());
+        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
+        when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
+        try {
+            when(workspacePort.listDirectChildren(runRoot)).thenReturn(List.of(repoRoot, hgsdlcRoot));
+        } catch (java.io.IOException ex) {
+            throw new RuntimeException(ex);
+        }
+
+        RunCodeTreeResult result = service.listTree(run.getId(), null);
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertTrue(byName.containsKey("main"), "project repository directory must be visible at workspace root");
+        assertTrue(byName.containsKey(".hgsdlc"), "run artifacts directory must be visible at workspace root");
+        assertEquals("main", byName.get("main").path());
+        assertEquals(".hgsdlc", byName.get(".hgsdlc").path());
+    }
+
+    @Test
+    void readFileCanOpenRunScopeArtifactFromWorkspaceRoot() throws Exception {
+        Path runRoot = Path.of("/ws/run-2").toAbsolutePath();
+        Path repoRoot = runRoot.resolve("main");
+        Path artifact = runRoot.resolve(".hgsdlc/nodes/review/attempt-1/report.md");
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).baseHeadSha("base-sha").build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(repoRoot);
+        when(workspacePort.exists(runRoot)).thenReturn(true);
+        when(workspacePort.exists(repoRoot)).thenReturn(true);
+        when(workspacePort.exists(repoRoot.resolve(".git"))).thenReturn(true);
+        when(core.sanitizePath(".hgsdlc/nodes/review/attempt-1/report.md"))
+                .thenReturn(".hgsdlc/nodes/review/attempt-1/report.md");
+        when(workspacePort.exists(artifact)).thenReturn(true);
+        when(workspacePort.isDirectory(artifact)).thenReturn(false);
+        when(workspacePort.size(artifact)).thenReturn(7L);
+        when(workspacePort.readChunk(eq(artifact), eq(0L), Mockito.anyInt()))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0, 7, "report\n".getBytes(), 7));
+        when(workspacePort.readString(artifact, java.nio.charset.StandardCharsets.UTF_8)).thenReturn("report\n");
+
+        RunFileContentResult result = service.readFile(run.getId(), ".hgsdlc/nodes/review/attempt-1/report.md");
+
+        assertEquals("report\n", result.content());
+        assertEquals(".hgsdlc/nodes/review/attempt-1/report.md", result.path());
+    }
+
+    @Test
     void treeHidesGitIgnoredPath() {
         RunEntity run = readyRun("base-sha");
         when(workspacePort.isDirectory(projectRoot)).thenReturn(true);

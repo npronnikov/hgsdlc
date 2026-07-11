@@ -54,6 +54,7 @@ public abstract class CodingAgentPort {
         NodeExecutionEntity execution,
         List<Map<String, Object>> resolvedContext,
         Path projectRoot,
+        Path workingRoot,
         Path nodeExecutionRoot,
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
         AgentSessionCommandMode sessionCommandMode,
@@ -67,9 +68,10 @@ public abstract class CodingAgentPort {
         FlowModel flowModel = request.flowModel();
         NodeModel node = request.node();
         Path projectRoot = request.projectRoot();
+        Path workingRoot = request.workingRoot();
         Path nodeExecutionRoot = request.nodeExecutionRoot();
 
-        Path root = projectRoot.resolve("." + codingAgent());
+        Path root = workingRoot.resolve("." + codingAgent());
         Path skillsRoot = root.resolve("skills");
         Path agentsRoot = root.resolve(SubagentFileTarget.directoryFor(codingAgent()));
         Path promptPath = nodeExecutionRoot.resolve("prompt.md");
@@ -166,7 +168,7 @@ public abstract class CodingAgentPort {
         List<String> command = toShellCommand(launchCommand);
 
         return new AgentInvocationContext(
-            projectRoot,
+            workingRoot,
             command,
             promptPath,
             skillsRoot,

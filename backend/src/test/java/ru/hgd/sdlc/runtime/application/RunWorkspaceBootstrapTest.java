@@ -98,13 +98,14 @@ class RunWorkspaceBootstrapTest {
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-qwen");
+        Path projectRoot = runWorkspaceRoot.resolve("main");
         Files.createDirectories(runWorkspaceRoot);
-        Mockito.when(workBranchService.runGitCheckout(Mockito.any(), Mockito.eq(runWorkspaceRoot)))
+        Mockito.when(workBranchService.runGitCheckout(Mockito.any(), Mockito.eq(projectRoot)))
                 .thenAnswer(invocation -> {
-                    Files.createDirectories(runWorkspaceRoot.resolve(".git"));
+                    Files.createDirectories(projectRoot.resolve(".git"));
                     return new ru.hgd.sdlc.application.execution.result.CommandResult(0, "", "", "stdout", "stderr");
                 });
-        Mockito.when(workBranchService.readGitHead(Mockito.any(), Mockito.eq(runWorkspaceRoot))).thenReturn("abc123");
+        Mockito.when(workBranchService.readGitHead(Mockito.any(), Mockito.eq(projectRoot))).thenReturn("abc123");
 
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
@@ -132,6 +133,9 @@ class RunWorkspaceBootstrapTest {
 
         bootstrap.ensureWorkspacePrepared(run);
 
+        Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".git")));
+        Assertions.assertTrue(Files.exists(projectRoot.resolve(".git")));
+        Assertions.assertTrue(Files.exists(runWorkspaceRoot.resolve(".hgsdlc/nodes")));
         Assertions.assertEquals("# Project rules\n", Files.readString(runWorkspaceRoot.resolve("QWEN.md")));
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
         // Run diff baseline is captured from HEAD right after checkout, before any node runs.

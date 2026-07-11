@@ -67,6 +67,7 @@ public class FlowValidator {
             validateNode(node, nodesById, flow.getStartNodeId(), cyclicEdges, errors);
         }
         validateHumanInputPredecessorContracts(nodesById, errors);
+        validateMultirepositoryProjectPaths(flow, nodesById.values(), errors);
 
         if (flow.getStartNodeId() != null && nodesById.containsKey(flow.getStartNodeId())) {
             Set<String> reachable = computeReachable(flow.getStartNodeId(), nodesById);
@@ -78,6 +79,16 @@ public class FlowValidator {
         }
 
         return errors;
+    }
+
+    private void validateMultirepositoryProjectPaths(
+            FlowModel flow,
+            Collection<NodeModel> nodes,
+            List<String> errors
+    ) {
+        // Stub for the upcoming path policy:
+        // multirepository=false will map project paths through the primary repo,
+        // multirepository=true will require workspace-root-relative project paths.
     }
 
     private void validateNode(

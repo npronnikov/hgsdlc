@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime.application;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -44,6 +45,9 @@ import java.util.UUID;
 
 class RunPublishServiceTest {
 
+    @TempDir
+    Path tempDir;
+
     @Test
     void publishRunBlocksWhenQuarantineRestoreFails() throws Exception {
         UUID runId = UUID.randomUUID();
@@ -57,13 +61,10 @@ class RunPublishServiceTest {
         TaskExecutor taskExecutor = Runnable::run;
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
         AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/workspace"));
-        Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/tmp/workspace")))
-                .thenReturn(Path.of("/tmp/workspace/.hgsdlc"));
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
 
         SettingsService.RuntimeSettings runtimeSettings = Mockito.mock(SettingsService.RuntimeSettings.class);
@@ -75,7 +76,7 @@ class RunPublishServiceTest {
 
         Mockito.doThrow(new ValidationException("restore failed"))
                 .when(quarantineService)
-                .restoreForPublish(run, Path.of("/tmp/workspace"));
+                .restoreForPublish(run, projectRootFor(run));
 
         RunPublishService service = newService(
                 runRepository,
@@ -592,12 +593,38 @@ class RunPublishServiceTest {
         return settingsService;
     }
 
-    private RunWorkspacePaths workspacePaths(RunEntity run) {
+    private RunWorkspacePaths workspacePaths(RunEntity run) throws IOException {
         RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
-        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/workspace"));
-        Mockito.when(paths.resolveRunScopeRoot(Path.of("/tmp/workspace")))
-                .thenReturn(Path.of("/tmp/workspace/.hgsdlc"));
+        Path runRoot = runWorkspaceRootFor(run);
+        Path projectRoot = projectRootFor(run);
+        Path runScopeRoot = runRoot.resolve(".hgsdlc").toAbsolutePath().normalize();
+
+        Files.createDirectories(projectRoot);
+        Files.createDirectories(runScopeRoot);
+
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        Mockito.when(paths.resolveRunScopeRoot(runRoot)).thenReturn(runScopeRoot);
+        Mockito.when(paths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        Mockito.when(paths.resolvePrimaryRepositoryRoot(run)).thenReturn(
+                runRoot.resolve(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize()
+        );
         return paths;
+    }
+
+    private Path runWorkspaceRootFor(RunEntity run) {
+        String storedRoot = run.getWorkspaceRoot();
+        if (storedRoot != null && !storedRoot.isBlank()) {
+            return Path.of(storedRoot).toAbsolutePath().normalize();
+        }
+        return tempDir.resolve(run.getId().toString()).toAbsolutePath().normalize();
+    }
+
+    private Path projectRootFor(RunEntity run) {
+        Path runRoot = runWorkspaceRootFor(run);
+        if (Files.exists(runRoot.resolve(".git"))) {
+            return runRoot;
+        }
+        return runRoot.resolve(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize();
     }
 
     private ProcessExecutionPort.ProcessExecutionResult ok() {

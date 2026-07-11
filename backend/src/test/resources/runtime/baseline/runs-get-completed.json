@@ -19,6 +19,7 @@
       "fail_on_missing_expected_mutation" : true,
       "failure_node_id" : "complete",
       "id" : "baseline-flow",
+      "multirepository" : false,
       "nodes" : [ {
         "allowed_actions" : null,
         "allowed_roles" : null,
@@ -30,7 +31,7 @@
         "expected_mutations" : [ {
           "modifiable" : null,
           "node_id" : null,
-          "path" : "README.md",
+          "path" : "main/README.md",
           "required" : true,
           "scope" : "project"
         } ],

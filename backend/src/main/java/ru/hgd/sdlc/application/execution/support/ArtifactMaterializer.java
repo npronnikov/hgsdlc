@@ -98,13 +98,16 @@ public class ArtifactMaterializer {
             boolean glob = runWorkspacePaths.isGlobPattern(requirement.getPath());
             Path explicitPath = glob ? null
                     : artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
-            Path globBase = glob ? runWorkspacePaths.resolveGlobBase(run, execution, requirement.getScope()) : null;
+            GlobResolution globResolution = glob ? resolveProducedGlob(run, execution, requirement) : null;
+            Path globBase = globResolution == null ? null : globResolution.base();
+            String globPattern = globResolution == null ? null : globResolution.pattern();
             ProducedArtifactValidationContext context = new ProducedArtifactValidationContext(
                     run,
                     execution,
                     requirement,
                     explicitPath,
                     globBase,
+                    globPattern,
                     beforeGlobProduced.get(requirement.getPath()),
                     explicitPath == null ? null : beforeExplicitProduced.get(explicitPath.toString()),
                     failOnMissingDeclaredOutput,
@@ -232,10 +235,12 @@ public class ArtifactMaterializer {
             if (!runWorkspacePaths.isGlobPattern(req.getPath())) {
                 continue;
             }
-            Path base = runWorkspacePaths.resolveGlobBase(run, execution, req.getScope());
+            GlobResolution globResolution = resolveProducedGlob(run, execution, req);
+            Path base = globResolution.base();
+            String pattern = globResolution.pattern();
             Map<String, String> snapshot = new HashMap<>();
             try {
-                List<Path> existing = workspacePort.glob(base, req.getPath());
+                List<Path> existing = workspacePort.glob(base, pattern);
                 for (Path p : existing) {
                     String rel = base.relativize(p).toString().replace('\\', '/');
                     snapshot.put(rel, workspaceFs.fileChecksumOrNull(p));
@@ -246,6 +251,18 @@ public class ArtifactMaterializer {
             perPattern.put(req.getPath(), snapshot);
         }
         return perPattern;
+    }
+
+    private GlobResolution resolveProducedGlob(RunEntity run, NodeExecutionEntity execution, PathRequirement requirement) {
+        if ("project".equals(artifactPathResolver.defaultScope(requirement.getScope()))) {
+            ProjectWorkspacePathResolution resolved =
+                    artifactPathResolver.resolveProjectProducedArtifactGlob(run, requirement.getPath());
+            return new GlobResolution(resolved.repoRoot(), resolved.repoRelativePath());
+        }
+        return new GlobResolution(
+                runWorkspacePaths.resolveGlobBase(run, execution, requirement.getScope()),
+                requirement.getPath()
+        );
     }
 
     private String renderArtifactContent(
@@ -381,5 +398,8 @@ public class ArtifactMaterializer {
                         "changed_count", changedPaths.size()
                 )
         );
+    }
+
+    private record GlobResolution(Path base, String pattern) {
     }
 }

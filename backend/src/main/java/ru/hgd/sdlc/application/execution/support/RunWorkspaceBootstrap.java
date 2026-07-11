@@ -77,9 +77,13 @@ public class RunWorkspaceBootstrap {
 
     public void ensureWorkspacePrepared(RunEntity run) {
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        Path projectRoot = runWorkspacePaths.resolveProjectScopeRoot(runWorkspaceRoot);
+        boolean legacyRootRepository = workspacePort.exists(runWorkspaceRoot.resolve(".git"));
+        Path projectRoot = legacyRootRepository
+                ? runWorkspaceRoot
+                : runWorkspacePaths.resolvePrimaryRepositoryRoot(run);
         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
         workspaceFs.createDirectories(runWorkspaceRoot);
+        workspaceFs.createDirectories(runScopeRoot);
 
         boolean checkoutCompleted = workspacePort.exists(projectRoot.resolve(".git"));
         if (!checkoutCompleted) {
@@ -112,7 +116,7 @@ public class RunWorkspaceBootstrap {
                 // Capture the run diff baseline: HEAD right after the work branch is prepared,
                 // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
                 runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
-                materializeProjectRules(run, project, projectRoot);
+                materializeProjectRules(run, project, runWorkspaceRoot);
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());
@@ -126,8 +130,10 @@ public class RunWorkspaceBootstrap {
                 runStateTxService.failRun(run.getId(), ex.getErrorCode(), ex.getMessage());
                 throw ex;
             }
-            ensureRuntimeMetadataIgnored(projectRoot);
-            ensureRuntimeNodeVisibilityInGitIgnore(projectRoot);
+            if (legacyRootRepository) {
+                ensureRuntimeMetadataIgnored(projectRoot);
+                ensureRuntimeNodeVisibilityInGitIgnore(projectRoot);
+            }
         }
 
         workspaceFs.createDirectories(runScopeRoot.resolve("context"));

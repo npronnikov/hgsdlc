@@ -65,7 +65,8 @@ class GitReviewServicePortTest {
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
                 artifactVersionRepository,
-                gitReviewCore
+                gitReviewCore,
+                workspacePort
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -159,7 +160,8 @@ class GitReviewServicePortTest {
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
                 artifactVersionRepository,
-                gitReviewCore
+                gitReviewCore,
+                workspacePort
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -256,7 +258,8 @@ class GitReviewServicePortTest {
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
                 artifactVersionRepository,
-                gitReviewCore
+                gitReviewCore,
+                workspacePort
         );
 
         String editablePath = ".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md";
@@ -377,7 +380,8 @@ class GitReviewServicePortTest {
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
                 artifactVersionRepository,
-                gitReviewCore
+                gitReviewCore,
+                workspacePort
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -493,7 +497,8 @@ class GitReviewServicePortTest {
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
                 artifactVersionRepository,
-                gitReviewCore
+                gitReviewCore,
+                workspacePort
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -590,7 +595,8 @@ class GitReviewServicePortTest {
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
                 artifactVersionRepository,
-                gitReviewCore
+                gitReviewCore,
+                workspacePort
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(
@@ -669,7 +675,7 @@ class GitReviewServicePortTest {
 
         GateChangesResult result = service.collectGateChanges(gateId, reviewer);
 
-        Assertions.assertEquals("summary.md", result.focusFilePath());
+        Assertions.assertEquals("README.md", result.focusFilePath());
     }
 
     @Test
@@ -703,7 +709,8 @@ class GitReviewServicePortTest {
                 new RunWorkspacePaths(settingsService, workspaceFs),
                 runBranchSyncService,
                 artifactVersionRepository,
-                gitReviewCore
+                gitReviewCore,
+                workspacePort
         );
 
         String flowSnapshotJson = objectMapper.writeValueAsString(Map.of(

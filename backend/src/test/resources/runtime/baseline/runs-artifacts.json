@@ -6,7 +6,7 @@
     "created_at" : "<instant>",
     "kind" : "mutation",
     "node_id" : "implement-change",
-    "path" : "<path>/workspace/<uuid>/README.md",
+    "path" : "<path>/workspace/<uuid>/main/README.md",
     "run_id" : "<uuid>",
     "scope" : "project",
     "size_bytes" : "<size>",

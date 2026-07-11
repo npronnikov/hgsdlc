@@ -1,0 +1,207 @@
+package ru.hgd.sdlc.runtime.application;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
+import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+class RunScopeSnapshotServiceTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void listRunScopeChangesReturnsProducedArtifactsAndSkipsLogs() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        RunScopeSnapshotService service = new RunScopeSnapshotService(
+                paths,
+                workspacePort,
+                workspaceFs,
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                Mockito.mock(ExecutionGateInstanceRepository.class)
+        );
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .workspaceRoot(tempDir.resolve("run").toString())
+                .build();
+        Path runRoot = paths.resolveRunWorkspaceRoot(run);
+        write(runRoot.resolve(".hgsdlc/nodes/n1/attempt-1/report.md"), "report");
+        write(runRoot.resolve(".hgsdlc/nodes/n1/attempt-1/step-summary.json"), "{}");
+        write(runRoot.resolve(".hgsdlc/nodes/n1/attempt-1/agent.stdout.log"), "logs");
+        write(runRoot.resolve(".hgsdlc/logs/runtime.log"), "runtime logs");
+
+        List<RunScopeChangeEntry> changes = service.listRunScopeChanges(run);
+
+        Assertions.assertTrue(changes.stream()
+                .anyMatch(change -> change.path().equals("nodes/n1/attempt-1/report.md")));
+        Assertions.assertFalse(changes.stream()
+                .anyMatch(change -> change.path().endsWith("step-summary.json")));
+        Assertions.assertFalse(changes.stream()
+                .anyMatch(change -> change.path().endsWith("agent.stdout.log")));
+        Assertions.assertFalse(changes.stream()
+                .anyMatch(change -> change.path().startsWith("logs/")));
+    }
+
+    @Test
+    void listRunScopeChangesForGateReturnsLatestSuccessfulAttemptsSincePreviousGate() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        ExecutionNodeExecutionRepository nodeRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        RunScopeSnapshotService service = new RunScopeSnapshotService(
+                paths,
+                workspacePort,
+                workspaceFs,
+                nodeRepository,
+                gateRepository
+        );
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(tempDir.resolve("run-scoped").toString())
+                .build();
+        Instant previousGateClosedAt = Instant.parse("2026-07-11T10:00:00Z");
+        Instant currentGateStartedAt = Instant.parse("2026-07-11T10:30:00Z");
+        NodeExecutionEntity currentGateExecution = execution(
+                runId,
+                "review",
+                "human_approval",
+                1,
+                NodeExecutionStatus.WAITING_GATE,
+                currentGateStartedAt
+        );
+        Mockito.when(gateRepository.findByRunIdOrderByOpenedAtDesc(runId)).thenReturn(List.of(
+                GateInstanceEntity.builder()
+                        .id(UUID.randomUUID())
+                        .runId(runId)
+                        .nodeId("previous-review")
+                        .gateKind(GateKind.HUMAN_APPROVAL)
+                        .status(GateStatus.APPROVED)
+                        .openedAt(Instant.parse("2026-07-11T09:55:00Z"))
+                        .closedAt(previousGateClosedAt)
+                        .build()
+        ));
+        Mockito.when(nodeRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(
+                execution(runId, "before", "ai", 1, NodeExecutionStatus.SUCCEEDED, Instant.parse("2026-07-11T09:59:00Z")),
+                execution(runId, "writer", "ai", 1, NodeExecutionStatus.SUCCEEDED, Instant.parse("2026-07-11T10:05:00Z")),
+                execution(runId, "writer", "ai", 2, NodeExecutionStatus.SUCCEEDED, Instant.parse("2026-07-11T10:10:00Z")),
+                execution(runId, "failed", "ai", 1, NodeExecutionStatus.FAILED, Instant.parse("2026-07-11T10:12:00Z")),
+                execution(runId, "collector", "command", 1, NodeExecutionStatus.SUCCEEDED, Instant.parse("2026-07-11T10:20:00Z")),
+                execution(runId, "after", "ai", 1, NodeExecutionStatus.SUCCEEDED, Instant.parse("2026-07-11T10:31:00Z")),
+                currentGateExecution
+        ));
+
+        Path runRoot = paths.resolveRunWorkspaceRoot(run);
+        write(runRoot.resolve(".hgsdlc/nodes/before/attempt-1/old.md"), "old");
+        write(runRoot.resolve(".hgsdlc/nodes/writer/attempt-1/draft.md"), "draft 1");
+        write(runRoot.resolve(".hgsdlc/nodes/writer/attempt-2/draft.md"), "draft 2");
+        write(runRoot.resolve(".hgsdlc/nodes/failed/attempt-1/failed.md"), "failed");
+        write(runRoot.resolve(".hgsdlc/nodes/collector/attempt-1/report.md"), "report");
+        write(runRoot.resolve(".hgsdlc/nodes/review/attempt-1/input.md"), "current gate");
+        write(runRoot.resolve(".hgsdlc/nodes/after/attempt-1/future.md"), "future");
+
+        List<RunScopeChangeEntry> changes = service.listRunScopeChanges(run, currentGateExecution);
+
+        Assertions.assertEquals(
+                List.of(
+                        "nodes/collector/attempt-1/report.md",
+                        "nodes/writer/attempt-2/draft.md"
+                ),
+                changes.stream().map(RunScopeChangeEntry::path).toList()
+        );
+    }
+
+    @Test
+    void listRunScopeChangesSkipsMalformedAttemptNumbers() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        ExecutionNodeExecutionRepository nodeRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        RunScopeSnapshotService service = new RunScopeSnapshotService(
+                paths,
+                workspacePort,
+                workspaceFs,
+                nodeRepository,
+                gateRepository
+        );
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(tempDir.resolve("malformed-attempt").toString())
+                .build();
+        NodeExecutionEntity currentGateExecution = execution(
+                runId,
+                "review",
+                "human_approval",
+                1,
+                NodeExecutionStatus.WAITING_GATE,
+                Instant.parse("2026-07-11T10:30:00Z")
+        );
+        Mockito.when(gateRepository.findByRunIdOrderByOpenedAtDesc(runId)).thenReturn(List.of());
+        Mockito.when(nodeRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(
+                execution(runId, "writer", "ai", 1, NodeExecutionStatus.SUCCEEDED, Instant.parse("2026-07-11T10:05:00Z")),
+                currentGateExecution
+        ));
+
+        Path runRoot = paths.resolveRunWorkspaceRoot(run);
+        write(runRoot.resolve(".hgsdlc/nodes/writer/attempt-1/report.md"), "report");
+        write(runRoot.resolve(".hgsdlc/nodes/writer/attempt-999999999999999999999/report.md"), "overflow");
+
+        List<RunScopeChangeEntry> changes = service.listRunScopeChanges(run, currentGateExecution);
+
+        Assertions.assertEquals(
+                List.of("nodes/writer/attempt-1/report.md"),
+                changes.stream().map(RunScopeChangeEntry::path).toList()
+        );
+    }
+
+    private NodeExecutionEntity execution(
+            UUID runId,
+            String nodeId,
+            String nodeKind,
+            int attemptNo,
+            NodeExecutionStatus status,
+            Instant startedAt
+    ) {
+        return NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId(nodeId)
+                .nodeKind(nodeKind)
+                .attemptNo(attemptNo)
+                .status(status)
+                .startedAt(startedAt)
+                .build();
+    }
+
+    private void write(Path path, String content) throws Exception {
+        Files.createDirectories(path.getParent());
+        Files.writeString(path, content, StandardCharsets.UTF_8);
+    }
+}

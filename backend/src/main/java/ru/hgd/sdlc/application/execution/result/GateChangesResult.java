@@ -10,6 +10,7 @@ public record GateChangesResult(
         String gateStatus,
         String statusLabel,
         List<GitChangeEntry> gitChanges,
+        List<RunScopeChangeEntry> runScopeChanges,
         int filesChanged,
         int addedLines,
         int removedLines,

@@ -102,7 +102,7 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
         String attemptTwoContent = Files.readString(attemptTwoRunArtifact, StandardCharsets.UTF_8);
         Assertions.assertTrue(attemptTwoContent.contains("run-v2"), "Second attempt must update the carried-forward run artifact");
 
-        Path projectArtifact = Path.of(waitingGate.getWorkspaceRoot()).resolve("docs").resolve("proposal.md");
+        Path projectArtifact = Path.of(waitingGate.getWorkspaceRoot()).resolve("main").resolve("docs").resolve("proposal.md");
         String projectContent = Files.readString(projectArtifact, StandardCharsets.UTF_8);
         Assertions.assertTrue(projectContent.contains("project-v1"), "Project artifact should remain unchanged during keep rework");
 
@@ -136,9 +136,9 @@ class ReworkKeepProducedArtifactsTest extends RuntimeIntegrationTestBase {
                     instruction: |
                       current_attempt_dir=$(ls -d .hgsdlc/nodes/propose/attempt-* | sort | tail -n 1)
                       attempt_count=$(ls -d .hgsdlc/nodes/propose/attempt-* | wc -l | tr -d ' ')
-                      mkdir -p docs "$current_attempt_dir/drafts"
+                      mkdir -p main/docs "$current_attempt_dir/drafts"
                       if [ "$attempt_count" = "1" ]; then
-                        echo "project-v1" > docs/proposal.md
+                        echo "project-v1" > main/docs/proposal.md
                         echo "run-v1" > "$current_attempt_dir/drafts/proposal-summary.md"
                       else
                         grep -q "run-v1" "$current_attempt_dir/drafts/proposal-summary.md"

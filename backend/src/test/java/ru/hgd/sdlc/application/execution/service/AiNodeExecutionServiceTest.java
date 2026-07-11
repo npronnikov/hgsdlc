@@ -217,6 +217,12 @@ class AiNodeExecutionServiceTest {
         Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
                 runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
+        Path workingRoot = Path.of("/tmp/run-root");
+        Path projectRoot = workingRoot.resolve("main");
+        Path nodeRoot = workingRoot.resolve(".hgsdlc/nodes/draft/attempt-1");
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(workingRoot);
+        Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(nodeRoot);
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
                 .thenThrow(new CodingAgentException("TEST_STOP", "stop after request capture"));
 
@@ -229,6 +235,8 @@ class AiNodeExecutionServiceTest {
                 ArgumentCaptor.forClass(CodingAgentPort.MaterializationRequest.class);
         Mockito.verify(codingAgentPort).materializeWorkspace(captor.capture());
         Assertions.assertEquals("o4-mini", captor.getValue().model());
+        Assertions.assertEquals(projectRoot, captor.getValue().projectRoot());
+        Assertions.assertEquals(workingRoot, captor.getValue().workingRoot());
     }
 
     @Test
@@ -281,6 +289,7 @@ class AiNodeExecutionServiceTest {
                 runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-root"));
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
                 .thenThrow(new CodingAgentException("TEST_STOP", "stop after quarantine"));
@@ -293,7 +302,7 @@ class AiNodeExecutionServiceTest {
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
         Mockito.verify(agentWorkspaceQuarantineService)
                 .quarantineCurrentAgentWorkspace(run, projectRoot);
-        Mockito.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, projectRoot);
+        Mockito.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, Path.of("/tmp/run-root"));
         Mockito.verify(agentWorkspaceQuarantineService).restoreForPublish(run, projectRoot);
     }
 
@@ -330,6 +339,7 @@ class AiNodeExecutionServiceTest {
                 runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
         Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
         Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-root"));
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any()))
                 .thenThrow(new CodingAgentException("TEST_STOP", "stop after quarantine"));

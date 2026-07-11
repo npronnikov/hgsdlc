@@ -215,7 +215,7 @@ public class RunPublishService {
         runGitOrThrow(
                 run,
                 "final_add",
-                List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**"),
+                gitAddAllCommand(run, root),
                 "commit"
         );
         if (squash) {
@@ -484,7 +484,15 @@ public class RunPublishService {
     }
 
     private Path resolveProjectRoot(RunEntity run) {
-        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
+        return projectRoot == null ? runWorkspacePaths.resolveRunWorkspaceRoot(run) : projectRoot;
+    }
+
+    private List<String> gitAddAllCommand(RunEntity run, Path root) {
+        if (root.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
+        }
+        return List.of("git", "-C", root.toString(), "add", "-A", "--", ".");
     }
 
     private Path resolvePublishOperationRoot(RunEntity run) {
@@ -497,6 +505,9 @@ public class RunPublishService {
 
     private boolean isGitWorkspace(RunEntity run) {
         Path root = resolveProjectRoot(run);
+        if (root == null || !root.toFile().isDirectory()) {
+            return false;
+        }
         CommandResult result = runGit(
                 run,
                 "workspace_probe",

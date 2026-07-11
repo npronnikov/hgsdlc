@@ -196,11 +196,20 @@ public class RuntimeRestMapper {
                 result.gitChanges().stream()
                         .map((item) -> new RuntimeController.GitChangeResponse(
                                 item.path(),
+                                item.workspacePath(),
                                 item.status(),
                                 item.added(),
                                 item.removed(),
                                 item.binary(),
                                 item.produced()
+                        ))
+                        .toList(),
+                result.runScopeChanges().stream()
+                        .map((item) -> new RuntimeController.RunScopeChangeResponse(
+                                item.path(),
+                                item.status(),
+                                item.sizeBytes(),
+                                item.checksum()
                         ))
                         .toList(),
                 new RuntimeController.GitSummaryResponse(
@@ -222,7 +231,9 @@ public class RuntimeRestMapper {
                 result.path(),
                 result.patch(),
                 result.originalContent(),
-                result.modifiedContent()
+                result.modifiedContent(),
+                result.binary(),
+                result.tooLarge()
         );
     }
 

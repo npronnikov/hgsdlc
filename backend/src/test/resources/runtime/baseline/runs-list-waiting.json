@@ -17,23 +17,12 @@
           "is_binary" : false,
           "path" : "README.md",
           "removed" : 0,
-          "status" : "modified"
-        }, {
-          "added" : 7,
-          "is_binary" : false,
-          "path" : ".gitignore",
-          "removed" : 0,
-          "status" : "untracked"
-        }, {
-          "added" : 22,
-          "is_binary" : false,
-          "path" : ".hgsdlc/nodes/implement-change/attempt-1/summary.md",
-          "removed" : 0,
-          "status" : "untracked"
+          "status" : "modified",
+          "workspace_path" : "main/README.md"
         } ],
         "git_summary" : {
-          "added_lines" : 30,
-          "files_changed" : 3,
+          "added_lines" : 1,
+          "files_changed" : 1,
           "removed_lines" : 0,
           "status_label" : "Ready for review"
         },
@@ -41,6 +30,12 @@
         "rework_keep_changes" : true,
         "rework_keep_changes_selectable" : true,
         "rework_mode" : "keep",
+        "run_scope_changes" : [ {
+          "checksum" : "<checksum>",
+          "path" : "nodes/implement-change/attempt-1/summary.md",
+          "size_bytes" : "<size>",
+          "status" : "present"
+        } ],
         "user_instructions" : "Review snapshot changes."
       },
       "resource_version" : 0,

@@ -61,7 +61,7 @@ public class GateApproveCommitService {
 
         ensureSuccess("git add -A", runGit(
                 run.getId(),
-                List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**"),
+                gitAddAllCommand(run, workingDirectory),
                 workingDirectory,
                 operationRoot,
                 "approve_add"
@@ -91,6 +91,13 @@ public class GateApproveCommitService {
             throw new ValidationException("Failed to resolve approve commit sha");
         }
         return commitSha.split("\\R", 2)[0].trim();
+    }
+
+    private List<String> gitAddAllCommand(RunEntity run, Path workingDirectory) {
+        if (workingDirectory.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
+        }
+        return List.of("git", "add", "-A", "--", ".");
     }
 
     private void ensureGitIdentity(UUID runId, Path workingDirectory, Path operationRoot) {

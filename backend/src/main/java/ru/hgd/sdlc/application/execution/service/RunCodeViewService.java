@@ -110,12 +110,13 @@ public class RunCodeViewService {
         RunEntity run = getRun(runId);
         String relativeDir = sanitizeDirectory(dirPath);
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
+        Path treeRoot = resolveCodeTreeRoot(run, projectRoot);
         if (!isWorkspaceReady(run)) {
             return new RunCodeTreeResult(false, relativeDir, List.of());
         }
-        Path targetDir = projectRoot.resolve(relativeDir).normalize();
-        if (!targetDir.startsWith(projectRoot)) {
-            throw new ValidationException("path escapes repository root");
+        Path targetDir = treeRoot.resolve(relativeDir).normalize();
+        if (!targetDir.startsWith(treeRoot)) {
+            throw new ValidationException("path escapes workspace root");
         }
         if (!workspacePort.exists(targetDir) || !workspacePort.isDirectory(targetDir)) {
             throw new NotFoundException("Directory not found: " + relativeDir);
@@ -145,26 +146,32 @@ public class RunCodeViewService {
             if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
                 continue;
             }
-            String childRel = projectRoot.relativize(child).toString().replace('\\', '/');
-            if (isRuntimeManaged(childRel, managed)) {
+            String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
+            String projectRel = projectRelativePath(child, projectRoot);
+            if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
                 continue;
             }
             boolean directory = workspacePort.isDirectory(child);
-            if (isGitIgnored(childRel, directory, gitIgnored)) {
+            if (projectRel != null && isGitIgnored(projectRel, directory, gitIgnored)) {
                 continue;
             }
             String relPath = childRel;
             if (directory) {
-                nodes.add(collapseDirectory(child, projectRoot, agentDir, gitIgnored));
+                if (!treeRoot.equals(projectRoot) && targetDir.equals(treeRoot)) {
+                    nodes.add(new RunCodeTreeNode(name, relPath, "dir", true, null, null, null, false));
+                    continue;
+                }
+                nodes.add(collapseDirectory(child, treeRoot, projectRoot, agentDir, gitIgnored, managed));
                 continue;
             }
             Long size = safeSize(child);
             Boolean binary = size == null ? null : isBinary(child, size);
-            GitChangeEntry change = changeByPath.get(relPath);
+            GitChangeEntry change = changeByPath.get(projectRel == null ? relPath : projectRel);
             nodes.add(new RunCodeTreeNode(
                     name, relPath, "file", false, size, binary,
                     change == null ? null : change.status(),
-                    RunGitReviewCore.isProduced(relPath, produced)
+                    RunGitReviewCore.isProduced(projectRel == null ? relPath : projectRel, produced)
+                            || RunGitReviewCore.isProduced(relPath, produced)
             ));
         }
         nodes.sort(
@@ -192,8 +199,8 @@ public class RunCodeViewService {
         RunEntity run = getRun(runId);
         DiffBaseSelection selection = resolveDiffBase(run);
         String sanitized = gitReviewCore.sanitizePath(path);
-        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
-        Path resolved = projectRoot.resolve(sanitized).normalize();
+        ResolvedWorkspacePath resolvedPath = resolveRunWorkspacePath(run, sanitized);
+        Path resolved = resolvedPath.path();
 
         if (workspacePort.exists(resolved) && !workspacePort.isDirectory(resolved)) {
             Long size = safeSize(resolved);
@@ -204,13 +211,17 @@ public class RunCodeViewService {
                 return new RunFileDiffResult(runId, sanitized, selection.label(), "", "", "", true, false);
             }
         }
+        String gitPath = resolvedPath.projectRelativePath();
+        if (gitPath == null) {
+            return buildWorkspaceOnlyFileDiff(runId, sanitized, selection.label(), resolved);
+        }
 
         // Guard the base-revision (original) side too: the working-tree check above misses deleted
         // files and files that were large/binary in the base revision, letting raw original_content
         // leak past the too_large/is_binary contract otherwise.
         String baseRef = baseRefOf(selection.base());
         if (baseRef != null) {
-            RunGitReviewCore.RevisionBlob baseBlob = gitReviewCore.describeRevisionBlob(run, baseRef, sanitized);
+            RunGitReviewCore.RevisionBlob baseBlob = gitReviewCore.describeRevisionBlob(run, baseRef, gitPath);
             if (baseBlob.exists() && baseBlob.size() > MAX_CONTENT_BYTES) {
                 return new RunFileDiffResult(runId, sanitized, selection.label(), "", "", "", false, true);
             }
@@ -219,9 +230,9 @@ public class RunCodeViewService {
             }
         }
 
-        RunGitReviewCore.FileDiff diff = gitReviewCore.buildFileDiff(run, selection.base(), sanitized);
+        RunGitReviewCore.FileDiff diff = gitReviewCore.buildFileDiff(run, selection.base(), gitPath);
         return new RunFileDiffResult(
-                runId, diff.path(), selection.label(),
+                runId, sanitized, selection.label(),
                 diff.patch(), diff.originalContent(), diff.modifiedContent(), false, false
         );
     }
@@ -230,11 +241,7 @@ public class RunCodeViewService {
     public RunFileContentResult readFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
-        Path resolved = projectRoot.resolve(sanitized).normalize();
-        if (!resolved.startsWith(projectRoot)) {
-            throw new ValidationException("path escapes repository root");
-        }
+        Path resolved = resolveRunWorkspacePath(run, sanitized).path();
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
@@ -278,11 +285,7 @@ public class RunCodeViewService {
     public RunRawFileResult readRawFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
-        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
-        Path resolved = projectRoot.resolve(sanitized).normalize();
-        if (!resolved.startsWith(projectRoot)) {
-            throw new ValidationException("path escapes repository root");
-        }
+        Path resolved = resolveRunWorkspacePath(run, sanitized).path();
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
@@ -306,23 +309,35 @@ public class RunCodeViewService {
      * points at the deepest directory, so expanding it lists that directory's children.
      */
     private RunCodeTreeNode collapseDirectory(
-            Path startDir, Path projectRoot, String agentDir, Set<String> gitIgnored
+            Path startDir,
+            Path treeRoot,
+            Path projectRoot,
+            String agentDir,
+            Set<String> gitIgnored,
+            Set<String> managed
     ) {
         Path current = startDir;
         StringBuilder name = new StringBuilder(current.getFileName().toString());
         for (int depth = 0; depth < 64; depth++) {
-            List<Path> visible = visibleChildren(current, projectRoot, agentDir, gitIgnored);
+            List<Path> visible = visibleChildren(current, treeRoot, projectRoot, agentDir, gitIgnored, managed);
             if (visible.size() != 1 || !workspacePort.isDirectory(visible.get(0))) {
                 break;
             }
             current = visible.get(0);
             name.append('/').append(current.getFileName().toString());
         }
-        String relPath = projectRoot.relativize(current).toString().replace('\\', '/');
+        String relPath = treeRoot.relativize(current).toString().replace('\\', '/');
         return new RunCodeTreeNode(name.toString(), relPath, "dir", true, null, null, null, false);
     }
 
-    private List<Path> visibleChildren(Path dir, Path projectRoot, String agentDir, Set<String> gitIgnored) {
+    private List<Path> visibleChildren(
+            Path dir,
+            Path treeRoot,
+            Path projectRoot,
+            String agentDir,
+            Set<String> gitIgnored,
+            Set<String> managed
+    ) {
         try {
             List<Path> result = new ArrayList<>();
             for (Path child : workspacePort.listDirectChildren(dir)) {
@@ -330,8 +345,12 @@ public class RunCodeViewService {
                 if (ALWAYS_HIDDEN.contains(name) || (agentDir != null && agentDir.equals(name))) {
                     continue;
                 }
-                String childRel = projectRoot.relativize(child).toString().replace('\\', '/');
-                if (isGitIgnored(childRel, workspacePort.isDirectory(child), gitIgnored)) {
+                String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
+                String projectRel = projectRelativePath(child, projectRoot);
+                if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
+                    continue;
+                }
+                if (projectRel != null && isGitIgnored(projectRel, workspacePort.isDirectory(child), gitIgnored)) {
                     continue;
                 }
                 result.add(child);
@@ -407,6 +426,64 @@ public class RunCodeViewService {
         return workspacePort.exists(projectRoot) && workspacePort.exists(projectRoot.resolve(".git"));
     }
 
+    private Path resolveCodeTreeRoot(RunEntity run, Path projectRoot) {
+        Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        if (workspacePort.exists(runRoot)) {
+            return runRoot;
+        }
+        return projectRoot;
+    }
+
+    private ResolvedWorkspacePath resolveRunWorkspacePath(RunEntity run, String sanitized) {
+        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
+        Path treeRoot = resolveCodeTreeRoot(run, projectRoot);
+        Path workspacePath = treeRoot.resolve(sanitized).normalize();
+        if (!workspacePath.startsWith(treeRoot)) {
+            throw new ValidationException("path escapes workspace root");
+        }
+        if (workspacePort.exists(workspacePath)) {
+            return new ResolvedWorkspacePath(workspacePath, projectRelativePath(workspacePath, projectRoot));
+        }
+        Path projectPath = projectRoot.resolve(sanitized).normalize();
+        if (!projectPath.startsWith(projectRoot)) {
+            throw new ValidationException("path escapes repository root");
+        }
+        return new ResolvedWorkspacePath(projectPath, projectRelativePath(projectPath, projectRoot));
+    }
+
+    private String projectRelativePath(Path path, Path projectRoot) {
+        Path normalized = path.toAbsolutePath().normalize();
+        Path root = projectRoot.toAbsolutePath().normalize();
+        if (!normalized.startsWith(root)) {
+            return null;
+        }
+        return root.relativize(normalized).toString().replace('\\', '/');
+    }
+
+    private RunFileDiffResult buildWorkspaceOnlyFileDiff(
+            UUID runId,
+            String sanitized,
+            String diffBaseLabel,
+            Path resolved
+    ) {
+        if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
+        long size = safeSize(resolved) == null ? 0L : safeSize(resolved);
+        if (size > MAX_CONTENT_BYTES) {
+            return new RunFileDiffResult(runId, sanitized, diffBaseLabel, "", "", "", false, true);
+        }
+        if (isBinary(resolved, size)) {
+            return new RunFileDiffResult(runId, sanitized, diffBaseLabel, "", "", "", true, false);
+        }
+        try {
+            String content = workspacePort.readString(resolved, StandardCharsets.UTF_8);
+            return new RunFileDiffResult(runId, sanitized, diffBaseLabel, "", "", content, false, false);
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to read file content for path: " + sanitized);
+        }
+    }
+
     private String sanitizeDirectory(String dirPath) {
         String value = TextUtil.trimToNull(dirPath);
         if (value == null || ".".equals(value) || "/".equals(value)) {
@@ -475,4 +552,6 @@ public class RunCodeViewService {
     }
 
     private record DiffBaseSelection(RunGitReviewCore.DiffBase base, String label) {}
+
+    private record ResolvedWorkspacePath(Path path, String projectRelativePath) {}
 }

@@ -161,6 +161,90 @@ class AgentPromptBuilderTest {
     }
 
     @Test
+    void buildUsesNormalizedProjectScopePathsFromSnapshotWhenMultirepositoryDisabled() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService
+        );
+
+        FlowModel flowModel = FlowModel.builder()
+                .startNodeId("ai-propose")
+                .multirepository(false)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("ai-propose")
+                .instruction("Создай proposal.md")
+                .producedArtifacts(List.of(PathRequirement.builder()
+                        .scope("project")
+                        .path("main/openspec/changes/*/proposal.md")
+                        .required(true)
+                        .build()))
+                .expectedMutations(List.of(PathRequirement.builder()
+                        .scope("project")
+                        .path("main/openspec/changes/*/tasks.md")
+                        .required(true)
+                        .build()))
+                .build();
+
+        AgentPromptBuilder.AgentPromptPackage promptPackage = builder.build(
+                RunEntity.builder().id(UUID.randomUUID()).featureRequest("Создать OpenSpec proposal").build(),
+                flowModel,
+                node,
+                NodeExecutionEntity.builder().nodeId("ai-propose").attemptNo(1).build(),
+                List.of(),
+                List.of()
+        );
+
+        String prompt = promptPackage.prompt();
+        Assertions.assertTrue(prompt.contains("- main/openspec/changes/*/proposal.md"));
+        Assertions.assertTrue(prompt.contains("- main/openspec/changes/*/tasks.md"));
+        Assertions.assertFalse(prompt.contains("- main/main/openspec/changes/*/proposal.md"));
+    }
+
+    @Test
+    void buildKeepsProjectScopePathsAsWorkspaceRelativeWhenMultirepositoryEnabled() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService
+        );
+
+        FlowModel flowModel = FlowModel.builder()
+                .startNodeId("ai-propose")
+                .multirepository(true)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("ai-propose")
+                .instruction("Создай proposal.md")
+                .producedArtifacts(List.of(PathRequirement.builder()
+                        .scope("project")
+                        .path("repos/specs/openspec/changes/*/proposal.md")
+                        .required(true)
+                        .build()))
+                .build();
+
+        AgentPromptBuilder.AgentPromptPackage promptPackage = builder.build(
+                RunEntity.builder().id(UUID.randomUUID()).featureRequest("Создать OpenSpec proposal").build(),
+                flowModel,
+                node,
+                NodeExecutionEntity.builder().nodeId("ai-propose").attemptNo(1).build(),
+                List.of(),
+                List.of()
+        );
+
+        String prompt = promptPackage.prompt();
+        Assertions.assertTrue(prompt.contains("- repos/specs/openspec/changes/*/proposal.md"));
+        Assertions.assertFalse(prompt.contains("- main/repos/specs/openspec/changes/*/proposal.md"));
+    }
+
+    @Test
     void buildMentionsSubagentsWhenAttachedWithoutSkills() {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("ru");

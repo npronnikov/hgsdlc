@@ -19,6 +19,7 @@ export function useCodeWorkbench({
   resolveFocusOpenMode,
 }) {
   const [changes, setChanges] = useState([]);
+  const [runChanges, setRunChanges] = useState([]);
   const [summary, setSummary] = useState({ diffBase: '', filesChanged: 0, added: 0, removed: 0, truncated: false });
   const [selectedPath, setSelectedPath] = useState(null);
   const [viewMode, setViewMode] = useState('diff'); // 'diff' | 'file'
@@ -45,12 +46,13 @@ export function useCodeWorkbench({
     dataSource.loadChanges().then((data) => {
       if (cancelled) return;
       setChanges(data.changes || []);
+      setRunChanges(data.run_changes || []);
       setSummary({
         diffBase: data.diff_base || '', filesChanged: data.files_changed || 0,
         added: data.added || 0, removed: data.removed || 0, truncated: !!data.truncated,
       });
       setChangesLoaded(true);
-    }).catch(() => { if (!cancelled) { setChanges([]); setChangesLoaded(true); } });
+    }).catch(() => { if (!cancelled) { setChanges([]); setRunChanges([]); setChangesLoaded(true); } });
     return () => { cancelled = true; };
   }, [dataSource, refreshKey]);
 
@@ -87,13 +89,15 @@ export function useCodeWorkbench({
   useEffect(() => {
     if (!focusPath || !changesLoaded || autoFocusedRef.current || selectedPath) return;
     autoFocusedRef.current = true;
-    const focusChange = changes.find((c) => c.path === focusPath) || null;
+    const focusChange = changes.find((c) => c.path === focusPath)
+      || runChanges.find((c) => c.path === focusPath)
+      || null;
     const mode = typeof resolveFocusOpenMode === 'function'
       ? resolveFocusOpenMode({ path: focusPath, change: focusChange, reason: 'focus' })
       : (focusChange ? 'diff' : 'file');
     if (mode === 'file') openFile(focusPath); else openDiff(focusPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [changes, changesLoaded, focusPath, resolveFocusOpenMode]);
+  }, [changes, runChanges, changesLoaded, focusPath, resolveFocusOpenMode]);
 
   const onEdit = useCallback((value) => {
     if (!editable || selectedPath == null) return;
@@ -140,7 +144,7 @@ export function useCodeWorkbench({
   }, [editable, isDirty, dataSource, selectedPath, editedByPath, viewData]);
 
   return {
-    changes, summary, selectedPath, viewMode, viewData,
+    changes, runChanges, summary, selectedPath, viewMode, viewData,
     openDiff, openFile, isDirty, editedContent, editedByPath, onEdit, save, revert, saving, saveError,
   };
 }

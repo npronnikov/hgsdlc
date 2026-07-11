@@ -14,6 +14,7 @@ import {
   DISCARD_DESTRUCTIVE_WARNING,
   EMPTY_REQUEST_DRAFT,
   firstActionPath,
+  resolveProducedArtifactFocus,
   takeoverModeLabel,
 } from './gateUtils.js';
 
@@ -63,6 +64,27 @@ describe('gateUtils', () => {
     expect(artifactEditablePath({ workspace_path: 'ws/a.md', path: 'a.md' })).toBe('ws/a.md');
     expect(artifactEditablePath({ path: 'a.md' })).toBe('a.md');
     expect(artifactEditablePath({})).toBe('');
+  });
+
+  it('resolveProducedArtifactFocus matches main-prefixed project artifacts against workspace paths', () => {
+    const focus = resolveProducedArtifactFocus({
+      run: {
+        current_node_id: 'review',
+        flow_snapshot: {
+          nodes: [
+            {
+              id: 'review',
+              produced_artifacts: [{ scope: 'project', path: 'main/docs/spec.md' }],
+            },
+          ],
+        },
+      },
+      gate: { node_id: 'review' },
+      changes: [{ path: 'docs/spec.md', workspace_path: 'main/docs/spec.md' }],
+      runScopeChanges: [],
+    });
+
+    expect(focus).toEqual({ path: 'docs/spec.md', panel: 'changes' });
   });
 
   it('formatRange renders line/column range and handles null', () => {

@@ -1,8 +1,10 @@
 package ru.hgd.sdlc.runtime.application;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -15,6 +17,7 @@ import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
+import ru.hgd.sdlc.application.execution.support.FlowSnapshotPathNormalizer;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -23,8 +26,10 @@ import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -38,6 +43,9 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
@@ -45,6 +53,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +77,11 @@ class RunLifecycleServiceTest {
     private CreateRunValidator createRunValidator;
     private RevisitWorkspaceService revisitWorkspaceService;
     private AuthorizationService authorizationService;
+    private ObjectMapper objectMapper;
+    private JsonPayloads jsonPayloads;
+    private RunWorkspacePaths runWorkspacePaths;
+    private WorkspaceFs workspaceFs;
+    private ClockPort clockPort;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -87,6 +101,11 @@ class RunLifecycleServiceTest {
         createRunValidator = Mockito.mock(CreateRunValidator.class);
         revisitWorkspaceService = Mockito.mock(RevisitWorkspaceService.class);
         authorizationService = Mockito.mock(AuthorizationService.class);
+        objectMapper = new ObjectMapper();
+        jsonPayloads = new JsonPayloads(objectMapper);
+        runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        workspaceFs = Mockito.mock(WorkspaceFs.class);
+        clockPort = Mockito.mock(ClockPort.class);
 
         service = new RunLifecycleService(
                 runRepository,
@@ -98,12 +117,13 @@ class RunLifecycleServiceTest {
                 flowYamlParser,
                 settingsService,
                 catalogContentResolver,
-                Mockito.mock(ClockPort.class),
+                clockPort,
                 identityPort,
                 runPublishService,
-                Mockito.mock(JsonPayloads.class),
-                Mockito.mock(RunWorkspacePaths.class),
-                Mockito.mock(WorkspaceFs.class),
+                jsonPayloads,
+                runWorkspacePaths,
+                workspaceFs,
+                new FlowSnapshotPathNormalizer(),
                 createRunValidator,
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 revisitWorkspaceService,
@@ -251,6 +271,164 @@ class RunLifecycleServiceTest {
         ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
         Assertions.assertTrue(ex.getMessage().contains("Missing env variables"));
         Assertions.assertTrue(ex.getMessage().contains("team"));
+    }
+
+    @Test
+    void createRunStoresNormalizedSingleRepositoryFlowSnapshot() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                false
+        );
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .repoUrl("https://git.example.com/repo.git")
+                .defaultBranch("main")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("codex")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        NodeModel draftNode = NodeModel.builder()
+                .id("draft")
+                .nodeKind("ai")
+                .executionContext(List.of(
+                        ExecutionContextEntry.builder()
+                                .scope("project")
+                                .path("docs/input.md")
+                                .build(),
+                        ExecutionContextEntry.builder()
+                                .scope("run")
+                                .path("notes/input.md")
+                                .build()
+                ))
+                .producedArtifacts(List.of(PathRequirement.builder()
+                        .scope("project")
+                        .path("openspec/changes/*/proposal.md")
+                        .build()))
+                .expectedMutations(List.of(PathRequirement.builder()
+                        .scope("project")
+                        .path("./src\\main\\java\\App.java")
+                        .build()))
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(draftNode))
+                .build();
+
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(true);
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/workspace");
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console")).thenReturn(RunLaunchSource.RUN_CONSOLE);
+        Mockito.when(createRunValidator.normalizeBranch("main")).thenReturn("main");
+        Mockito.when(createRunValidator.resolveAiSessionMode("isolated_attempt_sessions"))
+                .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
+        Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
+        Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+                .thenReturn("main");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
+                .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
+        Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
+        Mockito.when(runStateTxService.createRun(
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.anyBoolean(),
+                Mockito.anyBoolean(),
+                Mockito.any(),
+                Mockito.any()
+        )).thenAnswer((invocation) -> RunEntity.builder()
+                .id(invocation.getArgument(0))
+                .flowSnapshotJson(invocation.getArgument(4))
+                .status(RunStatus.CREATED)
+                .build());
+
+        service.createRun(command, null);
+
+        ArgumentCaptor<String> flowSnapshotCaptor = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(runStateTxService).createRun(
+                Mockito.any(),
+                Mockito.eq(projectId),
+                Mockito.eq("main"),
+                Mockito.eq("my-flow@1.0"),
+                flowSnapshotCaptor.capture(),
+                Mockito.eq(RunLaunchSource.RUN_CONSOLE),
+                Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
+                Mockito.isNull(),
+                Mockito.eq(RunPublishMode.LOCAL),
+                Mockito.eq("main"),
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("draft"),
+                Mockito.eq("Implement feature"),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("/tmp/workspace/runs/run-1"),
+                Mockito.eq("system"),
+                Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
+                Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
+                Mockito.eq(false),
+                Mockito.eq(false),
+                Mockito.isNull(),
+                Mockito.isNull()
+        );
+        FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
+        NodeModel savedNode = savedSnapshot.getNodes().getFirst();
+
+        Assertions.assertEquals("main/docs/input.md", savedNode.getExecutionContext().getFirst().getPath());
+        Assertions.assertEquals("notes/input.md", savedNode.getExecutionContext().get(1).getPath());
+        Assertions.assertEquals("main/openspec/changes/*/proposal.md", savedNode.getProducedArtifacts().getFirst().getPath());
+        Assertions.assertEquals("main/src/main/java/App.java", savedNode.getExpectedMutations().getFirst().getPath());
     }
 
     @Test

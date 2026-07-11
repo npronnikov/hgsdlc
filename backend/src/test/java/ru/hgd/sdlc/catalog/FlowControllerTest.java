@@ -104,7 +104,8 @@ class FlowControllerTest {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.flow_id").value(flowId))
-                .andExpect(jsonPath("$.data.version").isString());
+                .andExpect(jsonPath("$.data.version").isString())
+                .andExpect(jsonPath("$.data.multirepository").value(false));
     }
 
     @Test

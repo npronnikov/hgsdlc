@@ -52,6 +52,7 @@ export default function CodeChangesWorkbench({
   // опция и активна по умолчанию, показывает только editablePaths; Changes — полный wb.changes
   // без editable-фильтра). По умолчанию false — human_approval и вкладка Code не затронуты.
   editableTab = false,
+  runScopeTab = false,
   viewedTracking = false,
   onViewedChange,
   decorations,
@@ -62,14 +63,16 @@ export default function CodeChangesWorkbench({
   focusPath,
   resolveChangeOpenMode,
   // Начальная панель, когда editableTab не применим (Code-вкладка передаёт 'tree', чтобы
-  // открываться на полном дереве файлов, а не на списке изменений). Порядок приоритета:
-  // hasEditableTab → 'editable' (Task 1, human_input) переопределяет defaultPanel; иначе
-  // 'tree' — только если showFullTree (иначе опции 'tree' в Segmented нет); иначе 'changes'.
+  // открываться на полном дереве файлов, а не на списке изменений). 'auto' для human_approval:
+  // если git changes пусты, а run-scope artifacts есть — открыть Run; если есть оба типа — Changes.
+  // Порядок приоритета: hasEditableTab → 'editable' (Task 1, human_input) переопределяет
+  // defaultPanel; иначе явные 'run'/'tree'; иначе 'changes' или auto-выбор.
   defaultPanel = 'changes',
 }) {
   const hasEditableTab = editableTab && Array.isArray(editablePaths) && editablePaths.length > 0;
   const [panel, setPanel] = useState(() => {
     if (hasEditableTab) return 'editable';
+    if (defaultPanel === 'run' && runScopeTab) return 'run';
     if (defaultPanel === 'tree' && showFullTree) return 'tree';
     return 'changes';
   });
@@ -144,6 +147,10 @@ export default function CodeChangesWorkbench({
     }
     return true;
   }, [editPolicy, editablePaths, wb.selectedPath]);
+
+  const selectedIsActionFile = editPolicy === 'editable-only'
+    ? selectedEditable
+    : (!!actionPathSet && actionPathSet.has(wb.selectedPath));
 
   // viewed-tracking: помечаем выбранный (в скоупе видимых файлов) файл просмотренным.
   useEffect(() => {
@@ -253,23 +260,69 @@ export default function CodeChangesWorkbench({
     return visibleChanges.filter((c) => !matchesAnyEditablePath(c.path, editablePaths));
   }, [hasEditableTab, visibleChanges, editablePaths]);
 
+  const runChanges = useMemo(() => wb.runChanges || [], [wb.runChanges]);
+
+  useEffect(() => {
+    if (userSelectedPanelRef.current) {
+      return;
+    }
+    if (hasEditableTab) {
+      setPanel('editable');
+      return;
+    }
+    if (defaultPanel === 'run' && runScopeTab) {
+      setPanel('run');
+      return;
+    }
+    if (defaultPanel === 'tree' && showFullTree) {
+      setPanel('tree');
+      return;
+    }
+    if (defaultPanel === 'auto' && runScopeTab && visibleChanges.length === 0 && runChanges.length > 0) {
+      setPanel('run');
+      return;
+    }
+    setPanel('changes');
+  }, [defaultPanel, hasEditableTab, runChanges.length, runScopeTab, showFullTree, visibleChanges.length]);
+
   const panelOptions = useMemo(() => {
     const opts = [];
     if (hasEditableTab) opts.push({ label: `Editable (${editableChanges.length})`, value: 'editable' });
     opts.push({ label: `Changes (${changesCount})`, value: 'changes' });
+    if (runScopeTab) opts.push({ label: `Run (${runChanges.length})`, value: 'run' });
     if (showFullTree) opts.push({ label: 'Files', value: 'tree' });
     return opts;
-  }, [hasEditableTab, editableChanges.length, changesCount, showFullTree]);
+  }, [hasEditableTab, editableChanges.length, changesCount, runScopeTab, runChanges.length, showFullTree]);
 
-  const listChanges = panel === 'editable' ? editableChanges : nonEditableChanges;
+  const listChanges = panel === 'editable'
+    ? editableChanges
+    : (panel === 'run' ? runChanges : nonEditableChanges);
+
+  useEffect(() => {
+    if (
+      defaultPanel !== 'auto'
+      || panel !== 'run'
+      || wb.selectedPath
+      || focusPath
+      || runChanges.length === 0
+    ) {
+      return;
+    }
+    const firstRunChange = runChanges[0];
+    if (!firstRunChange?.path) {
+      return;
+    }
+    openSelectedPath(firstRunChange.path, 'file');
+  }, [defaultPanel, focusPath, openSelectedPath, panel, runChanges, wb.selectedPath]);
 
   const onSelectChange = useCallback((path) => {
     const change = listChanges.find((item) => item.path === path)
       || visibleChanges.find((item) => item.path === path)
+      || runChanges.find((item) => item.path === path)
       || wb.changes.find((item) => item.path === path)
       || null;
     openSelectedPath(path, resolveOpenMode({ path, change, panel }));
-  }, [listChanges, openSelectedPath, panel, resolveOpenMode, visibleChanges, wb.changes]);
+  }, [listChanges, openSelectedPath, panel, resolveOpenMode, runChanges, visibleChanges, wb.changes]);
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase);
 
@@ -315,7 +368,7 @@ export default function CodeChangesWorkbench({
         forms={forms}
         decorations={decorations}
         contextMenu={contextMenu}
-        isActionFile={!!actionPathSet && actionPathSet.has(wb.selectedPath)}
+        isActionFile={selectedIsActionFile}
         fileEditable={selectedEditable}
       />
     </div>

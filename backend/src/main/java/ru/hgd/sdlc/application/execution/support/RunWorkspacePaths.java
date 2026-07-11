@@ -13,6 +13,8 @@ import java.util.UUID;
 @Component
 public class RunWorkspacePaths {
 
+    public static final String PRIMARY_REPOSITORY_SLUG = "main";
+
     private final SettingsService settingsService;
     private final WorkspaceFs workspaceFs;
 
@@ -34,7 +36,15 @@ public class RunWorkspacePaths {
     }
 
     public Path resolveProjectScopeRoot(Path runWorkspaceRoot) {
-        return runWorkspaceRoot.toAbsolutePath().normalize();
+        Path runRoot = runWorkspaceRoot.toAbsolutePath().normalize();
+        Path containerPrimary = runRoot.resolve(PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize();
+        if (workspaceFs.exists(containerPrimary.resolve(".git"))) {
+            return containerPrimary;
+        }
+        if (workspaceFs.exists(runRoot.resolve(".git"))) {
+            return runRoot;
+        }
+        return containerPrimary;
     }
 
     public Path resolveRunScopeRoot(Path runWorkspaceRoot) {
@@ -43,6 +53,14 @@ public class RunWorkspacePaths {
 
     public Path resolveProjectRoot(RunEntity run) {
         return resolveProjectScopeRoot(resolveRunWorkspaceRoot(run));
+    }
+
+    public Path resolvePrimaryRepositoryRoot(RunEntity run) {
+        return resolveRunWorkspaceRoot(run).resolve(PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize();
+    }
+
+    public Path resolveAgentWorkingDirectory(RunEntity run) {
+        return resolveRunWorkspaceRoot(run);
     }
 
     public Path resolveRuntimeLogsRoot(RunEntity run) {

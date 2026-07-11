@@ -20,6 +20,7 @@ public class ProducedArtifactValidationContext {
     private final PathRequirement requirement;
     private final Path explicitPath;
     private final Path globBase;
+    private final String globPattern;
     private final Map<String, String> beforeGlobSnapshot;
     private final String beforeExplicitChecksum;
     private final boolean failOnMissingDeclaredOutput;
@@ -36,6 +37,7 @@ public class ProducedArtifactValidationContext {
             PathRequirement requirement,
             Path explicitPath,
             Path globBase,
+            String globPattern,
             Map<String, String> beforeGlobSnapshot,
             String beforeExplicitChecksum,
             boolean failOnMissingDeclaredOutput,
@@ -51,6 +53,7 @@ public class ProducedArtifactValidationContext {
         this.requirement = requirement;
         this.explicitPath = explicitPath;
         this.globBase = globBase;
+        this.globPattern = globPattern;
         this.beforeGlobSnapshot = beforeGlobSnapshot;
         this.beforeExplicitChecksum = beforeExplicitChecksum;
         this.failOnMissingDeclaredOutput = failOnMissingDeclaredOutput;
@@ -95,8 +98,9 @@ public class ProducedArtifactValidationContext {
     }
 
     public List<Path> globMatches() {
+        String pattern = globPattern == null ? requirement.getPath() : globPattern;
         try {
-            List<Path> matches = workspacePort.glob(globBase, requirement.getPath());
+            List<Path> matches = workspacePort.glob(globBase, pattern);
             if (matches.size() > maxGlobMatchesPerPattern) {
                 throw new RunStepService.NodeFailureException(
                         "GLOB_RESULT_TOO_LARGE",

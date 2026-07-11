@@ -18,6 +18,10 @@ public class WorkspaceFs {
         this.workspacePort = workspacePort;
     }
 
+    public boolean exists(Path path) {
+        return workspacePort.exists(path);
+    }
+
     public String fileChecksumOrNull(Path path) {
         if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
             return null;

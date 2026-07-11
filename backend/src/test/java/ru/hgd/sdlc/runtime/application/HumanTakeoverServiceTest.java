@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.service.HumanTakeoverService;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -55,6 +56,7 @@ class HumanTakeoverServiceTest {
     private RunStateTxService runStateTxService;
     private GateTxService gateTxService;
     private NodeExecutionTxService nodeExecutionTxService;
+    private GateApproveCommitService gateApproveCommitService;
     private GateStepSummaryBuilder gateStepSummaryBuilder;
     private GateTransitionService gateTransitionService;
     private AuditTxService auditTxService;
@@ -72,11 +74,18 @@ class HumanTakeoverServiceTest {
         runStateTxService = Mockito.mock(RunStateTxService.class);
         gateTxService = Mockito.mock(GateTxService.class);
         nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
+        gateApproveCommitService = Mockito.mock(GateApproveCommitService.class);
         gateStepSummaryBuilder = Mockito.mock(GateStepSummaryBuilder.class);
         gateTransitionService = Mockito.mock(GateTransitionService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
         identityPort = Mockito.mock(IdentityPort.class);
         clockPort = Mockito.mock(ClockPort.class);
+        Mockito.when(gateApproveCommitService.commitApprove(
+                Mockito.any(RunEntity.class),
+                Mockito.any(GateInstanceEntity.class),
+                Mockito.any(),
+                Mockito.any()
+        )).thenReturn("approve-commit-sha");
 
         service = new HumanTakeoverService(
                 runRepository,
@@ -87,6 +96,7 @@ class HumanTakeoverServiceTest {
                 runStateTxService,
                 gateTxService,
                 nodeExecutionTxService,
+                gateApproveCommitService,
                 gateStepSummaryBuilder,
                 gateTransitionService,
                 auditTxService,
@@ -449,7 +459,7 @@ class HumanTakeoverServiceTest {
         service.completeTakeover(gateId, new CompleteTakeoverCommand(4L, "Continue", null, false), user);
 
         ArgumentCaptor<String> eventCaptor = ArgumentCaptor.forClass(String.class);
-        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
+        Mockito.verify(auditTxService, Mockito.times(3)).appendAudit(
                 Mockito.eq(runId),
                 Mockito.eq(executionId),
                 Mockito.eq(gateId),
@@ -459,8 +469,21 @@ class HumanTakeoverServiceTest {
                 Mockito.any()
         );
         Assertions.assertEquals(
-                List.of(AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED, AuditEvent.HUMAN_TAKEOVER_COMPLETED),
+                List.of(
+                        AuditEvent.HUMAN_TAKEOVER_CONTINUE_REQUESTED,
+                        AuditEvent.GATE_APPROVED,
+                        AuditEvent.HUMAN_TAKEOVER_COMPLETED
+                ),
                 eventCaptor.getAllValues()
+        );
+        Mockito.verify(auditTxService).appendAudit(
+                Mockito.eq(runId),
+                Mockito.eq(executionId),
+                Mockito.eq(gateId),
+                Mockito.eq("gate_approve_commit_created"),
+                Mockito.eq(ActorType.SYSTEM),
+                Mockito.eq("runtime"),
+                Mockito.argThat((payload) -> payload != null && payload.toString().contains("commit_sha"))
         );
     }
 

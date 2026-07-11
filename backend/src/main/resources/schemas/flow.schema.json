@@ -22,6 +22,7 @@
     "failure_node_id": { "type": "string", "minLength": 1 },
     "fail_on_missing_declared_output": { "type": "boolean" },
     "fail_on_missing_expected_mutation": { "type": "boolean" },
+    "multirepository": { "type": "boolean" },
     "response_schema": { "type": "object" },
     "nodes": {
       "type": "array",

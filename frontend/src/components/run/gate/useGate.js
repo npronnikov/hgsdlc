@@ -17,6 +17,7 @@ import {
   composeReworkInstruction,
   resolveReworkDiscardBlockedReason,
   firstActionPath,
+  resolveProducedArtifactFocus,
 } from './gateUtils.js';
 
 // Хук со ВСЕЙ state-логикой гейта (загрузка run/gate/changes, submit/approve/rework/takeover/chat,
@@ -29,6 +30,7 @@ export function useGate({ runId, gateId, onResolved }) {
   const [run, setRun] = useState(null);
   const [gate, setGate] = useState(null);
   const [changes, setChanges] = useState([]);
+  const [runScopeChanges, setRunScopeChanges] = useState([]);
   const [summary, setSummary] = useState({ files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
   const [takeoverReview, setTakeoverReview] = useState({ baseHeadSha: '', headSha: '' });
   const [focusFilePath, setFocusFilePath] = useState('');
@@ -127,16 +129,36 @@ export function useGate({ runId, gateId, onResolved }) {
     [editableArtifacts],
   );
 
-  // Дефолтный файл при открытии гейта: первый обязательный артефакт (где реально ждём действия);
-  // если обязательных нет — явный focus_file_path с бэкенда, иначе первый editable.
-  const defaultFocusPath = useMemo(
-    () => firstActionPath(changes, requiredPaths)
-      || requiredPaths[0]
-      || focusFilePath
-      || editablePaths[0]
-      || firstActionPath(changes, editablePaths),
-    [changes, requiredPaths, focusFilePath, editablePaths],
+  const producedArtifactFocus = useMemo(
+    () => resolveProducedArtifactFocus({
+      run,
+      gate,
+      changes,
+      runScopeChanges,
+    }),
+    [changes, gate, run, runScopeChanges],
   );
+
+  // Дефолтный файл при открытии гейта:
+  // human_input сохраняет приоритет обязательных editable-артефактов; human_approval сначала
+  // открывает первый declared produced artifact текущей gate-ноды, если он реально есть в payload.
+  const defaultFocusPath = useMemo(() => {
+    if (isInput) {
+      return firstActionPath(changes, requiredPaths)
+        || requiredPaths[0]
+        || focusFilePath
+        || editablePaths[0]
+        || firstActionPath(changes, editablePaths);
+    }
+    return producedArtifactFocus?.path || focusFilePath || '';
+  }, [changes, requiredPaths, focusFilePath, editablePaths, isInput, producedArtifactFocus]);
+
+  const defaultWorkbenchPanel = useMemo(() => {
+    if (isInput) {
+      return 'changes';
+    }
+    return producedArtifactFocus?.panel || 'auto';
+  }, [isInput, producedArtifactFocus]);
 
   // Локальный список изменений нужен только для summary-карточки и takeover-empty-state:
   // сам просмотр/список файлов теперь рендерит CodeChangesWorkbench (см. ниже) через свой
@@ -213,6 +235,7 @@ export function useGate({ runId, gateId, onResolved }) {
         && !currentUserRoles.includes(currentAssigneeRole);
       if (gateBelongsToAnotherRole) {
         setChanges([]);
+        setRunScopeChanges([]);
         setSummary({ files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
         setTakeoverReview({ baseHeadSha: '', headSha: '' });
         setSelectedPath('');
@@ -221,6 +244,7 @@ export function useGate({ runId, gateId, onResolved }) {
       }
       const changesData = await apiRequest(`/gates/${gateId}/changes`);
       setChanges(changesData.git_changes || []);
+      setRunScopeChanges(changesData.run_scope_changes || []);
       setSummary(changesData.git_summary || { files_changed: 0, added_lines: 0, removed_lines: 0, status_label: '—' });
       setTakeoverReview({
         baseHeadSha: changesData.review_base_head_sha || '',
@@ -591,10 +615,12 @@ export function useGate({ runId, gateId, onResolved }) {
     run,
     gate,
     changes,
+    runScopeChanges,
     summary,
     takeoverReview,
     focusFilePath,
     defaultFocusPath,
+    defaultWorkbenchPanel,
     loading,
     // производные
     isInput,

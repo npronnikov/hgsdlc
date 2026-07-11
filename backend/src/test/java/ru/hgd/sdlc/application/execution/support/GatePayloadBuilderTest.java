@@ -1,0 +1,169 @@
+package ru.hgd.sdlc.application.execution.support;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
+import ru.hgd.sdlc.application.execution.service.GitReviewService;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+class GatePayloadBuilderTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void humanInputRunScopeArtifactWorkspacePathStaysRunRootRelativeInContainerLayout() throws Exception {
+        ObjectMapper objectMapper = new ObjectMapper();
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
+        ExecutionArtifactVersionRepository artifactVersionRepository =
+                Mockito.mock(ExecutionArtifactVersionRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository =
+                Mockito.mock(ExecutionNodeExecutionRepository.class);
+        ProjectWorkspacePathResolver projectWorkspacePathResolver =
+                new ProjectWorkspacePathResolver(runWorkspacePaths);
+        ArtifactPathResolver artifactPathResolver = new ArtifactPathResolver(
+                runWorkspacePaths,
+                workspaceFs,
+                nodeExecutionRepository,
+                workspacePort,
+                artifactVersionRepository,
+                projectWorkspacePathResolver
+        );
+        HumanInputArtifactResolver humanInputArtifactResolver = new HumanInputArtifactResolver(
+                artifactPathResolver,
+                runWorkspacePaths,
+                artifactVersionRepository,
+                workspacePort,
+                objectMapper
+        );
+        GitReviewService gitReviewService = Mockito.mock(GitReviewService.class);
+        AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
+        RunScopeSnapshotService runScopeSnapshotService = Mockito.mock(RunScopeSnapshotService.class);
+        GatePayloadBuilder builder = new GatePayloadBuilder(
+                humanInputArtifactResolver,
+                artifactPathResolver,
+                workspacePort,
+                workspaceFs,
+                runWorkspacePaths,
+                new JsonPayloads(objectMapper),
+                artifactVersionRepository,
+                gitReviewService,
+                auditTxService,
+                runScopeSnapshotService
+        );
+
+        UUID runId = UUID.randomUUID();
+        Path runRoot = tempDir.resolve("run-1");
+        Files.createDirectories(runRoot.resolve("main/.git"));
+        Files.createDirectories(runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1"));
+        Files.writeString(
+                runRoot.resolve(".hgsdlc/nodes/ai-clarifying-questions/attempt-1/questions.md"),
+                "questions\n"
+        );
+        Files.createDirectories(runRoot.resolve(".hgsdlc/nodes/human-answer-questions/attempt-1"));
+        Files.writeString(
+                runRoot.resolve(".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md"),
+                "questions\n"
+        );
+
+        NodeModel sourceNode = NodeModel.builder()
+                .id("ai-clarifying-questions")
+                .type("ai")
+                .producedArtifacts(List.of(PathRequirement.builder()
+                        .scope("run")
+                        .path("questions.md")
+                        .required(true)
+                        .build()))
+                .build();
+        NodeModel humanInputNode = NodeModel.builder()
+                .id("human-answer-questions")
+                .type("human_input")
+                .executionContext(List.of(ExecutionContextEntry.builder()
+                        .type("artifact_ref")
+                        .nodeId("ai-clarifying-questions")
+                        .path("questions.md")
+                        .scope("run")
+                        .required(true)
+                        .modifiable(true)
+                        .transferMode("by_ref")
+                        .build()))
+                .build();
+        FlowModel flow = FlowModel.builder().nodes(List.of(sourceNode, humanInputNode)).build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(runRoot.toString())
+                .flowSnapshotJson(objectMapper.writeValueAsString(flow))
+                .build();
+        NodeExecutionEntity sourceExecution = NodeExecutionEntity.builder()
+                .runId(runId)
+                .nodeId("ai-clarifying-questions")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .startedAt(Instant.now())
+                .build();
+        NodeExecutionEntity gateExecution = NodeExecutionEntity.builder()
+                .runId(runId)
+                .nodeId("human-answer-questions")
+                .nodeKind("human_input")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+
+        Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        runId,
+                        "ai-clarifying-questions",
+                        NodeExecutionStatus.SUCCEEDED
+                ))
+                .thenReturn(Optional.of(sourceExecution));
+        Mockito.when(artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKey(
+                        runId,
+                        "ai-clarifying-questions",
+                        "questions"
+                ))
+                .thenReturn(Optional.empty());
+        Mockito.when(gitReviewService.listGitChanges(run)).thenReturn(List.of());
+        Mockito.when(runScopeSnapshotService.listRunScopeChanges(run, gateExecution))
+                .thenReturn(List.<RunScopeChangeEntry>of());
+
+        String payloadJson = builder.buildGatePayload(run, humanInputNode, gateExecution);
+        Map<String, Object> payload = objectMapper.readValue(payloadJson, new TypeReference<>() {});
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> artifacts = (List<Map<String, Object>>) payload.get("human_input_artifacts");
+
+        Assertions.assertEquals(1, artifacts.size());
+        Assertions.assertEquals("questions.md", artifacts.getFirst().get("path"));
+        Assertions.assertEquals(
+                ".hgsdlc/nodes/human-answer-questions/attempt-1/questions.md",
+                artifacts.getFirst().get("workspace_path")
+        );
+    }
+}

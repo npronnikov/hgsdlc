@@ -46,6 +46,9 @@ public class AgentWorkspaceQuarantineService {
     }
 
     public void quarantineCurrentAgentWorkspace(RunEntity run, Path projectRoot) {
+        if (!runtimeOwnedPathsCanBeInsideRepository(projectRoot)) {
+            return;
+        }
         String agent = resolveRunCodingAgent(run);
         if (agent == null) {
             return;
@@ -77,6 +80,9 @@ public class AgentWorkspaceQuarantineService {
     }
 
     public void prepareGitCleanView(RunEntity run, Path projectRoot) {
+        if (!runtimeOwnedPathsCanBeInsideRepository(projectRoot)) {
+            return;
+        }
         String agent = resolveRunCodingAgent(run);
         if (agent == null) {
             return;
@@ -86,6 +92,9 @@ public class AgentWorkspaceQuarantineService {
     }
 
     public void restoreForPublish(RunEntity run, Path projectRoot) {
+        if (!runtimeOwnedPathsCanBeInsideRepository(projectRoot)) {
+            return;
+        }
         String agent = resolveRunCodingAgent(run);
         if (agent == null) {
             return;
@@ -94,6 +103,9 @@ public class AgentWorkspaceQuarantineService {
     }
 
     public void restoreBestEffort(RunEntity run, Path projectRoot) {
+        if (!runtimeOwnedPathsCanBeInsideRepository(projectRoot)) {
+            return;
+        }
         String agent = resolveRunCodingAgent(run);
         if (agent == null) {
             return;
@@ -120,6 +132,20 @@ public class AgentWorkspaceQuarantineService {
         if (changed) {
             writeManifest(projectRoot, manifest);
         }
+    }
+
+    private boolean runtimeOwnedPathsCanBeInsideRepository(Path projectRoot) {
+        if (projectRoot == null) {
+            return false;
+        }
+        Path parent = projectRoot.getParent();
+        if (parent != null
+                && projectRoot.getFileName() != null
+                && RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG.equals(projectRoot.getFileName().toString())
+                && workspacePort.exists(parent.resolve(".hgsdlc"))) {
+            return false;
+        }
+        return true;
     }
 
     private boolean quarantineOriginalIfNeeded(

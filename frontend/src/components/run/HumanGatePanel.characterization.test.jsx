@@ -168,6 +168,50 @@ describe('HumanGatePanel — characterization (behavior to preserve)', () => {
     });
   });
 
+  it('human_input: run-scope editable artifact не показывает вкладку Run и открывается как editable Source', async () => {
+    const artifactPath = '.hgsdlc/nodes/human-answer-questions/attempt-1/questions.md';
+    const run = {
+      run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
+      current_gate: {
+        gate_id: 'gate-1', run_id: 'run-1', node_id: 'human-answer-questions', gate_kind: 'human_input',
+        status: 'awaiting_input', assignee_role: 'TEAM_MEMBER', resource_version: 3,
+        payload: {
+          user_instructions: 'Fill in questions.',
+          human_input_artifacts: [
+            { artifact_key: 'questions', path: 'questions.md', scope: 'run', required: true, content: 'questions\n', workspace_path: artifactPath },
+          ],
+        },
+      },
+    };
+    const changes = {
+      gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_input',
+      status_label: 'Awaiting input',
+      git_changes: [],
+      run_scope_changes: [
+        { path: 'nodes/ai-clarifying-questions/attempt-1/questions.md', status: 'present', size_bytes: 10 },
+      ],
+      git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0, status_label: 'Awaiting input' },
+      focus_file_path: artifactPath, review_base_head_sha: 'base', review_head_sha: 'head',
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return run;
+      if (path === '/gates/gate-1/changes') return changes;
+      if (path.startsWith('/gates/gate-1/diff')) {
+        const requestedPath = new URL(`http://localhost${path}`).searchParams.get('path');
+        expect(requestedPath).toBe(artifactPath);
+        return { original_content: '', modified_content: 'questions\n', patch: '' };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+
+    expect(await screen.findByText(artifactPath)).toBeInTheDocument();
+    expect(screen.queryByText(/^Run \(/)).not.toBeInTheDocument();
+    const editor = await screen.findByTestId('monaco-editor');
+    expect(editor.value).toBe('questions\n');
+  });
+
   // Regression (баг починен в c86a6c2): файл открытый через openDiff (viewData из /gates/:id/diff
   // содержит patch/original_content/modified_content, но НИКОГДА content) — переключение на вкладку
   // Source внутри FileEditorPane не перезагружает файл (activeTab чисто локальный), поэтому Source

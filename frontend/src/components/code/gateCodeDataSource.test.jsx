@@ -56,6 +56,7 @@ describe('createGateCodeDataSource', () => {
   it('loadChanges маппит git_changes/git_summary в общий контракт', async () => {
     apiRequest.mockResolvedValueOnce({
       git_changes: [{ path: 'a.md', status: 'modified', added: 1, removed: 0, is_binary: false }],
+      run_scope_changes: [{ path: 'nodes/ai/attempt-1/report.md', status: 'present', size_bytes: 6 }],
       git_summary: { files_changed: 1, added_lines: 1, removed_lines: 0, status_label: 'Ready' },
       focus_file_path: 'a.md', review_base_head_sha: 'base', review_head_sha: 'head',
     });
@@ -70,6 +71,14 @@ describe('createGateCodeDataSource', () => {
     expect(res.reviewBaseHeadSha).toBe('base');
     expect(res.reviewHeadSha).toBe('head');
     expect(res.statusLabel).toBe('Ready');
+    expect(res.run_changes).toEqual([
+      expect.objectContaining({
+        path: '.hgsdlc/nodes/ai/attempt-1/report.md',
+        status: 'present',
+        size_bytes: 6,
+        is_run_scope: true,
+      }),
+    ]);
   });
 
   it('loadChanges добавляет editable artifacts отдельно от git_changes', async () => {

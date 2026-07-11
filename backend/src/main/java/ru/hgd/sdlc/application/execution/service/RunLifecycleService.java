@@ -62,6 +62,7 @@ public class RunLifecycleService {
     private final JsonPayloads jsonPayloads;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspaceFs workspaceFs;
+    private final FlowSnapshotPathNormalizer flowSnapshotPathNormalizer;
     private final CreateRunValidator createRunValidator;
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final RevisitWorkspaceService revisitWorkspaceService;
@@ -86,6 +87,7 @@ public class RunLifecycleService {
             JsonPayloads jsonPayloads,
             RunWorkspacePaths runWorkspacePaths,
             WorkspaceFs workspaceFs,
+            FlowSnapshotPathNormalizer flowSnapshotPathNormalizer,
             CreateRunValidator createRunValidator,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             RevisitWorkspaceService revisitWorkspaceService,
@@ -109,6 +111,7 @@ public class RunLifecycleService {
         this.jsonPayloads = jsonPayloads;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspaceFs = workspaceFs;
+        this.flowSnapshotPathNormalizer = flowSnapshotPathNormalizer;
         this.createRunValidator = createRunValidator;
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
         this.revisitWorkspaceService = revisitWorkspaceService;
@@ -196,6 +199,7 @@ public class RunLifecycleService {
 
         String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
         List<String> manifestEntries = List.of();
+        flowSnapshotPathNormalizer.normalize(flowModel);
         RunEntity run = runStateTxService.createRun(
                 runId,
                 project.getId(),

@@ -205,7 +205,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals("origin", payload.path("takeover_remote_name").asText());
         Assertions.assertFalse(payload.path("takeover_base_head_sha").asText().isBlank());
 
-        String remoteHead = runGit(Path.of(run.getWorkspaceRoot()), "ls-remote", "--heads", "origin", run.getWorkBranch())
+        String remoteHead = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "ls-remote", "--heads", "origin", run.getWorkBranch())
                 .split("\\s+")[0];
         Assertions.assertEquals(payload.path("takeover_base_head_sha").asText(), remoteHead);
     }
@@ -330,10 +330,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
 
-        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("README.md");
+        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("README.md");
         String beforeRework = Files.readString(readmePath, StandardCharsets.UTF_8);
         Assertions.assertTrue(beforeRework.contains(marker), "Marker should exist before discard rework");
-        Path untrackedPath = Path.of(run.getWorkspaceRoot()).resolve("docs").resolve("generated.tmp");
+        Path untrackedPath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("docs").resolve("generated.tmp");
         Files.createDirectories(untrackedPath.getParent());
         Files.writeString(untrackedPath, "temporary generated artifact", StandardCharsets.UTF_8);
         Assertions.assertTrue(Files.exists(untrackedPath), "Untracked file should exist before discard rework");
@@ -416,7 +416,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         String checkpointSha = targetExecution.getPreAttemptSha();
         Assertions.assertNotNull(checkpointSha, "Checkpoint SHA should be present before discard rework");
 
-        Path workspaceRoot = Path.of(run.getWorkspaceRoot());
+        Path workspaceRoot = Path.of(run.getWorkspaceRoot()).resolve("main");
         requestReworkViaApi(
                 gate.getId(),
                 gate.getResourceVersion(),
@@ -450,7 +450,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
 
-        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("README.md");
+        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("README.md");
         String beforeRework = Files.readString(readmePath, StandardCharsets.UTF_8);
         Assertions.assertTrue(beforeRework.contains(marker), "Marker should exist before keep rework");
 
@@ -484,7 +484,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        String headSubject = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%s");
+        String headSubject = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%s");
         Assertions.assertEquals(
                 "hgdlc(approve): gate=" + gate.getId() + " run=" + runId,
                 headSubject
@@ -505,7 +505,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
 
         // Normal changed file already exists (README.md, modified by the implement-change node).
-        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("README.md");
+        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("README.md");
         Assertions.assertTrue(Files.exists(readmePath), "README.md should exist as a normal tracked file change");
 
         // Additionally place a file under .hgsdlc/ to simulate a display-only run artifact.
@@ -522,7 +522,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        String committedPaths = runGit(Path.of(run.getWorkspaceRoot()), "show", "--name-only", "--pretty=format:", "HEAD");
+        String committedPaths = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "show", "--name-only", "--pretty=format:", "HEAD");
         List<String> committedFiles = committedPaths.lines()
                 .map(String::trim)
                 .filter(line -> !line.isEmpty())
@@ -553,12 +553,12 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
 
-        String headBefore = runGit(Path.of(run.getWorkspaceRoot()), "rev-parse", "--verify", "HEAD");
+        String headBefore = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "rev-parse", "--verify", "HEAD");
 
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        String headAfter = runGit(Path.of(run.getWorkspaceRoot()), "rev-parse", "--verify", "HEAD");
+        String headAfter = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "rev-parse", "--verify", "HEAD");
         Assertions.assertNotEquals(headBefore, headAfter, "Approve should create a commit even with no staged changes");
     }
 
@@ -582,7 +582,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         );
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%B");
         Assertions.assertTrue(headBody.contains("Gate-Comment:\nLine 1\nLine 2\nLine 3"));
     }
 
@@ -602,7 +602,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%B");
         Assertions.assertTrue(headBody.contains("Approved-By: flow-configurator"));
     }
 
@@ -622,7 +622,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "   ", List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%B");
         Assertions.assertFalse(headBody.contains("Gate-Comment:"));
     }
 
@@ -643,7 +643,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), longComment, List.of());
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
-        String headBody = runGit(Path.of(run.getWorkspaceRoot()), "log", "-1", "--pretty=%B");
+        String headBody = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%B");
         int blockIndex = headBody.indexOf("Gate-Comment:\n");
         Assertions.assertTrue(blockIndex >= 0, "Gate-Comment block should exist");
         String commentValue = headBody.substring(blockIndex + "Gate-Comment:\n".length()).trim();
@@ -680,7 +680,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertNotNull(firstCheckpointSha, "First checkpoint SHA should be present");
         Assertions.assertNotNull(firstCheckpointRef, "First checkpoint ref should be present");
         String resolvedFirstRefSha = runGit(
-                Path.of(waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE).getWorkspaceRoot()),
+                Path.of(waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE).getWorkspaceRoot()).resolve("main"),
                 "rev-parse",
                 "--verify",
                 firstCheckpointRef + "^{commit}"
@@ -701,7 +701,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals("review-one", returnedFirstGate.getNodeId());
 
         GitCommandResult ancestryOutput = runGitAllowingFailure(
-                Path.of(returnedRun.getWorkspaceRoot()),
+                Path.of(returnedRun.getWorkspaceRoot()).resolve("main"),
                 "branch",
                 "--contains",
                 firstCheckpointSha
@@ -749,7 +749,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
 
-        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("README.md");
+        Path readmePath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("README.md");
         String beforeRework = Files.readString(readmePath, StandardCharsets.UTF_8);
         Assertions.assertTrue(beforeRework.contains(marker), "Marker should exist before keep rework on human_input");
 
@@ -787,7 +787,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         RunEntity run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
 
-        Path untrackedPath = Path.of(run.getWorkspaceRoot()).resolve("docs").resolve("human-input.tmp");
+        Path untrackedPath = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("docs").resolve("human-input.tmp");
         Files.createDirectories(untrackedPath.getParent());
         Files.writeString(untrackedPath, "temporary generated artifact", StandardCharsets.UTF_8);
         Assertions.assertTrue(Files.exists(untrackedPath), "Untracked file should exist before discard rework");
@@ -1077,7 +1077,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
 
         // Команда реально записала questions.md в воркспейс → правка должна уйти именно туда.
-        Path realFile = Path.of(run.getWorkspaceRoot()).resolve("questions.md");
+        Path realFile = Path.of(run.getWorkspaceRoot()).resolve("main").resolve("questions.md");
         Assertions.assertTrue(Files.exists(realFile), "command should have written the real questions.md");
 
         String edited = "Q1: my answer\n";

@@ -11,10 +11,12 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
@@ -28,12 +30,16 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 public class GitReviewService {
+    private static final long MAX_RUN_SCOPE_GATE_FILE_BYTES = 512_000L;
+    private static final int BINARY_PROBE_BYTES = 8000;
     private static final List<String> DEFAULT_GATE_ALLOWED_ROLES = List.of(Role.TEAM_MEMBER.name());
 
     private final ExecutionRunRepository runRepository;
@@ -43,6 +49,7 @@ public class GitReviewService {
     private final RunBranchSyncService runBranchSyncService;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final RunGitReviewCore gitReviewCore;
+    private final WorkspacePort workspacePort;
 
     public GitReviewService(
             ExecutionRunRepository runRepository,
@@ -51,7 +58,8 @@ public class GitReviewService {
             RunWorkspacePaths runWorkspacePaths,
             RunBranchSyncService runBranchSyncService,
             ExecutionArtifactVersionRepository artifactVersionRepository,
-            RunGitReviewCore gitReviewCore
+            RunGitReviewCore gitReviewCore,
+            WorkspacePort workspacePort
     ) {
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
@@ -60,6 +68,7 @@ public class GitReviewService {
         this.runBranchSyncService = runBranchSyncService;
         this.artifactVersionRepository = artifactVersionRepository;
         this.gitReviewCore = gitReviewCore;
+        this.workspacePort = workspacePort;
     }
 
     @Transactional(readOnly = true)
@@ -87,6 +96,7 @@ public class GitReviewService {
                 gate.getStatus().name().toLowerCase(Locale.ROOT),
                 statusLabel,
                 changes,
+                extractRunScopeChanges(gate.getPayloadJson()),
                 changes.size(),
                 added,
                 removed,
@@ -133,6 +143,36 @@ public class GitReviewService {
             return result;
         } catch (Exception ex) {
             return Set.of();
+        }
+    }
+
+    private List<RunScopeChangeEntry> extractRunScopeChanges(String payloadJson) {
+        String normalizedPayload = TextUtil.trimToNull(payloadJson);
+        if (normalizedPayload == null) {
+            return List.of();
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(normalizedPayload);
+            JsonNode items = payload.get("run_scope_changes");
+            if (items == null || !items.isArray() || items.isEmpty()) {
+                return List.of();
+            }
+            List<RunScopeChangeEntry> result = new ArrayList<>();
+            for (JsonNode item : items) {
+                String path = TextUtil.trimToNull(item.path("path").asText(null));
+                if (path == null) {
+                    continue;
+                }
+                result.add(new RunScopeChangeEntry(
+                        path,
+                        TextUtil.trimToNull(item.path("status").asText(null)),
+                        item.path("size_bytes").asLong(0L),
+                        TextUtil.trimToNull(item.path("checksum").asText(null))
+                ));
+            }
+            return result;
+        } catch (Exception ex) {
+            return List.of();
         }
     }
 
@@ -231,6 +271,9 @@ public class GitReviewService {
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return buildTakeoverGateDiff(gate, run, path, reviewHeadSha);
         }
+        if (isRunScopeReviewPath(path)) {
+            return buildRunScopeGateFile(gate, run, path);
+        }
         RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
                 run,
                 new RunGitReviewCore.WorkingTreeBase("HEAD"),
@@ -244,6 +287,55 @@ public class GitReviewService {
                 fileDiff.originalContent(),
                 fileDiff.modifiedContent()
         );
+    }
+
+    private boolean isRunScopeReviewPath(String path) {
+        String normalized = TextUtil.trimToNull(path);
+        return normalized != null && normalized.startsWith(".hgsdlc/");
+    }
+
+    private GateDiffResult buildRunScopeGateFile(GateInstanceEntity gate, RunEntity run, String path) {
+        String relative = path.substring(".hgsdlc/".length());
+        if (relative.isBlank() || Path.of(relative).isAbsolute()) {
+            throw new ValidationException("Invalid run-scope path: " + path);
+        }
+        Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot);
+        Path resolved = runScopeRoot.resolve(relative).normalize();
+        if (!resolved.startsWith(runScopeRoot)) {
+            throw new ValidationException("path escapes run scope root");
+        }
+        if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+            throw new NotFoundException("File not found: " + path);
+        }
+        try {
+            long size = workspacePort.size(resolved);
+            if (size > MAX_RUN_SCOPE_GATE_FILE_BYTES) {
+                return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, true);
+            }
+            if (isBinary(resolved, size)) {
+                return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", true, false);
+            }
+            String content = workspacePort.readString(resolved, StandardCharsets.UTF_8);
+            return new GateDiffResult(gate.getId(), run.getId(), path, "", "", content);
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to read run-scope file: " + path);
+        }
+    }
+
+    private boolean isBinary(Path path, long size) throws IOException {
+        int probe = (int) Math.min(size, BINARY_PROBE_BYTES);
+        if (probe <= 0) {
+            return false;
+        }
+        WorkspacePort.ReadChunkResult chunk = workspacePort.readChunk(path, 0, probe);
+        byte[] data = chunk.data();
+        for (int i = 0; i < chunk.bytesRead(); i++) {
+            if (data[i] == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Working-tree changes against HEAD; used by gate review and gate payload building. */
@@ -291,6 +383,7 @@ public class GitReviewService {
                 gate.getStatus().name().toLowerCase(Locale.ROOT),
                 statusLabel,
                 changes,
+                List.of(),
                 changes.size(),
                 added,
                 removed,

@@ -223,7 +223,7 @@
         "artifact_key" : "README",
         "artifact_version_id" : "<uuid>",
         "kind" : "mutation",
-        "path" : "<path>/workspace/<uuid>/README.md",
+        "path" : "<path>/workspace/<uuid>/main/README.md",
         "scope" : "project",
         "version_no" : 1
       },

@@ -254,7 +254,7 @@ public class CommandNodeExecutionService {
             return new CommandResult(0, "", "", stdoutPath.toString(), stderrPath.toString());
         }
         String instruction = TextUtil.trimToNull(node.getInstruction());
-        Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
+        Path workingDirectory = runWorkspacePaths.resolveAgentWorkingDirectory(run);
         try {
             CommandResult commandResult = runProcess(
                     run.getId(),

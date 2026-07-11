@@ -397,7 +397,8 @@ public class RuntimeController {
                 result.diffBase(),
                 result.workspaceReady(),
                 result.changes().stream()
-                        .map((c) -> new GitChangeResponse(c.path(), c.status(), c.added(), c.removed(), c.binary(), c.produced()))
+                        .map((c) -> new GitChangeResponse(
+                                c.path(), c.workspacePath(), c.status(), c.added(), c.removed(), c.binary(), c.produced()))
                         .toList(),
                 result.filesChanged(),
                 result.added(),
@@ -853,6 +854,7 @@ public class RuntimeController {
 
     public record GitChangeResponse(
             @JsonProperty("path") String path,
+            @JsonProperty("workspace_path") String workspacePath,
             @JsonProperty("status") String status,
             @JsonProperty("added") int added,
             @JsonProperty("removed") int removed,
@@ -867,6 +869,13 @@ public class RuntimeController {
             @JsonProperty("status_label") String statusLabel
     ) {}
 
+    public record RunScopeChangeResponse(
+            @JsonProperty("path") String path,
+            @JsonProperty("status") String status,
+            @JsonProperty("size_bytes") long sizeBytes,
+            @JsonProperty("checksum") String checksum
+    ) {}
+
     public record GateChangesResponse(
             @JsonProperty("gate_id") UUID gateId,
             @JsonProperty("run_id") UUID runId,
@@ -874,6 +883,7 @@ public class RuntimeController {
             @JsonProperty("gate_status") String gateStatus,
             @JsonProperty("status_label") String statusLabel,
             @JsonProperty("git_changes") List<GitChangeResponse> gitChanges,
+            @JsonProperty("run_scope_changes") List<RunScopeChangeResponse> runScopeChanges,
             @JsonProperty("git_summary") GitSummaryResponse gitSummary,
             @JsonProperty("focus_file_path") String focusFilePath,
             @JsonProperty("review_base_head_sha") String reviewBaseHeadSha,
@@ -886,7 +896,9 @@ public class RuntimeController {
             @JsonProperty("path") String path,
             @JsonProperty("patch") String patch,
             @JsonProperty("original_content") String originalContent,
-            @JsonProperty("modified_content") String modifiedContent
+            @JsonProperty("modified_content") String modifiedContent,
+            @JsonProperty("is_binary") boolean binary,
+            @JsonProperty("too_large") boolean tooLarge
     ) {}
 
     public record RunTreeResponse(

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.catalog.workflow.result;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -40,8 +41,17 @@ public class FlowModel {
     @JsonProperty("fail_on_missing_expected_mutation")
     private Boolean failOnMissingExpectedMutation;
 
+    @Builder.Default
+    @JsonProperty("multirepository")
+    private Boolean multirepository = Boolean.FALSE;
+
     @JsonProperty("response_schema")
     private JsonNode responseSchema;
 
     private List<NodeModel> nodes;
+
+    @JsonIgnore
+    public boolean isMultirepositoryEnabled() {
+        return Boolean.TRUE.equals(multirepository);
+    }
 }

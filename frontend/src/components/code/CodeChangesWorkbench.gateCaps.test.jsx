@@ -96,6 +96,34 @@ describe('CodeChangesWorkbench gate capabilities', () => {
     await waitFor(() => expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('true'));
   });
 
+  it('editablePaths: optional editable visual artifact тоже открывается сразу в редактируемом Source', async () => {
+    ds.loadChanges.mockResolvedValueOnce({
+      changes: [
+        { path: 'docs/demo/diagram.mmd', status: 'artifact', added: 0, removed: 0, binary: false, is_artifact: true },
+      ],
+      files_changed: 1, added: 0, removed: 0, diff_base: 'HEAD', truncated: false,
+    });
+    ds.loadFile.mockResolvedValueOnce({ content: 'sequenceDiagram\n', language: 'plaintext' });
+
+    render(
+      <CodeChangesWorkbench
+        dataSource={ds}
+        editMode="buffered"
+        editPolicy="editable-only"
+        editableTab
+        editablePaths={['docs/demo/diagram.mmd']}
+        actionPaths={[]}
+        resolveChangeOpenMode={({ panel }) => (panel === 'editable' ? 'file' : 'diff')}
+      />,
+    );
+
+    fireEvent.click(await screen.findByText('docs/demo/diagram.mmd'));
+
+    await waitFor(() => expect(ds.loadFile).toHaveBeenCalledWith('docs/demo/diagram.mmd'));
+    expect(screen.getByTestId('editor').getAttribute('data-readonly')).toBe('false');
+    expect(screen.queryByTestId('file-preview')).toBeNull();
+  });
+
   it('editPolicy=none делает approval/source read-only даже в buffered-режиме', async () => {
     render(
       <CodeChangesWorkbench

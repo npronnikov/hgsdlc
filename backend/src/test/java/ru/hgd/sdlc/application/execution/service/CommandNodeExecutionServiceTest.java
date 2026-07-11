@@ -104,6 +104,7 @@ class CommandNodeExecutionServiceTest {
                 List.of("bash", "-lc", "echo Implement template rendering"),
                 requestCaptor.getValue().command()
         );
+        Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
     }
 
     @Test
@@ -161,6 +162,44 @@ class CommandNodeExecutionServiceTest {
                 List.of("bash", "-lc", "echo rendered-from-summary"),
                 requestCaptor.getValue().command()
         );
+        Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
+    }
+
+    @Test
+    void executeDoesNotCdIntoProjectRootWhenInstructionReferencesRunScope() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .flowSnapshotJson("""
+                        {"nodes":[{"id":"draft","node_kind":"command"}]}
+                        """)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("command")
+                .instruction("cat .hgsdlc/nodes/draft/attempt-1/report.md")
+                .build();
+        NodeExecutionEntity execution = commandExecution(runId, "draft");
+
+        stubSharedExecutionSetup(run, node, execution);
+
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> requestCaptor =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.when(processExecutionPort.execute(requestCaptor.capture()))
+                .thenThrow(new IOException("stop after capture"));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
+        Assertions.assertEquals(
+                List.of("bash", "-lc", "cat .hgsdlc/nodes/draft/attempt-1/report.md"),
+                requestCaptor.getValue().command()
+        );
+        Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
     }
 
     private void stubSharedExecutionSetup(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -175,8 +214,8 @@ class CommandNodeExecutionServiceTest {
         Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-execution"));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-workspace"));
-        Mockito.when(runWorkspacePaths.resolveProjectScopeRoot(Path.of("/tmp/run-workspace")))
-                .thenReturn(Path.of("/tmp/project-root"));
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-workspace"));
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(Path.of("/tmp/run-workspace/main"));
     }
 
     private NodeExecutionEntity commandExecution(UUID runId, String nodeId) {

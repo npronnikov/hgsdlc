@@ -231,12 +231,19 @@ public class RevisitWorkspaceService {
     ) {
         CommandResult cleanResult = runGitCommand(
                 run.getId(),
-                List.of("git", "clean", "-fd", "-e", ".hgsdlc/"),
+                gitCleanCommand(run, workingDirectory),
                 workingDirectory,
                 operationRoot.resolve(logPrefix + ".stdout.log"),
                 operationRoot.resolve(logPrefix + ".stderr.log")
         );
         ensureCommandSuccess("git clean -fd", preAttemptSha, targetNodeId, cleanResult);
+    }
+
+    private List<String> gitCleanCommand(RunEntity run, Path workingDirectory) {
+        if (workingDirectory.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            return List.of("git", "clean", "-fd", "-e", ".hgsdlc/");
+        }
+        return List.of("git", "clean", "-fd");
     }
 
     private void ensureStillOnWorkBranch(

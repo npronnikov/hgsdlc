@@ -27,6 +27,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
     summary,
     takeoverReview,
     defaultFocusPath,
+    defaultWorkbenchPanel,
     loading,
     isInput,
     isApproval,
@@ -219,6 +220,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
                   dataSource={gateDataSource}
                   refreshKey={workbenchRefreshKey}
                   showFullTree={false}
+                  runScopeTab={isApproval}
                   editMode={isInput ? 'buffered' : 'readonly'}
                   actionPaths={isInput ? requiredPaths : null}
                   editablePaths={isInput ? editablePaths : []}
@@ -232,8 +234,12 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
                   decorations={reworkDecorations}
                   contextMenu={canUseRework ? openAddRequestFromContext : undefined}
                   focusPath={defaultFocusPath || undefined}
+                  defaultPanel={defaultWorkbenchPanel}
                   resolveChangeOpenMode={({ change, panel }) => {
                     if (panel === 'editable') {
+                      return 'file';
+                    }
+                    if (panel === 'run' || change?.is_run_scope) {
                       return 'file';
                     }
                     return change?.status === 'modified' ? 'diff' : 'file';
