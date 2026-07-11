@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
@@ -48,6 +49,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
@@ -87,6 +89,7 @@ class RunLifecycleServiceTest {
     private ClockPort clockPort;
     private RunRepositorySelectionService runRepositorySelectionService;
     private MultirepoFlowPathService multirepoFlowPathService;
+    private RunRepositoryRepository runRepositoryRepository;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -113,6 +116,8 @@ class RunLifecycleServiceTest {
         clockPort = Mockito.mock(ClockPort.class);
         runRepositorySelectionService = Mockito.mock(RunRepositorySelectionService.class);
         multirepoFlowPathService = Mockito.mock(MultirepoFlowPathService.class);
+        runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        Mockito.when(runRepositoryRepository.saveAll(Mockito.anyList())).thenAnswer((invocation) -> invocation.getArgument(0));
 
         service = new RunLifecycleService(
                 runRepository,
@@ -139,7 +144,8 @@ class RunLifecycleServiceTest {
                 Mockito.mock(HookDispatchService.class),
                 authorizationService,
                 runRepositorySelectionService,
-                multirepoFlowPathService
+                multirepoFlowPathService,
+                runRepositoryRepository
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -448,6 +454,13 @@ class RunLifecycleServiceTest {
         Assertions.assertEquals("notes/input.md", savedNode.getExecutionContext().get(1).getPath());
         Assertions.assertEquals("main/openspec/changes/*/proposal.md", savedNode.getProducedArtifacts().getFirst().getPath());
         Assertions.assertEquals("main/src/main/java/App.java", savedNode.getExpectedMutations().getFirst().getPath());
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> repositories) ->
+                repositories.size() == 1
+                        && "main".equals(repositories.getFirst().getAlias())
+                        && repositories.getFirst().isPrimaryRepo()
+                        && "main".equals(repositories.getFirst().getTargetBranch())
+                        && "main".equals(repositories.getFirst().getWorkBranch())
+        ));
     }
 
     @Test

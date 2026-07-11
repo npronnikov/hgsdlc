@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
@@ -26,6 +27,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -33,6 +35,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
+import java.time.Instant;
 import java.util.*;
 
 @Service
@@ -72,6 +75,7 @@ public class RunLifecycleService {
     private final AuthorizationService authorizationService;
     private final RunRepositorySelectionService runRepositorySelectionService;
     private final MultirepoFlowPathService multirepoFlowPathService;
+    private final RunRepositoryRepository runRepositoryRepository;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -98,7 +102,8 @@ public class RunLifecycleService {
             HookDispatchService hookDispatchService,
             AuthorizationService authorizationService,
             RunRepositorySelectionService runRepositorySelectionService,
-            MultirepoFlowPathService multirepoFlowPathService
+            MultirepoFlowPathService multirepoFlowPathService,
+            RunRepositoryRepository runRepositoryRepository
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -125,6 +130,7 @@ public class RunLifecycleService {
         this.authorizationService = authorizationService;
         this.runRepositorySelectionService = runRepositorySelectionService;
         this.multirepoFlowPathService = multirepoFlowPathService;
+        this.runRepositoryRepository = runRepositoryRepository;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -168,10 +174,10 @@ public class RunLifecycleService {
         if (!missingEnvVars.isEmpty()) {
             throw new ValidationException("Missing env variables: " + String.join(", ", missingEnvVars));
         }
-        List<ru.hgd.sdlc.domain.project.ProjectRepositoryEntity> selectedRepositories =
+        List<ProjectRepositoryEntity> selectedRepositories =
                 runRepositorySelectionService.resolveSelectedRepositories(project.getId(), command.repositoryAliases());
         Set<String> selectedAliases = selectedRepositories.stream()
-                .map(ru.hgd.sdlc.domain.project.ProjectRepositoryEntity::getAlias)
+                .map(ProjectRepositoryEntity::getAlias)
                 .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
         Set<String> flowAliases = multirepoFlowPathService.extractProjectPathAliases(flowModel);
 
@@ -230,6 +236,7 @@ public class RunLifecycleService {
         String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
         List<String> manifestEntries = List.of();
         flowSnapshotPathNormalizer.normalize(flowModel);
+        Instant createdAt = clockPort.now();
         RunEntity run = runStateTxService.createRun(
                 runId,
                 project.getId(),
@@ -251,13 +258,30 @@ public class RunLifecycleService {
                 jsonPayloads.toJson(manifestEntries),
                 runWorkspaceRoot.toString(),
                 identityPort.resolveActorId(user),
-                clockPort.now(),
+                createdAt,
                 gateMode,
                 gateMode == RunGateMode.SKIP_ALL_GATES,
                 debugMode,
                 command.scheduleId(),
                 command.scheduledFor()
         );
+        runRepositoryRepository.saveAll(selectedRepositories.stream()
+                .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
+                        .id(UUID.randomUUID())
+                        .runId(runId)
+                        .projectRepositoryId(projectRepo.getId())
+                        .alias(projectRepo.getAlias())
+                        .repoUrl(projectRepo.getRepoUrl())
+                        .targetBranch(projectRepo.isPrimaryRepo() ? normalizedBranch : projectRepo.getDefaultBranch())
+                        .workBranch(workBranch)
+                        .primaryRepo(projectRepo.isPrimaryRepo())
+                        .publishStatus(initialPublishStatus)
+                        .pushStatus(initialPushStatus)
+                        .prStatus(initialPrStatus)
+                        .createdAt(createdAt)
+                        .updatedAt(createdAt)
+                        .build())
+                .toList());
         hookDispatchService.registerRunHooks(
                 run.getId(),
                 command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
