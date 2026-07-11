@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Card, Dropdown, Form, Input, Modal, Select, Space } from 'antd';
 import { message } from '../ui/notifications.js';
-import { DeleteOutlined, EditOutlined, MoreOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, MinusCircleOutlined, MoreOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import StatusTag from '../components/StatusTag.jsx';
@@ -16,6 +16,58 @@ import { apiRequest } from '../api/request.js';
 import { buildProjectAutonomyPath } from '../utils/projectAutonomy.js';
 
 const { TextArea } = Input;
+
+const MAIN_REPOSITORY_ALIAS = 'main';
+
+function deriveRepositoryAlias(repoUrl) {
+  const normalized = String(repoUrl || '').trim().replace(/\\/g, '/');
+  const tail = normalized.split(/[/:]/).filter(Boolean).pop() || '';
+  return tail
+    .replace(/\.git$/i, '')
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function repositoriesForForm(project) {
+  const repositories = Array.isArray(project?.repositories) && project.repositories.length > 0
+    ? project.repositories
+    : [{
+        alias: MAIN_REPOSITORY_ALIAS,
+        repo_url: project?.repo_url || '',
+        default_branch: project?.default_branch || 'main',
+      }];
+  return repositories.map((repository, index) => ({
+    alias: repository.alias || (index === 0 ? MAIN_REPOSITORY_ALIAS : ''),
+    repo_url: repository.repo_url || '',
+    default_branch: repository.default_branch || project?.default_branch || 'main',
+  }));
+}
+
+function normalizeRepositories(values) {
+  const rows = Array.isArray(values.repositories) ? values.repositories : [];
+  return rows
+    .map((repository, index) => {
+      const repoUrl = repository?.repo_url?.trim() || '';
+      const derivedAlias = index === 0
+        ? MAIN_REPOSITORY_ALIAS
+        : deriveRepositoryAlias(repoUrl);
+      return {
+        alias: (index === 0 ? MAIN_REPOSITORY_ALIAS : repository?.alias?.trim() || derivedAlias),
+        repo_url: repoUrl,
+        default_branch: repository?.default_branch?.trim() || 'main',
+      };
+    })
+    .filter((repository) => repository.repo_url);
+}
+
+function repositorySummary(project) {
+  const repositories = Array.isArray(project.repositories) ? project.repositories : [];
+  if (repositories.length <= 1) {
+    return null;
+  }
+  const aliases = repositories.map((repository) => repository.alias).filter(Boolean);
+  return `repositories: ${aliases.join(' + ')}`;
+}
 
 export default function Projects() {
   const { user } = useAuth();
@@ -52,6 +104,9 @@ export default function Projects() {
   const openCreate = () => {
     setEditingProject(null);
     form.resetFields();
+    form.setFieldsValue({
+      repositories: repositoriesForForm({ repo_url: '', default_branch: 'main' }),
+    });
     if (!canAssignTeam && lockedTeamId) {
       form.setFieldsValue({ team_id: lockedTeamId });
     }
@@ -72,8 +127,7 @@ export default function Projects() {
     form.setFieldsValue({
       name: project.name,
       description: project.description || '',
-      repo_url: project.repo_url,
-      default_branch: project.default_branch,
+      repositories: repositoriesForForm(project),
       team_id: project.team_id || undefined,
     });
     setIsModalOpen(true);
@@ -83,16 +137,16 @@ export default function Projects() {
     try {
       const values = await form.validateFields();
       setSubmitting(true);
+      const repositories = normalizeRepositories(values);
+      const primaryRepository = repositories.find((repository) => repository.alias === MAIN_REPOSITORY_ALIAS) || repositories[0];
       const payload = {
         name: values.name?.trim(),
         description: values.description?.trim() || '',
-        repo_url: values.repo_url?.trim(),
+        repo_url: primaryRepository?.repo_url,
+        default_branch: primaryRepository?.default_branch || 'main',
         team_id: values.team_id || undefined,
+        repositories,
       };
-      const trimmedBranch = values.default_branch?.trim();
-      if (trimmedBranch) {
-        payload.default_branch = trimmedBranch;
-      }
 
       if (editingProject) {
         const response = await apiRequest(`/projects/${editingProject.id}`, {
@@ -255,6 +309,9 @@ export default function Projects() {
                   <div className="resource-card-description">{project.description}</div>
                 )}
                 <div className="resource-card-description mono project-repo-url">{project.repo_url}</div>
+                {repositorySummary(project) ? (
+                  <div className="resource-card-description mono project-repo-url">{repositorySummary(project)}</div>
+                ) : null}
                 <div className="resource-card-footer resource-card-footer-stack">
                   <span className="resource-canonical mono">team: {project.team_name || '—'}</span>
                   <span className="resource-canonical mono">branch: {project.default_branch}</span>
@@ -287,12 +344,80 @@ export default function Projects() {
             <Input />
           </Form.Item>
           <Form.Item
-            label="Repository URL"
-            name="repo_url"
-            rules={[{ required: true, message: 'Enter repository URL' }]}
+            label="Repositories"
+            required
             extra="If you use an SSH URL (git@...), SSH keys must be configured on the machine where runtime runs."
           >
-            <Input />
+            <Form.List name="repositories">
+              {(fields, { add, remove }) => (
+                <Space direction="vertical" size={12} style={{ display: 'flex' }}>
+                  {fields.map((field, index) => {
+                    const { key, ...fieldProps } = field;
+                    return (
+                      <div
+                        key={key}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'minmax(92px, 120px) minmax(0, 1fr) minmax(92px, 120px) 32px',
+                          gap: 8,
+                          alignItems: 'start',
+                        }}
+                      >
+                        <Form.Item
+                          {...fieldProps}
+                          name={[field.name, 'alias']}
+                          rules={[{ required: true, message: 'Alias is required' }]}
+                          style={{ marginBottom: 0 }}
+                        >
+                          <Input disabled={index === 0} placeholder="alias" />
+                        </Form.Item>
+                        <Form.Item
+                          {...fieldProps}
+                          name={[field.name, 'repo_url']}
+                          rules={[{ required: true, message: 'Enter repository URL' }]}
+                          style={{ marginBottom: 0 }}
+                        >
+                          <Input
+                            aria-label={index === 0 ? 'Repository URL' : `Repository URL ${index + 1}`}
+                            placeholder="git@example.com:org/repo.git"
+                            onBlur={(event) => {
+                              if (index === 0) {
+                                return;
+                              }
+                              const currentAlias = form.getFieldValue(['repositories', field.name, 'alias']);
+                              if (!currentAlias) {
+                                form.setFieldValue(['repositories', field.name, 'alias'], deriveRepositoryAlias(event.target.value));
+                              }
+                            }}
+                          />
+                        </Form.Item>
+                        <Form.Item
+                          {...fieldProps}
+                          name={[field.name, 'default_branch']}
+                          style={{ marginBottom: 0 }}
+                        >
+                          <Input aria-label={index === 0 ? 'Default branch' : `Default branch ${index + 1}`} placeholder="main" />
+                        </Form.Item>
+                        <Button
+                          type="text"
+                          icon={<MinusCircleOutlined />}
+                          disabled={index === 0}
+                          aria-label={`Remove repository ${index + 1}`}
+                          onClick={() => remove(field.name)}
+                        />
+                      </div>
+                    );
+                  })}
+                  <Button
+                    type="dashed"
+                    icon={<PlusOutlined />}
+                    onClick={() => add({ alias: '', repo_url: '', default_branch: 'main' })}
+                  >
+                    Repository
+                  </Button>
+                </Space>
+              )}
+            </Form.List>
           </Form.Item>
           <Form.Item label="Description (optional)" name="description">
             <TextArea rows={3} />
@@ -307,9 +432,6 @@ export default function Projects() {
               disabled={!canAssignTeam}
               placeholder="Select team"
             />
-          </Form.Item>
-          <Form.Item label="Default branch" name="default_branch">
-            <Input placeholder="main" />
           </Form.Item>
         </Form>
       </Modal>

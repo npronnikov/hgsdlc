@@ -58,6 +58,32 @@ describe('ProjectSettings', () => {
   beforeEach(() => {
     apiRequest.mockReset();
     apiRequest.mockImplementation(async (path, options) => {
+      if (path === '/projects/project-1' && !options) {
+        return {
+          id: 'project-1',
+          name: 'Runtime Project',
+          description: '',
+          repo_url: 'https://example.com/main.git',
+          default_branch: 'main',
+          team_id: 'team-1',
+          resource_version: 7,
+          repositories: [{
+            alias: 'main',
+            repo_url: 'https://example.com/main.git',
+            default_branch: 'main',
+          }],
+        };
+      }
+      if (path === '/projects/project-1' && options?.method === 'PATCH') {
+        return {
+          id: 'project-1',
+          name: 'Runtime Project',
+          description: '',
+          team_id: 'team-1',
+          resource_version: 8,
+          ...JSON.parse(options.body),
+        };
+      }
       if (path === '/projects/project-1/publication-templates' && !options) {
         return {
           project_id: 'project-1',
@@ -123,5 +149,46 @@ describe('ProjectSettings', () => {
     expect(await screen.findByRole('heading', { name: 'Project rules' })).toBeInTheDocument();
     expect(await screen.findByDisplayValue('# Team rules')).toBeInTheDocument();
     expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/rules');
+  });
+
+  it('saves project repositories from settings', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole('heading', { name: 'Commit message templates' });
+    await user.click(screen.getByText('Repositories'));
+
+    expect(await screen.findByDisplayValue('https://example.com/main.git')).toBeInTheDocument();
+
+    await user.click(screen.getByText('Repository').closest('button'));
+    await user.type(screen.getByLabelText('Repository URL 2'), 'git@example.com:org/api.git');
+    await user.tab();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/projects/project-1', expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: 'Runtime Project',
+          description: '',
+          repo_url: 'https://example.com/main.git',
+          default_branch: 'main',
+          team_id: 'team-1',
+          resource_version: 7,
+          repositories: [
+            {
+              alias: 'main',
+              repo_url: 'https://example.com/main.git',
+              default_branch: 'main',
+            },
+            {
+              alias: 'api',
+              repo_url: 'git@example.com:org/api.git',
+              default_branch: 'main',
+            },
+          ],
+        }),
+      }));
+    });
   });
 });

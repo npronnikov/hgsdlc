@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Button, Form, Space, Spin, Tag } from 'antd';
+import { Button, Form, Input, Space, Spin, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
+import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
@@ -11,6 +12,10 @@ import ProjectRules from './ProjectRules.jsx';
 
 const PROJECT_SETTINGS_SECTIONS = [
   {
+    key: 'Repositories',
+    desc: 'Source repositories available to flows and runtime workspaces.',
+  },
+  {
     key: 'Commit message templates',
     desc: 'Publication and human approval commit templates for this project.',
   },
@@ -20,8 +25,10 @@ const PROJECT_SETTINGS_SECTIONS = [
   },
 ];
 
+const REPOSITORIES_SECTION = 'Repositories';
 const COMMIT_TEMPLATES_SECTION = 'Commit message templates';
 const PROJECT_RULES_SECTION = 'Project rules';
+const MAIN_REPOSITORY_ALIAS = 'main';
 
 const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },
@@ -42,6 +49,122 @@ function SettingSection({ title, desc, children, last }) {
         {children}
       </div>
     </div>
+  );
+}
+
+function deriveRepositoryAlias(repoUrl) {
+  const normalized = String(repoUrl || '').trim().replace(/\\/g, '/');
+  const tail = normalized.split(/[/:]/).filter(Boolean).pop() || '';
+  return tail
+    .replace(/\.git$/i, '')
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function repositoriesForForm(project) {
+  const repositories = Array.isArray(project?.repositories) && project.repositories.length > 0
+    ? project.repositories
+    : [{
+        alias: MAIN_REPOSITORY_ALIAS,
+        repo_url: project?.repo_url || '',
+        default_branch: project?.default_branch || 'main',
+      }];
+  return repositories.map((repository, index) => ({
+    alias: repository.alias || (index === 0 ? MAIN_REPOSITORY_ALIAS : ''),
+    repo_url: repository.repo_url || '',
+    default_branch: repository.default_branch || project?.default_branch || 'main',
+  }));
+}
+
+function normalizeRepositories(values) {
+  const rows = Array.isArray(values.repositories) ? values.repositories : [];
+  return rows
+    .map((repository, index) => {
+      const repoUrl = repository?.repo_url?.trim() || '';
+      const derivedAlias = index === 0
+        ? MAIN_REPOSITORY_ALIAS
+        : deriveRepositoryAlias(repoUrl);
+      return {
+        alias: (index === 0 ? MAIN_REPOSITORY_ALIAS : repository?.alias?.trim() || derivedAlias),
+        repo_url: repoUrl,
+        default_branch: repository?.default_branch?.trim() || 'main',
+      };
+    })
+    .filter((repository) => repository.repo_url);
+}
+
+function RepositoryFormList({ form }) {
+  return (
+    <Form.List name="repositories">
+      {(fields, { add, remove }) => (
+        <Space direction="vertical" size={12} style={{ display: 'flex' }}>
+          {fields.map((field, index) => {
+            const { key, ...fieldProps } = field;
+            return (
+              <div
+                key={key}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(92px, 120px) minmax(0, 1fr) minmax(92px, 120px) 32px',
+                  gap: 8,
+                  alignItems: 'start',
+                }}
+              >
+                <Form.Item
+                  {...fieldProps}
+                  name={[field.name, 'alias']}
+                  rules={[{ required: true, message: 'Alias is required' }]}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Input disabled={index === 0} placeholder="alias" />
+                </Form.Item>
+                <Form.Item
+                  {...fieldProps}
+                  name={[field.name, 'repo_url']}
+                  rules={[{ required: true, message: 'Enter repository URL' }]}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Input
+                    aria-label={index === 0 ? 'Repository URL' : `Repository URL ${index + 1}`}
+                    placeholder="git@example.com:org/repo.git"
+                    onBlur={(event) => {
+                      if (index === 0) {
+                        return;
+                      }
+                      const currentAlias = form.getFieldValue(['repositories', field.name, 'alias']);
+                      if (!currentAlias) {
+                        form.setFieldValue(['repositories', field.name, 'alias'], deriveRepositoryAlias(event.target.value));
+                      }
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item
+                  {...fieldProps}
+                  name={[field.name, 'default_branch']}
+                  style={{ marginBottom: 0 }}
+                >
+                  <Input aria-label={index === 0 ? 'Default branch' : `Default branch ${index + 1}`} placeholder="main" />
+                </Form.Item>
+                <Button
+                  type="text"
+                  icon={<MinusCircleOutlined />}
+                  disabled={index === 0}
+                  aria-label={`Remove repository ${index + 1}`}
+                  onClick={() => remove(field.name)}
+                />
+              </div>
+            );
+          })}
+          <Button
+            type="dashed"
+            icon={<PlusOutlined />}
+            onClick={() => add({ alias: '', repo_url: '', default_branch: 'main' })}
+          >
+            Repository
+          </Button>
+        </Space>
+      )}
+    </Form.List>
   );
 }
 
@@ -81,11 +204,13 @@ function TemplateEditor({ name, label, hint, isDefault, height = 170, monacoThem
 export default function ProjectSettings() {
   const { projectId } = useParams();
   const [form] = Form.useForm();
+  const [repositoryForm] = Form.useForm();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
-  const [activeSection, setActiveSection] = useState(PROJECT_SETTINGS_SECTIONS[0].key);
+  const [activeSection, setActiveSection] = useState(COMMIT_TEMPLATES_SECTION);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [project, setProject] = useState(null);
   const [defaultFlags, setDefaultFlags] = useState({
     publish_commit_message_template: true,
     publish_pr_title_template: true,
@@ -94,16 +219,24 @@ export default function ProjectSettings() {
   });
   const sectionMeta = PROJECT_SETTINGS_SECTIONS.find((section) => section.key === activeSection);
   const isCommitTemplatesSection = activeSection === COMMIT_TEMPLATES_SECTION;
+  const isRepositoriesSection = activeSection === REPOSITORIES_SECTION;
 
   useEffect(() => {
     let active = true;
-    const loadTemplates = async () => {
+    const loadSettings = async () => {
       setLoading(true);
       try {
-        const data = await apiRequest(`/projects/${projectId}/publication-templates`);
+        const [projectData, data] = await Promise.all([
+          apiRequest(`/projects/${projectId}`),
+          apiRequest(`/projects/${projectId}/publication-templates`),
+        ]);
         if (!active) {
           return;
         }
+        setProject(projectData);
+        repositoryForm.setFieldsValue({
+          repositories: repositoriesForForm(projectData),
+        });
         form.setFieldsValue({
           publish_commit_message_template: data?.publish_commit_message_template || '',
           publish_pr_title_template: data?.publish_pr_title_template || '',
@@ -126,11 +259,11 @@ export default function ProjectSettings() {
         }
       }
     };
-    loadTemplates();
+    loadSettings();
     return () => {
       active = false;
     };
-  }, [form, projectId]);
+  }, [form, projectId, repositoryForm]);
 
   const saveTemplates = async () => {
     try {
@@ -161,13 +294,51 @@ export default function ProjectSettings() {
     }
   };
 
+  const saveRepositories = async () => {
+    try {
+      const values = await repositoryForm.validateFields();
+      const repositories = normalizeRepositories(values);
+      const primaryRepository = repositories.find((repository) => repository.alias === MAIN_REPOSITORY_ALIAS) || repositories[0];
+      setSaving(true);
+      const saved = await apiRequest(`/projects/${projectId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: project?.name,
+          description: project?.description || '',
+          repo_url: primaryRepository?.repo_url,
+          default_branch: primaryRepository?.default_branch || 'main',
+          team_id: project?.team_id || undefined,
+          resource_version: project?.resource_version,
+          repositories,
+        }),
+      });
+      setProject(saved);
+      repositoryForm.setFieldsValue({
+        repositories: repositoriesForForm(saved),
+      });
+      message.success('Project repositories saved');
+    } catch (err) {
+      if (!err?.errorFields) {
+        message.errorFrom(err, 'Failed to save project repositories');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="settings-page">
       <HeaderActionsPortal>
-        {isCommitTemplatesSection ? (
+        {isRepositoriesSection || isCommitTemplatesSection ? (
           <div className="page-header page-header-controls">
             <Space>
-              <Button type="primary" onClick={saveTemplates} loading={saving}>Save</Button>
+              <Button
+                type="primary"
+                onClick={isRepositoriesSection ? saveRepositories : saveTemplates}
+                loading={saving}
+              >
+                Save
+              </Button>
             </Space>
           </div>
         ) : null}
@@ -191,6 +362,26 @@ export default function ProjectSettings() {
             <h1>{activeSection}</h1>
             <p>{sectionMeta?.desc}</p>
           </div>
+
+          {isRepositoriesSection ? (
+            loading ? (
+              <div style={{ minHeight: 260, display: 'grid', placeItems: 'center' }}>
+                <Spin />
+              </div>
+            ) : (
+              <Form form={repositoryForm} layout="vertical">
+                <SettingSection title="Runtime repositories" desc="The main repository is used for legacy flows; additional aliases can be referenced as alias:path in multirepo flows." last>
+                  <Form.Item
+                    label="Repositories"
+                    required
+                    extra="The first row is always alias main. Additional repository aliases are derived from URL when left blank."
+                  >
+                    <RepositoryFormList form={repositoryForm} />
+                  </Form.Item>
+                </SettingSection>
+              </Form>
+            )
+          ) : null}
 
           {isCommitTemplatesSection ? (
             loading ? (

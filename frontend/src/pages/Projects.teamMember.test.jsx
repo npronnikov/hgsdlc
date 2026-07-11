@@ -58,6 +58,11 @@ describe('Projects team member create flow', () => {
           team_id: 'team-1',
           team_name: 'Alpha Team',
           default_branch: 'main',
+          repositories: [{
+            alias: 'main',
+            repo_url: 'https://example.com/team-member.git',
+            default_branch: 'main',
+          }],
           status: 'active',
         };
       }
@@ -90,7 +95,13 @@ describe('Projects team member create flow', () => {
           name: 'Team Member Project',
           description: '',
           repo_url: 'https://example.com/team-member.git',
+          default_branch: 'main',
           team_id: 'team-1',
+          repositories: [{
+            alias: 'main',
+            repo_url: 'https://example.com/team-member.git',
+            default_branch: 'main',
+          }],
         }),
       }));
     });
