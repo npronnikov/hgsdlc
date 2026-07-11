@@ -48,6 +48,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.id").exists())
                 .andExpect(jsonPath("$.data.default_branch").value("main"))
                 .andExpect(jsonPath("$.data.description").value("Test project description"))
+                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
+                .andExpect(jsonPath("$.data.repositories[0].repo_url").value("https://example.com/test.git"))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();

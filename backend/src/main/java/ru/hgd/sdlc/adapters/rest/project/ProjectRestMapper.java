@@ -6,17 +6,20 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
+import ru.hgd.sdlc.application.project.command.ProjectRepositoryCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectRulesCommand;
 import ru.hgd.sdlc.application.project.query.GetProjectAutonomyQuery;
 import ru.hgd.sdlc.application.project.query.GetProjectQuery;
 import ru.hgd.sdlc.application.project.query.ListProjectsQuery;
 import ru.hgd.sdlc.application.project.result.ProjectAutonomyResult;
+import ru.hgd.sdlc.application.project.result.ProjectRepositoryResult;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.team.Team;
 
+import java.util.List;
 import java.util.UUID;
 
 @Component
@@ -48,7 +51,8 @@ public class ProjectRestMapper {
                 request.description(),
                 request.repoUrl(),
                 request.defaultBranch(),
-                request.teamId()
+                request.teamId(),
+                toRepositoryCommands(request.repositories())
         );
     }
 
@@ -63,7 +67,8 @@ public class ProjectRestMapper {
                 request.repoUrl(),
                 request.defaultBranch(),
                 request.teamId(),
-                request.resourceVersion()
+                request.resourceVersion(),
+                toRepositoryCommandsOrNull(request.repositories())
         );
     }
 
@@ -101,7 +106,8 @@ public class ProjectRestMapper {
                 result.lastRunId(),
                 result.createdAt(),
                 result.updatedAt(),
-                result.resourceVersion()
+                result.resourceVersion(),
+                toRepositoryResponses(result.repositories())
         );
     }
 
@@ -118,7 +124,8 @@ public class ProjectRestMapper {
                 result.status().name().toLowerCase(),
                 result.lastRunId(),
                 result.updatedAt(),
-                result.resourceVersion()
+                result.resourceVersion(),
+                toRepositoryResponses(result.repositories())
         );
     }
 
@@ -136,7 +143,8 @@ public class ProjectRestMapper {
                 project.getLastRunId(),
                 project.getCreatedAt(),
                 project.getUpdatedAt(),
-                project.getResourceVersion()
+                project.getResourceVersion(),
+                List.of(toSyntheticMainRepositoryResponse(project))
         );
     }
 
@@ -153,7 +161,56 @@ public class ProjectRestMapper {
                 project.getStatus().name().toLowerCase(),
                 project.getLastRunId(),
                 project.getUpdatedAt(),
-                project.getResourceVersion()
+                project.getResourceVersion(),
+                List.of(toSyntheticMainRepositoryResponse(project))
+        );
+    }
+
+    private List<ProjectRepositoryCommand> toRepositoryCommands(List<ProjectRepositoryRequest> repositories) {
+        if (repositories == null) {
+            return List.of();
+        }
+        return repositories.stream()
+                .map(this::toRepositoryCommand)
+                .toList();
+    }
+
+    private List<ProjectRepositoryCommand> toRepositoryCommandsOrNull(List<ProjectRepositoryRequest> repositories) {
+        if (repositories == null) {
+            return null;
+        }
+        return toRepositoryCommands(repositories);
+    }
+
+    private ProjectRepositoryCommand toRepositoryCommand(ProjectRepositoryRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return new ProjectRepositoryCommand(request.alias(), request.repoUrl(), request.defaultBranch());
+    }
+
+    private List<ProjectRepositoryResponse> toRepositoryResponses(List<ProjectRepositoryResult> repositories) {
+        if (repositories == null) {
+            return List.of();
+        }
+        return repositories.stream()
+                .map(repo -> new ProjectRepositoryResponse(
+                        repo.id(),
+                        repo.alias(),
+                        repo.repoUrl(),
+                        repo.defaultBranch(),
+                        repo.primary()
+                ))
+                .toList();
+    }
+
+    private ProjectRepositoryResponse toSyntheticMainRepositoryResponse(Project project) {
+        return new ProjectRepositoryResponse(
+                null,
+                "main",
+                project.getRepoUrl(),
+                project.getDefaultBranch(),
+                true
         );
     }
 

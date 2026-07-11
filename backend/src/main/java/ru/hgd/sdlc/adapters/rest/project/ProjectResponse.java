@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.project;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 public record ProjectResponse(
@@ -17,6 +18,10 @@ public record ProjectResponse(
         @JsonProperty("last_run_id") UUID lastRunId,
         @JsonProperty("created_at") Instant createdAt,
         @JsonProperty("updated_at") Instant updatedAt,
-        @JsonProperty("resource_version") long resourceVersion
+        @JsonProperty("resource_version") long resourceVersion,
+        @JsonProperty("repositories") List<ProjectRepositoryResponse> repositories
 ) {
+    public ProjectResponse {
+        repositories = repositories == null ? List.of() : List.copyOf(repositories);
+    }
 }

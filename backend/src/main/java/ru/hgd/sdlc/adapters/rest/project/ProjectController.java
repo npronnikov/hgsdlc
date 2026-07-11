@@ -67,7 +67,14 @@ public class ProjectController {
         UUID resolvedTeamId = authorizationService.resolveProjectTeamIdForCreate(user, request == null ? null : request.teamId());
         ProjectCreateRequest effectiveRequest = request == null
                 ? null
-                : new ProjectCreateRequest(request.name(), request.description(), request.repoUrl(), request.defaultBranch(), resolvedTeamId);
+                : new ProjectCreateRequest(
+                        request.name(),
+                        request.description(),
+                        request.repoUrl(),
+                        request.defaultBranch(),
+                        resolvedTeamId,
+                        request.repositories()
+                );
         return mapper.toProjectResponse(projectCommandUseCase.create(mapper.toCreateProjectCommand(effectiveRequest)));
     }
 
