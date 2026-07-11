@@ -80,12 +80,14 @@ class HumanTakeoverServiceTest {
         auditTxService = Mockito.mock(AuditTxService.class);
         identityPort = Mockito.mock(IdentityPort.class);
         clockPort = Mockito.mock(ClockPort.class);
-        Mockito.when(gateApproveCommitService.commitApprove(
+        Mockito.when(gateApproveCommitService.commitApproveRepositories(
                 Mockito.any(RunEntity.class),
                 Mockito.any(GateInstanceEntity.class),
                 Mockito.any(),
                 Mockito.any()
-        )).thenReturn("approve-commit-sha");
+        )).thenReturn(List.of(new GateApproveCommitService.RepositoryCommitResult(
+                "main", "committed", "approve-commit-sha"
+        )));
 
         service = new HumanTakeoverService(
                 runRepository,
@@ -483,7 +485,9 @@ class HumanTakeoverServiceTest {
                 Mockito.eq("gate_approve_commit_created"),
                 Mockito.eq(ActorType.SYSTEM),
                 Mockito.eq("runtime"),
-                Mockito.argThat((payload) -> payload != null && payload.toString().contains("commit_sha"))
+                Mockito.argThat((payload) -> payload != null
+                        && payload.toString().contains("commit_sha")
+                        && payload.toString().contains("repositories"))
         );
     }
 

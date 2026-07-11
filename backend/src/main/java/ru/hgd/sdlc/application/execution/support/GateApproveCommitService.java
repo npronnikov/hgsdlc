@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -32,6 +33,28 @@ public class GateApproveCommitService {
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
     private final InstructionTemplateRenderer templateRenderer;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+
+    @Autowired
+    public GateApproveCommitService(
+            RunGitCommandRunner gitCommandRunner,
+            RunWorkspacePaths runWorkspacePaths,
+            SettingsService settingsService,
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            StepContextResolver stepContextResolver,
+            ObjectMapper objectMapper,
+            InstructionTemplateRenderer templateRenderer,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+    ) {
+        this.gitCommandRunner = gitCommandRunner;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.settingsService = settingsService;
+        this.projectPublicationTemplateService = projectPublicationTemplateService;
+        this.stepContextResolver = stepContextResolver;
+        this.objectMapper = objectMapper;
+        this.templateRenderer = templateRenderer;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+    }
 
     public GateApproveCommitService(
             RunGitCommandRunner gitCommandRunner,
@@ -42,13 +65,16 @@ public class GateApproveCommitService {
             ObjectMapper objectMapper,
             InstructionTemplateRenderer templateRenderer
     ) {
-        this.gitCommandRunner = gitCommandRunner;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.settingsService = settingsService;
-        this.projectPublicationTemplateService = projectPublicationTemplateService;
-        this.stepContextResolver = stepContextResolver;
-        this.objectMapper = objectMapper;
-        this.templateRenderer = templateRenderer;
+        this(
+                gitCommandRunner,
+                runWorkspacePaths,
+                settingsService,
+                projectPublicationTemplateService,
+                stepContextResolver,
+                objectMapper,
+                templateRenderer,
+                null
+        );
     }
 
     public String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
@@ -91,6 +117,85 @@ public class GateApproveCommitService {
             throw new ValidationException("Failed to resolve approve commit sha");
         }
         return commitSha.split("\\R", 2)[0].trim();
+    }
+
+    public List<RepositoryCommitResult> commitApproveRepositories(
+            RunEntity run,
+            GateInstanceEntity gate,
+            String comment,
+            String approverUsername
+    ) {
+        String normalizedComment = normalizeGateComment(comment);
+        String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername);
+        List<RepositoryCommitResult> results = new java.util.ArrayList<>();
+        Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime")
+                .resolve("gate-approve")
+                .resolve(gate.getId().toString());
+        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+            Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
+            Path workingDirectory = repository.root();
+            ensureGitIdentity(run.getId(), workingDirectory, repositoryOperationRoot);
+            String status = TextUtil.trimToNull(runGit(
+                    run.getId(),
+                    List.of("git", "status", "--porcelain"),
+                    workingDirectory,
+                    repositoryOperationRoot,
+                    "approve_status"
+            ).stdout());
+            if (status == null) {
+                results.add(new RepositoryCommitResult(repository.alias(), "skipped_clean", null));
+                continue;
+            }
+            ensureSuccess("git add -A", runGit(
+                    run.getId(),
+                    gitAddAllCommand(run, workingDirectory),
+                    workingDirectory,
+                    repositoryOperationRoot,
+                    "approve_add"
+            ));
+            ensureSuccess("git commit", runGit(
+                    run.getId(),
+                    List.of("git", "commit", "-m", message),
+                    workingDirectory,
+                    repositoryOperationRoot,
+                    "approve_commit"
+            ));
+            CommandResult shaResult = runGit(
+                    run.getId(),
+                    List.of("git", "rev-parse", "--verify", "HEAD"),
+                    workingDirectory,
+                    repositoryOperationRoot,
+                    "approve_rev_parse"
+            );
+            ensureSuccess("git rev-parse", shaResult);
+            String commitSha = TextUtil.trimToNull(shaResult.stdout());
+            if (commitSha == null) {
+                throw new ValidationException("Failed to resolve approve commit sha");
+            }
+            results.add(new RepositoryCommitResult(
+                    repository.alias(),
+                    "committed",
+                    commitSha.split("\\R", 2)[0].trim()
+            ));
+        }
+        return results;
+    }
+
+    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
+        if (runRepositoryWorkspaceService != null) {
+            return runRepositoryWorkspaceService.repositoriesForRun(run);
+        }
+        return List.of(new RunRepositoryWorkspace(
+                run.getId(),
+                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                runWorkspacePaths.resolveProjectRoot(run),
+                null,
+                run.getTargetBranch(),
+                run.getWorkBranch(),
+                run.getBaseHeadSha(),
+                true
+        ));
     }
 
     private List<String> gitAddAllCommand(RunEntity run, Path workingDirectory) {
@@ -237,5 +342,12 @@ public class GateApproveCommitService {
         String normalized = trimmed.replace("\r\n", "\n").replace('\r', '\n');
         normalized = TextUtil.truncate(normalized, MAX_GATE_COMMENT_LENGTH);
         return TextUtil.trimToNull(normalized);
+    }
+
+    public record RepositoryCommitResult(
+            String alias,
+            String status,
+            String commitSha
+    ) {
     }
 }

@@ -135,12 +135,17 @@ public class GateDecisionService {
         enforceBenchmarkGateManualDecisionAllowed(ctx.run(), user);
 
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        String approveCommitSha = gateApproveCommitService.commitApprove(
+        List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
                 ctx.run(),
                 ctx.gate(),
                 command.comment(),
                 user == null ? null : user.getUsername()
         );
+        String approveCommitSha = approveCommits.stream()
+                .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
+                .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
+                .findFirst()
+                .orElse(null);
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),
@@ -148,7 +153,16 @@ public class GateDecisionService {
                 "gate_approve_commit_created",
                 ActorType.SYSTEM,
                 "runtime",
-                jsonPayloads.mapOf("commit_sha", approveCommitSha)
+                jsonPayloads.mapOf(
+                        "commit_sha", approveCommitSha,
+                        "repositories", approveCommits.stream()
+                                .map(result -> jsonPayloads.mapOf(
+                                        "alias", result.alias(),
+                                        "status", result.status(),
+                                        "commit_sha", result.commitSha()
+                                ))
+                                .toList()
+                )
         );
         GateInstanceEntity updatedGate = gateTxService.approveGate(ctx.run().getId(), ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(), identityPort.resolveActorId(user),

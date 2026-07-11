@@ -37,6 +37,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -247,12 +248,17 @@ public class HumanTakeoverService {
             }
         }
 
-        String approveCommitSha = gateApproveCommitService.commitApprove(
+        List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
                 ctx.run(),
                 ctx.gate(),
                 command.comment(),
                 user == null ? null : user.getUsername()
         );
+        String approveCommitSha = approveCommits.stream()
+                .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
+                .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
+                .findFirst()
+                .orElse(null);
         auditTxService.appendAudit(
                 ctx.run().getId(),
                 ctx.gate().getNodeExecutionId(),
@@ -260,7 +266,16 @@ public class HumanTakeoverService {
                 "gate_approve_commit_created",
                 ActorType.SYSTEM,
                 "runtime",
-                jsonPayloads.mapOf("commit_sha", approveCommitSha)
+                jsonPayloads.mapOf(
+                        "commit_sha", approveCommitSha,
+                        "repositories", approveCommits.stream()
+                                .map(result -> jsonPayloads.mapOf(
+                                        "alias", result.alias(),
+                                        "status", result.status(),
+                                        "commit_sha", result.commitSha()
+                                ))
+                                .toList()
+                )
         );
         auditTxService.appendAudit(
                 ctx.run().getId(),
