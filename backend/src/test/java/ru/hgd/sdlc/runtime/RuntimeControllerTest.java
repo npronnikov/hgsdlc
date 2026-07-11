@@ -1127,7 +1127,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                     checkpoint_before_run: true
                     execution_context: []
                     instruction: |
-                      echo "ctrl test" >> README.md
+                      echo "ctrl test" >> main/README.md
                     produced_artifacts: []
                     expected_mutations:
                       - scope: project

@@ -70,6 +70,8 @@ public class RunLifecycleService {
     private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
     private final HookDispatchService hookDispatchService;
     private final AuthorizationService authorizationService;
+    private final RunRepositorySelectionService runRepositorySelectionService;
+    private final MultirepoFlowPathService multirepoFlowPathService;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -94,7 +96,9 @@ public class RunLifecycleService {
             ProjectRepository projectRepository,
             AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
             HookDispatchService hookDispatchService,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            RunRepositorySelectionService runRepositorySelectionService,
+            MultirepoFlowPathService multirepoFlowPathService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -119,6 +123,8 @@ public class RunLifecycleService {
         this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
         this.hookDispatchService = hookDispatchService;
         this.authorizationService = authorizationService;
+        this.runRepositorySelectionService = runRepositorySelectionService;
+        this.multirepoFlowPathService = multirepoFlowPathService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -161,6 +167,30 @@ public class RunLifecycleService {
         missingEnvVars.removeAll(providedEnvVars);
         if (!missingEnvVars.isEmpty()) {
             throw new ValidationException("Missing env variables: " + String.join(", ", missingEnvVars));
+        }
+        List<ru.hgd.sdlc.domain.project.ProjectRepositoryEntity> selectedRepositories =
+                runRepositorySelectionService.resolveSelectedRepositories(project.getId(), command.repositoryAliases());
+        Set<String> selectedAliases = selectedRepositories.stream()
+                .map(ru.hgd.sdlc.domain.project.ProjectRepositoryEntity::getAlias)
+                .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
+        Set<String> flowAliases = multirepoFlowPathService.extractProjectPathAliases(flowModel);
+
+        if (flowModel.isMultirepositoryEnabled()) {
+            Set<String> selectedAliasesForFlow = new TreeSet<>(selectedAliases);
+            if (!flowAliases.contains(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY)) {
+                selectedAliasesForFlow.remove(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY);
+            }
+            if (flowAliases.size() != selectedAliasesForFlow.size()) {
+                throw new ValidationException("selected repositories count must match flow repository aliases");
+            }
+            Map<String, String> mapping = command.repositoryAliasMapping();
+            if (flowAliases.equals(selectedAliasesForFlow) && mapping.isEmpty()) {
+                mapping = flowAliases.stream().collect(java.util.stream.Collectors.toMap(alias -> alias, alias -> alias));
+            }
+            multirepoFlowPathService.validateAliasMapping(flowAliases, selectedAliasesForFlow, mapping);
+            multirepoFlowPathService.applyAliasMappingAndNormalizeSnapshot(flowModel, mapping);
+        } else if (selectedAliases.size() > 1) {
+            throw new ValidationException("single-repository flow cannot launch with multiple repositories");
         }
 
         String normalizedBranch = createRunValidator.normalizeBranch(command.targetBranch());

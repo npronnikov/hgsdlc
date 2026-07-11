@@ -20,8 +20,48 @@ public record CreateRunCommand(
         List<RunOutboundHookEntry> outboundHooks,
         Boolean debugMode,
         UUID scheduleId,
-        Instant scheduledFor
+        Instant scheduledFor,
+        List<String> repositoryAliases,
+        Map<String, String> repositoryAliasMapping
 ) {
+    public CreateRunCommand(
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String featureRequest,
+            String launchSource,
+            String aiSessionMode,
+            String publishMode,
+            String gateMode,
+            String workBranch,
+            String prCommitStrategy,
+            Map<String, Object> env,
+            List<RunOutboundHookEntry> outboundHooks,
+            Boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor
+    ) {
+        this(
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                featureRequest,
+                launchSource,
+                aiSessionMode,
+                publishMode,
+                gateMode,
+                workBranch,
+                prCommitStrategy,
+                env,
+                outboundHooks,
+                debugMode,
+                scheduleId,
+                scheduledFor,
+                List.of(),
+                Map.of()
+        );
+    }
+
     public CreateRunCommand(
             UUID projectId,
             String targetBranch,
@@ -53,7 +93,9 @@ public record CreateRunCommand(
                 List.of(),
                 debugMode,
                 scheduleId,
-                scheduledFor
+                scheduledFor,
+                List.of(),
+                Map.of()
         );
     }
 
@@ -86,7 +128,9 @@ public record CreateRunCommand(
                 List.of(),
                 debugMode,
                 null,
-                null
+                null,
+                List.of(),
+                Map.of()
         );
     }
 
@@ -118,7 +162,9 @@ public record CreateRunCommand(
                 List.of(),
                 debugMode,
                 null,
-                null
+                null,
+                List.of(),
+                Map.of()
         );
     }
 
@@ -149,11 +195,15 @@ public record CreateRunCommand(
                 List.of(),
                 debugMode,
                 null,
-                null
+                null,
+                List.of(),
+                Map.of()
         );
     }
 
     public CreateRunCommand {
         outboundHooks = outboundHooks == null ? List.of() : List.copyOf(outboundHooks);
+        repositoryAliases = repositoryAliases == null ? List.of() : List.copyOf(repositoryAliases);
+        repositoryAliasMapping = repositoryAliasMapping == null ? Map.of() : Map.copyOf(repositoryAliasMapping);
     }
 }

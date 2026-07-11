@@ -193,7 +193,22 @@ public abstract class RuntimeIntegrationTestBase {
                 .createdAt(now)
                 .updatedAt(now)
                 .build();
-        return projectRepository.save(project);
+        Project saved = projectRepository.save(project);
+        jdbcTemplate.update(
+                """
+                INSERT INTO project_repositories (
+                    id, project_id, alias, repo_url, default_branch, primary_repo, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'main', ?, ?, TRUE, ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                saved.getId(),
+                saved.getRepoUrl(),
+                saved.getDefaultBranch(),
+                saved.getCreatedAt(),
+                saved.getUpdatedAt()
+        );
+        return saved;
     }
 
     protected Team createTeam(String name) {

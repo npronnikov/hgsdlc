@@ -39,7 +39,9 @@ public class RuntimeRestMapper {
                         .toList(),
                 request.debugMode(),
                 null,
-                null
+                null,
+                request.repositoryAliases(),
+                request.repositoryAliasMapping()
         );
     }
 

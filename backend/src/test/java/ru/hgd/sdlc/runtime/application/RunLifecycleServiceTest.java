@@ -20,6 +20,8 @@ import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.FlowSnapshotPathNormalizer;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
+import ru.hgd.sdlc.application.execution.support.RunRepositorySelectionService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
@@ -48,6 +50,7 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -82,6 +85,8 @@ class RunLifecycleServiceTest {
     private RunWorkspacePaths runWorkspacePaths;
     private WorkspaceFs workspaceFs;
     private ClockPort clockPort;
+    private RunRepositorySelectionService runRepositorySelectionService;
+    private MultirepoFlowPathService multirepoFlowPathService;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -106,6 +111,8 @@ class RunLifecycleServiceTest {
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         workspaceFs = Mockito.mock(WorkspaceFs.class);
         clockPort = Mockito.mock(ClockPort.class);
+        runRepositorySelectionService = Mockito.mock(RunRepositorySelectionService.class);
+        multirepoFlowPathService = Mockito.mock(MultirepoFlowPathService.class);
 
         service = new RunLifecycleService(
                 runRepository,
@@ -130,8 +137,20 @@ class RunLifecycleServiceTest {
                 projectRepository,
                 new AiInstructionEnvVarScanner(),
                 Mockito.mock(HookDispatchService.class),
-                authorizationService
+                authorizationService,
+                runRepositorySelectionService,
+                multirepoFlowPathService
         );
+        Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
+                .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
+                        .id(UUID.randomUUID())
+                        .projectId(invocation.getArgument(0))
+                        .alias("main")
+                        .repoUrl("https://git.example.com/repo.git")
+                        .defaultBranch("main")
+                        .primaryRepo(true)
+                        .build()));
+        Mockito.when(multirepoFlowPathService.extractProjectPathAliases(Mockito.any())).thenReturn(java.util.Set.of());
     }
 
     @Test
