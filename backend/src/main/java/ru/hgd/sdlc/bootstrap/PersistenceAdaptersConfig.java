@@ -21,6 +21,8 @@ import ru.hgd.sdlc.adapters.persistence.execution.*;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
@@ -43,6 +45,7 @@ import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
@@ -115,6 +118,13 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
+    public ProjectRepositoryRefRepository projectRepositoryRefRepository(
+            ProjectRepositoryRefJpaRepository projectRepository
+    ) {
+        return new ProjectRepositoryRefRepositoryImpl(projectRepository);
+    }
+
+    @Bean
     public TeamRepository teamRepository(TeamJpaRepository teamRepository) {
         return new TeamRepositoryImpl(teamRepository);
     }
@@ -148,6 +158,11 @@ public class PersistenceAdaptersConfig {
     @Bean
     public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository) {
         return new RunRepositoryImpl(runRepository);
+    }
+
+    @Bean
+    public RunRepositoryRepository runRepositoryRepository(RunRepositoryJpaRepository runRepository) {
+        return new RunRepositoryRepositoryImpl(runRepository);
     }
 
     @Bean
