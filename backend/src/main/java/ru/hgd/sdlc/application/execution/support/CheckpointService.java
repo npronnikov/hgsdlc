@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -19,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Component
 public class CheckpointService {
@@ -30,6 +32,29 @@ public class CheckpointService {
     private final SettingsService settingsService;
     private final ClockPort clockPort;
     private final JsonPayloads jsonPayloads;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+
+    @Autowired
+    public CheckpointService(
+            RunGitCommandRunner gitCommandRunner,
+            NodeExecutionTxService nodeExecutionTxService,
+            AuditTxService auditTxService,
+            RunWorkspacePaths runWorkspacePaths,
+            SettingsService settingsService,
+            ClockPort clockPort,
+            JsonPayloads jsonPayloads,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+    ) {
+        this.gitCommandRunner = gitCommandRunner;
+        this.nodeExecutionTxService = nodeExecutionTxService;
+        this.auditTxService = auditTxService;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.settingsService = settingsService;
+        this.clockPort = clockPort;
+        this.jsonPayloads = jsonPayloads;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+    }
+
     public CheckpointService(
             RunGitCommandRunner gitCommandRunner,
             NodeExecutionTxService nodeExecutionTxService,
@@ -39,13 +64,16 @@ public class CheckpointService {
             ClockPort clockPort,
             JsonPayloads jsonPayloads
     ) {
-        this.gitCommandRunner = gitCommandRunner;
-        this.nodeExecutionTxService = nodeExecutionTxService;
-        this.auditTxService = auditTxService;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.settingsService = settingsService;
-        this.clockPort = clockPort;
-        this.jsonPayloads = jsonPayloads;
+        this(
+                gitCommandRunner,
+                nodeExecutionTxService,
+                auditTxService,
+                runWorkspacePaths,
+                settingsService,
+                clockPort,
+                jsonPayloads,
+                null
+        );
     }
 
     public void takePreAttemptCheckpoint(RunEntity run, NodeExecutionEntity execution) {
@@ -54,38 +82,54 @@ public class CheckpointService {
             return;
         }
         try {
-            Path operationRoot = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
-            Path workingDirectory = runWorkspacePaths.resolveProjectRoot(run);
-            ensureGitRepository(run, execution, workingDirectory, operationRoot);
-            configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
+            Path nodeOperationRoot = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
+            List<Map<String, Object>> repositories = new ArrayList<>();
+            String primaryCheckpointSha = null;
+            String primaryCheckpointRef = null;
+            boolean anyCreatedNow = false;
+            for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+                Path operationRoot = nodeOperationRoot.resolve("checkpoint-" + repository.alias());
+                Path workingDirectory = repository.root();
+                ensureOperationRoot(operationRoot);
+                ensureGitRepository(run, execution, workingDirectory, operationRoot);
+                configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
 
-            String checkpointRef = checkpointRef(run, execution);
-            String checkpointSha = resolveCheckpointRefSha(run, execution, checkpointRef, workingDirectory, operationRoot);
-            boolean createdNow = false;
-            if (checkpointSha == null) {
-                checkpointSha = createHiddenCheckpointCommit(run, execution, checkpointRef, workingDirectory, operationRoot);
-                createdNow = true;
+                String checkpointRef = checkpointRef(run, execution, repository.alias());
+                String checkpointSha = resolveCheckpointRefSha(run, execution, checkpointRef, workingDirectory, operationRoot);
+                boolean createdNow = false;
+                if (checkpointSha == null) {
+                    checkpointSha = createHiddenCheckpointCommit(
+                            run, execution, checkpointRef, workingDirectory, operationRoot);
+                    createdNow = true;
+                }
+                anyCreatedNow = anyCreatedNow || createdNow;
+                if (repository.primary()) {
+                    primaryCheckpointSha = checkpointSha;
+                    primaryCheckpointRef = checkpointRef;
+                }
+                repositories.add(jsonPayloads.mapOf(
+                        "alias", repository.alias(),
+                        "pre_attempt_sha", checkpointSha,
+                        "checkpoint_ref", checkpointRef,
+                        "created", createdNow
+                ));
             }
 
             nodeExecutionTxService.markNodeExecutionPreAttempt(
                     run.getId(),
                     execution.getId(),
-                    checkpointSha,
-                    checkpointRef,
+                    primaryCheckpointSha,
+                    primaryCheckpointRef,
                     clockPort.now()
             );
             auditTxService.appendAudit(
                     run.getId(),
                     execution.getId(),
                     null,
-                    createdNow ? "checkpoint_created" : "checkpoint_loaded",
+                    anyCreatedNow ? "checkpoint_created" : "checkpoint_loaded",
                     ActorType.SYSTEM,
                     "runtime",
-                    jsonPayloads.mapOf(
-                            "pre_attempt_sha", checkpointSha,
-                            "checkpoint_ref", checkpointRef,
-                            "created", createdNow
-                    )
+                    jsonPayloads.mapOf("repositories", repositories)
             );
         } catch (ValidationException ex) {
             throw checkpointCreationFailure(ex.getMessage(), ex);
@@ -93,7 +137,40 @@ public class CheckpointService {
     }
 
     private String checkpointRef(RunEntity run, NodeExecutionEntity execution) {
-        return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId() + "/base";
+        return checkpointRef(run, execution, RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG);
+    }
+
+    private String checkpointRef(RunEntity run, NodeExecutionEntity execution, String repositoryAlias) {
+        return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
+                + "/" + repositoryAlias + "/base";
+    }
+
+    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
+        if (runRepositoryWorkspaceService != null) {
+            return runRepositoryWorkspaceService.repositoriesForRun(run);
+        }
+        return List.of(new RunRepositoryWorkspace(
+                run.getId(),
+                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                runWorkspacePaths.resolveProjectRoot(run),
+                null,
+                run.getTargetBranch(),
+                run.getWorkBranch(),
+                run.getBaseHeadSha(),
+                true
+        ));
+    }
+
+    private void ensureOperationRoot(Path operationRoot) {
+        try {
+            Files.createDirectories(operationRoot);
+        } catch (IOException ex) {
+            throw new RunStepService.NodeFailureException(
+                    "CHECKPOINT_CREATION_FAILED",
+                    "Failed to prepare checkpoint operation directory",
+                    false
+            );
+        }
     }
 
     private String resolveCheckpointRefSha(

@@ -112,7 +112,7 @@ class CheckpointServiceQuarantineTest {
 
         service.takePreAttemptCheckpoint(run, execution);
 
-        String ref = "refs/hgdlc/checkpoints/" + run.getId() + "/draft/base";
+        String ref = "refs/hgdlc/checkpoints/" + run.getId() + "/draft/main/base";
         String tree = gitOutput(repo, "ls-tree", "-r", "--name-only", ref);
         org.junit.jupiter.api.Assertions.assertTrue(tree.contains(".qwen/settings.json"));
     }

@@ -1,15 +1,19 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -24,6 +28,25 @@ public class RevisitWorkspaceService {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final JsonPayloads jsonPayloads;
+    private final AuditTxService auditTxService;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+
+    @Autowired
+    public RevisitWorkspaceService(
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            RunGitCommandRunner gitCommandRunner,
+            RunWorkspacePaths runWorkspacePaths,
+            JsonPayloads jsonPayloads,
+            AuditTxService auditTxService,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+    ) {
+        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.gitCommandRunner = gitCommandRunner;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.jsonPayloads = jsonPayloads;
+        this.auditTxService = auditTxService;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+    }
 
     public RevisitWorkspaceService(
             ExecutionNodeExecutionRepository nodeExecutionRepository,
@@ -31,10 +54,14 @@ public class RevisitWorkspaceService {
             RunWorkspacePaths runWorkspacePaths,
             JsonPayloads jsonPayloads
     ) {
-        this.nodeExecutionRepository = nodeExecutionRepository;
-        this.gitCommandRunner = gitCommandRunner;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.jsonPayloads = jsonPayloads;
+        this(
+                nodeExecutionRepository,
+                gitCommandRunner,
+                runWorkspacePaths,
+                jsonPayloads,
+                null,
+                null
+        );
     }
 
     public RevisitWorkspaceResult apply(
@@ -95,11 +122,9 @@ public class RevisitWorkspaceService {
         Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve(".runtime")
                 .resolve("revisit-reset");
-        Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
 
-        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_pre_restore_clean");
-        restoreWorkspaceFromCheckpoint(run, preAttemptSha, workingDirectory, operationRoot, targetNodeId);
-        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_clean");
+        List<java.util.Map<String, Object>> restoredRepositories = restoreRepositoriesFromCheckpoint(
+                run, targetExecution, preAttemptSha, checkpointRef, operationRoot, targetNodeId);
 
         List<NodeExecutionEntity> downstreamExecutions = findDownstreamExecutions(
                 run.getId(),
@@ -110,19 +135,7 @@ public class RevisitWorkspaceService {
         List<UUID> invalidatedExecutionIds = new ArrayList<>();
         if (!downstreamExecutions.isEmpty()) {
             for (NodeExecutionEntity downstreamExecution : downstreamExecutions) {
-                String downstreamRef = TextUtil.trimToNull(downstreamExecution.getCheckpointRef());
-                if (downstreamRef == null) {
-                    downstreamRef = "refs/hgdlc/checkpoints/" + run.getId()
-                            + "/" + downstreamExecution.getNodeId() + "/base";
-                }
-                deleteHiddenCheckpointRefIfExists(
-                        run.getId(),
-                        downstreamRef,
-                        workingDirectory,
-                        operationRoot,
-                        preAttemptSha,
-                        targetNodeId
-                );
+                deleteDownstreamCheckpointRefs(run, downstreamExecution, operationRoot, preAttemptSha, targetNodeId);
                 downstreamExecution.setPreAttemptSha(null);
                 downstreamExecution.setCheckpointRef(null);
                 downstreamExecution.setPreAttemptCreatedAt(null);
@@ -131,6 +144,7 @@ public class RevisitWorkspaceService {
             }
             nodeExecutionRepository.saveAll(downstreamExecutions);
         }
+        appendRestoreAudit(run, targetExecution.getId(), targetNodeId, restoredRepositories);
 
         return new RevisitWorkspaceResult(
                 preAttemptSha,
@@ -161,11 +175,9 @@ public class RevisitWorkspaceService {
         Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve(".runtime")
                 .resolve("revisit-reset");
-        Path workingDirectory = runWorkspacePaths.resolveProjectScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
 
-        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_pre_restore_clean");
-        restoreWorkspaceFromCheckpoint(run, preAttemptSha, workingDirectory, operationRoot, targetNodeId);
-        cleanUntrackedProjectFiles(run, preAttemptSha, targetNodeId, workingDirectory, operationRoot, "revisit_clean");
+        List<java.util.Map<String, Object>> restoredRepositories = restoreRepositoriesFromCheckpoint(
+                run, targetExecution, preAttemptSha, checkpointRef, operationRoot, targetNodeId);
 
         List<NodeExecutionEntity> downstreamExecutions = findDownstreamExecutions(
                 run.getId(),
@@ -176,23 +188,12 @@ public class RevisitWorkspaceService {
         List<UUID> invalidatedExecutionIds = new ArrayList<>();
         if (!downstreamExecutions.isEmpty()) {
             for (NodeExecutionEntity downstreamExecution : downstreamExecutions) {
-                String downstreamRef = TextUtil.trimToNull(downstreamExecution.getCheckpointRef());
-                if (downstreamRef == null) {
-                    downstreamRef = "refs/hgdlc/checkpoints/" + run.getId()
-                            + "/" + downstreamExecution.getNodeId() + "/base";
-                }
-                deleteHiddenCheckpointRefIfExists(
-                        run.getId(),
-                        downstreamRef,
-                        workingDirectory,
-                        operationRoot,
-                        preAttemptSha,
-                        targetNodeId
-                );
+                deleteDownstreamCheckpointRefs(run, downstreamExecution, operationRoot, preAttemptSha, targetNodeId);
                 invalidatedExecutionIds.add(downstreamExecution.getId());
                 invalidatedNodeIds.add(downstreamExecution.getNodeId());
             }
         }
+        appendRestoreAudit(run, targetExecution.getId(), targetNodeId, restoredRepositories);
 
         return new PreparedRevisit(
                 preAttemptSha,
@@ -200,6 +201,136 @@ public class RevisitWorkspaceService {
                 invalidatedExecutionIds,
                 List.copyOf(invalidatedNodeIds)
         );
+    }
+
+    private List<java.util.Map<String, Object>> restoreRepositoriesFromCheckpoint(
+            RunEntity run,
+            NodeExecutionEntity targetExecution,
+            String primaryPreAttemptSha,
+            String primaryCheckpointRef,
+            Path operationRoot,
+            String targetNodeId
+    ) {
+        List<java.util.Map<String, Object>> result = new ArrayList<>();
+        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+            Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
+            ensureOperationRoot(repositoryOperationRoot);
+            String checkpointRef = checkpointRefFor(run, targetExecution, repository, primaryCheckpointRef);
+            String restoreTarget = repository.primary() ? primaryPreAttemptSha : checkpointRef;
+            cleanUntrackedProjectFiles(
+                    run,
+                    restoreTarget,
+                    targetNodeId,
+                    repository.root(),
+                    repositoryOperationRoot,
+                    "revisit_pre_restore_clean"
+            );
+            restoreWorkspaceFromCheckpoint(run, restoreTarget, repository.root(), repositoryOperationRoot, targetNodeId);
+            cleanUntrackedProjectFiles(
+                    run,
+                    restoreTarget,
+                    targetNodeId,
+                    repository.root(),
+                    repositoryOperationRoot,
+                    "revisit_clean"
+            );
+            result.add(jsonPayloads.mapOf(
+                    "alias", repository.alias(),
+                    "pre_attempt_sha", restoreTarget,
+                    "checkpoint_ref", checkpointRef,
+                    "project_root", repository.root().toString()
+            ));
+        }
+        return result;
+    }
+
+    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
+        if (runRepositoryWorkspaceService != null) {
+            return runRepositoryWorkspaceService.repositoriesForRun(run);
+        }
+        return List.of(new RunRepositoryWorkspace(
+                run.getId(),
+                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                runWorkspacePaths.resolveProjectRoot(run),
+                null,
+                run.getTargetBranch(),
+                run.getWorkBranch(),
+                run.getBaseHeadSha(),
+                true
+        ));
+    }
+
+    private String checkpointRefFor(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            RunRepositoryWorkspace repository,
+            String primaryCheckpointRef
+    ) {
+        if (repository.primary() && TextUtil.trimToNull(primaryCheckpointRef) != null) {
+            return primaryCheckpointRef;
+        }
+        return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
+                + "/" + repository.alias() + "/base";
+    }
+
+    private void deleteDownstreamCheckpointRefs(
+            RunEntity run,
+            NodeExecutionEntity downstreamExecution,
+            Path operationRoot,
+            String preAttemptSha,
+            String targetNodeId
+    ) {
+        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+            String downstreamRef = checkpointRefFor(
+                    run,
+                    downstreamExecution,
+                    repository,
+                    TextUtil.trimToNull(downstreamExecution.getCheckpointRef())
+            );
+            deleteHiddenCheckpointRefIfExists(
+                    run.getId(),
+                    downstreamRef,
+                    repository.root(),
+                    operationRoot.resolve(repository.alias()),
+                    preAttemptSha,
+                    targetNodeId
+            );
+        }
+    }
+
+    private void appendRestoreAudit(
+            RunEntity run,
+            UUID executionId,
+            String targetNodeId,
+            List<java.util.Map<String, Object>> repositories
+    ) {
+        if (auditTxService == null) {
+            return;
+        }
+        auditTxService.appendAudit(
+                run.getId(),
+                executionId,
+                null,
+                "revisit_workspace_restored",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "target_node_id", targetNodeId,
+                        "repositories", repositories
+                )
+        );
+    }
+
+    private void ensureOperationRoot(Path operationRoot) {
+        try {
+            Files.createDirectories(operationRoot);
+        } catch (IOException ex) {
+            throw new RunStepService.NodeFailureException(
+                    "REVISIT_WORKSPACE_RESET_FAILED",
+                    "Failed to prepare revisit operation directory",
+                    false
+            );
+        }
     }
 
     private void restoreWorkspaceFromCheckpoint(
