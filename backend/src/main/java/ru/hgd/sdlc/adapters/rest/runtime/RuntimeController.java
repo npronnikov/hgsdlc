@@ -398,7 +398,20 @@ public class RuntimeController {
                 result.workspaceReady(),
                 result.changes().stream()
                         .map((c) -> new GitChangeResponse(
-                                c.path(), c.workspacePath(), c.status(), c.added(), c.removed(), c.binary(), c.produced()))
+                                c.repoAlias(), c.path(), c.workspacePath(), c.status(), c.added(), c.removed(), c.binary(), c.produced()))
+                        .toList(),
+                result.repositories().stream()
+                        .map(repository -> new RepositoryChangesResponse(
+                                repository.alias(),
+                                repository.changes().stream()
+                                        .map((c) -> new GitChangeResponse(
+                                                c.repoAlias(), c.path(), c.workspacePath(), c.status(),
+                                                c.added(), c.removed(), c.binary(), c.produced()))
+                                        .toList(),
+                                repository.filesChanged(),
+                                repository.addedLines(),
+                                repository.removedLines()
+                        ))
                         .toList(),
                 result.filesChanged(),
                 result.added(),
@@ -859,6 +872,7 @@ public class RuntimeController {
     }
 
     public record GitChangeResponse(
+            @JsonProperty("repo_alias") String repoAlias,
             @JsonProperty("path") String path,
             @JsonProperty("workspace_path") String workspacePath,
             @JsonProperty("status") String status,
@@ -866,6 +880,14 @@ public class RuntimeController {
             @JsonProperty("removed") int removed,
             @JsonProperty("is_binary") boolean binary,
             @JsonProperty("produced") boolean produced
+    ) {}
+
+    public record RepositoryChangesResponse(
+            @JsonProperty("alias") String alias,
+            @JsonProperty("changes") List<GitChangeResponse> changes,
+            @JsonProperty("files_changed") int filesChanged,
+            @JsonProperty("added_lines") int addedLines,
+            @JsonProperty("removed_lines") int removedLines
     ) {}
 
     public record GitSummaryResponse(
@@ -889,6 +911,7 @@ public class RuntimeController {
             @JsonProperty("gate_status") String gateStatus,
             @JsonProperty("status_label") String statusLabel,
             @JsonProperty("git_changes") List<GitChangeResponse> gitChanges,
+            @JsonProperty("repositories") List<RepositoryChangesResponse> repositories,
             @JsonProperty("run_scope_changes") List<RunScopeChangeResponse> runScopeChanges,
             @JsonProperty("git_summary") GitSummaryResponse gitSummary,
             @JsonProperty("focus_file_path") String focusFilePath,
@@ -929,6 +952,7 @@ public class RuntimeController {
             @JsonProperty("diff_base") String diffBase,
             @JsonProperty("workspace_ready") boolean workspaceReady,
             @JsonProperty("changes") List<GitChangeResponse> changes,
+            @JsonProperty("repositories") List<RepositoryChangesResponse> repositories,
             @JsonProperty("files_changed") int filesChanged,
             @JsonProperty("added") int added,
             @JsonProperty("removed") int removed,

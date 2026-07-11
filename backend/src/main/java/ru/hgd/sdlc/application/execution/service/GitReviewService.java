@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
@@ -11,8 +12,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
+import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -50,6 +54,30 @@ public class GitReviewService {
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final RunGitReviewCore gitReviewCore;
     private final WorkspacePort workspacePort;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+
+    @Autowired
+    public GitReviewService(
+            ExecutionRunRepository runRepository,
+            ExecutionGateInstanceRepository gateInstanceRepository,
+            ObjectMapper objectMapper,
+            RunWorkspacePaths runWorkspacePaths,
+            RunBranchSyncService runBranchSyncService,
+            ExecutionArtifactVersionRepository artifactVersionRepository,
+            RunGitReviewCore gitReviewCore,
+            WorkspacePort workspacePort,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+    ) {
+        this.runRepository = runRepository;
+        this.gateInstanceRepository = gateInstanceRepository;
+        this.objectMapper = objectMapper;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.runBranchSyncService = runBranchSyncService;
+        this.artifactVersionRepository = artifactVersionRepository;
+        this.gitReviewCore = gitReviewCore;
+        this.workspacePort = workspacePort;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+    }
 
     public GitReviewService(
             ExecutionRunRepository runRepository,
@@ -61,14 +89,17 @@ public class GitReviewService {
             RunGitReviewCore gitReviewCore,
             WorkspacePort workspacePort
     ) {
-        this.runRepository = runRepository;
-        this.gateInstanceRepository = gateInstanceRepository;
-        this.objectMapper = objectMapper;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.runBranchSyncService = runBranchSyncService;
-        this.artifactVersionRepository = artifactVersionRepository;
-        this.gitReviewCore = gitReviewCore;
-        this.workspacePort = workspacePort;
+        this(
+                runRepository,
+                gateInstanceRepository,
+                objectMapper,
+                runWorkspacePaths,
+                runBranchSyncService,
+                artifactVersionRepository,
+                gitReviewCore,
+                workspacePort,
+                null
+        );
     }
 
     @Transactional(readOnly = true)
@@ -81,9 +112,14 @@ public class GitReviewService {
         if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
             return collectTakeoverGateChanges(gate, run);
         }
-        List<GitChangeEntry> changes = listGitChanges(run);
+        List<RepositoryChangesResult> repositories = collectRepositoryChanges(
+                run,
+                new RunGitReviewCore.WorkingTreeBase("HEAD")
+        );
+        List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
         if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
             changes = excludeCurrentHumanInputEditableArtifacts(gate, changes);
+            repositories = RepositoryChangesResult.groupByRepository(changes);
         }
         String statusLabel = gate.getGateKind() == GateKind.HUMAN_INPUT ? "Awaiting input" : "Ready for review";
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
@@ -96,6 +132,7 @@ public class GitReviewService {
                 gate.getStatus().name().toLowerCase(Locale.ROOT),
                 statusLabel,
                 changes,
+                repositories,
                 extractRunScopeChanges(gate.getPayloadJson()),
                 changes.size(),
                 added,
@@ -274,10 +311,12 @@ public class GitReviewService {
         if (isRunScopeReviewPath(path)) {
             return buildRunScopeGateFile(gate, run, path);
         }
+        RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
         RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
                 run,
+                repositoryPath.repository(),
                 new RunGitReviewCore.WorkingTreeBase("HEAD"),
-                path
+                repositoryPath.repoRelativePath()
         );
         return new GateDiffResult(
                 gate.getId(),
@@ -340,34 +379,93 @@ public class GitReviewService {
 
     /** Working-tree changes against HEAD; used by gate review and gate payload building. */
     public List<GitChangeEntry> listGitChanges(RunEntity run) {
-        return gitReviewCore.listChanges(run, new RunGitReviewCore.WorkingTreeBase("HEAD"));
+        return flattenRepositoryChanges(collectRepositoryChanges(run, new RunGitReviewCore.WorkingTreeBase("HEAD")));
+    }
+
+    private List<RepositoryChangesResult> collectRepositoryChanges(RunEntity run, RunGitReviewCore.DiffBase base) {
+        return repositoriesForRun(run).stream()
+                .map(repository -> RepositoryChangesResult.from(
+                        repository.alias(),
+                        gitReviewCore.listChanges(run, repository, base)
+                ))
+                .toList();
+    }
+
+    private List<GitChangeEntry> flattenRepositoryChanges(List<RepositoryChangesResult> repositories) {
+        return repositories.stream()
+                .flatMap(repository -> repository.changes().stream())
+                .toList();
+    }
+
+    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
+        if (runRepositoryWorkspaceService != null) {
+            return runRepositoryWorkspaceService.repositoriesForRun(run);
+        }
+        return List.of(new RunRepositoryWorkspace(
+                run.getId(),
+                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                resolveProjectRoot(run),
+                null,
+                run.getTargetBranch(),
+                run.getWorkBranch(),
+                run.getBaseHeadSha(),
+                true
+        ));
+    }
+
+    private RepositoryPath resolveRepositoryPath(RunEntity run, String path) {
+        String normalized = TextUtil.trimToNull(path);
+        if (normalized == null) {
+            throw new ValidationException("path is required");
+        }
+        normalized = normalized.replace('\\', '/');
+        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        int slash = normalized.indexOf('/');
+        if (slash > 0) {
+            String alias = normalized.substring(0, slash);
+            RunRepositoryWorkspace repository = repositories.stream()
+                    .filter(candidate -> candidate.alias().equals(alias))
+                    .findFirst()
+                    .orElse(null);
+            if (repository != null) {
+                return new RepositoryPath(repository, normalized.substring(slash + 1));
+            }
+        }
+        RunRepositoryWorkspace primary = repositories.stream()
+                .filter(RunRepositoryWorkspace::primary)
+                .findFirst()
+                .orElse(repositories.getFirst());
+        return new RepositoryPath(primary, normalized);
     }
 
     private GateChangesResult collectTakeoverGateChanges(GateInstanceEntity gate, RunEntity run) {
         TakeoverMetadata metadata = parseTakeoverMetadata(gate);
         if (metadata.localMode()) {
-            List<GitChangeEntry> changes = gitReviewCore.listChanges(
+            List<RepositoryChangesResult> repositories = collectRepositoryChanges(
                     run,
                     new RunGitReviewCore.WorkingTreeBase(metadata.baseHeadSha())
             );
-            return buildTakeoverChangesResult(gate, run, changes, metadata.baseHeadSha(), null, "Review local takeover changes");
+            return buildTakeoverChangesResult(
+                    gate, run, repositories, metadata.baseHeadSha(), null, "Review local takeover changes");
         }
         TakeoverReviewState reviewState = fetchTakeoverReviewState(gate, run);
-        List<GitChangeEntry> changes = gitReviewCore.listChanges(
+        List<RepositoryChangesResult> repositories = collectRepositoryChanges(
                 run,
                 new RunGitReviewCore.RangeBase(reviewState.baseHeadSha(), reviewState.reviewHeadSha())
         );
-        return buildTakeoverChangesResult(gate, run, changes, reviewState.baseHeadSha(), reviewState.reviewHeadSha(), "Review human changes");
+        return buildTakeoverChangesResult(
+                gate, run, repositories, reviewState.baseHeadSha(), reviewState.reviewHeadSha(), "Review human changes");
     }
 
     private GateChangesResult buildTakeoverChangesResult(
             GateInstanceEntity gate,
             RunEntity run,
-            List<GitChangeEntry> changes,
+            List<RepositoryChangesResult> repositories,
             String baseHeadSha,
             String reviewHeadSha,
             String nonEmptyStatusLabel
     ) {
+        List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
         String focusFilePath = changes.stream()
@@ -383,6 +481,7 @@ public class GitReviewService {
                 gate.getStatus().name().toLowerCase(Locale.ROOT),
                 statusLabel,
                 changes,
+                repositories,
                 List.of(),
                 changes.size(),
                 added,
@@ -397,17 +496,21 @@ public class GitReviewService {
         TakeoverMetadata metadata = parseTakeoverMetadata(gate);
         RunGitReviewCore.FileDiff fileDiff;
         if (metadata.localMode()) {
+            RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
             fileDiff = gitReviewCore.buildFileDiff(
                     run,
+                    repositoryPath.repository(),
                     new RunGitReviewCore.WorkingTreeBase(metadata.baseHeadSha()),
-                    path
+                    repositoryPath.repoRelativePath()
             );
         } else {
             TakeoverReviewState reviewState = resolveTakeoverReviewState(gate, run, reviewHeadSha);
+            RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
             fileDiff = gitReviewCore.buildFileDiff(
                     run,
+                    repositoryPath.repository(),
                     new RunGitReviewCore.RangeBase(reviewState.baseHeadSha(), reviewState.reviewHeadSha()),
-                    path
+                    repositoryPath.repoRelativePath()
             );
         }
         return new GateDiffResult(
@@ -530,5 +633,10 @@ public class GitReviewService {
     private record TakeoverReviewState(
             String baseHeadSha,
             String reviewHeadSha
+    ) {}
+
+    private record RepositoryPath(
+            RunRepositoryWorkspace repository,
+            String repoRelativePath
     ) {}
 }

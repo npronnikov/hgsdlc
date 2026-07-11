@@ -196,14 +196,15 @@ public class RuntimeRestMapper {
                 result.gateStatus(),
                 result.statusLabel(),
                 result.gitChanges().stream()
-                        .map((item) -> new RuntimeController.GitChangeResponse(
-                                item.path(),
-                                item.workspacePath(),
-                                item.status(),
-                                item.added(),
-                                item.removed(),
-                                item.binary(),
-                                item.produced()
+                        .map(this::toGitChangeResponse)
+                        .toList(),
+                result.repositories().stream()
+                        .map(repository -> new RuntimeController.RepositoryChangesResponse(
+                                repository.alias(),
+                                repository.changes().stream().map(this::toGitChangeResponse).toList(),
+                                repository.filesChanged(),
+                                repository.addedLines(),
+                                repository.removedLines()
                         ))
                         .toList(),
                 result.runScopeChanges().stream()
@@ -223,6 +224,19 @@ public class RuntimeRestMapper {
                 result.focusFilePath(),
                 result.reviewBaseHeadSha(),
                 result.reviewHeadSha()
+        );
+    }
+
+    public RuntimeController.GitChangeResponse toGitChangeResponse(GitChangeEntry item) {
+        return new RuntimeController.GitChangeResponse(
+                item.repoAlias(),
+                item.path(),
+                item.workspacePath(),
+                item.status(),
+                item.added(),
+                item.removed(),
+                item.binary(),
+                item.produced()
         );
     }
 

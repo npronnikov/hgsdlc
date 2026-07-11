@@ -14,8 +14,32 @@ public record RunCodeChangesResult(
         String diffBase,
         boolean workspaceReady,
         List<GitChangeEntry> changes,
+        List<RepositoryChangesResult> repositories,
         int filesChanged,
         int added,
         int removed,
         boolean truncated
-) {}
+) {
+    public RunCodeChangesResult(
+            UUID runId,
+            String diffBase,
+            boolean workspaceReady,
+            List<GitChangeEntry> changes,
+            int filesChanged,
+            int added,
+            int removed,
+            boolean truncated
+    ) {
+        this(
+                runId,
+                diffBase,
+                workspaceReady,
+                changes,
+                RepositoryChangesResult.groupByRepository(changes),
+                filesChanged,
+                added,
+                removed,
+                truncated
+        );
+    }
+}

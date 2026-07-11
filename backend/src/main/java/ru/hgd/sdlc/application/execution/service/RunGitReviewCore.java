@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -88,10 +89,14 @@ public class RunGitReviewCore {
     // должен видеть рантайм-артефакты в ревью, просто они не попадут в его репозиторий на approve
     // (см. docs/superpowers/specs/2026-07-05-hgsdlc-visibility-produced-artifacts-design.md).
     public List<GitChangeEntry> listChanges(RunEntity run, DiffBase base) {
+        return listChanges(run, defaultRepositoryWorkspace(run), base);
+    }
+
+    public List<GitChangeEntry> listChanges(RunEntity run, RunRepositoryWorkspace repository, DiffBase base) {
         Set<String> producedSet = producedArtifactPaths.declaredForRun(run);
         return base instanceof RangeBase range
-                ? listRangeChanges(run, range.baseRef(), range.headRef(), producedSet)
-                : listWorkingTreeChanges(run, ((WorkingTreeBase) base).ref(), producedSet);
+                ? listRangeChanges(run, repository, range.baseRef(), range.headRef(), producedSet)
+                : listWorkingTreeChanges(run, repository, ((WorkingTreeBase) base).ref(), producedSet);
     }
 
     /**
@@ -161,10 +166,15 @@ public class RunGitReviewCore {
     }
 
     public FileDiff buildFileDiff(RunEntity run, DiffBase base, String path) {
+        return buildFileDiff(run, defaultRepositoryWorkspace(run), base, path);
+    }
+
+    public FileDiff buildFileDiff(RunEntity run, RunRepositoryWorkspace repository, DiffBase base, String path) {
         String sanitizedPath = sanitizePath(path);
         if (base instanceof RangeBase range) {
             CommandResult diffResult = runGitQuery(
                     run,
+                    repository.root(),
                     List.of(
                             "git", "diff", "--no-color", "--find-renames",
                             range.baseRef() + ".." + range.headRef(),
@@ -177,14 +187,15 @@ public class RunGitReviewCore {
             return new FileDiff(
                     sanitizedPath,
                     diffResult.stdout() == null ? "" : diffResult.stdout(),
-                    readRevisionFileContent(run, range.baseRef(), sanitizedPath),
-                    readRevisionFileContent(run, range.headRef(), sanitizedPath)
+                    readRevisionFileContent(run, repository, range.baseRef(), sanitizedPath),
+                    readRevisionFileContent(run, repository, range.headRef(), sanitizedPath)
             );
         }
 
         String ref = ((WorkingTreeBase) base).ref();
         CommandResult diffResult = runGitQuery(
                 run,
+                repository.root(),
                 List.of("git", "diff", "--no-color", "--find-renames", ref, "--", sanitizedPath)
         );
         if (diffResult.exitCode() != 0) {
@@ -192,9 +203,10 @@ public class RunGitReviewCore {
         }
         String patch = diffResult.stdout();
         if (patch == null || patch.isBlank()) {
-            if (isUntrackedPath(run, sanitizedPath)) {
+            if (isUntrackedPath(run, repository, sanitizedPath)) {
                 CommandResult untrackedDiff = runGitQuery(
                         run,
+                        repository.root(),
                         List.of("git", "diff", "--no-color", "--no-index", "--", "/dev/null", sanitizedPath)
                 );
                 if (untrackedDiff.exitCode() == 0 || untrackedDiff.exitCode() == 1) {
@@ -207,14 +219,20 @@ public class RunGitReviewCore {
         return new FileDiff(
                 sanitizedPath,
                 patch == null ? "" : patch,
-                readRevisionFileContent(run, ref, sanitizedPath),
-                readCurrentFileContent(run, sanitizedPath)
+                readRevisionFileContent(run, repository, ref, sanitizedPath),
+                readCurrentFileContent(run, repository, sanitizedPath)
         );
     }
 
-    private List<GitChangeEntry> listWorkingTreeChanges(RunEntity run, String ref, Set<String> producedSet) {
+    private List<GitChangeEntry> listWorkingTreeChanges(
+            RunEntity run,
+            RunRepositoryWorkspace repository,
+            String ref,
+            Set<String> producedSet
+    ) {
         CommandResult trackedResult = runGitQuery(
                 run,
+                repository.root(),
                 List.of("git", "diff", "--name-status", "--find-renames", ref, "--")
         );
         if (trackedResult.exitCode() != 0) {
@@ -230,6 +248,7 @@ public class RunGitReviewCore {
         }
         CommandResult numstatResult = runGitQuery(
                 run,
+                repository.root(),
                 List.of("git", "diff", "--numstat", "--find-renames", ref, "--")
         );
         if (numstatResult.exitCode() != 0) {
@@ -243,14 +262,19 @@ public class RunGitReviewCore {
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
+            String workspacePath = workspacePathFor(run, repository, trackedChange.path());
             result.add(new GitChangeEntry(
-                    trackedChange.path(), workspacePathFor(run, trackedChange.path()),
+                    repository.alias(), trackedChange.path(), workspacePath,
                     trackedChange.status(), added, removed, binary,
-                    isProduced(trackedChange.path(), producedSet)
+                    isProduced(workspacePath, producedSet) || isProduced(trackedChange.path(), producedSet)
             ));
         }
 
-        CommandResult untrackedResult = runGitQuery(run, List.of("git", "ls-files", "--others", "--exclude-standard"));
+        CommandResult untrackedResult = runGitQuery(
+                run,
+                repository.root(),
+                List.of("git", "ls-files", "--others", "--exclude-standard")
+        );
         if (untrackedResult.exitCode() != 0) {
             throw new ValidationException("Failed to read untracked git changes for run: " + run.getId());
         }
@@ -264,23 +288,30 @@ public class RunGitReviewCore {
             if (result.stream().anyMatch((entry) -> path.equals(entry.path()))) {
                 continue;
             }
-            GitNumstat stat = readUntrackedNumstat(run, path);
+            GitNumstat stat = readUntrackedNumstat(run, repository, path);
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
+            String workspacePath = workspacePathFor(run, repository, path);
             result.add(new GitChangeEntry(
-                    path, workspacePathFor(run, path), "untracked", added, removed, binary, isProduced(path, producedSet)));
+                    repository.alias(), path, workspacePath, "untracked", added, removed, binary,
+                    isProduced(workspacePath, producedSet) || isProduced(path, producedSet)));
         }
 
         return result;
     }
 
     private List<GitChangeEntry> listRangeChanges(
-            RunEntity run, String baseRevision, String headRevision, Set<String> producedSet
+            RunEntity run,
+            RunRepositoryWorkspace repository,
+            String baseRevision,
+            String headRevision,
+            Set<String> producedSet
     ) {
         String revisionRange = baseRevision + ".." + headRevision;
         CommandResult trackedResult = runGitQuery(
                 run,
+                repository.root(),
                 List.of("git", "diff", "--name-status", "--find-renames", revisionRange, "--")
         );
         if (trackedResult.exitCode() != 0) {
@@ -289,6 +320,7 @@ public class RunGitReviewCore {
         List<TrackedChange> trackedChanges = parseTrackedChanges(trackedResult.stdout());
         CommandResult numstatResult = runGitQuery(
                 run,
+                repository.root(),
                 List.of("git", "diff", "--numstat", "--find-renames", revisionRange, "--")
         );
         if (numstatResult.exitCode() != 0) {
@@ -302,26 +334,34 @@ public class RunGitReviewCore {
             int added = stat == null ? 0 : stat.added();
             int removed = stat == null ? 0 : stat.removed();
             boolean binary = stat != null && stat.binary();
+            String workspacePath = workspacePathFor(run, repository, trackedChange.path());
             result.add(new GitChangeEntry(
-                    trackedChange.path(), workspacePathFor(run, trackedChange.path()),
+                    repository.alias(), trackedChange.path(), workspacePath,
                     trackedChange.status(), added, removed, binary,
-                    isProduced(trackedChange.path(), producedSet)
+                    isProduced(workspacePath, producedSet) || isProduced(trackedChange.path(), producedSet)
             ));
         }
         return result;
     }
 
-    private String workspacePathFor(RunEntity run, String repoRelativePath) {
-        Path projectRoot = resolveProjectRoot(run);
+    private String workspacePathFor(RunEntity run, RunRepositoryWorkspace repository, String repoRelativePath) {
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        if (projectRoot.equals(runRoot)) {
+        if (repository.root().equals(runRoot)) {
             return repoRelativePath;
         }
-        return RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/" + repoRelativePath;
+        return repository.alias() + "/" + repoRelativePath;
     }
 
     public boolean isUntrackedPath(RunEntity run, String path) {
-        CommandResult result = runGitQuery(run, List.of("git", "ls-files", "--others", "--exclude-standard", "--", path));
+        return isUntrackedPath(run, defaultRepositoryWorkspace(run), path);
+    }
+
+    public boolean isUntrackedPath(RunEntity run, RunRepositoryWorkspace repository, String path) {
+        CommandResult result = runGitQuery(
+                run,
+                repository.root(),
+                List.of("git", "ls-files", "--others", "--exclude-standard", "--", path)
+        );
         if (result.exitCode() != 0) {
             return false;
         }
@@ -342,7 +382,8 @@ public class RunGitReviewCore {
      */
     public Set<String> listGitIgnoredPaths(RunEntity run) {
         CommandResult result = runGitQuery(
-                run, List.of("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+                run,
+                List.of("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
         );
         if (result.exitCode() != 0) {
             return Set.of();
@@ -393,8 +434,8 @@ public class RunGitReviewCore {
         return normalizedPath.equals(prefixWithoutTrailingSlash);
     }
 
-    private GitNumstat readUntrackedNumstat(RunEntity run, String path) {
-        CommandResult result = runGitQuery(run, List.of(
+    private GitNumstat readUntrackedNumstat(RunEntity run, RunRepositoryWorkspace repository, String path) {
+        CommandResult result = runGitQuery(run, repository.root(), List.of(
                 "git", "diff", "--numstat", "--no-index", "--", "/dev/null", path
         ));
         if (result.exitCode() != 0 && result.exitCode() != 1) {
@@ -411,6 +452,10 @@ public class RunGitReviewCore {
     }
 
     private CommandResult runGitQuery(RunEntity run, List<String> command) {
+        return runGitQuery(run, resolveProjectRoot(run), command);
+    }
+
+    private CommandResult runGitQuery(RunEntity run, Path workingDirectory, List<String> command) {
         Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve(".runtime")
                 .resolve("gate-review");
@@ -422,7 +467,7 @@ public class RunGitReviewCore {
                     new ProcessExecutionPort.ProcessExecutionRequest(
                             run.getId(),
                             command,
-                            resolveProjectRoot(run),
+                            workingDirectory,
                             Math.max(10, settingsService.getAiTimeoutSeconds()),
                             stdoutPath,
                             stderrPath,
@@ -435,12 +480,13 @@ public class RunGitReviewCore {
         }
     }
 
-    private String readRevisionFileContent(RunEntity run, String revision, String path) {
-        CommandResult existsResult = runGitQuery(run, List.of("git", "cat-file", "-e", revision + ":" + path));
+    private String readRevisionFileContent(RunEntity run, RunRepositoryWorkspace repository, String revision, String path) {
+        CommandResult existsResult = runGitQuery(
+                run, repository.root(), List.of("git", "cat-file", "-e", revision + ":" + path));
         if (existsResult.exitCode() != 0) {
             return "";
         }
-        CommandResult showResult = runGitQuery(run, List.of("git", "show", revision + ":" + path));
+        CommandResult showResult = runGitQuery(run, repository.root(), List.of("git", "show", revision + ":" + path));
         if (showResult.exitCode() != 0) {
             throw new ValidationException("Failed to read file content for path: " + path);
         }
@@ -455,18 +501,24 @@ public class RunGitReviewCore {
      * were large/binary in the base revision never leak raw {@code original_content}.
      */
     public RevisionBlob describeRevisionBlob(RunEntity run, String revision, String path) {
+        return describeRevisionBlob(run, defaultRepositoryWorkspace(run), revision, path);
+    }
+
+    public RevisionBlob describeRevisionBlob(RunEntity run, RunRepositoryWorkspace repository, String revision, String path) {
         String sanitized = sanitizePath(path);
-        CommandResult existsResult = runGitQuery(run, List.of("git", "cat-file", "-e", revision + ":" + sanitized));
+        CommandResult existsResult = runGitQuery(
+                run, repository.root(), List.of("git", "cat-file", "-e", revision + ":" + sanitized));
         if (existsResult.exitCode() != 0) {
             return new RevisionBlob(false, 0L, false);
         }
-        long size = revisionBlobSize(run, revision, sanitized);
-        boolean binary = revisionBlobBinary(run, revision, sanitized, size);
+        long size = revisionBlobSize(run, repository, revision, sanitized);
+        boolean binary = revisionBlobBinary(run, repository, revision, sanitized, size);
         return new RevisionBlob(true, size, binary);
     }
 
-    private long revisionBlobSize(RunEntity run, String revision, String path) {
-        CommandResult result = runGitQuery(run, List.of("git", "cat-file", "-s", revision + ":" + path));
+    private long revisionBlobSize(RunEntity run, RunRepositoryWorkspace repository, String revision, String path) {
+        CommandResult result = runGitQuery(
+                run, repository.root(), List.of("git", "cat-file", "-s", revision + ":" + path));
         if (result.exitCode() != 0) {
             return 0L;
         }
@@ -481,11 +533,11 @@ public class RunGitReviewCore {
         }
     }
 
-    private boolean revisionBlobBinary(RunEntity run, String revision, String path, long size) {
+    private boolean revisionBlobBinary(RunEntity run, RunRepositoryWorkspace repository, String revision, String path, long size) {
         if (size <= 0) {
             return false;
         }
-        CommandResult result = runGitQuery(run, List.of("git", "show", revision + ":" + path));
+        CommandResult result = runGitQuery(run, repository.root(), List.of("git", "show", revision + ":" + path));
         if (result.exitCode() != 0 || result.stdoutPath() == null) {
             return false;
         }
@@ -507,8 +559,8 @@ public class RunGitReviewCore {
     /** Size/binary metadata for a blob at a specific revision, without its content. */
     public record RevisionBlob(boolean exists, long size, boolean binary) {}
 
-    private String readCurrentFileContent(RunEntity run, String path) {
-        Path projectRoot = resolveProjectRoot(run);
+    private String readCurrentFileContent(RunEntity run, RunRepositoryWorkspace repository, String path) {
+        Path projectRoot = repository.root();
         Path resolved = projectRoot.resolve(path).normalize();
         if (!resolved.startsWith(projectRoot) || !workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             return "";
@@ -642,6 +694,19 @@ public class RunGitReviewCore {
 
     private Path resolveProjectRoot(RunEntity run) {
         return runWorkspacePaths.resolveProjectRoot(run);
+    }
+
+    private RunRepositoryWorkspace defaultRepositoryWorkspace(RunEntity run) {
+        return new RunRepositoryWorkspace(
+                run.getId(),
+                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                resolveProjectRoot(run),
+                null,
+                run.getTargetBranch(),
+                run.getWorkBranch(),
+                run.getBaseHeadSha(),
+                true
+        );
     }
 
     private record GitNumstat(int added, int removed, boolean binary) {}

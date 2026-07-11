@@ -10,6 +10,7 @@ public record GateChangesResult(
         String gateStatus,
         String statusLabel,
         List<GitChangeEntry> gitChanges,
+        List<RepositoryChangesResult> repositories,
         List<RunScopeChangeEntry> runScopeChanges,
         int filesChanged,
         int addedLines,
@@ -17,4 +18,37 @@ public record GateChangesResult(
         String focusFilePath,
         String reviewBaseHeadSha,
         String reviewHeadSha
-) {}
+) {
+    public GateChangesResult(
+            UUID gateId,
+            UUID runId,
+            String gateKind,
+            String gateStatus,
+            String statusLabel,
+            List<GitChangeEntry> gitChanges,
+            List<RunScopeChangeEntry> runScopeChanges,
+            int filesChanged,
+            int addedLines,
+            int removedLines,
+            String focusFilePath,
+            String reviewBaseHeadSha,
+            String reviewHeadSha
+    ) {
+        this(
+                gateId,
+                runId,
+                gateKind,
+                gateStatus,
+                statusLabel,
+                gitChanges,
+                RepositoryChangesResult.groupByRepository(gitChanges),
+                runScopeChanges,
+                filesChanged,
+                addedLines,
+                removedLines,
+                focusFilePath,
+                reviewBaseHeadSha,
+                reviewHeadSha
+        );
+    }
+}
