@@ -76,6 +76,7 @@ describe('useFlowEditor', () => {
           forked_from: '',
           lifecycle_status: 'active',
           publication_status: 'published',
+          multirepository: true,
           flow_yaml: FLOW_YAML,
         };
       }
@@ -112,6 +113,19 @@ describe('useFlowEditor', () => {
     expect(result.current.currentStatus).toBe('draft');
     expect(result.current.isEditing).toBe(true);
     expect(result.current.flowMeta.forkedFrom).toBe('my-flow@1.0');
+  });
+
+  it('round-trips the multirepository flow flag into generated YAML', async () => {
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.flowMeta.multirepository).toBe(true));
+
+    const outputYaml = result.current.buildFlowYaml();
+    expect(outputYaml).toContain('multirepository: true');
   });
 
   it('preserves max_loop_count on a cyclic on_success transition across editor round-trip', async () => {

@@ -14,6 +14,26 @@ function detectLanguage(path) {
   return 'plaintext';
 }
 
+function normalizeChange(change, repoAlias = '') {
+  return {
+    ...change,
+    repo_alias: change?.repo_alias || repoAlias || '',
+  };
+}
+
+function normalizeRepositoryGroups(data) {
+  return (Array.isArray(data?.repositories) ? data.repositories : [])
+    .map((repository) => ({
+      alias: repository?.alias || '',
+      changes: (Array.isArray(repository?.changes) ? repository.changes : [])
+        .map((change) => normalizeChange(change, repository?.alias || '')),
+      files_changed: repository?.files_changed || 0,
+      added_lines: repository?.added_lines || 0,
+      removed_lines: repository?.removed_lines || 0,
+    }))
+    .filter((repository) => repository.alias && repository.changes.length > 0);
+}
+
 /**
  * Data-source адаптер, привязывающий общий CodeChangesWorkbench к эндпоинтам гейта.
  * Гейт НЕ пишет на диск напрямую: вместо saveFile есть submitBuffer → submit-input.
@@ -30,7 +50,10 @@ export function createGateCodeDataSource(gateId, opts = {}) {
     loadChanges() {
       return apiRequest(`/gates/${gateId}/changes`).then((data) => {
         const summary = data.git_summary || {};
-        const baseChanges = Array.isArray(data.git_changes) ? data.git_changes : [];
+        const repositories = normalizeRepositoryGroups(data);
+        const baseChanges = Array.isArray(data.git_changes)
+          ? data.git_changes.map((change) => normalizeChange(change))
+          : repositories.flatMap((repository) => repository.changes);
         const runChanges = Array.isArray(data.run_scope_changes) ? data.run_scope_changes : [];
         const byPath = new Map(baseChanges.map((change) => [change.path, change]));
         for (const artifact of artifacts) {
@@ -50,6 +73,7 @@ export function createGateCodeDataSource(gateId, opts = {}) {
         }
         return {
           changes: Array.from(byPath.values()),
+          repositories,
           run_changes: runChanges
             .map((change) => {
               const path = String(change?.path || '').trim();

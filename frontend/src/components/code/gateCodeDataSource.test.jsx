@@ -81,6 +81,38 @@ describe('createGateCodeDataSource', () => {
     ]);
   });
 
+  it('loadChanges preserves repository groups when backend provides them', async () => {
+    apiRequest.mockResolvedValueOnce({
+      repositories: [
+        {
+          alias: 'main',
+          changes: [{ path: 'main:README.md', status: 'modified', added: 1, removed: 0 }],
+          files_changed: 1,
+          added_lines: 1,
+          removed_lines: 0,
+        },
+        {
+          alias: 'api',
+          changes: [{ path: 'api:src/App.java', status: 'added', added: 10, removed: 0 }],
+          files_changed: 1,
+          added_lines: 10,
+          removed_lines: 0,
+        },
+      ],
+      git_summary: { files_changed: 2, added_lines: 11, removed_lines: 0, status_label: 'Ready' },
+    });
+
+    const ds = createGateCodeDataSource('gate-1');
+    const result = await ds.loadChanges();
+
+    expect(result.changes.map((change) => change.repo_alias)).toEqual(['main', 'api']);
+    expect(result.repositories.map((repository) => repository.alias)).toEqual(['main', 'api']);
+    expect(result.repositories[1].changes[0]).toMatchObject({
+      repo_alias: 'api',
+      path: 'api:src/App.java',
+    });
+  });
+
   it('loadChanges добавляет editable artifacts отдельно от git_changes', async () => {
     apiRequest.mockResolvedValueOnce({
       git_changes: [{ path: 'src/a.js', status: 'modified', added: 1, removed: 0, is_binary: false }],

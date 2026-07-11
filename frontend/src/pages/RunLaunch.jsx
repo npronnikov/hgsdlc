@@ -16,6 +16,12 @@ import {
   toPublishModeSelectOptions,
   usePublishModes,
 } from '../hooks/usePublishModes.js';
+import {
+  buildRepositoryLaunchPayload,
+  isMultirepositoryFlow,
+  repositoryAliasOptions,
+  repositoryAliases,
+} from '../utils/repositoryLaunch.js';
 
 function normalizeAgent(value) {
   const normalized = String(value || '').trim().toLowerCase();
@@ -35,6 +41,7 @@ function parseFlowSnapshot(flowYaml) {
     return {
       snapshot: {
         start_node_id: parsed?.start_node_id || parsed?.startNodeId || '',
+        multirepository: Boolean(parsed?.multirepository),
         nodes: rawNodes,
       },
       rawNodes,
@@ -62,6 +69,7 @@ export default function RunLaunch() {
   const featureRequestValue = Form.useWatch('feature_request', form);
   const publishModeValue = Form.useWatch('publish_mode', form);
   const aiSessionModeValue = Form.useWatch('ai_session_mode', form);
+  const selectedRepositoryAliasesValue = Form.useWatch('repository_aliases', form);
   const publishModeOptions = usePublishModes('run_launch');
   const publishModeSelectOptions = useMemo(
     () => toPublishModeSelectOptions(publishModeOptions),
@@ -103,6 +111,7 @@ export default function RunLaunch() {
         form.setFieldsValue({
           project_id: initialProjectId || undefined,
           target_branch: initialProject?.default_branch || 'main',
+          repository_aliases: repositoryAliases(initialProject),
           ai_session_mode: 'isolated_attempt_sessions',
           gate_mode: 'require_all_gates',
           pr_commit_strategy: 'squash',
@@ -122,8 +131,11 @@ export default function RunLaunch() {
     const project = projects.find((item) => item.id === selectedProjectId);
     if (project) {
       form.setFieldValue('target_branch', project.default_branch || 'main');
+      if (launchConfig?.multirepository) {
+        form.setFieldValue('repository_aliases', repositoryAliases(project));
+      }
     }
-  }, [selectedProjectId, projects, form]);
+  }, [selectedProjectId, projects, form, launchConfig?.multirepository]);
 
   useEffect(() => {
     const selectedMode = (publishModeOptions || []).find((item) => item.value === publishModeValue);
@@ -171,11 +183,15 @@ export default function RunLaunch() {
         const subagents = Array.from(new Set(
           rawNodes.flatMap((node) => node.subagent_refs || [])
         ));
+        const multirepository = isMultirepositoryFlow(flowDetails);
         setRequiredEnvVars(keys);
         form.setFieldValue('env', {});
+        const selectedProject = projects.find((item) => item.id === form.getFieldValue('project_id'));
+        form.setFieldValue('repository_aliases', multirepository ? repositoryAliases(selectedProject) : undefined);
         setLaunchConfig({
           loading: false,
           flow: flowDetails,
+          multirepository,
           skills,
           subagents,
           flowSnapshot: snapshot,
@@ -188,7 +204,7 @@ export default function RunLaunch() {
       }
     };
     loadLaunchConfig();
-  }, [form, selectedFlowId, flows]);
+  }, [form, selectedFlowId, flows, projects]);
 
   const handleLaunch = async () => {
     try {
@@ -215,6 +231,11 @@ export default function RunLaunch() {
           pr_commit_strategy: values.publish_mode === 'pr' ? (values.pr_commit_strategy || 'squash') : undefined,
           env: buildEnvObject(values.env || {}),
           outbound_hooks: (values.outbound_hooks || []).map((hookId) => ({ hook_id: hookId })),
+          ...buildRepositoryLaunchPayload({
+            flow: launchConfig?.flow,
+            project: projects.find((item) => item.id === values.project_id),
+            aliases: values.repository_aliases,
+          }),
         }),
       });
       writeLastRunId(response.run_id);
@@ -234,6 +255,14 @@ export default function RunLaunch() {
     () => (publishModeOptions || []).some((item) => item.value === 'pr'),
     [publishModeOptions]
   );
+  const selectedProject = useMemo(
+    () => projects.find((item) => item.id === projectIdValue) || null,
+    [projectIdValue, projects]
+  );
+  const selectedProjectRepositoryOptions = useMemo(
+    () => repositoryAliasOptions(selectedProject),
+    [selectedProject]
+  );
 
   const canLaunch = Boolean(
     projectIdValue
@@ -242,6 +271,7 @@ export default function RunLaunch() {
     && featureRequestValue?.trim()
     && aiSessionModeValue
     && publishModeValue
+    && (!launchConfig?.multirepository || (Array.isArray(selectedRepositoryAliasesValue) && selectedRepositoryAliasesValue.length > 0))
   );
 
   const handleLaunchShortcut = (event) => {
@@ -403,6 +433,19 @@ export default function RunLaunch() {
                       </Form.Item>
                     </Col>
                   </Row>
+                  {launchConfig?.multirepository && (
+                    <Form.Item
+                      label="Repositories"
+                      name="repository_aliases"
+                      rules={[{ required: true, message: 'Select repositories' }]}
+                    >
+                      <Select
+                        mode="multiple"
+                        options={selectedProjectRepositoryOptions}
+                        placeholder="Select repository aliases"
+                      />
+                    </Form.Item>
+                  )}
                   {publishModeValue === 'direct_push' && (
                     <Form.Item className="run-launch-warning-item">
                       <Tag color="warning" className="run-launch-warning-tag">

@@ -1,11 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { apiRequest } from '../../api/request.js';
 import { createRunCodeDataSource } from './runCodeDataSource.js';
 
-describe('runCodeDataSource.loadRaw', () => {
+vi.mock('../../api/request.js', () => ({ apiRequest: vi.fn() }));
+
+describe('runCodeDataSource', () => {
   const runId = 'run-1';
   let fetchMock;
 
   beforeEach(() => {
+    apiRequest.mockReset();
     localStorage.setItem('authToken', 'TOKEN123');
     fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -45,5 +49,44 @@ describe('runCodeDataSource.loadRaw', () => {
 
     const ds = createRunCodeDataSource(runId);
     await expect(ds.loadRaw('missing.png')).rejects.toThrow(/not_found/);
+  });
+
+  it('preserves repository change groups from run changes response', async () => {
+    apiRequest.mockResolvedValueOnce({
+      diff_base: 'base',
+      changes: [
+        { repo_alias: 'main', path: 'main:README.md', status: 'modified', added: 1, removed: 0 },
+        { repo_alias: 'api', path: 'api:src/App.java', status: 'added', added: 10, removed: 0 },
+      ],
+      repositories: [
+        {
+          alias: 'main',
+          changes: [{ path: 'main:README.md', status: 'modified', added: 1, removed: 0 }],
+          files_changed: 1,
+          added_lines: 1,
+          removed_lines: 0,
+        },
+        {
+          alias: 'api',
+          changes: [{ path: 'api:src/App.java', status: 'added', added: 10, removed: 0 }],
+          files_changed: 1,
+          added_lines: 10,
+          removed_lines: 0,
+        },
+      ],
+      files_changed: 2,
+      added: 11,
+      removed: 0,
+    });
+
+    const ds = createRunCodeDataSource(runId);
+    const result = await ds.loadChanges();
+
+    expect(apiRequest).toHaveBeenCalledWith('/runs/run-1/changes');
+    expect(result.repositories.map((repository) => repository.alias)).toEqual(['main', 'api']);
+    expect(result.repositories[1].changes[0]).toMatchObject({
+      repo_alias: 'api',
+      path: 'api:src/App.java',
+    });
   });
 });

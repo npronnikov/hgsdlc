@@ -149,6 +149,15 @@ export function NodeEditPanel({ editor }) {
     return base;
   })();
 
+  const projectPathPlaceholder = (scope) => (
+    flowMeta.multirepository && (scope || 'project') === 'project' ? 'alias:path' : 'path'
+  );
+  const projectPathTitle = (scope) => (
+    flowMeta.multirepository && (scope || 'project') === 'project'
+      ? 'Project-scoped paths in multirepository flows must use alias:path.'
+      : 'Path to the project artifact.'
+  );
+
   const renderVersionSelector = () => {
     if (flowMeta.flowId) {
       return (
@@ -369,9 +378,9 @@ export function NodeEditPanel({ editor }) {
                         <Input
                           className="context-field-full"
                           value={entry.path || ''}
-                          placeholder="file name"
+                          placeholder={entry.scope === 'project' ? projectPathPlaceholder(entry.scope) : 'file name'}
                           disabled={isReadOnly || executionContextAutoManaged}
-                          title="Path to the input artifact."
+                          title={entry.scope === 'project' ? projectPathTitle(entry.scope) : 'Path to the input artifact.'}
                           onChange={(event) => updateSelectedNodeList('executionContext', index, { path: event.target.value })}
                         />
                       </div>
@@ -523,9 +532,9 @@ export function NodeEditPanel({ editor }) {
                       <Input
                         className="context-field-full artifact-path-input"
                         value={entry.path || ''}
-                        placeholder="path"
+                        placeholder={projectPathPlaceholder(entry.scope)}
                         disabled={isOutputEditorReadOnly}
-                        title="Path of the produced artifact."
+                        title={projectPathTitle(entry.scope)}
                         onChange={(event) =>
                           updateSelectedNodeList('producedArtifacts', index, { path: event.target.value })
                         }
@@ -565,9 +574,9 @@ export function NodeEditPanel({ editor }) {
                         />
                         <Input
                           value={entry.path || ''}
-                          placeholder="path"
+                          placeholder={projectPathPlaceholder(entry.scope)}
                           disabled={isExpectedChangesReadOnly}
-                          title="Path of the file that must be changed."
+                          title={projectPathTitle(entry.scope)}
                           onChange={(event) => updateSelectedNodeList('expectedMutations', index, { path: event.target.value })}
                         />
                         <Input

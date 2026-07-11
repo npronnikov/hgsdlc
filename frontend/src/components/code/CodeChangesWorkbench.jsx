@@ -8,6 +8,19 @@ import { diffBaseLabel, matchesAnyEditablePath } from '../../utils/codeReview.js
 
 const { Text } = Typography;
 
+function filterRepositoryGroups(repositoryGroups, listChanges) {
+  if (!Array.isArray(repositoryGroups) || repositoryGroups.length === 0) {
+    return [];
+  }
+  const visiblePaths = new Set((listChanges || []).map((change) => change.path));
+  return repositoryGroups
+    .map((repository) => ({
+      ...repository,
+      changes: (repository.changes || []).filter((change) => visiblePaths.has(change.path)),
+    }))
+    .filter((repository) => repository.changes.length > 0);
+}
+
 /**
  * Shared "code changes" surface: a file panel (changed files or full tree) on the left
  * and a Monaco diff / file viewer (optionally editable) on the right. Parameterized by a
@@ -297,6 +310,7 @@ export default function CodeChangesWorkbench({
   const listChanges = panel === 'editable'
     ? editableChanges
     : (panel === 'run' ? runChanges : nonEditableChanges);
+  const listRepositoryGroups = panel === 'run' ? [] : filterRepositoryGroups(wb.repositoryGroups, listChanges);
 
   useEffect(() => {
     if (
@@ -343,6 +357,7 @@ export default function CodeChangesWorkbench({
           ) : (
             <ChangedFilesList
               changes={listChanges}
+              repositoryGroups={listRepositoryGroups}
               selectedPath={wb.selectedPath}
               onSelect={onSelectChange}
               dirtyPaths={dirtyPaths}

@@ -93,6 +93,7 @@ const emptyFlow = {
   publicationStatus: 'draft',
   failOnMissingDeclaredOutput: false,
   failOnMissingExpectedMutation: false,
+  multirepository: false,
   responseSchema: '',
 };
 
@@ -597,6 +598,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         publicationStatus: data.publication_status || (data.status === 'published' ? 'published' : 'draft'),
         failOnMissingDeclaredOutput: data.fail_on_missing_declared_output ?? prev.failOnMissingDeclaredOutput,
         failOnMissingExpectedMutation: data.fail_on_missing_expected_mutation ?? prev.failOnMissingExpectedMutation,
+        multirepository: data.multirepository ?? prev.multirepository,
         responseSchema: data.response_schema ? JSON.stringify(data.response_schema, null, 2) : prev.responseSchema,
       }));
       setFlowVersion(data.version || flowVersion);
@@ -641,6 +643,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         publicationStatus: data.publication_status || (data.status === 'published' ? 'published' : 'draft'),
         failOnMissingDeclaredOutput: data.fail_on_missing_declared_output ?? prev.failOnMissingDeclaredOutput,
         failOnMissingExpectedMutation: data.fail_on_missing_expected_mutation ?? prev.failOnMissingExpectedMutation,
+        multirepository: data.multirepository ?? prev.multirepository,
         responseSchema: data.response_schema ? JSON.stringify(data.response_schema, null, 2) : prev.responseSchema,
       }));
       setFlowVersion(data.version || value);
@@ -697,6 +700,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     lines.push(`failure_node_id: ${flowMeta.failureNodeId}`);
     lines.push(`fail_on_missing_declared_output: ${!!flowMeta.failOnMissingDeclaredOutput}`);
     lines.push(`fail_on_missing_expected_mutation: ${!!flowMeta.failOnMissingExpectedMutation}`);
+    lines.push(`multirepository: ${!!flowMeta.multirepository}`);
     if (flowMeta.responseSchema && flowMeta.responseSchema.trim()) {
       lines.push('response_schema:');
       flowMeta.responseSchema.trim().split('\n').forEach((line) => lines.push(`  ${line}`));
@@ -1009,6 +1013,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         publicationStatus: response.publication_status || prev.publicationStatus,
         failOnMissingDeclaredOutput: response.fail_on_missing_declared_output ?? prev.failOnMissingDeclaredOutput,
         failOnMissingExpectedMutation: response.fail_on_missing_expected_mutation ?? prev.failOnMissingExpectedMutation,
+        multirepository: response.multirepository ?? prev.multirepository,
         responseSchema: response.response_schema
           ? JSON.stringify(response.response_schema, null, 2)
           : prev.responseSchema,
@@ -1236,6 +1241,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       riskLevel: parsed.risk_level ?? prev.riskLevel,
       failOnMissingDeclaredOutput: parsed.fail_on_missing_declared_output ?? prev.failOnMissingDeclaredOutput,
       failOnMissingExpectedMutation: parsed.fail_on_missing_expected_mutation ?? prev.failOnMissingExpectedMutation,
+      multirepository: parsed.multirepository ?? prev.multirepository,
       responseSchema: parsed.response_schema
         ? JSON.stringify(parsed.response_schema, null, 2)
         : prev.responseSchema,

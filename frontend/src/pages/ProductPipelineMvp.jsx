@@ -12,6 +12,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
 import { writeLastRunId } from '../utils/lastRunStorage.js';
 import { getFirstEnabledPublishMode, usePublishModes } from '../hooks/usePublishModes.js';
+import { buildRepositoryLaunchPayload } from '../utils/repositoryLaunch.js';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -600,21 +601,23 @@ export default function ProductPipeline() {
       if (!publishMode) {
         throw new Error('Publish mode options are not available yet');
       }
+      const flowDetails = await apiRequest(`/flows/${selectedFlow}`);
       const idempotencyKey = uuidv4();
-      const [flowDetails, runResponse] = await Promise.all([
-        apiRequest(`/flows/${selectedFlow}`),
-        apiRequest(`/projects/${selectedProject}/runs`, {
-          method: 'POST',
-          headers: { 'Idempotency-Key': idempotencyKey },
-          body: JSON.stringify({
-            target_branch: targetBranch,
-            flow_canonical_name: flowRecord.canonical_name,
-            feature_request: task.trim(),
-            ai_session_mode: 'isolated_attempt_sessions',
-            publish_mode: publishMode,
+      const runResponse = await apiRequest(`/projects/${selectedProject}/runs`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({
+          target_branch: targetBranch,
+          flow_canonical_name: flowRecord.canonical_name,
+          feature_request: task.trim(),
+          ai_session_mode: 'isolated_attempt_sessions',
+          publish_mode: publishMode,
+          ...buildRepositoryLaunchPayload({
+            flow: flowDetails,
+            project,
           }),
         }),
-      ]);
+      });
 
       const runId = runResponse?.run_id;
       if (!runId) {

@@ -19,6 +19,7 @@ export function useCodeWorkbench({
   resolveFocusOpenMode,
 }) {
   const [changes, setChanges] = useState([]);
+  const [repositoryGroups, setRepositoryGroups] = useState([]);
   const [runChanges, setRunChanges] = useState([]);
   const [summary, setSummary] = useState({ diffBase: '', filesChanged: 0, added: 0, removed: 0, truncated: false });
   const [selectedPath, setSelectedPath] = useState(null);
@@ -46,13 +47,14 @@ export function useCodeWorkbench({
     dataSource.loadChanges().then((data) => {
       if (cancelled) return;
       setChanges(data.changes || []);
+      setRepositoryGroups(data.repositories || []);
       setRunChanges(data.run_changes || []);
       setSummary({
         diffBase: data.diff_base || '', filesChanged: data.files_changed || 0,
         added: data.added || 0, removed: data.removed || 0, truncated: !!data.truncated,
       });
       setChangesLoaded(true);
-    }).catch(() => { if (!cancelled) { setChanges([]); setRunChanges([]); setChangesLoaded(true); } });
+    }).catch(() => { if (!cancelled) { setChanges([]); setRepositoryGroups([]); setRunChanges([]); setChangesLoaded(true); } });
     return () => { cancelled = true; };
   }, [dataSource, refreshKey]);
 
@@ -133,7 +135,10 @@ export function useCodeWorkbench({
       setViewData((prev) => ({ ...(prev || {}), content, hash: res.hash }));
       setEditedByPath((prev) => { const next = { ...prev }; delete next[path]; return next; });
       // Обновить список изменений после записи.
-      dataSource.loadChanges().then((data) => setChanges(data.changes || [])).catch(() => {});
+      dataSource.loadChanges().then((data) => {
+        setChanges(data.changes || []);
+        setRepositoryGroups(data.repositories || []);
+      }).catch(() => {});
       return true;
     } catch (err) {
       setSaveError(err?.message || 'Save failed');
@@ -144,7 +149,7 @@ export function useCodeWorkbench({
   }, [editable, isDirty, dataSource, selectedPath, editedByPath, viewData]);
 
   return {
-    changes, runChanges, summary, selectedPath, viewMode, viewData,
+    changes, repositoryGroups, runChanges, summary, selectedPath, viewMode, viewData,
     openDiff, openFile, isDirty, editedContent, editedByPath, onEdit, save, revert, saving, saveError,
   };
 }

@@ -236,6 +236,14 @@ export function FlowMetaPanel({ editor }) {
             onChange={(checked) => updateFlowMeta({ failOnMissingExpectedMutation: checked })}
           />
         </div>
+        <div className="switch-row">
+          <Text className="muted">Multirepository flow</Text>
+          <Switch
+            checked={!!flowMeta.multirepository}
+            disabled={isReadOnly}
+            onChange={(checked) => updateFlowMeta({ multirepository: checked })}
+          />
+        </div>
       </div>
     </Card>
   );
