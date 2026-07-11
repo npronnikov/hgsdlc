@@ -66,3 +66,61 @@ export function buildRepositoryAliasMapping({ flowAliases, selectedAliases }) {
   }
   return Object.fromEntries(Array.from(flowAliasSet).sort().map((alias) => [alias, alias]));
 }
+
+function uniqueSortedAliases(values, { includeMain = true } = {}) {
+  return Array.from(new Set((Array.isArray(values) ? values : [])
+    .map((alias) => String(alias || '').trim())
+    .filter((alias) => alias && (includeMain || alias !== 'main'))))
+    .sort();
+}
+
+export function buildRepositoryMappingState({ flowAliases, selectedAliases, mapping }) {
+  const normalizedFlowAliases = uniqueSortedAliases(flowAliases);
+  const normalizedSelectedAliases = uniqueSortedAliases(selectedAliases);
+  const selectedAliasSet = new Set(normalizedSelectedAliases);
+  const normalizedMapping = mapping && typeof mapping === 'object' ? mapping : {};
+
+  const effectiveMapping = {};
+  const missingFlowAliases = [];
+  const invalidTargets = [];
+  const targetCounts = new Map();
+
+  for (const flowAlias of normalizedFlowAliases) {
+    const hasExplicitTarget = Object.prototype.hasOwnProperty.call(normalizedMapping, flowAlias);
+    const explicitTarget = String(normalizedMapping[flowAlias] ?? '').trim();
+    const target = hasExplicitTarget ? explicitTarget : (selectedAliasSet.has(flowAlias) ? flowAlias : '');
+    if (!target) {
+      missingFlowAliases.push(flowAlias);
+      continue;
+    }
+    if (!selectedAliasSet.has(target)) {
+      invalidTargets.push(target);
+      missingFlowAliases.push(flowAlias);
+      continue;
+    }
+    effectiveMapping[flowAlias] = target;
+    targetCounts.set(target, (targetCounts.get(target) || 0) + 1);
+  }
+
+  const duplicateTargets = Array.from(targetCounts.entries())
+    .filter(([, count]) => count > 1)
+    .map(([target]) => target)
+    .sort();
+  const mappedTargets = new Set(Object.values(effectiveMapping));
+  const contextOnlyAliases = normalizedSelectedAliases
+    .filter((alias) => alias !== 'main' && !mappedTargets.has(alias));
+
+  return {
+    flowAliases: normalizedFlowAliases,
+    selectedAliases: normalizedSelectedAliases,
+    selectedNonPrimaryAliases: normalizedSelectedAliases.filter((alias) => alias !== 'main'),
+    effectiveMapping,
+    missingFlowAliases,
+    invalidTargets: uniqueSortedAliases(invalidTargets),
+    duplicateTargets,
+    contextOnlyAliases,
+    launchable: missingFlowAliases.length === 0
+      && invalidTargets.length === 0
+      && duplicateTargets.length === 0,
+  };
+}

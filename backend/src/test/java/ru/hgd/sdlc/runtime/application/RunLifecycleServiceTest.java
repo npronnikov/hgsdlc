@@ -578,6 +578,52 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void createRunAllowsExtraSelectedRepositoriesAsContextOnly() {
+        UUID projectId = UUID.randomUUID();
+        List<ProjectRepositoryEntity> repositories = List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
+                projectRepository(projectId, "api", "https://git.example.com/api.git", "develop", false),
+                projectRepository(projectId, "docs", "https://git.example.com/docs.git", "main", false)
+        );
+        arrangeSuccessfulCreateRun(projectId, repositories);
+        Mockito.when(multirepoFlowPathService.extractProjectPathAliases(Mockito.any()))
+                .thenReturn(java.util.Set.of("backend"));
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main", "api", "docs"),
+                Map.of("backend", "api"),
+                Map.of()
+        );
+
+        service.createRun(command, null);
+
+        Mockito.verify(multirepoFlowPathService).validateAliasMapping(
+                Mockito.eq(java.util.Set.of("backend")),
+                Mockito.eq(java.util.Set.of("api", "docs")),
+                Mockito.eq(Map.of("backend", "api"))
+        );
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+                saved.size() == 3
+                        && saved.stream().anyMatch(repo -> "api".equals(repo.getAlias()))
+                        && saved.stream().anyMatch(repo -> "docs".equals(repo.getAlias()))
+        ));
+    }
+
+    @Test
     void createRunPrefersRepositoryOverrideOverLegacyTargetBranchForPrimary() {
         UUID projectId = UUID.randomUUID();
         List<ProjectRepositoryEntity> repositories = List.of(

@@ -51,6 +51,37 @@ const multirepoProject = {
   ],
 };
 
+const remappedProject = {
+  id: 'project-remapped',
+  name: 'Remapped Platform',
+  status: 'active',
+  repo_url: 'https://example.com/main.git',
+  default_branch: 'main',
+  repositories: [
+    {
+      id: 'repo-main',
+      alias: 'main',
+      repo_url: 'https://example.com/main.git',
+      default_branch: 'main',
+      primary: true,
+    },
+    {
+      id: 'repo-api',
+      alias: 'api',
+      repo_url: 'https://example.com/api.git',
+      default_branch: 'develop',
+      primary: false,
+    },
+    {
+      id: 'repo-ui',
+      alias: 'ui',
+      repo_url: 'https://example.com/ui.git',
+      default_branch: 'main',
+      primary: false,
+    },
+  ],
+};
+
 const monorepoProject = {
   id: 'project-single',
   name: 'Core',
@@ -84,8 +115,26 @@ nodes:
         path: api:src/App.java
 `;
 
+const remappedFlowYaml = `
+id: flow-1
+version: "1.0"
+canonical_name: multi@1.0
+title: Multi
+start_node_id: ai
+multirepository: true
+nodes:
+  - id: ai
+    title: AI
+    type: ai
+    expected_mutations:
+      - scope: project
+        path: backend:src/App.java
+      - scope: project
+        path: frontend:src/App.jsx
+`;
+
 describe('RunLaunch multirepository selection', () => {
-  function mockLaunchData({ project = multirepoProject } = {}) {
+  function mockLaunchData({ project = multirepoProject, flowYaml = multirepoFlowYaml } = {}) {
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
         return [project];
@@ -118,7 +167,7 @@ describe('RunLaunch multirepository selection', () => {
           flow_id: 'flow-1',
           canonical_name: 'multi@1.0',
           multirepository: true,
-          flow_yaml: multirepoFlowYaml,
+          flow_yaml: flowYaml,
         };
       }
       if (path === '/runs') {
@@ -264,5 +313,25 @@ describe('RunLaunch multirepository selection', () => {
     const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
     const payload = JSON.parse(createCall[1].body);
     expect(payload.repository_branch_overrides).toEqual({ api: 'release/api' });
+  });
+
+  it('requires explicit repository mapping when flow aliases differ from selected aliases', async () => {
+    const user = userEvent.setup();
+    mockLaunchData({ project: remappedProject, flowYaml: remappedFlowYaml });
+    renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('multi@1.0'));
+
+    await user.type(screen.getByLabelText('Feature request'), 'Update split services');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: /Launch/i }));
+
+    expect(await screen.findByText('Map flow repositories')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^OK$/i }));
+
+    expect(apiRequest.mock.calls.some(([path]) => path === '/runs')).toBe(false);
   });
 });

@@ -186,9 +186,6 @@ public class RunLifecycleService {
             if (!flowAliases.contains(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY)) {
                 selectedAliasesForFlow.remove(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY);
             }
-            if (flowAliases.size() != selectedAliasesForFlow.size()) {
-                throw new ValidationException("selected repositories count must match flow repository aliases");
-            }
             Map<String, String> mapping = command.repositoryAliasMapping();
             if (flowAliases.equals(selectedAliasesForFlow) && mapping.isEmpty()) {
                 mapping = flowAliases.stream().collect(java.util.stream.Collectors.toMap(alias -> alias, alias -> alias));

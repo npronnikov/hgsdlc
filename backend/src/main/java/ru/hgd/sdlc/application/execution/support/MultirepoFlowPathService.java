@@ -55,7 +55,7 @@ public class MultirepoFlowPathService {
         Map<String, String> normalizedMapping = mapping == null ? Map.of() : mapping;
 
         if (normalizedMapping.isEmpty()) {
-            if (!normalizedFlowAliases.equals(normalizedSelectedAliases)) {
+            if (!normalizedSelectedAliases.containsAll(normalizedFlowAliases)) {
                 throw new ValidationException("repository alias mapping is required when selected repository aliases differ from flow aliases");
             }
             return;
@@ -74,9 +74,6 @@ public class MultirepoFlowPathService {
             if (!mappedAliases.add(selectedAlias)) {
                 throw new ValidationException("repository alias mapping target is duplicated: " + selectedAlias);
             }
-        }
-        if (!mappedAliases.equals(normalizedSelectedAliases)) {
-            throw new ValidationException("repository alias mapping values must match selected repository aliases");
         }
     }
 

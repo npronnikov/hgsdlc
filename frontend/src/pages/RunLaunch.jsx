@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Col, Form, Input, Modal, Row, Select, Tag } from 'antd';
+import { Button, Card, Col, Form, Input, Row, Select, Tag } from 'antd';
 import { message } from '../ui/notifications.js';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -24,7 +24,7 @@ import {
   repositoryAliases,
 } from '../utils/repositoryLaunch.js';
 import {
-  buildRepositoryAliasMapping,
+  buildRepositoryMappingState,
   extractFlowRepositoryAliases,
 } from '../utils/flowRepositoryAliases.js';
 
@@ -68,6 +68,36 @@ function parseFlowSnapshot(flowYaml) {
   }
 }
 
+function buildIdentityRepositoryAliasMapping(flowAliases, selectedAliases) {
+  const selectedAliasSet = new Set((Array.isArray(selectedAliases) ? selectedAliases : [])
+    .map((alias) => String(alias || '').trim())
+    .filter(Boolean));
+  return Object.fromEntries((Array.isArray(flowAliases) ? flowAliases : [])
+    .map((alias) => String(alias || '').trim())
+    .filter((alias) => alias && selectedAliasSet.has(alias))
+    .map((alias) => [alias, alias]));
+}
+
+function mergeRepositoryAliasMappingForSelection({ flowAliases, selectedAliases, mapping }) {
+  const selectedAliasSet = new Set((Array.isArray(selectedAliases) ? selectedAliases : [])
+    .map((alias) => String(alias || '').trim())
+    .filter(Boolean));
+  const flowAliasSet = new Set((Array.isArray(flowAliases) ? flowAliases : [])
+    .map((alias) => String(alias || '').trim())
+    .filter(Boolean));
+  const next = Object.fromEntries(Object.entries(mapping || {})
+    .map(([flowAlias, projectAlias]) => [String(flowAlias || '').trim(), String(projectAlias ?? '').trim()])
+    .filter(([flowAlias, projectAlias]) => flowAlias && flowAliasSet.has(flowAlias) && (!projectAlias || selectedAliasSet.has(projectAlias))));
+  for (const [flowAlias, projectAlias] of Object.entries(
+    buildIdentityRepositoryAliasMapping(flowAliases, selectedAliases)
+  )) {
+    if (!Object.prototype.hasOwnProperty.call(next, flowAlias)) {
+      next[flowAlias] = projectAlias;
+    }
+  }
+  return next;
+}
+
 export default function RunLaunch() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -82,7 +112,7 @@ export default function RunLaunch() {
   const [outboundHooks, setOutboundHooks] = useState([]);
   const [launching, setLaunching] = useState(false);
   const [branchOverridesOpen, setBranchOverridesOpen] = useState(false);
-  const [repositoryMappingLaunch, setRepositoryMappingLaunch] = useState(null);
+  const [repositoryMappingOpen, setRepositoryMappingOpen] = useState(false);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState({});
   const projectIdValue = Form.useWatch('project_id', form);
   const featureRequestValue = Form.useWatch('feature_request', form);
@@ -209,20 +239,11 @@ export default function RunLaunch() {
         ));
         const multirepository = isMultirepositoryFlow(flowDetails);
         const flowAliases = extractFlowRepositoryAliases(flowDetails);
+        const selectedRepositoryAliases = form.getFieldValue('repository_aliases');
+        setRepositoryAliasMapping(buildIdentityRepositoryAliasMapping(flowAliases, selectedRepositoryAliases));
+        setRepositoryMappingOpen(false);
         setRequiredEnvVars(keys);
         form.setFieldValue('env', {});
-        const selectedProject = projects.find((item) => item.id === form.getFieldValue('project_id'));
-        if (multirepository) {
-          const availableAliases = new Set(repositoryAliases(selectedProject));
-          const exactFlowAliasesAvailable = flowAliases.length > 0
-            && flowAliases.every((alias) => availableAliases.has(alias));
-          form.setFieldValue(
-            'repository_aliases',
-            exactFlowAliasesAvailable ? ['main', ...flowAliases] : repositoryAliases(selectedProject)
-          );
-        } else {
-          form.setFieldValue('repository_aliases', ['main']);
-        }
         setLaunchConfig({
           loading: false,
           flow: flowDetails,
@@ -277,27 +298,16 @@ export default function RunLaunch() {
       return {};
     }
     const flowAliases = extractFlowRepositoryAliases(launchConfig?.flow);
-    const mapping = buildRepositoryAliasMapping({
+    const mappingState = buildRepositoryMappingState({
       flowAliases,
       selectedAliases: values.repository_aliases,
+      mapping: repositoryAliasMapping,
     });
-    if (mapping) {
-      return mapping;
+    if (mappingState.launchable) {
+      return mappingState.effectiveMapping;
     }
-    const selectedNonPrimaryAliases = (values.repository_aliases || []).filter((alias) => alias !== 'main');
-    if (flowAliases.length !== selectedNonPrimaryAliases.length) {
-      message.error('Selected repositories count must match flow repository aliases');
-      return null;
-    }
-    const initialMapping = Object.fromEntries(
-      flowAliases.map((alias, index) => [alias, selectedNonPrimaryAliases[index]])
-    );
-    setRepositoryAliasMapping(initialMapping);
-    setRepositoryMappingLaunch({
-      values,
-      flowAliases,
-      selectedAliases: selectedNonPrimaryAliases,
-    });
+    setRepositoryMappingOpen(true);
+    message.error('Map flow aliases before launching run');
     return null;
   };
 
@@ -343,7 +353,7 @@ export default function RunLaunch() {
       const defaultBranch = repository?.default_branch || 'main';
       return {
         ...option,
-        tagLabel: `${option.label} -> ${defaultBranch}`,
+        tagLabel: `repo:${option.label}->branch(${defaultBranch})`,
         label: (
           <div className="run-launch-repository-option">
             <span>
@@ -367,6 +377,34 @@ export default function RunLaunch() {
     const selectedAliases = new Set(selectedAliasValues);
     return projectRepositories(selectedProject).filter((repository) => selectedAliases.has(repository.alias));
   }, [selectedProject, selectedRepositoryAliasesValue]);
+  const repositoryMappingState = useMemo(() => {
+    if (!launchConfig?.multirepository) {
+      return null;
+    }
+    return buildRepositoryMappingState({
+      flowAliases: extractFlowRepositoryAliases(launchConfig?.flow),
+      selectedAliases: selectedRepositoryAliasesValue,
+      mapping: repositoryAliasMapping,
+    });
+  }, [launchConfig?.flow, launchConfig?.multirepository, repositoryAliasMapping, selectedRepositoryAliasesValue]);
+  const flowAliasByProjectAlias = useMemo(() => {
+    const entries = Object.entries(repositoryMappingState?.effectiveMapping || {});
+    return Object.fromEntries(entries.map(([flowAlias, projectAlias]) => [projectAlias, flowAlias]));
+  }, [repositoryMappingState?.effectiveMapping]);
+  const selectedFlowHasTooManyAliases = Boolean(
+    launchConfig?.multirepository
+    && repositoryMappingState?.flowAliases?.length > selectedProjectRepositories.length
+  );
+  const selectedProjectAliasOptionsForMapping = useMemo(
+    () => selectedProjectRepositories
+      .map((repository) => ({ value: repository.alias, label: repository.alias })),
+    [selectedProjectRepositories]
+  );
+  const flowAliasOptionsForMapping = useMemo(
+    () => (repositoryMappingState?.flowAliases || [])
+      .map((alias) => ({ value: alias, label: alias })),
+    [repositoryMappingState?.flowAliases]
+  );
   const repositoryBranchOverrides = repositoryBranchOverridesValue || {};
   const singleRepositoryAliasValue = Array.isArray(selectedRepositoryAliasesValue)
     ? selectedRepositoryAliasesValue[0]
@@ -378,6 +416,7 @@ export default function RunLaunch() {
     && featureRequestValue?.trim()
     && aiSessionModeValue
     && publishModeValue
+    && !selectedFlowHasTooManyAliases
     && (!selectedProjectIsMultirepo || (Array.isArray(selectedRepositoryAliasesValue) && selectedRepositoryAliasesValue.length > 0))
   );
 
@@ -390,6 +429,33 @@ export default function RunLaunch() {
       return;
     }
     handleLaunch();
+  };
+
+  const handleRepositoryAliasesChange = (aliases) => {
+    const flowAliases = extractFlowRepositoryAliases(launchConfig?.flow);
+    setRepositoryAliasMapping((current) => mergeRepositoryAliasMappingForSelection({
+      flowAliases,
+      selectedAliases: aliases,
+      mapping: current,
+    }));
+  };
+
+  const handleFlowAliasMappingChange = (projectAlias, flowAlias) => {
+    setRepositoryAliasMapping((current) => {
+      const currentEntries = Object.entries(current || {});
+      const existingFlowAliasForProject = currentEntries
+        .find(([, existingProjectAlias]) => existingProjectAlias === projectAlias)?.[0];
+      const next = Object.fromEntries(Object.entries(current || {})
+        .filter(([existingFlowAlias, existingProjectAlias]) => (
+          existingFlowAlias !== flowAlias && existingProjectAlias !== projectAlias
+        )));
+      if (flowAlias) {
+        next[flowAlias] = projectAlias;
+      } else if (existingFlowAliasForProject) {
+        next[existingFlowAliasForProject] = '';
+      }
+      return next;
+    });
   };
 
   return (
@@ -470,6 +536,7 @@ export default function RunLaunch() {
                           options={selectedProjectRepositoryOptions}
                           optionLabelProp="tagLabel"
                           placeholder="Select repository aliases"
+                          onChange={handleRepositoryAliasesChange}
                         />
                       </Form.Item>
                     ) : (
@@ -489,26 +556,40 @@ export default function RunLaunch() {
                   )}
                   {selectedProjectRepositories.length > 0 && (
                     <div className="run-launch-repository-block">
-                      <div className="run-launch-repository-branches" aria-label="Selected repository branches">
-                        {selectedProjectRepositories.map((repository) => {
-                          const override = String(repositoryBranchOverrides?.[repository.alias] || '').trim();
-                          const defaultBranch = repository.default_branch || 'main';
-                          const effectiveBranch = override || defaultBranch;
-                          return (
-                            <div key={repository.alias} className="run-launch-repository-branch-row">
-                              <div className="run-launch-repository-branch-cell">
-                                <span className="run-launch-repository-label">repo alias</span>
-                                <span className="mono run-launch-repository-value run-launch-repository-alias-value">{repository.alias}</span>
+                      {selectedFlowHasTooManyAliases ? (
+                        <div className="run-launch-repository-incompatible">
+                          This flow is not suitable for the selected repositories.
+                        </div>
+                      ) : (
+                        <div className="run-launch-repository-branches" aria-label="Selected repository branches">
+                          {selectedProjectRepositories.map((repository) => {
+                            const override = String(repositoryBranchOverrides?.[repository.alias] || '').trim();
+                            const defaultBranch = repository.default_branch || 'main';
+                            const effectiveBranch = override || defaultBranch;
+                            const flowAlias = flowAliasByProjectAlias[repository.alias]
+                              || (launchConfig?.multirepository ? 'context only' : '—');
+                            return (
+                              <div key={repository.alias} className="run-launch-repository-branch-row">
+                                <div className="run-launch-repository-branch-cell">
+                                  <span className="run-launch-repository-label">repo alias</span>
+                                  <span className="mono run-launch-repository-value run-launch-repository-alias-value">{repository.alias}</span>
+                                </div>
+                                <div className="run-launch-repository-branch-cell">
+                                  <span className="run-launch-repository-label">flow alias</span>
+                                  <span className="mono run-launch-repository-value run-launch-repository-flow-alias-value">
+                                    {flowAlias}
+                                  </span>
+                                </div>
+                                <div className="run-launch-repository-branch-cell">
+                                  <span className="run-launch-repository-label">branch</span>
+                                  <span className="mono run-launch-repository-value run-launch-repository-branch-value">{effectiveBranch}</span>
+                                </div>
+                                {override && <Tag className="run-launch-repository-branch-tag">override</Tag>}
                               </div>
-                              <div className="run-launch-repository-branch-cell">
-                                <span className="run-launch-repository-label">branch</span>
-                                <span className="mono run-launch-repository-value run-launch-repository-branch-value">{effectiveBranch}</span>
-                              </div>
-                              {override && <Tag className="run-launch-repository-branch-tag">override</Tag>}
-                            </div>
-                          );
-                        })}
-                      </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
                   <Form.Item
@@ -517,24 +598,62 @@ export default function RunLaunch() {
                     className="run-launch-control-item"
                     rules={[{ required: true, message: 'Select flow' }]}
                   >
-                    <Select
-                      options={flowOptions}
-                      value={selectedFlowId || undefined}
-                      placeholder="Select a Flow to launch"
-                      showSearch
-                      optionFilterProp="label"
-                      filterOption={(input, option) => {
-                        const query = input.toLowerCase();
-                        return (option?.canonicalName || '').toLowerCase().includes(query);
-                      }}
-                      onChange={(value) => {
-                        setSelectedFlowId(value);
-                        const flow = flows.find((item) => item.flow_id === value);
-                        setSelectedFlowCanonical(flow?.canonical_name || null);
-                        form.setFieldValue('flow_id', value);
-                      }}
-                    />
+                    <div className="run-launch-flow-select-row">
+                      <Select
+                        options={flowOptions}
+                        value={selectedFlowId || undefined}
+                        placeholder="Select a Flow to launch"
+                        showSearch
+                        optionFilterProp="label"
+                        filterOption={(input, option) => {
+                          const query = input.toLowerCase();
+                          return (option?.canonicalName || '').toLowerCase().includes(query);
+                        }}
+                        onChange={(value) => {
+                          setSelectedFlowId(value);
+                          const flow = flows.find((item) => item.flow_id === value);
+                          setSelectedFlowCanonical(flow?.canonical_name || null);
+                          form.setFieldValue('flow_id', value);
+                        }}
+                      />
+                      {selectedProjectIsMultirepo && selectedFlowId && (
+                        <Button
+                          type="text"
+                          className="run-launch-branch-overrides-trigger"
+                          aria-expanded={repositoryMappingOpen}
+                          onClick={() => setRepositoryMappingOpen((value) => !value)}
+                        >
+                          Map aliases
+                        </Button>
+                      )}
+                    </div>
                   </Form.Item>
+                  {repositoryMappingOpen && selectedProjectAliasOptionsForMapping.length > 0 && (
+                    <div className="run-launch-alias-mapping-fields">
+                      {selectedProjectAliasOptionsForMapping.map((projectAliasOption) => (
+                        <div key={projectAliasOption.value} className="run-launch-alias-mapping-row">
+                          <div className="run-launch-alias-mapping-cell">
+                            <span className="run-launch-repository-label">project alias</span>
+                            <Select
+                              value={projectAliasOption.value}
+                              options={selectedProjectAliasOptionsForMapping}
+                              disabled
+                            />
+                          </div>
+                          <div className="run-launch-alias-mapping-cell">
+                            <span className="run-launch-repository-label">flow alias</span>
+                            <Select
+                              allowClear
+                              value={flowAliasByProjectAlias[projectAliasOption.value] || undefined}
+                              options={flowAliasOptionsForMapping}
+                              placeholder="—"
+                              onChange={(value) => handleFlowAliasMappingChange(projectAliasOption.value, value)}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <Form.Item
                     label="Feature request"
                     name="feature_request"
@@ -710,55 +829,6 @@ export default function RunLaunch() {
           </Card>
         </Col>
       </Row>
-      <Modal
-        title="Map flow repositories"
-        open={Boolean(repositoryMappingLaunch)}
-        onCancel={() => setRepositoryMappingLaunch(null)}
-        onOk={async () => {
-          const mappingValues = Object.values(repositoryAliasMapping);
-          if (new Set(mappingValues).size !== mappingValues.length) {
-            message.error('Repository mapping targets must be unique');
-            return;
-          }
-          setLaunching(true);
-          try {
-            await createRun(repositoryMappingLaunch.values, repositoryAliasMapping);
-            setRepositoryMappingLaunch(null);
-          } catch (err) {
-            message.errorFrom(err, 'Failed to start run');
-          } finally {
-            setLaunching(false);
-          }
-        }}
-        confirmLoading={launching}
-      >
-        <div className="run-launch-mapping-list">
-          {(repositoryMappingLaunch?.flowAliases || []).map((flowAlias) => (
-            <div key={flowAlias} className="run-launch-mapping-row">
-              <div className="run-launch-mapping-cell">
-                <span className="run-launch-repository-label">flow alias</span>
-                <span className="mono run-launch-repository-value">{flowAlias}</span>
-              </div>
-              <Select
-                value={repositoryAliasMapping[flowAlias]}
-                className="run-launch-mapping-select"
-                options={(repositoryMappingLaunch?.selectedAliases || []).map((alias) => ({
-                  value: alias,
-                  label: (
-                    <span>
-                      <span className="run-launch-repository-label">project alias</span>
-                      <span className="mono">{alias}</span>
-                    </span>
-                  ),
-                }))}
-                onChange={(value) => {
-                  setRepositoryAliasMapping((prev) => ({ ...prev, [flowAlias]: value }));
-                }}
-              />
-            </div>
-          ))}
-        </div>
-      </Modal>
     </div>
   );
 }

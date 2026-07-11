@@ -55,6 +55,24 @@ class MultirepoFlowPathServiceTest {
         Assertions.assertEquals("repository alias mapping is required when selected repository aliases differ from flow aliases", ex.getMessage());
     }
 
+    @Test
+    void acceptsExtraSelectedAliasesAsContextOnlyRepositories() {
+        Assertions.assertDoesNotThrow(() -> service.validateAliasMapping(
+                Set.of("backend"),
+                Set.of("api", "docs"),
+                Map.of("backend", "api")
+        ));
+    }
+
+    @Test
+    void acceptsEmptyMappingWhenFlowAliasesAreSelectedWithExtraContextRepositories() {
+        Assertions.assertDoesNotThrow(() -> service.validateAliasMapping(
+                Set.of("backend"),
+                Set.of("backend", "docs"),
+                Map.of()
+        ));
+    }
+
     private FlowModel multirepoFlow(
             PathRequirement expectedMutation,
             PathRequirement producedArtifact,

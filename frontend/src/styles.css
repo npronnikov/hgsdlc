@@ -3552,7 +3552,7 @@ body {
 
 .run-launch-repository-branch-row {
   display: grid;
-  grid-template-columns: minmax(96px, 0.9fr) minmax(112px, 1fr) auto;
+  grid-template-columns: minmax(86px, 0.8fr) minmax(86px, 0.8fr) minmax(112px, 1fr) auto;
   gap: 8px;
   align-items: center;
   border: 1px solid var(--border);
@@ -3610,6 +3610,13 @@ body {
   min-width: 0;
 }
 
+.run-launch-flow-select-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
 .run-launch-branch-overrides-trigger.ant-btn {
   width: auto;
   height: 32px;
@@ -3633,6 +3640,40 @@ body {
 
 .run-launch-repository-branch-override.ant-form-item {
   margin-bottom: 0;
+}
+
+.run-launch-repository-incompatible {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 9px 10px;
+}
+
+.run-launch-alias-mapping-fields {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 10px;
+  margin-bottom: 16px;
+}
+
+.run-launch-alias-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+.run-launch-alias-mapping-cell {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
 
 .run-launch-control-row {
@@ -3663,9 +3704,20 @@ body {
   min-width: 0;
 }
 
+.run-launch-mapping-context {
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 8px;
+}
+
 @media (max-width: 640px) {
   .run-launch-repository-branch-row,
   .run-launch-mapping-row,
+  .run-launch-alias-mapping-row,
+  .run-launch-flow-select-row,
   .run-launch-repository-option {
     grid-template-columns: 1fr;
   }
