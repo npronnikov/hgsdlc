@@ -196,12 +196,11 @@ public class ArtifactPathResolver {
         }
         ProjectWorkspacePathResolution resolvedGlob =
                 projectWorkspacePathResolver.resolveProjectGlob(run, requirement.getPath());
-        Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         if (requirement.getNodeId() != null && !requirement.getNodeId().isBlank()) {
             return resolveDbGlobMatches(
                     run.getId(), requirement.getNodeId(), resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
         }
-        return resolveGlobMatches(projectRoot, resolvedGlob.repoRelativePath());
+        return resolveGlobMatches(resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
     }
 
     private List<Path> resolveGlobMatches(Path base, String pattern) {

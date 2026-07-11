@@ -31,13 +31,15 @@ public class RunRepositoryWorkspaceService {
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         var repositories = runRepositoryRepository.findByRunIdOrderByPrimaryDescAliasAsc(run.getId());
         if (repositories.isEmpty()) {
-            Project project = projectRepository.findById(run.getProjectId())
-                    .orElseThrow(() -> new NotFoundException("Project not found: " + run.getProjectId()));
+            Project project = run.getProjectId() == null
+                    ? null
+                    : projectRepository.findById(run.getProjectId())
+                            .orElseThrow(() -> new NotFoundException("Project not found: " + run.getProjectId()));
             return List.of(new RunRepositoryWorkspace(
                     run.getId(),
                     RepositoryAlias.PRIMARY,
                     runWorkspacePaths.resolvePrimaryRepositoryRoot(run),
-                    project.getRepoUrl(),
+                    project == null ? null : project.getRepoUrl(),
                     run.getTargetBranch(),
                     run.getWorkBranch(),
                     run.getBaseHeadSha(),

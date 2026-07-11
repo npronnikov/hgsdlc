@@ -1,19 +1,31 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.nio.file.Path;
+import java.util.List;
 
 @Component
 public class ProjectWorkspacePathResolver {
 
     private final RunWorkspacePaths paths;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+
+    @Autowired
+    public ProjectWorkspacePathResolver(
+            RunWorkspacePaths paths,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+    ) {
+        this.paths = paths;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+    }
 
     public ProjectWorkspacePathResolver(RunWorkspacePaths paths) {
-        this.paths = paths;
+        this(paths, null);
     }
 
     public ProjectWorkspacePathResolution resolveProjectPath(RunEntity run, String rawPath) {
@@ -26,6 +38,11 @@ public class ProjectWorkspacePathResolver {
 
     private ProjectWorkspacePathResolution resolve(RunEntity run, String rawPath, boolean glob) {
         String normalizedInput = normalizeInput(rawPath);
+        ProjectWorkspacePathResolution multirepoResolution =
+                resolveMultirepoSnapshotPath(run, normalizedInput, rawPath, glob);
+        if (multirepoResolution != null) {
+            return multirepoResolution;
+        }
         boolean explicitMain = normalizedInput.equals(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG)
                 || normalizedInput.startsWith(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/");
         String repoRelativeRaw = explicitMain
@@ -50,6 +67,52 @@ public class ProjectWorkspacePathResolver {
                 repoRelative,
                 absolute,
                 explicitMain,
+                glob
+        );
+    }
+
+    private ProjectWorkspacePathResolution resolveMultirepoSnapshotPath(
+            RunEntity run,
+            String normalizedInput,
+            String originalPath,
+            boolean glob
+    ) {
+        if (runRepositoryWorkspaceService == null) {
+            return null;
+        }
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        if (repositories.size() <= 1) {
+            return null;
+        }
+        int slash = normalizedInput.indexOf('/');
+        if (slash <= 0) {
+            return null;
+        }
+        String alias = normalizedInput.substring(0, slash);
+        RunRepositoryWorkspace repository = repositories.stream()
+                .filter(candidate -> candidate.alias().equals(alias))
+                .findFirst()
+                .orElse(null);
+        if (repository == null) {
+            return null;
+        }
+        String repoRelative = normalizeRelativePath(normalizedInput.substring(slash + 1), originalPath);
+        if (repoRelative.isBlank()) {
+            throw violation("Project path must point inside repository " + alias + ": " + originalPath);
+        }
+        Path repoRoot = repository.root();
+        Path absolute = repoRoot.resolve(repoRelative).normalize();
+        if (!absolute.startsWith(repoRoot)) {
+            throw violation("Path escapes repository root: " + originalPath);
+        }
+        return new ProjectWorkspacePathResolution(
+                originalPath,
+                alias + "/" + repoRelative,
+                alias,
+                repoRoot,
+                repoRelative,
+                absolute,
+                true,
                 glob
         );
     }
