@@ -137,3 +137,5 @@ databaseChangeLog:
       file: db/changelog/073-drop-rules-policy-settings.sql
   - include:
       file: db/changelog/074-subagents-catalog.sql
+  - include:
+      file: db/changelog/075-multirepo-repositories.sql

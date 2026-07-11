@@ -83,6 +83,21 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void multirepoMigrationCreatesRepositoryTables() {
+        Integer projectRepositoryCount = jdbcTemplate.queryForObject(
+                "select count(*) from project_repositories",
+                Integer.class
+        );
+        Integer runRepositoryCount = jdbcTemplate.queryForObject(
+                "select count(*) from run_repositories",
+                Integer.class
+        );
+
+        assertEquals(0, projectRepositoryCount);
+        assertEquals(0, runRepositoryCount);
+    }
+
+    @Test
     void resumeRunStartsCreatedRunToCompletion() {
         RunEntity created = runtimeCommandService.createRun(
                 new CreateRunCommand(

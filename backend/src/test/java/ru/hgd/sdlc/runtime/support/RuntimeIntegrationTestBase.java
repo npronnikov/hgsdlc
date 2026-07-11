@@ -113,11 +113,13 @@ public abstract class RuntimeIntegrationTestBase {
                 "DELETE FROM artifact_versions",
                 "DELETE FROM gate_instances",
                 "DELETE FROM node_executions",
+                "DELETE FROM run_repositories",
                 "DELETE FROM runs",
                 "DELETE FROM run_schedules",
                 "DELETE FROM inbound_hook",
                 "DELETE FROM outbound_hook",
                 "DELETE FROM flows",
+                "DELETE FROM project_repositories",
                 "DELETE FROM projects",
                 "DELETE FROM idempotency_keys",
                 "DELETE FROM system_settings"
