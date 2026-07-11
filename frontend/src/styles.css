@@ -3473,6 +3473,8 @@ body {
 }
 
 .run-launch-section {
+  display: grid;
+  gap: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: 10px 12px;
@@ -3483,9 +3485,10 @@ body {
   font-size: var(--fs-13);
   font-weight: 600;
   color: var(--text);
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 
+.run-launch-section .ant-form-item,
 .run-launch-section .ant-form-item:last-child {
   margin-bottom: 0;
 }
@@ -3495,12 +3498,12 @@ body {
 }
 
 .run-launch-publish-mode-item {
-  margin-bottom: 6px;
+  margin-bottom: 0;
 }
 
 .run-launch-warning-item {
-  margin-top: 8px;
-  margin-bottom: 12px;
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 .run-launch-warning-tag.ant-tag {
@@ -3513,18 +3516,131 @@ body {
   line-height: 1.5;
 }
 
-.run-launch-repository-branches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: -6px 0 14px;
+.run-launch-repository-block {
+  display: grid;
+  gap: 8px;
+  margin: 0;
 }
 
-.run-launch-repository-branch.ant-tag {
-  margin: 0;
-  border-color: var(--border);
-  color: var(--text-secondary);
+.run-launch-repository-branches {
+  display: grid;
+  gap: 6px;
+}
+
+.run-launch-repository-option {
+  display: grid;
+  grid-template-columns: minmax(70px, 0.8fr) minmax(90px, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.run-launch-repository-option > span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.run-launch-page .ant-select-multiple .ant-select-selection-item {
+  max-width: 100%;
+}
+
+.run-launch-page .ant-select-multiple .ant-select-selection-item-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.run-launch-repository-branch-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 0.9fr) minmax(112px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   background: var(--surface-inset);
+  padding: 5px 7px;
+}
+
+.run-launch-repository-branch-cell,
+.run-launch-mapping-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.run-launch-repository-label {
+  display: block;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+
+.run-launch-repository-value {
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-launch-repository-branch-tag.ant-tag {
+  margin: 0;
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+  background: var(--surface);
+}
+
+.run-launch-project-overrides {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.run-launch-project-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.run-launch-project-item.ant-form-item {
+  min-width: 0;
+}
+
+.run-launch-branch-overrides-trigger.ant-btn {
+  width: auto;
+  height: 32px;
+  justify-content: flex-start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.run-launch-branch-overrides-fields {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 10px;
+}
+
+.run-launch-repository-branch-override.ant-form-item {
+  margin-bottom: 0;
+}
+
+.run-launch-control-row {
+  row-gap: 12px;
+}
+
+.run-launch-control-row .ant-form-item {
+  margin-bottom: 0;
 }
 
 .run-launch-mapping-list {
@@ -3534,13 +3650,38 @@ body {
 
 .run-launch-mapping-row {
   display: grid;
-  grid-template-columns: minmax(90px, 1fr) auto minmax(160px, 1.4fr);
-  gap: 8px;
+  grid-template-columns: minmax(120px, 1fr) minmax(180px, 1.3fr);
+  gap: 10px;
   align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  padding: 8px;
 }
 
-.run-launch-mapping-arrow {
-  color: var(--text-muted);
+.run-launch-mapping-select {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .run-launch-repository-branch-row,
+  .run-launch-mapping-row,
+  .run-launch-repository-option {
+    grid-template-columns: 1fr;
+  }
+
+  .run-launch-project-row {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .run-launch-branch-overrides-trigger.ant-btn {
+    justify-self: start;
+  }
+
+  .run-launch-repository-branch-tag.ant-tag {
+    width: fit-content;
+  }
 }
 
 .run-launch-preview-card .ant-card-body {

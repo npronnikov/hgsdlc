@@ -490,7 +490,8 @@ public class RuntimeController {
             @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode,
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
-            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {}
 
     public record ProjectRunCreateRequest(
@@ -506,7 +507,8 @@ public class RuntimeController {
             @JsonProperty("outbound_hooks") List<RunOutboundHookRequest> outboundHooks,
             @JsonProperty("debug_mode") Boolean debugMode,
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
-            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {}
 
     private RunCreateResponse createRunInternal(
@@ -572,7 +574,8 @@ public class RuntimeController {
                 request.outboundHooks(),
                 request.debugMode(),
                 request.repositoryAliases(),
-                request.repositoryAliasMapping()
+                request.repositoryAliasMapping(),
+                request.repositoryBranchOverrides()
         );
     }
 

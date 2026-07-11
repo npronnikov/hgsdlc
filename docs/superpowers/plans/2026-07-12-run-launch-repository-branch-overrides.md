@@ -4,7 +4,7 @@
 
 **Goal:** Move run launch branch selection from one required primary branch field to optional per-repository overrides with project repository defaults as the baseline.
 
-**Architecture:** Backend run creation resolves an effective branch per selected repository from `repository_branch_overrides[alias] || projectRepository.defaultBranch`, stores the effective snapshot in `run_repositories.target_branch`, and stores explicit override intent in a new one-to-many `run_repository_branch_overrides` table. `runs.target_branch` remains the primary repository effective branch for compatibility. Frontend removes the main editable primary branch field, shows effective branch preview for selected repositories, and only sends branch overrides when users fill advanced override inputs.
+**Architecture:** Backend run creation resolves an effective branch per selected repository from `repository_branch_overrides[alias] || projectRepository.defaultBranch` and stores that immutable effective snapshot in the existing one-to-many `run_repositories.target_branch` rows. `runs.target_branch` remains the primary repository effective branch for compatibility. Frontend removes the main editable primary branch field, shows effective branch preview for selected repositories, and only sends branch overrides when users fill advanced override inputs.
 
 **Tech Stack:** Spring Boot Java 21, JPA entities, JUnit 5, React + Vite, Ant Design, Vitest/Testing Library.
 
@@ -16,12 +16,6 @@
 - Modify: `backend/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeRestMapper.java`
 - Modify: `backend/src/main/java/ru/hgd/sdlc/application/execution/command/CreateRunCommand.java`
 - Modify: `backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java`
-- Create: `backend/src/main/java/ru/hgd/sdlc/domain/execution/RunRepositoryBranchOverrideEntity.java`
-- Create: `backend/src/main/java/ru/hgd/sdlc/application/execution/port/out/RunRepositoryBranchOverrideRepository.java`
-- Create: `backend/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/RunRepositoryBranchOverrideJpaRepository.java`
-- Create: `backend/src/main/java/ru/hgd/sdlc/adapters/persistence/execution/RunRepositoryBranchOverrideRepositoryImpl.java`
-- Create: `backend/src/main/resources/db/changelog/076-run-repository-branch-overrides.sql`
-- Modify: `backend/src/main/resources/db/changelog/db.changelog-master.yaml`
 - Test: `backend/src/test/java/ru/hgd/sdlc/runtime/RuntimeControllerTest.java` or focused service tests near existing create-run coverage
 - Modify: `frontend/src/pages/RunLaunch.jsx`
 - Modify: `frontend/src/utils/repositoryLaunch.js`
@@ -31,7 +25,7 @@
 
 - [ ] **Step 1: Write failing backend tests**
 
-Add tests that create a multirepo project, launch without `target_branch`, and assert `run_repositories.target_branch` uses each project repository default branch. Add tests for `repository_branch_overrides`, legacy `target_branch`, precedence of `repository_branch_overrides.main`, invalid override alias rejection, and persistence of explicit override rows in `run_repository_branch_overrides`.
+Add tests that create a multirepo project, launch without `target_branch`, and assert `run_repositories.target_branch` uses each project repository default branch. Add tests for `repository_branch_overrides`, legacy `target_branch`, precedence of `repository_branch_overrides.main`, and invalid override alias rejection.
 
 - [ ] **Step 2: Run backend tests and verify failure**
 
@@ -41,30 +35,13 @@ Run:
 cd backend && ./gradlew test --tests "ru.hgd.sdlc.runtime.RuntimeControllerTest"
 ```
 
-Expected: tests fail because `repository_branch_overrides` is not accepted, `target_branch` is still required, and no override persistence model exists.
+Expected: tests fail because `repository_branch_overrides` is not accepted and `target_branch` is still required.
 
 - [ ] **Step 3: Add request/command field**
 
 Add `@JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides` to runtime create request records and pass it into `CreateRunCommand`.
 
-- [ ] **Step 4: Add override persistence model**
-
-Create `RunRepositoryBranchOverrideEntity`, repository port, JPA repository, adapter implementation, and Liquibase changelog. The table stores only explicit user overrides:
-
-```sql
-CREATE TABLE run_repository_branch_overrides (
-    id UUID PRIMARY KEY,
-    run_id UUID NOT NULL,
-    project_repository_id UUID,
-    alias VARCHAR(64) NOT NULL,
-    branch VARCHAR(255) NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    resource_version BIGINT NOT NULL DEFAULT 0,
-    CONSTRAINT uq_run_repository_branch_overrides_run_alias UNIQUE (run_id, alias)
-);
-```
-
-- [ ] **Step 5: Implement effective branch resolution**
+- [ ] **Step 4: Implement effective branch resolution**
 
 In `RunLifecycleService`, normalize overrides by alias, validate aliases against selected repositories, treat legacy `target_branch` as primary fallback, and set:
 
@@ -72,9 +49,9 @@ In `RunLifecycleService`, normalize overrides by alias, validate aliases against
 String effectiveBranch = overrideByAlias.getOrDefault(projectRepo.getAlias(), projectRepo.getDefaultBranch());
 ```
 
-Use the primary repository effective branch for `runStateTxService.createRun(... targetBranch ...)`. Persist effective branches to `run_repositories.target_branch` for every selected repository. Persist only explicit overrides to `run_repository_branch_overrides`; do not create override rows for aliases that use project defaults.
+Use the primary repository effective branch for `runStateTxService.createRun(... targetBranch ...)`. Persist effective branches to `run_repositories.target_branch` for every selected repository. Do not add a separate override table.
 
-- [ ] **Step 6: Run backend tests and verify pass**
+- [ ] **Step 5: Run backend tests and verify pass**
 
 Run:
 

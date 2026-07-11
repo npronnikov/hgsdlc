@@ -52,25 +52,17 @@ If a legacy client sends `target_branch`, backend treats it as a primary reposit
 
 ## Persistence Model
 
-Effective branches and explicit overrides are stored separately.
+No new branch override table is needed.
 
-`run_repositories.target_branch` stores the effective branch used by runtime for each selected repository. This value is always populated, whether it came from the project repository default branch or from a per-run override.
+Selected repositories for a run are already stored as one-to-many rows in `run_repositories`. That table is the run-level repository snapshot:
 
-A new one-to-many table stores only explicit branch overrides:
+- `run_repositories.run_id` links rows to the run;
+- `run_repositories.project_repository_id` links back to the configured project repository;
+- `run_repositories.alias` stores the selected repository alias;
+- `run_repositories.target_branch` stores the effective branch for this run;
+- `run_repositories.repo_url` and `work_branch` store the other per-run repository settings.
 
-```sql
-CREATE TABLE run_repository_branch_overrides (
-    id UUID PRIMARY KEY,
-    run_id UUID NOT NULL,
-    project_repository_id UUID,
-    alias VARCHAR(64) NOT NULL,
-    branch VARCHAR(255) NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    CONSTRAINT uq_run_repository_branch_overrides_run_alias UNIQUE (run_id, alias)
-);
-```
-
-This table records the user intent for the run. If an alias has no row in this table, runtime uses the corresponding `project_repositories.default_branch`. The table is not used as the runtime source of truth after launch; `run_repositories.target_branch` is the immutable effective branch snapshot used by workspace initialization, publish, and audit views.
+`run_repositories.target_branch` is always populated. If the user leaves an override blank, it receives `project_repositories.default_branch`. If the user provides an override, it receives that override. The system does not need to distinguish "default branch was used" from "explicit override was used" after launch; runtime needs the immutable effective branch snapshot.
 
 ## Error Handling
 
@@ -85,9 +77,7 @@ Run creation fails with validation error when:
 Backend tests cover:
 
 - run creation without `target_branch` uses project repository default branches;
-- repository branch overrides are stored in `run_repositories`;
-- explicit repository branch overrides are stored in `run_repository_branch_overrides`;
-- no override row is stored for repositories that use project defaults;
+- repository branch overrides are stored as effective branches in `run_repositories.target_branch`;
 - `runs.target_branch` stores the primary repository effective branch;
 - legacy `target_branch` still works as primary fallback;
 - new per-repository override wins over legacy `target_branch`;

@@ -40,9 +40,6 @@ public class CreateRunValidator {
         if (command.launchSource() == null || command.launchSource().isBlank()) {
             throw new ValidationException("launch_source is required");
         }
-        if (command.targetBranch() == null || command.targetBranch().isBlank()) {
-            throw new ValidationException("target_branch is required");
-        }
         if (command.publishMode() == null || command.publishMode().isBlank()) {
             throw new ValidationException("publish_mode is required");
         }

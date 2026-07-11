@@ -22,7 +22,8 @@ public record CreateRunCommand(
         UUID scheduleId,
         Instant scheduledFor,
         List<String> repositoryAliases,
-        Map<String, String> repositoryAliasMapping
+        Map<String, String> repositoryAliasMapping,
+        Map<String, String> repositoryBranchOverrides
 ) {
     public CreateRunCommand(
             UUID projectId,
@@ -58,6 +59,7 @@ public record CreateRunCommand(
                 scheduleId,
                 scheduledFor,
                 List.of(),
+                Map.of(),
                 Map.of()
         );
     }
@@ -95,6 +97,7 @@ public record CreateRunCommand(
                 scheduleId,
                 scheduledFor,
                 List.of(),
+                Map.of(),
                 Map.of()
         );
     }
@@ -130,6 +133,7 @@ public record CreateRunCommand(
                 null,
                 null,
                 List.of(),
+                Map.of(),
                 Map.of()
         );
     }
@@ -164,6 +168,7 @@ public record CreateRunCommand(
                 null,
                 null,
                 List.of(),
+                Map.of(),
                 Map.of()
         );
     }
@@ -197,6 +202,7 @@ public record CreateRunCommand(
                 null,
                 null,
                 List.of(),
+                Map.of(),
                 Map.of()
         );
     }
@@ -205,5 +211,6 @@ public record CreateRunCommand(
         outboundHooks = outboundHooks == null ? List.of() : List.copyOf(outboundHooks);
         repositoryAliases = repositoryAliases == null ? List.of() : List.copyOf(repositoryAliases);
         repositoryAliasMapping = repositoryAliasMapping == null ? Map.of() : Map.copyOf(repositoryAliasMapping);
+        repositoryBranchOverrides = repositoryBranchOverrides == null ? Map.of() : Map.copyOf(repositoryBranchOverrides);
     }
 }

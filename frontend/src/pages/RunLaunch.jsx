@@ -33,6 +33,18 @@ function normalizeAgent(value) {
   return normalized || null;
 }
 
+function buildRepositoryBranchOverrides(values) {
+  const selectedAliases = new Set(Array.isArray(values.repository_aliases) ? values.repository_aliases : []);
+  const overrides = Object.fromEntries(
+    Object.entries(values.repository_branch_overrides || {})
+      .map(([alias, branch]) => [String(alias || '').trim(), String(branch || '').trim()])
+      .filter(([alias, branch]) => alias && branch && selectedAliases.has(alias))
+  );
+  return Object.keys(overrides).length > 0
+    ? { repository_branch_overrides: overrides }
+    : {};
+}
+
 function parseFlowSnapshot(flowYaml) {
   if (!flowYaml) {
     return { snapshot: null, rawNodes: [] };
@@ -69,14 +81,15 @@ export default function RunLaunch() {
   const [requiredEnvVars, setRequiredEnvVars] = useState([]);
   const [outboundHooks, setOutboundHooks] = useState([]);
   const [launching, setLaunching] = useState(false);
+  const [branchOverridesOpen, setBranchOverridesOpen] = useState(false);
   const [repositoryMappingLaunch, setRepositoryMappingLaunch] = useState(null);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState({});
   const projectIdValue = Form.useWatch('project_id', form);
-  const targetBranchValue = Form.useWatch('target_branch', form);
   const featureRequestValue = Form.useWatch('feature_request', form);
   const publishModeValue = Form.useWatch('publish_mode', form);
   const aiSessionModeValue = Form.useWatch('ai_session_mode', form);
   const selectedRepositoryAliasesValue = Form.useWatch('repository_aliases', form);
+  const repositoryBranchOverridesValue = Form.useWatch('repository_branch_overrides', form);
   const publishModeOptions = usePublishModes('run_launch');
   const publishModeSelectOptions = useMemo(
     () => toPublishModeSelectOptions(publishModeOptions),
@@ -117,8 +130,8 @@ export default function RunLaunch() {
         const initialProject = activeProjects.find((project) => project.id === initialProjectId);
         form.setFieldsValue({
           project_id: initialProjectId || undefined,
-          target_branch: initialProject?.default_branch || 'main',
           repository_aliases: repositoryAliases(initialProject),
+          repository_branch_overrides: {},
           ai_session_mode: 'isolated_attempt_sessions',
           gate_mode: 'require_all_gates',
           pr_commit_strategy: 'squash',
@@ -137,8 +150,8 @@ export default function RunLaunch() {
     }
     const project = projects.find((item) => item.id === selectedProjectId);
     if (project) {
-      form.setFieldValue('target_branch', project.default_branch || 'main');
       form.setFieldValue('repository_aliases', repositoryAliases(project));
+      form.setFieldValue('repository_branch_overrides', {});
     }
   }, [selectedProjectId, projects, form]);
 
@@ -235,7 +248,6 @@ export default function RunLaunch() {
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify({
         project_id: values.project_id,
-        target_branch: values.target_branch,
         flow_canonical_name: selectedFlowCanonical,
         feature_request: values.feature_request,
         launch_source: 'run_console',
@@ -252,6 +264,7 @@ export default function RunLaunch() {
           aliases: values.repository_aliases,
           repositoryAliasMapping: aliasMapping,
         }),
+        ...buildRepositoryBranchOverrides(values),
       }),
     });
     writeLastRunId(response.run_id);
@@ -319,26 +332,49 @@ export default function RunLaunch() {
     () => projects.find((item) => item.id === projectIdValue) || null,
     [projectIdValue, projects]
   );
+  const selectedProjectRepositoryAliasValues = useMemo(
+    () => repositoryAliases(selectedProject),
+    [selectedProject]
+  );
   const selectedProjectIsMultirepo = projectRepositories(selectedProject).length > 1;
   const selectedProjectRepositoryOptions = useMemo(
     () => repositoryAliasOptions(selectedProject).map((option) => {
       const repository = projectRepositories(selectedProject).find((item) => item.alias === option.value);
+      const defaultBranch = repository?.default_branch || 'main';
       return {
         ...option,
-        label: `${option.label} -> ${repository?.default_branch || 'main'}`,
+        tagLabel: `${option.label} -> ${defaultBranch}`,
+        label: (
+          <div className="run-launch-repository-option">
+            <span>
+              <span className="run-launch-repository-label">alias</span>
+              <span className="mono">{option.label}</span>
+            </span>
+            <span>
+              <span className="run-launch-repository-label">branch</span>
+              <span className="mono">{defaultBranch}</span>
+            </span>
+          </div>
+        ),
       };
     }),
     [selectedProject]
   );
   const selectedProjectRepositories = useMemo(() => {
-    const selectedAliases = new Set(Array.isArray(selectedRepositoryAliasesValue) ? selectedRepositoryAliasesValue : []);
+    const selectedAliasValues = Array.isArray(selectedRepositoryAliasesValue)
+      ? selectedRepositoryAliasesValue
+      : repositoryAliases(selectedProject);
+    const selectedAliases = new Set(selectedAliasValues);
     return projectRepositories(selectedProject).filter((repository) => selectedAliases.has(repository.alias));
   }, [selectedProject, selectedRepositoryAliasesValue]);
+  const repositoryBranchOverrides = repositoryBranchOverridesValue || {};
+  const singleRepositoryAliasValue = Array.isArray(selectedRepositoryAliasesValue)
+    ? selectedRepositoryAliasesValue[0]
+    : selectedProjectRepositoryAliasValues[0];
 
   const canLaunch = Boolean(
     projectIdValue
     && selectedFlowId
-    && targetBranchValue?.trim()
     && featureRequestValue?.trim()
     && aiSessionModeValue
     && publishModeValue
@@ -378,11 +414,12 @@ export default function RunLaunch() {
               <Form layout="vertical" form={form} onKeyDown={handleLaunchShortcut}>
                 <div className="run-launch-section">
                   <div className="run-launch-section-title">Launch Parameters</div>
-                  <Row gutter={12}>
-                    <Col xs={24} md={12}>
+                  <div className="run-launch-project-overrides">
+                    <div className="run-launch-project-row">
                       <Form.Item
                         label="Project"
                         name="project_id"
+                        className="run-launch-control-item run-launch-project-item"
                         rules={[{ required: true, message: 'Select project' }]}
                       >
                         <Select
@@ -394,20 +431,90 @@ export default function RunLaunch() {
                           }}
                         />
                       </Form.Item>
-                    </Col>
-                    <Col xs={24} md={12}>
+                      {selectedProjectRepositories.length > 0 && (
+                        <Button
+                          type="text"
+                          className="run-launch-branch-overrides-trigger"
+                          aria-expanded={branchOverridesOpen}
+                          onClick={() => setBranchOverridesOpen((value) => !value)}
+                        >
+                          Branch overrides
+                        </Button>
+                      )}
+                    </div>
+                    {selectedProjectRepositories.length > 0 && branchOverridesOpen && (
+                      <div className="run-launch-branch-overrides-fields">
+                        {selectedProjectRepositories.map((repository) => (
+                          <Form.Item
+                            key={repository.alias}
+                            label={`Checkout branch override for repo '${repository.alias}'`}
+                            name={['repository_branch_overrides', repository.alias]}
+                            className="run-launch-repository-branch-override"
+                          >
+                            <Input placeholder={repository.default_branch || 'main'} />
+                          </Form.Item>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {selectedProjectRepositoryOptions.length > 0 && (
+                    selectedProjectIsMultirepo ? (
                       <Form.Item
-                        label="Primary target branch"
-                        name="target_branch"
-                        rules={[{ required: true, message: 'Specify target branch' }]}
+                        label="Repositories to be used for this launch"
+                        name="repository_aliases"
+                        className="run-launch-control-item"
+                        rules={[{ required: true, message: 'Select repositories' }]}
                       >
-                        <Input />
+                        <Select
+                          mode="multiple"
+                          options={selectedProjectRepositoryOptions}
+                          optionLabelProp="tagLabel"
+                          placeholder="Select repository aliases"
+                        />
                       </Form.Item>
-                    </Col>
-                  </Row>
+                    ) : (
+                      <Form.Item
+                        label="Repositories to be used for this launch"
+                        className="run-launch-control-item"
+                      >
+                        <Select
+                          value={singleRepositoryAliasValue || undefined}
+                          options={selectedProjectRepositoryOptions}
+                          optionLabelProp="tagLabel"
+                          placeholder="Select repository alias"
+                          onChange={(value) => form.setFieldValue('repository_aliases', value ? [value] : [])}
+                        />
+                      </Form.Item>
+                    )
+                  )}
+                  {selectedProjectRepositories.length > 0 && (
+                    <div className="run-launch-repository-block">
+                      <div className="run-launch-repository-branches" aria-label="Selected repository branches">
+                        {selectedProjectRepositories.map((repository) => {
+                          const override = String(repositoryBranchOverrides?.[repository.alias] || '').trim();
+                          const defaultBranch = repository.default_branch || 'main';
+                          const effectiveBranch = override || defaultBranch;
+                          return (
+                            <div key={repository.alias} className="run-launch-repository-branch-row">
+                              <div className="run-launch-repository-branch-cell">
+                                <span className="run-launch-repository-label">repo alias</span>
+                                <span className="mono run-launch-repository-value run-launch-repository-alias-value">{repository.alias}</span>
+                              </div>
+                              <div className="run-launch-repository-branch-cell">
+                                <span className="run-launch-repository-label">branch</span>
+                                <span className="mono run-launch-repository-value run-launch-repository-branch-value">{effectiveBranch}</span>
+                              </div>
+                              {override && <Tag className="run-launch-repository-branch-tag">override</Tag>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                   <Form.Item
                     label="Flow"
                     name="flow_id"
+                    className="run-launch-control-item"
                     rules={[{ required: true, message: 'Select flow' }]}
                   >
                     <Select
@@ -428,31 +535,10 @@ export default function RunLaunch() {
                       }}
                     />
                   </Form.Item>
-                  {selectedProjectIsMultirepo && (
-                    <Form.Item
-                      label="Repositories"
-                      name="repository_aliases"
-                      rules={[{ required: true, message: 'Select repositories' }]}
-                    >
-                      <Select
-                        mode="multiple"
-                        options={selectedProjectRepositoryOptions}
-                        placeholder="Select repository aliases"
-                      />
-                    </Form.Item>
-                  )}
-                  {selectedProjectRepositories.length > 0 && (
-                    <div className="run-launch-repository-branches">
-                      {selectedProjectRepositories.map((repository) => (
-                        <Tag key={repository.alias} className="run-launch-repository-branch">
-                          <span className="mono">{repository.alias} -&gt; {repository.default_branch || 'main'}</span>
-                        </Tag>
-                      ))}
-                    </div>
-                  )}
                   <Form.Item
                     label="Feature request"
                     name="feature_request"
+                    className="run-launch-control-item"
                     rules={[{ required: true, message: 'Describe feature request' }]}
                   >
                     <Input.TextArea
@@ -481,7 +567,7 @@ export default function RunLaunch() {
                   <Form.Item name="ai_session_mode" hidden initialValue="isolated_attempt_sessions">
                     <Input />
                   </Form.Item>
-                  <Row gutter={12}>
+                  <Row gutter={12} className="run-launch-control-row">
                     <Col xs={24} md={12}>
                       <Form.Item
                         className="run-launch-publish-mode-item"
@@ -516,13 +602,29 @@ export default function RunLaunch() {
                       </Form.Item>
                     </Col>
                   </Row>
-                  <Row gutter={12}>
+                  <Row gutter={12} className="run-launch-control-row run-launch-secondary-fields-row">
                     <Col xs={24} md={12}>
                       <Form.Item
                         label="Work branch"
                         name="work_branch"
                       >
                         <Input placeholder="run/&lt;runId&gt; (default)" />
+                      </Form.Item>
+                    </Col>
+                    <Col xs={24} md={12}>
+                      <Form.Item
+                        label="Outbound hooks"
+                        name="outbound_hooks"
+                      >
+                        <Select
+                          mode="multiple"
+                          allowClear
+                          placeholder="Select hooks for this run"
+                          options={outboundHooks.map((hook) => ({
+                            value: hook.id,
+                            label: `${hook.name} · ${hook.event}`,
+                          }))}
+                        />
                       </Form.Item>
                     </Col>
                   </Row>
@@ -547,20 +649,6 @@ export default function RunLaunch() {
                       />
                     </Form.Item>
                   )}
-                  <Form.Item
-                    label="Outbound hooks"
-                    name="outbound_hooks"
-                  >
-                    <Select
-                      mode="multiple"
-                      allowClear
-                      placeholder="Select hooks for this run"
-                      options={outboundHooks.map((hook) => ({
-                        value: hook.id,
-                        label: `${hook.name} · ${hook.event}`,
-                      }))}
-                    />
-                  </Form.Item>
                 </div>
 
                 <div className="run-launch-section run-launch-section-params">
@@ -647,13 +735,21 @@ export default function RunLaunch() {
         <div className="run-launch-mapping-list">
           {(repositoryMappingLaunch?.flowAliases || []).map((flowAlias) => (
             <div key={flowAlias} className="run-launch-mapping-row">
-              <span className="mono">{flowAlias}</span>
-              <span className="run-launch-mapping-arrow">-&gt;</span>
+              <div className="run-launch-mapping-cell">
+                <span className="run-launch-repository-label">flow alias</span>
+                <span className="mono run-launch-repository-value">{flowAlias}</span>
+              </div>
               <Select
                 value={repositoryAliasMapping[flowAlias]}
+                className="run-launch-mapping-select"
                 options={(repositoryMappingLaunch?.selectedAliases || []).map((alias) => ({
                   value: alias,
-                  label: alias,
+                  label: (
+                    <span>
+                      <span className="run-launch-repository-label">project alias</span>
+                      <span className="mono">{alias}</span>
+                    </span>
+                  ),
                 }))}
                 onChange={(value) => {
                   setRepositoryAliasMapping((prev) => ({ ...prev, [flowAlias]: value }));

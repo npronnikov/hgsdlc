@@ -63,6 +63,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeSet;
 import java.util.UUID;
 
 class RunLifecycleServiceTest {
@@ -118,6 +119,9 @@ class RunLifecycleServiceTest {
         multirepoFlowPathService = Mockito.mock(MultirepoFlowPathService.class);
         runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         Mockito.when(runRepositoryRepository.saveAll(Mockito.anyList())).thenAnswer((invocation) -> invocation.getArgument(0));
+        Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.isNull())).thenReturn("main");
 
         service = new RunLifecycleService(
                 runRepository,
@@ -464,6 +468,214 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void createRunUsesProjectRepositoryDefaultBranchesWhenTargetBranchMissing() {
+        UUID projectId = UUID.randomUUID();
+        List<ProjectRepositoryEntity> repositories = List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
+                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop", false)
+        );
+        arrangeSuccessfulCreateRun(projectId, repositories);
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main", "frontend"),
+                Map.of(),
+                Map.of()
+        );
+
+        service.createRun(command, null);
+
+        Mockito.verify(runStateTxService).createRun(
+                Mockito.any(),
+                Mockito.eq(projectId),
+                Mockito.eq("trunk"),
+                Mockito.eq("my-flow@1.0"),
+                Mockito.any(),
+                Mockito.eq(RunLaunchSource.RUN_CONSOLE),
+                Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
+                Mockito.isNull(),
+                Mockito.eq(RunPublishMode.LOCAL),
+                Mockito.eq("run/work"),
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("draft"),
+                Mockito.eq("Implement feature"),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("/tmp/workspace/runs/run-1"),
+                Mockito.eq("system"),
+                Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
+                Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
+                Mockito.eq(false),
+                Mockito.eq(false),
+                Mockito.isNull(),
+                Mockito.isNull()
+        );
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+                saved.size() == 2
+                        && saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
+                                && repo.isPrimaryRepo()
+                                && "trunk".equals(repo.getTargetBranch()))
+                        && saved.stream().anyMatch(repo -> "frontend".equals(repo.getAlias())
+                                && !repo.isPrimaryRepo()
+                                && "develop".equals(repo.getTargetBranch()))
+        ));
+    }
+
+    @Test
+    void createRunStoresRepositoryBranchOverridesAsEffectiveBranches() {
+        UUID projectId = UUID.randomUUID();
+        List<ProjectRepositoryEntity> repositories = List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
+                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop", false)
+        );
+        arrangeSuccessfulCreateRun(projectId, repositories);
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main", "frontend"),
+                Map.of(),
+                Map.of("frontend", "release/ui")
+        );
+
+        service.createRun(command, null);
+
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+                saved.size() == 2
+                        && saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
+                                && "trunk".equals(repo.getTargetBranch()))
+                        && saved.stream().anyMatch(repo -> "frontend".equals(repo.getAlias())
+                                && "release/ui".equals(repo.getTargetBranch()))
+        ));
+    }
+
+    @Test
+    void createRunPrefersRepositoryOverrideOverLegacyTargetBranchForPrimary() {
+        UUID projectId = UUID.randomUUID();
+        List<ProjectRepositoryEntity> repositories = List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
+                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop", false)
+        );
+        arrangeSuccessfulCreateRun(projectId, repositories);
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                "legacy-main",
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main", "frontend"),
+                Map.of(),
+                Map.of("main", "release/main")
+        );
+
+        service.createRun(command, null);
+
+        Mockito.verify(runStateTxService).createRun(
+                Mockito.any(),
+                Mockito.eq(projectId),
+                Mockito.eq("release/main"),
+                Mockito.eq("my-flow@1.0"),
+                Mockito.any(),
+                Mockito.eq(RunLaunchSource.RUN_CONSOLE),
+                Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
+                Mockito.isNull(),
+                Mockito.eq(RunPublishMode.LOCAL),
+                Mockito.eq("run/work"),
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("draft"),
+                Mockito.eq("Implement feature"),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("/tmp/workspace/runs/run-1"),
+                Mockito.eq("system"),
+                Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
+                Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
+                Mockito.eq(false),
+                Mockito.eq(false),
+                Mockito.isNull(),
+                Mockito.isNull()
+        );
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+                saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
+                        && "release/main".equals(repo.getTargetBranch()))
+        ));
+    }
+
+    @Test
+    void createRunRejectsRepositoryBranchOverrideForUnselectedAlias() {
+        UUID projectId = UUID.randomUUID();
+        List<ProjectRepositoryEntity> repositories = List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true)
+        );
+        arrangeSuccessfulCreateRun(projectId, repositories);
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                Map.of("frontend", "release/ui")
+        );
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
+
+        Assertions.assertEquals("repository_branch_overrides contains unselected alias: frontend", ex.getMessage());
+    }
+
+    @Test
     void createRunRejectsSharedRunSessionForCodex() {
         UUID projectId = UUID.randomUUID();
         CreateRunCommand command = new CreateRunCommand(
@@ -522,6 +734,116 @@ class RunLifecycleServiceTest {
                 "shared_run_session is not supported for codex; use isolated_attempt_sessions",
                 ex.getMessage()
         );
+    }
+
+    private void arrangeSuccessfulCreateRun(UUID projectId, List<ProjectRepositoryEntity> selectedRepositories) {
+        Project project = Project.builder()
+                .id(projectId)
+                .status(ProjectStatus.ACTIVE)
+                .name("Project")
+                .repoUrl("https://git.example.com/repo.git")
+                .defaultBranch("main")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId("my-flow")
+                .version("1.0")
+                .canonicalName("my-flow@1.0")
+                .status(FlowStatus.PUBLISHED)
+                .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("claude")
+                .title("My Flow")
+                .startNodeId("draft")
+                .flowYaml("id: my-flow\n")
+                .savedBy("admin")
+                .savedAt(Instant.now())
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .multirepository(selectedRepositories.size() > 1)
+                .nodes(List.of(
+                        NodeModel.builder().id("draft").nodeKind("ai").instruction("Implement").build(),
+                        NodeModel.builder().id("done").nodeKind("terminal").build()
+                ))
+                .build();
+        java.util.Set<String> flowAliases = selectedRepositories.stream()
+                .map(ProjectRepositoryEntity::getAlias)
+                .filter(alias -> !"main".equals(alias))
+                .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
+
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0")).thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.eq(projectId), Mockito.anyList()))
+                .thenReturn(selectedRepositories);
+        Mockito.when(multirepoFlowPathService.extractProjectPathAliases(flowModel)).thenReturn(flowAliases);
+        Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(true);
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/workspace");
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console")).thenReturn(RunLaunchSource.RUN_CONSOLE);
+        Mockito.when(createRunValidator.normalizeBranch(Mockito.anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.when(createRunValidator.normalizeBranch(Mockito.isNull())).thenReturn(null);
+        Mockito.when(createRunValidator.resolveAiSessionMode("isolated_attempt_sessions"))
+                .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
+        Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
+        Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.nullable(String.class)))
+                .thenReturn("run/work");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
+                .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
+        Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
+        Mockito.when(runStateTxService.createRun(
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.anyBoolean(),
+                Mockito.anyBoolean(),
+                Mockito.any(),
+                Mockito.any()
+        )).thenAnswer((invocation) -> RunEntity.builder()
+                .id(invocation.getArgument(0))
+                .status(RunStatus.CREATED)
+                .build());
+    }
+
+    private ProjectRepositoryEntity projectRepository(
+            UUID projectId,
+            String alias,
+            String repoUrl,
+            String defaultBranch,
+            boolean primaryRepo
+    ) {
+        return ProjectRepositoryEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(projectId)
+                .alias(alias)
+                .repoUrl(repoUrl)
+                .defaultBranch(defaultBranch)
+                .primaryRepo(primaryRepo)
+                .build();
     }
 
     @Test

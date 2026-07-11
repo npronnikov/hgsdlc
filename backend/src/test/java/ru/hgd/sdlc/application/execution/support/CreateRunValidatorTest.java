@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.support;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -54,5 +55,23 @@ class CreateRunValidatorTest {
                 () -> validator.resolvePublishMode("merge")
         );
         Assertions.assertEquals("publish_mode must be local, branch, direct_push or pr", ex.getMessage());
+    }
+
+    @Test
+    void validateCreateRunAllowsMissingTargetBranch() {
+        CreateRunValidator validator = new CreateRunValidator(Mockito.mock(SettingsService.class));
+
+        Assertions.assertDoesNotThrow(() -> validator.validateCreateRunCommand(new CreateRunCommand(
+                UUID.randomUUID(),
+                null,
+                "flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                false
+        )));
     }
 }

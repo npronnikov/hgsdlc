@@ -199,7 +199,16 @@ public class RunLifecycleService {
             throw new ValidationException("single-repository flow cannot launch with multiple repositories");
         }
 
-        String normalizedBranch = createRunValidator.normalizeBranch(command.targetBranch());
+        Map<String, String> effectiveBranches = resolveEffectiveBranches(selectedRepositories, command);
+        String primaryAlias = selectedRepositories.stream()
+                .filter(ProjectRepositoryEntity::isPrimaryRepo)
+                .findFirst()
+                .map(ProjectRepositoryEntity::getAlias)
+                .orElse(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY);
+        String normalizedBranch = effectiveBranches.get(primaryAlias);
+        if (TextUtil.trimToNull(normalizedBranch) == null) {
+            throw new ValidationException("primary repository target branch is required");
+        }
         if (!debugMode && !settingsService.isAllowParallelRuns()) {
             boolean activeRunExists = runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
                     project.getId(), normalizedBranch, ACTIVE_RUN_STATUSES
@@ -220,7 +229,7 @@ public class RunLifecycleService {
         createRunValidator.validatePublishModeAvailability(publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
-        String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), command.targetBranch());
+        String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), normalizedBranch);
         RunPublishStatus initialPublishStatus = RunPublishStatus.PENDING;
         RunPublishStatus initialPushStatus = switch (publishMode) {
             case PR, BRANCH, DIRECT_PUSH -> RunPublishStatus.PENDING;
@@ -272,7 +281,7 @@ public class RunLifecycleService {
                         .projectRepositoryId(projectRepo.getId())
                         .alias(projectRepo.getAlias())
                         .repoUrl(projectRepo.getRepoUrl())
-                        .targetBranch(projectRepo.isPrimaryRepo() ? normalizedBranch : projectRepo.getDefaultBranch())
+                        .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
                         .workBranch(workBranch)
                         .primaryRepo(projectRepo.isPrimaryRepo())
                         .publishStatus(initialPublishStatus)
@@ -287,6 +296,42 @@ public class RunLifecycleService {
                 command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
         );
         return run;
+    }
+
+    private Map<String, String> resolveEffectiveBranches(
+            List<ProjectRepositoryEntity> selectedRepositories,
+            CreateRunCommand command
+    ) {
+        Map<String, ProjectRepositoryEntity> selectedByAlias = selectedRepositories.stream()
+                .collect(java.util.stream.Collectors.toMap(ProjectRepositoryEntity::getAlias, repo -> repo));
+        Map<String, String> overrides = new HashMap<>();
+        for (Map.Entry<String, String> entry : command.repositoryBranchOverrides().entrySet()) {
+            String alias = TextUtil.trimToNull(entry.getKey());
+            String branch = TextUtil.trimToNull(entry.getValue());
+            if (branch == null) {
+                continue;
+            }
+            if (alias == null || !selectedByAlias.containsKey(alias)) {
+                throw new ValidationException("repository_branch_overrides contains unselected alias: " + entry.getKey());
+            }
+            overrides.put(alias, createRunValidator.normalizeBranch(branch));
+        }
+        String legacyTargetBranch = TextUtil.trimToNull(command.targetBranch());
+        if (legacyTargetBranch != null) {
+            selectedRepositories.stream()
+                    .filter(ProjectRepositoryEntity::isPrimaryRepo)
+                    .findFirst()
+                    .ifPresent(primaryRepo -> overrides.putIfAbsent(
+                            primaryRepo.getAlias(),
+                            createRunValidator.normalizeBranch(legacyTargetBranch)
+                    ));
+        }
+        Map<String, String> effectiveBranches = new HashMap<>();
+        for (ProjectRepositoryEntity repository : selectedRepositories) {
+            String defaultBranch = createRunValidator.normalizeBranch(repository.getDefaultBranch());
+            effectiveBranches.put(repository.getAlias(), overrides.getOrDefault(repository.getAlias(), defaultBranch));
+        }
+        return effectiveBranches;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

@@ -31,12 +31,14 @@ class RuntimeRestMapperTest {
                 List.of(),
                 false,
                 List.of("main", "api"),
-                Map.of("backend", "api")
+                Map.of("backend", "api"),
+                Map.of("api", "release/api")
         );
 
         var command = mapper.toCreateRunCommand(request, projectId, RunLaunchSource.RUN_CONSOLE);
 
         Assertions.assertEquals(List.of("main", "api"), command.repositoryAliases());
         Assertions.assertEquals(Map.of("backend", "api"), command.repositoryAliasMapping());
+        Assertions.assertEquals(Map.of("api", "release/api"), command.repositoryBranchOverrides());
     }
 }
