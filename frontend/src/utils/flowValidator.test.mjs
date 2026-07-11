@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { validateFlow } from './flowValidator.js';
+
+function nodeWithMutation(path, scope = 'project') {
+  return {
+    id: 'ai',
+    data: {
+      type: 'command',
+      onSuccess: 'end',
+      executionContext: [],
+      expectedMutations: [{ path, scope, required: true }],
+      producedArtifacts: [],
+    },
+  };
+}
+
+function terminalNode() {
+  return {
+    id: 'end',
+    data: {
+      type: 'terminal',
+      executionContext: [],
+    },
+  };
+}
+
+describe('flowValidator multirepository project paths', () => {
+  it('requires alias:path for project paths when multirepository is enabled', () => {
+    const errors = validateFlow(
+      [nodeWithMutation('src/App.java'), terminalNode()],
+      { startNodeId: 'ai', failureNodeId: 'end', codingAgent: 'codex', multirepository: true },
+      [],
+      [],
+    );
+
+    assert.ok(errors.includes('multirepository project path must use alias:path: ai -> src/App.java'));
+  });
+
+  it('rejects alias:path for project paths when multirepository is disabled', () => {
+    const errors = validateFlow(
+      [nodeWithMutation('backend:src/App.java'), terminalNode()],
+      { startNodeId: 'ai', failureNodeId: 'end', codingAgent: 'codex', multirepository: false },
+      [],
+      [],
+    );
+
+    assert.ok(errors.includes('single-repository project path must not use alias:path: ai -> backend:src/App.java'));
+  });
+});

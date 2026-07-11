@@ -12,9 +12,57 @@ export const EXECUTION_CONTEXT_TYPES = [
   { value: 'artifact_ref', label: 'Artifact' },
 ];
 const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
+const RESERVED_REPOSITORY_ALIASES = new Set(['.', '..', '.git', '.hgsdlc', '.codex', '.claude', '.qwen', '.gigacode']);
 
 function hasGlobPattern(path) {
   return typeof path === 'string' && path.includes('*');
+}
+
+function validateRepositoryAlias(alias, errors) {
+  const normalized = String(alias || '').trim();
+  if (!normalized) {
+    errors.push('repository alias is required');
+    return;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(normalized)) {
+    errors.push(`repository alias must be a safe folder name: ${normalized}`);
+    return;
+  }
+  if (RESERVED_REPOSITORY_ALIASES.has(normalized.toLowerCase())) {
+    errors.push(`repository alias is reserved: ${normalized}`);
+  }
+}
+
+function validateRelativeProjectPath(path, original, errors) {
+  const normalized = String(path || '').trim();
+  if (!normalized) {
+    errors.push(`project path is required: ${original}`);
+    return;
+  }
+  if (normalized.startsWith('/') || normalized.includes('..')) {
+    errors.push(`project path must be relative and stay inside repository: ${original}`);
+  }
+}
+
+function validateProjectPathForMultirepoMode(multirepo, nodeId, path, errors) {
+  const normalized = String(path || '').trim();
+  if (!normalized) return;
+  const colon = normalized.indexOf(':');
+  const hasAliasColon = colon > 0 && colon < normalized.length - 1;
+  if (multirepo && !hasAliasColon) {
+    errors.push(`multirepository project path must use alias:path: ${nodeId} -> ${normalized}`);
+    return;
+  }
+  if (!multirepo && hasAliasColon) {
+    errors.push(`single-repository project path must not use alias:path: ${nodeId} -> ${normalized}`);
+    return;
+  }
+  if (multirepo) {
+    validateRepositoryAlias(normalized.slice(0, colon), errors);
+    validateRelativeProjectPath(normalized.slice(colon + 1), normalized, errors);
+  } else {
+    validateRelativeProjectPath(normalized, normalized, errors);
+  }
 }
 
 function collectHandlerEntries(node) {
@@ -186,6 +234,9 @@ export function validateFlow(nodes, meta, skillsCatalog, subagentsCatalog) {
             if (!entry.scope) {
               errors.push(`execution_context scope is not set: ${node.id}`);
             }
+            if (entry.scope === 'project') {
+              validateProjectPathForMultirepoMode(Boolean(meta.multirepository), node.id, entry.path, errors);
+            }
             if (entry.transfer_mode && !['by_ref', 'by_value'].includes(entry.transfer_mode)) {
               errors.push(`execution_context transfer_mode is not supported: ${node.id}`);
             }
@@ -215,6 +266,9 @@ export function validateFlow(nodes, meta, skillsCatalog, subagentsCatalog) {
         }
         if (!item.scope) {
           errors.push(`${label} scope is not set: ${node.id}`);
+        }
+        if (item.scope === 'project') {
+          validateProjectPathForMultirepoMode(Boolean(meta.multirepository), node.id, item.path, errors);
         }
         if (label === 'produced_artifacts' && (kind === 'ai' || kind === 'command') && item.modifiable === true) {
           errors.push(`produced_artifacts modifiable=true is not supported for ai/command nodes: ${node.id}`);

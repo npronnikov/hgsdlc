@@ -2,13 +2,17 @@ package ru.hgd.sdlc.application.catalog.workflow;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
+import ru.hgd.sdlc.domain.project.RepositoryAlias;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.*;
 
@@ -86,9 +90,71 @@ public class FlowValidator {
             Collection<NodeModel> nodes,
             List<String> errors
     ) {
-        // Stub for the upcoming path policy:
-        // multirepository=false will map project paths through the primary repo,
-        // multirepository=true will require workspace-root-relative project paths.
+        boolean multirepo = flow.isMultirepositoryEnabled();
+        for (NodeModel node : nodes) {
+            if (node == null) {
+                continue;
+            }
+            if (node.getExecutionContext() != null) {
+                for (ExecutionContextEntry entry : node.getExecutionContext()) {
+                    if (entry != null && "project".equals(normalize(entry.getScope()))) {
+                        validateProjectPathForMultirepoMode(multirepo, entry.getPath(), errors);
+                    }
+                }
+            }
+            if (node.getProducedArtifacts() != null) {
+                for (PathRequirement entry : node.getProducedArtifacts()) {
+                    if (entry != null && "project".equals(normalize(entry.getScope()))) {
+                        validateProjectPathForMultirepoMode(multirepo, entry.getPath(), errors);
+                    }
+                }
+            }
+            if (node.getExpectedMutations() != null) {
+                for (PathRequirement entry : node.getExpectedMutations()) {
+                    if (entry != null && "project".equals(normalize(entry.getScope()))) {
+                        validateProjectPathForMultirepoMode(multirepo, entry.getPath(), errors);
+                    }
+                }
+            }
+        }
+    }
+
+    private void validateProjectPathForMultirepoMode(boolean multirepo, String path, List<String> errors) {
+        String normalized = normalizePath(path);
+        if (normalized == null) {
+            return;
+        }
+        int colon = normalized.indexOf(':');
+        boolean hasAliasColon = colon > 0 && colon < normalized.length() - 1;
+        if (multirepo && !hasAliasColon) {
+            errors.add("multirepository project path must use alias:path: " + normalized);
+            return;
+        }
+        if (!multirepo && hasAliasColon) {
+            errors.add("single-repository project path must not use alias:path: " + normalized);
+            return;
+        }
+        if (multirepo) {
+            try {
+                RepositoryAlias.requireValid(normalized.substring(0, colon));
+            } catch (ValidationException ex) {
+                errors.add(ex.getMessage());
+            }
+            validateRelativeProjectPath(normalized.substring(colon + 1), normalized, errors);
+        } else {
+            validateRelativeProjectPath(normalized, normalized, errors);
+        }
+    }
+
+    private void validateRelativeProjectPath(String path, String original, List<String> errors) {
+        String normalized = normalizePath(path);
+        if (normalized == null) {
+            errors.add("project path is required: " + original);
+            return;
+        }
+        if (normalized.startsWith("/") || normalized.contains("..")) {
+            errors.add("project path must be relative and stay inside repository: " + original);
+        }
     }
 
     private void validateNode(

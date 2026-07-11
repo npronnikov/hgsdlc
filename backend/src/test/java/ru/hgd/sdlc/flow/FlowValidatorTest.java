@@ -48,6 +48,10 @@ class FlowValidatorTest {
     }
 
     private static FlowModel flowWithExpectedMutation(PathRequirement expectedMutation) {
+        return flowWithExpectedMutation(false, expectedMutation);
+    }
+
+    private static FlowModel flowWithExpectedMutation(boolean multirepository, PathRequirement expectedMutation) {
         NodeModel mutate = NodeModel.builder()
                 .id("mutate")
                 .type("command")
@@ -68,6 +72,7 @@ class FlowValidatorTest {
                 .title("flow")
                 .startNodeId("mutate")
                 .failureNodeId("done")
+                .multirepository(multirepository)
                 .nodes(List.of(mutate, done))
                 .build();
     }
@@ -96,6 +101,32 @@ class FlowValidatorTest {
         List<String> errors = validator.validate(flow);
 
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
+    }
+
+    @Test
+    void multirepositoryFlowRequiresAliasColonProjectPaths() {
+        FlowModel flow = flowWithExpectedMutation(true, PathRequirement.builder()
+                .path("src/App.java")
+                .scope("project")
+                .required(true)
+                .build());
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.contains("multirepository project path must use alias:path: src/App.java"));
+    }
+
+    @Test
+    void singleRepositoryFlowRejectsAliasColonProjectPaths() {
+        FlowModel flow = flowWithExpectedMutation(false, PathRequirement.builder()
+                .path("backend:src/App.java")
+                .scope("project")
+                .required(true)
+                .build());
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.contains("single-repository project path must not use alias:path: backend:src/App.java"));
     }
 
     @Test
