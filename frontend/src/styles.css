@@ -3053,6 +3053,11 @@ body {
   z-index: 1;
 }
 
+.project-card .ant-card-body {
+  height: 100%;
+  min-height: 0;
+}
+
 .resource-card-header {
   display: flex;
   align-items: flex-start;
@@ -3210,6 +3215,102 @@ body {
   word-break: break-word;
 }
 
+.project-repository-panel {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+}
+
+.project-repository-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.project-repository-columns,
+.project-repository-row {
+  display: grid;
+  grid-template-columns: minmax(44px, 72px) minmax(0, 1fr) minmax(58px, 88px);
+  gap: 8px;
+  align-items: center;
+}
+
+.project-repository-columns {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.project-repository-list {
+  display: grid;
+  gap: 5px;
+}
+
+.project-repository-row {
+  min-height: 28px;
+}
+
+.project-repository-alias,
+.project-repository-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 4px 7px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.project-repository-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.project-repository-more.ant-btn-sm {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.project-repository-more.ant-btn-sm:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.project-repository-popover {
+  width: min(560px, calc(100vw - 48px));
+  display: grid;
+  gap: 10px;
+}
+
+.project-repository-popover-title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.project-repository-list-full {
+  max-height: 280px;
+  overflow: auto;
+}
+
 .resource-card-footer {
   display: flex;
   align-items: center;
@@ -3221,6 +3322,12 @@ body {
 .resource-card-footer-stack {
   flex-direction: column;
   align-items: flex-start;
+}
+
+.project-card-footer.resource-card-footer-stack {
+  margin-top: auto;
+  align-items: flex-end;
+  text-align: right;
 }
 
 .resource-card-chips-right {
@@ -3404,6 +3511,36 @@ body {
   white-space: normal;
   color: var(--text);
   line-height: 1.5;
+}
+
+.run-launch-repository-branches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -6px 0 14px;
+}
+
+.run-launch-repository-branch.ant-tag {
+  margin: 0;
+  border-color: var(--border);
+  color: var(--text-secondary);
+  background: var(--surface-inset);
+}
+
+.run-launch-mapping-list {
+  display: grid;
+  gap: 10px;
+}
+
+.run-launch-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) auto minmax(160px, 1.4fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.run-launch-mapping-arrow {
+  color: var(--text-muted);
 }
 
 .run-launch-preview-card .ant-card-body {

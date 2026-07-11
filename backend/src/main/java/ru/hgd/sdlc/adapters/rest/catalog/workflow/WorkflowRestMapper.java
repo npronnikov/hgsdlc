@@ -63,7 +63,12 @@ public class WorkflowRestMapper {
     }
 
     public FlowSummaryResponse toFlowSummaryResponse(FlowVersion version, FlowYamlParser flowYamlParser) {
-        return FlowSummaryResponse.from(version, nodeCount(version, flowYamlParser));
+        FlowModel model = summaryModel(version, flowYamlParser);
+        return FlowSummaryResponse.from(
+                version,
+                nodeCount(model),
+                model != null && model.isMultirepositoryEnabled()
+        );
     }
 
     /**
@@ -71,13 +76,19 @@ public class WorkflowRestMapper {
      * flow whose YAML fails strict schema validation must not fail the whole catalog listing with a
      * 400/500 — fall back to an unknown ({@code null}) count for that row instead.
      */
-    private Integer nodeCount(FlowVersion version, FlowYamlParser flowYamlParser) {
+    private FlowModel summaryModel(FlowVersion version, FlowYamlParser flowYamlParser) {
         try {
-            FlowModel model = flowYamlParser.parse(version.getFlowYaml());
-            return model.getNodes() == null ? 0 : model.getNodes().size();
+            return flowYamlParser.parse(version.getFlowYaml());
         } catch (RuntimeException ex) {
             return null;
         }
+    }
+
+    private Integer nodeCount(FlowModel model) {
+        if (model == null) {
+            return null;
+        }
+        return model.getNodes() == null ? 0 : model.getNodes().size();
     }
 
     public SaveFlowCommand toSaveFlowCommand(String flowId, FlowSaveRequest request, User user) {

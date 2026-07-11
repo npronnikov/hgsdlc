@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Card, Dropdown, Form, Input, Modal, Select, Space } from 'antd';
+import { Button, Card, Dropdown, Form, Input, Modal, Popover, Select, Space } from 'antd';
 import { message } from '../ui/notifications.js';
 import { DeleteOutlined, EditOutlined, MinusCircleOutlined, MoreOutlined, PlusOutlined, SettingOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
@@ -18,6 +18,8 @@ import { buildProjectAutonomyPath } from '../utils/projectAutonomy.js';
 const { TextArea } = Input;
 
 const MAIN_REPOSITORY_ALIAS = 'main';
+const PROJECT_CARD_VISIBLE_REPOSITORIES = 3;
+const PROJECT_CARD_REPO_URL_LIMIT = 48;
 
 function deriveRepositoryAlias(repoUrl) {
   const normalized = String(repoUrl || '').trim().replace(/\\/g, '/');
@@ -60,13 +62,51 @@ function normalizeRepositories(values) {
     .filter((repository) => repository.repo_url);
 }
 
-function repositorySummary(project) {
-  const repositories = Array.isArray(project.repositories) ? project.repositories : [];
-  if (repositories.length <= 1) {
-    return null;
+function repositoriesForCard(project) {
+  const repositories = Array.isArray(project?.repositories) && project.repositories.length > 0
+    ? project.repositories
+    : [{
+        alias: MAIN_REPOSITORY_ALIAS,
+        repo_url: project?.repo_url || '',
+        default_branch: project?.default_branch || 'main',
+      }];
+  return repositories
+    .map((repository, index) => ({
+      alias: repository?.alias || (index === 0 ? MAIN_REPOSITORY_ALIAS : `repo-${index + 1}`),
+      repo_url: repository?.repo_url || '',
+      default_branch: repository?.default_branch || project?.default_branch || 'main',
+    }))
+    .filter((repository) => repository.repo_url || repository.default_branch);
+}
+
+function shortenMiddle(value, maxLength = PROJECT_CARD_REPO_URL_LIMIT) {
+  const text = String(value || '—');
+  if (text.length <= maxLength) {
+    return text;
   }
-  const aliases = repositories.map((repository) => repository.alias).filter(Boolean);
-  return `repositories: ${aliases.join(' + ')}`;
+  const available = maxLength - 3;
+  const headLength = Math.ceil(available * 0.58);
+  const tailLength = available - headLength;
+  return `${text.slice(0, headLength)}...${text.slice(-tailLength)}`;
+}
+
+function repositoryOverflowLabel(count) {
+  return `+${count} more`;
+}
+
+function ProjectRepositoryRow({ repository }) {
+  const repoUrl = repository.repo_url || '—';
+  return (
+    <div className="project-repository-row">
+      <span className="project-repository-alias mono">{repository.alias}</span>
+      <span className="project-repository-url mono" title={repoUrl}>
+        {shortenMiddle(repoUrl)}
+      </span>
+      <span className="project-repository-branch mono" title={repository.default_branch}>
+        {repository.default_branch}
+      </span>
+    </div>
+  );
 }
 
 export default function Projects() {
@@ -275,50 +315,101 @@ export default function Projects() {
           </div>
         ) : (
           <div className="cards-grid">
-            {visibleProjects.map((project) => (
-              <Card
-                key={project.id}
-                className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
-                hoverable
-                onClick={() => navigate(buildProjectAutonomyPath(project.id))}
-              >
-                <div className="resource-card-header">
-                  <div className="resource-card-title">
-                    <span className="resource-card-name">{project.name}</span>
-                  </div>
-                  <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
-                    <StatusTag value={project.status} />
-                    <Dropdown
-                      trigger={['click']}
-                      menu={{
-                        items: projectMenuItems(project),
-                        onClick: ({ key }) => handleMenuClick(project, key),
-                      }}
-                    >
-                      <Button
-                        type="text"
-                        size="small"
-                        icon={<MoreOutlined />}
-                        className="resource-card-menu"
-                        onClick={(event) => event.stopPropagation()}
+            {visibleProjects.map((project) => {
+              const repositories = repositoriesForCard(project);
+              const visibleRepositories = repositories.slice(0, PROJECT_CARD_VISIBLE_REPOSITORIES);
+              const hiddenRepositoryCount = Math.max(0, repositories.length - visibleRepositories.length);
+              const repositoryPopover = (
+                <div
+                  className="project-repository-popover"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <div className="project-repository-popover-title">Checkout repositories</div>
+                  <div className="project-repository-list project-repository-list-full">
+                    {repositories.map((repository) => (
+                      <ProjectRepositoryRow
+                        key={`${repository.alias}:${repository.repo_url}:${repository.default_branch}`}
+                        repository={repository}
                       />
-                    </Dropdown>
+                    ))}
                   </div>
                 </div>
-                {project.description && (
-                  <div className="resource-card-description">{project.description}</div>
-                )}
-                <div className="resource-card-description mono project-repo-url">{project.repo_url}</div>
-                {repositorySummary(project) ? (
-                  <div className="resource-card-description mono project-repo-url">{repositorySummary(project)}</div>
-                ) : null}
-                <div className="resource-card-footer resource-card-footer-stack">
-                  <span className="resource-canonical mono">team: {project.team_name || '—'}</span>
-                  <span className="resource-canonical mono">branch: {project.default_branch}</span>
-                  <span className="resource-canonical mono">last run: {project.last_run_id || '—'}</span>
-                </div>
-              </Card>
-            ))}
+              );
+
+              return (
+                <Card
+                  key={project.id}
+                  className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
+                  hoverable
+                  onClick={() => navigate(buildProjectAutonomyPath(project.id))}
+                >
+                  <div className="resource-card-header">
+                    <div className="resource-card-title">
+                      <span className="resource-card-name">{project.name}</span>
+                    </div>
+                    <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
+                      <StatusTag value={project.status} />
+                      <Dropdown
+                        trigger={['click']}
+                        menu={{
+                          items: projectMenuItems(project),
+                          onClick: ({ key }) => handleMenuClick(project, key),
+                        }}
+                      >
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<MoreOutlined />}
+                          className="resource-card-menu"
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      </Dropdown>
+                    </div>
+                  </div>
+                  {project.description && (
+                    <div className="resource-card-description">{project.description}</div>
+                  )}
+                  <div className="project-repository-panel">
+                    <div className="project-repository-panel-header">
+                      <span>Checkout</span>
+                      {hiddenRepositoryCount > 0 ? (
+                        <Popover
+                          trigger="click"
+                          placement="topRight"
+                          content={repositoryPopover}
+                        >
+                          <Button
+                            type="text"
+                            size="small"
+                            className="project-repository-more"
+                            aria-label={`Show ${hiddenRepositoryCount} more repositories`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {repositoryOverflowLabel(hiddenRepositoryCount)}
+                          </Button>
+                        </Popover>
+                      ) : null}
+                    </div>
+                    <div className="project-repository-columns">
+                      <span>repo</span>
+                      <span>url</span>
+                      <span>branch</span>
+                    </div>
+                    <div className="project-repository-list">
+                      {visibleRepositories.map((repository) => (
+                        <ProjectRepositoryRow
+                          key={`${repository.alias}:${repository.repo_url}:${repository.default_branch}`}
+                          repository={repository}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="resource-card-footer resource-card-footer-stack project-card-footer">
+                    <span className="resource-canonical mono">Team: {project.team_name || '—'}</span>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         )}
       </div>

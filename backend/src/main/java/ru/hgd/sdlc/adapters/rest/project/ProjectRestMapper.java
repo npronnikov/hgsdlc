@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.project;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.application.project.result.ProjectRepositoryResult;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.team.Team;
 
 import java.util.List;
@@ -25,9 +27,11 @@ import java.util.UUID;
 @Component
 public class ProjectRestMapper {
     private final TeamRepository teamRepository;
+    private final ProjectRepositoryRefRepository repositoryRefs;
 
-    public ProjectRestMapper(TeamRepository teamRepository) {
+    public ProjectRestMapper(TeamRepository teamRepository, ProjectRepositoryRefRepository repositoryRefs) {
         this.teamRepository = teamRepository;
+        this.repositoryRefs = repositoryRefs;
     }
 
     public ListProjectsQuery toListProjectsQuery() {
@@ -144,7 +148,7 @@ public class ProjectRestMapper {
                 project.getCreatedAt(),
                 project.getUpdatedAt(),
                 project.getResourceVersion(),
-                List.of(toSyntheticMainRepositoryResponse(project))
+                toRepositoryResponses(project)
         );
     }
 
@@ -162,7 +166,7 @@ public class ProjectRestMapper {
                 project.getLastRunId(),
                 project.getUpdatedAt(),
                 project.getResourceVersion(),
-                List.of(toSyntheticMainRepositoryResponse(project))
+                toRepositoryResponses(project)
         );
     }
 
@@ -200,6 +204,22 @@ public class ProjectRestMapper {
                         repo.repoUrl(),
                         repo.defaultBranch(),
                         repo.primary()
+                ))
+                .toList();
+    }
+
+    private List<ProjectRepositoryResponse> toRepositoryResponses(Project project) {
+        List<ProjectRepositoryEntity> repositories = repositoryRefs.findByProjectIdOrderByPrimaryDescAliasAsc(project.getId());
+        if (repositories.isEmpty()) {
+            return List.of(toSyntheticMainRepositoryResponse(project));
+        }
+        return repositories.stream()
+                .map(repo -> new ProjectRepositoryResponse(
+                        repo.getId(),
+                        repo.getAlias(),
+                        repo.getRepoUrl(),
+                        repo.getDefaultBranch(),
+                        repo.isPrimaryRepo()
                 ))
                 .toList();
     }

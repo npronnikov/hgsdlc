@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.nio.file.Files;
@@ -79,6 +80,60 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.name").value("Updated Project"))
                 .andExpect(jsonPath("$.data.description").value("Updated description"));
+    }
+
+    @Test
+    void listAndGetReturnSavedProjectRepositories() throws Exception {
+        String token = loginAsTestUser();
+
+        String createPayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Multi Repo Project",
+                "description", "Uses multiple repositories",
+                "repo_url", "https://example.com/main.git",
+                "repositories", List.of(
+                        Map.of(
+                                "alias", "main",
+                                "repo_url", "https://example.com/main.git",
+                                "default_branch", "main"
+                        ),
+                        Map.of(
+                                "alias", "docs",
+                                "repo_url", "https://example.com/docs.git",
+                                "default_branch", "develop"
+                        )
+                )
+        ));
+
+        String createBody = mockMvc.perform(post("/api/projects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
+                .andExpect(jsonPath("$.data.repositories[1].alias").value("docs"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        JsonNode created = objectMapper.readTree(createBody).path("data");
+        UUID projectId = UUID.fromString(created.path("id").asText());
+
+        mockMvc.perform(get("/api/projects/{projectId}", projectId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
+                .andExpect(jsonPath("$.data.repositories[1].alias").value("docs"))
+                .andExpect(jsonPath("$.data.repositories[1].repo_url").value("https://example.com/docs.git"))
+                .andExpect(jsonPath("$.data.repositories[1].default_branch").value("develop"));
+
+        mockMvc.perform(get("/api/projects")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value(projectId.toString()))
+                .andExpect(jsonPath("$.data[0].repositories[0].alias").value("main"))
+                .andExpect(jsonPath("$.data[0].repositories[1].alias").value("docs"))
+                .andExpect(jsonPath("$.data[0].repositories[1].repo_url").value("https://example.com/docs.git"))
+                .andExpect(jsonPath("$.data[0].repositories[1].default_branch").value("develop"));
     }
 
     @Test
