@@ -8,7 +8,10 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkBranchService;
@@ -16,6 +19,7 @@ import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRulesMaterializationPolicy;
@@ -24,6 +28,7 @@ import ru.hgd.sdlc.domain.project.ProjectStatus;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -52,7 +57,9 @@ class RunWorkspaceBootstrapTest {
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
-                runWorkspacePaths
+                runWorkspacePaths,
+                Mockito.mock(RunRepositoryWorkspaceService.class),
+                Mockito.mock(RunRepositoryRepository.class)
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-codex");
@@ -84,6 +91,8 @@ class RunWorkspaceBootstrapTest {
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
+        RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 workBranchService,
                 settingsService,
@@ -94,18 +103,14 @@ class RunWorkspaceBootstrapTest {
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
-                runWorkspacePaths
+                runWorkspacePaths,
+                runRepositoryWorkspaceService,
+                runRepositoryRepository
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-qwen");
         Path projectRoot = runWorkspaceRoot.resolve("main");
         Files.createDirectories(runWorkspaceRoot);
-        Mockito.when(workBranchService.runGitCheckout(Mockito.any(), Mockito.eq(projectRoot)))
-                .thenAnswer(invocation -> {
-                    Files.createDirectories(projectRoot.resolve(".git"));
-                    return new ru.hgd.sdlc.application.execution.result.CommandResult(0, "", "", "stdout", "stderr");
-                });
-        Mockito.when(workBranchService.readGitHead(Mockito.any(), Mockito.eq(projectRoot))).thenReturn("abc123");
 
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
@@ -130,6 +135,23 @@ class RunWorkspaceBootstrapTest {
                         .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .build()
         ));
+        RunRepositoryWorkspace mainWorkspace = new RunRepositoryWorkspace(
+                run.getId(),
+                "main",
+                projectRoot,
+                "https://example.com/repo.git",
+                "main",
+                "codex/test",
+                null,
+                true
+        );
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(mainWorkspace));
+        Mockito.when(workBranchService.runGitCheckout(Mockito.eq(run), Mockito.eq(mainWorkspace)))
+                .thenAnswer(invocation -> {
+                    Files.createDirectories(projectRoot.resolve(".git"));
+                    return new ru.hgd.sdlc.application.execution.result.CommandResult(0, "", "", "stdout", "stderr");
+                });
+        Mockito.when(workBranchService.readGitHead(Mockito.any(), Mockito.eq(projectRoot))).thenReturn("abc123");
 
         bootstrap.ensureWorkspacePrepared(run);
 
@@ -140,5 +162,108 @@ class RunWorkspaceBootstrapTest {
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
         // Run diff baseline is captured from HEAD right after checkout, before any node runs.
         Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "abc123");
+    }
+
+    @Test
+    void bootstrapChecksOutEveryRunRepositoryUnderAliasFolderAndAuditsOneOperation() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("qwen");
+
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
+        WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
+        AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
+        RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+        RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
+                workBranchService,
+                settingsService,
+                workspaceFs,
+                workspacePort,
+                projectRepository,
+                runStateTxService,
+                auditTxService,
+                new JsonPayloads(new ObjectMapper()),
+                new ObjectMapper(),
+                runWorkspacePaths,
+                runRepositoryWorkspaceService,
+                runRepositoryRepository
+        );
+
+        Path runWorkspaceRoot = tempDir.resolve("run-multirepo");
+        Path mainRoot = runWorkspaceRoot.resolve("main");
+        Path frontendRoot = runWorkspaceRoot.resolve("frontend");
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(UUID.randomUUID())
+                .workspaceRoot(runWorkspaceRoot.toString())
+                .flowSnapshotJson("{\"coding_agent\":\"qwen\"}")
+                .targetBranch("main")
+                .workBranch("codex/test")
+                .featureRequest("Implement multirepo bootstrap")
+                .contextFileManifestJson("[]")
+                .build();
+        RunRepositoryWorkspace mainWorkspace = new RunRepositoryWorkspace(
+                run.getId(),
+                "main",
+                mainRoot,
+                "https://example.com/main.git",
+                "main",
+                "codex/test",
+                null,
+                true
+        );
+        RunRepositoryWorkspace frontendWorkspace = new RunRepositoryWorkspace(
+                run.getId(),
+                "frontend",
+                frontendRoot,
+                "https://example.com/frontend.git",
+                "main",
+                "codex/test",
+                null,
+                false
+        );
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run))
+                .thenReturn(List.of(mainWorkspace, frontendWorkspace));
+        Mockito.when(projectRepository.findById(run.getProjectId())).thenReturn(Optional.of(
+                Project.builder()
+                        .id(run.getProjectId())
+                        .name("demo")
+                        .repoUrl("https://example.com/main.git")
+                        .defaultBranch("main")
+                        .status(ProjectStatus.ACTIVE)
+                        .rulesMaterializationPolicy(ProjectRulesMaterializationPolicy.REPO_DEFINED)
+                        .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
+                        .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))
+                        .build()
+        ));
+        Mockito.when(workBranchService.runGitCheckout(Mockito.eq(run), Mockito.any(RunRepositoryWorkspace.class)))
+                .thenAnswer(invocation -> {
+                    RunRepositoryWorkspace repository = invocation.getArgument(1);
+                    Files.createDirectories(repository.root().resolve(".git"));
+                    return new ru.hgd.sdlc.application.execution.result.CommandResult(0, "", "", "stdout", "stderr");
+                });
+        Mockito.when(workBranchService.readGitHead(Mockito.eq(run), Mockito.eq(mainRoot))).thenReturn("main-head");
+        Mockito.when(workBranchService.readGitHead(Mockito.eq(run), Mockito.eq(frontendRoot))).thenReturn("frontend-head");
+
+        bootstrap.ensureWorkspacePrepared(run);
+
+        Assertions.assertTrue(Files.exists(mainRoot.resolve(".git")));
+        Assertions.assertTrue(Files.exists(frontendRoot.resolve(".git")));
+        Mockito.verify(runRepositoryRepository).recordBaseHeadSha(run.getId(), "main", "main-head");
+        Mockito.verify(runRepositoryRepository).recordBaseHeadSha(run.getId(), "frontend", "frontend-head");
+        Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "main-head");
+        Mockito.verify(auditTxService).appendAudit(
+                Mockito.eq(run.getId()),
+                Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.eq("checkout_finished"),
+                Mockito.eq(ActorType.SYSTEM),
+                Mockito.eq("runtime"),
+                Mockito.argThat(payload -> ((List<?>) ((java.util.Map<?, ?>) payload).get("repositories")).size() == 2)
+        );
     }
 }

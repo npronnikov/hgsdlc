@@ -52,18 +52,32 @@ public class WorkBranchService {
 
     public CommandResult runGitCheckout(RunEntity run, Path projectRoot) {
         Project project = resolveProject(run.getProjectId());
+        return runGitCheckout(run, projectRoot, project.getRepoUrl(), run.getTargetBranch(), run.getWorkBranch());
+    }
+
+    public CommandResult runGitCheckout(RunEntity run, RunRepositoryWorkspace repository) {
+        return runGitCheckout(run, repository.root(), repository.repoUrl(), repository.targetBranch(), repository.workBranch());
+    }
+
+    private CommandResult runGitCheckout(
+            RunEntity run,
+            Path projectRoot,
+            String repositoryUrl,
+            String targetBranch,
+            String workBranch
+    ) {
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         Path workspaceParent = runWorkspaceRoot.getParent() == null ? runWorkspaceRoot : runWorkspaceRoot.getParent();
         Path checkoutStdout = workspaceParent.resolve(run.getId() + ".checkout.stdout.log");
         Path checkoutStderr = workspaceParent.resolve(run.getId() + ".checkout.stderr.log");
-        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
+        String repoUrl = TextUtil.trimToNull(repositoryUrl);
         if (repoUrl == null) {
             throw new NodeFailureException(
                     "CHECKOUT_FAILED",
                     "Project repo_url is empty",
                     jsonPayloads.mapOf(
-                            "target_branch", run.getTargetBranch(),
-                            "work_branch", run.getWorkBranch(),
+                            "target_branch", targetBranch,
+                            "work_branch", workBranch,
                             "project_root", projectRoot.toString()
                     )
             );
@@ -79,7 +93,7 @@ public class WorkBranchService {
         try {
             CommandResult rawCloneResult = executeGitCommand(
                     run.getId(),
-                    List.of("git", "clone", "--branch", run.getTargetBranch(), "--single-branch", repoUrl, projectRoot.toString()),
+                    List.of("git", "clone", "--branch", targetBranch, "--single-branch", repoUrl, projectRoot.toString()),
                     workspaceParent,
                     settingsService.getAiTimeoutSeconds(),
                     checkoutStdout,
@@ -97,8 +111,8 @@ public class WorkBranchService {
                                 + "; stdout_log=" + cloneResult.stdoutPath(),
                         jsonPayloads.mapOf(
                                 "repo_url", redactRepoUrl(repoUrl),
-                                "target_branch", run.getTargetBranch(),
-                                "work_branch", run.getWorkBranch(),
+                                "target_branch", targetBranch,
+                                "work_branch", workBranch,
                                 "project_root", projectRoot.toString(),
                                 "exit_code", cloneResult.exitCode(),
                                 "stdout_path", cloneResult.stdoutPath(),
@@ -108,7 +122,7 @@ public class WorkBranchService {
                         )
                 );
             }
-            prepareWorkBranch(run, projectRoot);
+            prepareWorkBranch(run, projectRoot, targetBranch, workBranch);
             return cloneResult;
         } catch (IOException ex) {
             checkoutStdout = relocateCheckoutLog(run, checkoutStdout, "checkout.stdout.log");
@@ -120,8 +134,8 @@ public class WorkBranchService {
                             + "; stdout_log=" + checkoutStdout,
                     jsonPayloads.mapOf(
                             "repo_url", redactRepoUrl(repoUrl),
-                            "target_branch", run.getTargetBranch(),
-                            "work_branch", run.getWorkBranch(),
+                            "target_branch", targetBranch,
+                            "work_branch", workBranch,
                             "project_root", projectRoot.toString(),
                             "stdout_path", checkoutStdout.toString(),
                             "stderr_path", checkoutStderr.toString()
@@ -131,6 +145,10 @@ public class WorkBranchService {
     }
 
     public void prepareWorkBranch(RunEntity run, Path projectRoot) {
+        prepareWorkBranch(run, projectRoot, run.getTargetBranch(), run.getWorkBranch());
+    }
+
+    public void prepareWorkBranch(RunEntity run, Path projectRoot, String targetBranch, String workBranch) {
         Path runtimeLogsRoot = runWorkspacePaths.resolveRuntimeLogsRoot(run);
         Path stdoutPath = runtimeLogsRoot.resolve("work-branch.stdout.log");
         Path stderrPath = runtimeLogsRoot.resolve("work-branch.stderr.log");
@@ -139,7 +157,7 @@ public class WorkBranchService {
         try {
             existsResult = executeGitCommand(
                     run.getId(),
-                    List.of("git", "-C", projectRoot.toString(), "show-ref", "--verify", "--quiet", "refs/heads/" + run.getWorkBranch()),
+                    List.of("git", "-C", projectRoot.toString(), "show-ref", "--verify", "--quiet", "refs/heads/" + workBranch),
                     projectRoot,
                     Math.max(10, settingsService.getAiTimeoutSeconds()),
                     stdoutPath,
@@ -155,8 +173,8 @@ public class WorkBranchService {
                     "CHECKOUT_FAILED",
                     "Failed to check local work_branch (exit=" + existsResult.exitCode() + ")",
                     jsonPayloads.mapOf(
-                            "work_branch", run.getWorkBranch(),
-                            "target_branch", run.getTargetBranch(),
+                            "work_branch", workBranch,
+                            "target_branch", targetBranch,
                             "stdout_path", stdoutPath.toString(),
                             "stderr_path", stderrPath.toString(),
                             "stdout", TextUtil.truncate(existsResult.stdout(), 4000),
@@ -168,19 +186,19 @@ public class WorkBranchService {
         if (workBranchExists) {
             CommandResult checkoutTargetResult = runGitOrThrow(
                     run, projectRoot,
-                    List.of("git", "-C", projectRoot.toString(), "checkout", run.getTargetBranch()),
-                    "checkout_target_before_recreate", stdoutPath, stderrPath
+                    List.of("git", "-C", projectRoot.toString(), "checkout", targetBranch),
+                    "checkout_target_before_recreate", targetBranch, workBranch, stdoutPath, stderrPath
             );
             CommandResult deleteBranchResult = runGitOrThrow(
                     run, projectRoot,
-                    List.of("git", "-C", projectRoot.toString(), "branch", "-D", run.getWorkBranch()),
-                    "delete_existing_work_branch", stdoutPath, stderrPath
+                    List.of("git", "-C", projectRoot.toString(), "branch", "-D", workBranch),
+                    "delete_existing_work_branch", targetBranch, workBranch, stdoutPath, stderrPath
             );
             auditTxService.appendAudit(
                     run.getId(), null, null, "work_branch_recreated", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
-                            "work_branch", run.getWorkBranch(),
-                            "target_branch", run.getTargetBranch(),
+                            "work_branch", workBranch,
+                            "target_branch", targetBranch,
                             "checkout_stdout", TextUtil.truncate(checkoutTargetResult.stdout(), 2000),
                             "checkout_stderr", TextUtil.truncate(checkoutTargetResult.stderr(), 2000),
                             "delete_stdout", TextUtil.truncate(deleteBranchResult.stdout(), 2000),
@@ -193,14 +211,14 @@ public class WorkBranchService {
 
         CommandResult createBranchResult = runGitOrThrow(
                 run, projectRoot,
-                List.of("git", "-C", projectRoot.toString(), "checkout", "-b", run.getWorkBranch(), run.getTargetBranch()),
-                "create_work_branch", stdoutPath, stderrPath
+                List.of("git", "-C", projectRoot.toString(), "checkout", "-b", workBranch, targetBranch),
+                "create_work_branch", targetBranch, workBranch, stdoutPath, stderrPath
         );
         auditTxService.appendAudit(
                 run.getId(), null, null, "work_branch_created", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
-                        "work_branch", run.getWorkBranch(),
-                        "target_branch", run.getTargetBranch(),
+                        "work_branch", workBranch,
+                        "target_branch", targetBranch,
                         "stdout_path", stdoutPath.toString(),
                         "stderr_path", stderrPath.toString(),
                         "stdout", TextUtil.truncate(createBranchResult.stdout(), 4000),
@@ -232,7 +250,7 @@ public class WorkBranchService {
     }
 
     private CommandResult runGitOrThrow(RunEntity run, Path projectRoot, List<String> command, String step,
-                                         Path stdoutPath, Path stderrPath) {
+                                         String targetBranch, String workBranch, Path stdoutPath, Path stderrPath) {
         CommandResult result;
         try {
             result = executeGitCommand(run.getId(), command, projectRoot,
@@ -249,8 +267,8 @@ public class WorkBranchService {
                 "Failed to prepare work_branch at step " + step + " (exit=" + result.exitCode() + ")",
                 jsonPayloads.mapOf(
                         "step", step,
-                        "work_branch", run.getWorkBranch(),
-                        "target_branch", run.getTargetBranch(),
+                        "work_branch", workBranch,
+                        "target_branch", targetBranch,
                         "stdout_path", stdoutPath.toString(),
                         "stderr_path", stderrPath.toString(),
                         "stdout", TextUtil.truncate(result.stdout(), 4000),

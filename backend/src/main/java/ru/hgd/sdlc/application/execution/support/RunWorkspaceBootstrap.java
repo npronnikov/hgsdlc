@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -51,6 +52,8 @@ public class RunWorkspaceBootstrap {
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
     private final RunWorkspacePaths runWorkspacePaths;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+    private final RunRepositoryRepository runRepositoryRepository;
     public RunWorkspaceBootstrap(
             WorkBranchService workBranchService,
             SettingsService settingsService,
@@ -61,7 +64,9 @@ public class RunWorkspaceBootstrap {
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
-            RunWorkspacePaths runWorkspacePaths
+            RunWorkspacePaths runWorkspacePaths,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
+            RunRepositoryRepository runRepositoryRepository
     ) {
         this.workBranchService = workBranchService;
         this.settingsService = settingsService;
@@ -73,50 +78,84 @@ public class RunWorkspaceBootstrap {
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
         this.runWorkspacePaths = runWorkspacePaths;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+        this.runRepositoryRepository = runRepositoryRepository;
     }
 
     public void ensureWorkspacePrepared(RunEntity run) {
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         boolean legacyRootRepository = workspacePort.exists(runWorkspaceRoot.resolve(".git"));
-        Path projectRoot = legacyRootRepository
-                ? runWorkspaceRoot
-                : runWorkspacePaths.resolvePrimaryRepositoryRoot(run);
         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
         workspaceFs.createDirectories(runWorkspaceRoot);
         workspaceFs.createDirectories(runScopeRoot);
+        Project project = run.getProjectId() == null ? null : resolveProject(run.getProjectId());
+        List<RunRepositoryWorkspace> repositories = legacyRootRepository
+                ? List.of(new RunRepositoryWorkspace(
+                        run.getId(),
+                        RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                        runWorkspaceRoot,
+                        project == null ? null : project.getRepoUrl(),
+                        run.getTargetBranch(),
+                        run.getWorkBranch(),
+                        run.getBaseHeadSha(),
+                        true
+                ))
+                : runRepositoryWorkspaceService.repositoriesForRun(run);
+        Path projectRoot = repositories.stream()
+                .filter(RunRepositoryWorkspace::primary)
+                .findFirst()
+                .map(RunRepositoryWorkspace::root)
+                .orElseGet(() -> runWorkspacePaths.resolvePrimaryRepositoryRoot(run));
 
-        boolean checkoutCompleted = workspacePort.exists(projectRoot.resolve(".git"));
-        if (!checkoutCompleted) {
-            Project project = resolveProject(run.getProjectId());
+        List<Map<String, Object>> checkoutDetails = new ArrayList<>();
+        boolean anyCheckoutNeeded = repositories.stream()
+                .anyMatch(repo -> !workspacePort.exists(repo.root().resolve(".git")));
+        if (anyCheckoutNeeded) {
             auditTxService.appendAudit(
                     run.getId(), null, null, "checkout_started", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
-                            "repo_url", redactRepoUrl(project.getRepoUrl()),
-                            "target_branch", run.getTargetBranch(),
-                            "work_branch", run.getWorkBranch(),
-                            "project_root", projectRoot.toString()
+                            "repositories", repositories.stream()
+                                    .map(repo -> jsonPayloads.mapOf(
+                                            "alias", repo.alias(),
+                                            "repo_url", redactRepoUrl(repo.repoUrl()),
+                                            "target_branch", repo.targetBranch(),
+                                            "work_branch", repo.workBranch(),
+                                            "project_root", repo.root().toString()
+                                    ))
+                                    .toList()
                     )
             );
+        }
+        for (RunRepositoryWorkspace repository : repositories) {
+            if (workspacePort.exists(repository.root().resolve(".git"))) {
+                checkoutDetails.add(jsonPayloads.mapOf(
+                        "alias", repository.alias(),
+                        "project_root", repository.root().toString(),
+                        "status", "skipped_existing"
+                ));
+                continue;
+            }
             try {
-                CommandResult checkoutResult = workBranchService.runGitCheckout(run, projectRoot);
-                String baseHeadSha = workBranchService.readGitHead(run, projectRoot);
-                auditTxService.appendAudit(
-                        run.getId(), null, null, "checkout_finished", ActorType.SYSTEM, "runtime",
-                        jsonPayloads.mapOf(
-                                "project_root", projectRoot.toString(),
-                                "target_branch", run.getTargetBranch(),
-                                "work_branch", run.getWorkBranch(),
-                                "head", baseHeadSha,
-                                "stdout_path", checkoutResult.stdoutPath(),
-                                "stderr_path", checkoutResult.stderrPath(),
-                                "stdout", TextUtil.truncate(checkoutResult.stdout(), 12000),
-                                "stderr", TextUtil.truncate(checkoutResult.stderr(), 12000)
-                        )
-                );
+                CommandResult checkoutResult = workBranchService.runGitCheckout(run, repository);
+                String baseHeadSha = workBranchService.readGitHead(run, repository.root());
+                runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.alias(), baseHeadSha);
                 // Capture the run diff baseline: HEAD right after the work branch is prepared,
                 // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
-                runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
-                materializeProjectRules(run, project, runWorkspaceRoot);
+                if (repository.primary()) {
+                    runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
+                }
+                checkoutDetails.add(jsonPayloads.mapOf(
+                        "alias", repository.alias(),
+                        "project_root", repository.root().toString(),
+                        "target_branch", repository.targetBranch(),
+                        "work_branch", repository.workBranch(),
+                        "head", baseHeadSha,
+                        "status", "checked_out",
+                        "stdout_path", checkoutResult.stdoutPath(),
+                        "stderr_path", checkoutResult.stderrPath(),
+                        "stdout", TextUtil.truncate(checkoutResult.stdout(), 12000),
+                        "stderr", TextUtil.truncate(checkoutResult.stderr(), 12000)
+                ));
             } catch (NodeFailureException ex) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("error_code", ex.getErrorCode());
@@ -130,10 +169,17 @@ public class RunWorkspaceBootstrap {
                 runStateTxService.failRun(run.getId(), ex.getErrorCode(), ex.getMessage());
                 throw ex;
             }
-            if (legacyRootRepository) {
-                ensureRuntimeMetadataIgnored(projectRoot);
-                ensureRuntimeNodeVisibilityInGitIgnore(projectRoot);
-            }
+        }
+        if (!checkoutDetails.isEmpty()) {
+            auditTxService.appendAudit(
+                    run.getId(), null, null, "checkout_finished", ActorType.SYSTEM, "runtime",
+                    jsonPayloads.mapOf("repositories", checkoutDetails)
+            );
+        }
+        materializeProjectRules(run, project, runWorkspaceRoot);
+        if (legacyRootRepository) {
+            ensureRuntimeMetadataIgnored(projectRoot);
+            ensureRuntimeNodeVisibilityInGitIgnore(projectRoot);
         }
 
         workspaceFs.createDirectories(runScopeRoot.resolve("context"));
