@@ -14,6 +14,8 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -52,6 +54,7 @@ public class RunPublishService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final RunBranchSyncService runBranchSyncService;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
@@ -70,6 +73,7 @@ public class RunPublishService {
             RunWorkspacePaths runWorkspacePaths,
             AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             RunBranchSyncService runBranchSyncService,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
             ObjectMapper objectMapper,
@@ -86,6 +90,7 @@ public class RunPublishService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.runBranchSyncService = runBranchSyncService;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.projectPublicationTemplateService = projectPublicationTemplateService;
         this.stepContextResolver = stepContextResolver;
         this.objectMapper = objectMapper;
@@ -154,24 +159,25 @@ public class RunPublishService {
                 publishPipelineTxService.markPublishCompleted(runId);
                 return;
             }
-            ensureOnWorkBranch(run);
-            configureLocalGitIdentity(run);
+            List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+            ensureOnWorkBranch(run, repositories);
+            configureLocalGitIdentity(run, repositories);
 
             if (run.getPublishCommitSha() == null || run.getPublishCommitSha().isBlank()) {
-                String publishCommitSha = createFinalCommit(run);
+                String publishCommitSha = createFinalCommit(run, repositories);
                 publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
             }
 
             if (run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
                 run = getRun(runId);
                 if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
-                    pushTargetBranchDirect(run);
+                    pushTargetBranchDirect(run, repositoriesForRun(run));
                     publishPipelineTxService.markPublishPushSucceeded(runId);
                 }
             } else if (run.getPublishMode() == RunPublishMode.PR || run.getPublishMode() == RunPublishMode.BRANCH) {
                 run = getRun(runId);
                 if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
-                    pushWorkBranch(run);
+                    pushWorkBranch(run, repositoriesForRun(run));
                     publishPipelineTxService.markPublishPushSucceeded(runId);
                 }
             }
@@ -193,47 +199,83 @@ public class RunPublishService {
         }
     }
 
-    private void ensureOnWorkBranch(RunEntity run) {
-        runBranchSyncService.ensureOnWorkBranch(run);
+    private void ensureOnWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
+        for (RunRepositoryWorkspace repository : repositories) {
+            runBranchSyncService.ensureOnWorkBranch(run, repository);
+        }
     }
 
-    private void configureLocalGitIdentity(RunEntity run) {
+    private void configureLocalGitIdentity(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         try {
-            runBranchSyncService.configureLocalGitIdentity(run);
+            for (RunRepositoryWorkspace repository : repositories) {
+                runBranchSyncService.configureLocalGitIdentity(run, repository);
+            }
         } catch (RunBranchSyncService.BranchSyncException ex) {
             throw new PublishException("commit", ex.errorCode(), ex.getMessage());
         }
     }
 
-    private String createFinalCommit(RunEntity run) {
+    private String createFinalCommit(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         boolean squash = run.getPublishMode() == RunPublishMode.PR;
+        if (squash && repositories.size() > 1) {
+            throw new PublishException("commit", "MULTIREPO_PR_UNSUPPORTED", "PR publishing is not supported for multi-repository runs");
+        }
         if (squash && run.getPrCommitStrategy() != null && run.getPrCommitStrategy() != PrCommitStrategy.SQUASH) {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
         }
-        Path root = resolveProjectRoot(run);
-        restoreQuarantinedAgentWorkspace(run);
+        List<String> commitShas = new ArrayList<>();
+        boolean allowEmptyCommit = repositories.size() == 1;
+        for (RunRepositoryWorkspace repository : repositories) {
+            String commitSha = createFinalCommit(run, repository, squash, allowEmptyCommit);
+            if (commitSha != null) {
+                commitShas.add(commitSha);
+            }
+        }
+        if (commitShas.isEmpty()) {
+            String commitSha = createFinalCommit(run, repositories.getFirst(), squash, true);
+            if (commitSha != null) {
+                commitShas.add(commitSha);
+            }
+        }
+        return commitShas.getFirst();
+    }
+
+    private String createFinalCommit(
+            RunEntity run,
+            RunRepositoryWorkspace repository,
+            boolean squash,
+            boolean allowEmptyCommit
+    ) {
+        Path root = repository.root();
+        restoreQuarantinedAgentWorkspace(run, repository);
         runGitOrThrow(
                 run,
+                root,
                 "final_add",
                 gitAddAllCommand(run, root),
                 "commit"
         );
+        if (!allowEmptyCommit && !hasRepositoryChanges(run, repository)) {
+            return null;
+        }
         if (squash) {
             runGitOrThrow(
                     run,
+                    root,
                     "final_soft_reset",
                     List.of("git", "-C", root.toString(), "reset", "--soft", run.getTargetBranch()),
                     "commit"
             );
         }
-        runGitOrThrow(
-                run,
-                "final_commit",
-                List.of("git", "-C", root.toString(), "commit", "--allow-empty", "-m", renderPublishCommitMessage(run)),
-                "commit"
-        );
+        List<String> commitCommand = new ArrayList<>(List.of("git", "-C", root.toString(), "commit"));
+        if (allowEmptyCommit) {
+            commitCommand.add("--allow-empty");
+        }
+        commitCommand.addAll(List.of("-m", renderPublishCommitMessage(run)));
+        runGitOrThrow(run, root, "final_commit", commitCommand, "commit");
         CommandResult sha = runGitOrThrow(
                 run,
+                root,
                 "final_rev_parse",
                 List.of("git", "-C", root.toString(), "rev-parse", "HEAD"),
                 "commit"
@@ -245,9 +287,20 @@ public class RunPublishService {
         return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
-    private void restoreQuarantinedAgentWorkspace(RunEntity run) {
+    private boolean hasRepositoryChanges(RunEntity run, RunRepositoryWorkspace repository) {
+        CommandResult result = runGitOrThrow(
+                run,
+                repository.root(),
+                "final_status",
+                List.of("git", "-C", repository.root().toString(), "status", "--porcelain"),
+                "commit"
+        );
+        return TextUtil.trimToNull(result.stdout()) != null;
+    }
+
+    private void restoreQuarantinedAgentWorkspace(RunEntity run, RunRepositoryWorkspace repository) {
         try {
-            agentWorkspaceQuarantineService.restoreForPublish(run, resolveProjectRoot(run));
+            agentWorkspaceQuarantineService.restoreForPublish(run, repository.root());
         } catch (ValidationException ex) {
             throw new PublishException(
                     "commit",
@@ -257,27 +310,29 @@ public class RunPublishService {
         }
     }
 
-    private void pushWorkBranch(RunEntity run) {
+    private void pushWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         try {
-            runBranchSyncService.pushWorkBranch(run, "origin");
+            for (RunRepositoryWorkspace repository : repositories) {
+                runBranchSyncService.pushWorkBranch(run, repository, "origin");
+            }
         } catch (RunBranchSyncService.BranchSyncException ex) {
             throw new PublishException("push", ex.errorCode(), ex.getMessage());
         }
     }
 
-    private void pushTargetBranchDirect(RunEntity run) {
+    private void pushTargetBranchDirect(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         publishPipelineTxService.appendPublishAuditEvent(
                 run.getId(),
                 "publish_target_sync_started",
                 Map.of("target_branch", run.getTargetBranch())
         );
-        fetchTargetBranch(run);
+        fetchTargetBranch(run, repositories);
         publishPipelineTxService.appendPublishAuditEvent(
                 run.getId(),
                 "publish_target_sync_finished",
                 Map.of("target_branch", run.getTargetBranch())
         );
-        ensureHeadContainsTarget(run);
+        ensureHeadContainsTarget(run, repositories);
         publishPipelineTxService.appendPublishAuditEvent(
                 run.getId(),
                 "publish_target_ff_check_passed",
@@ -288,13 +343,16 @@ public class RunPublishService {
                 "publish_target_push_started",
                 Map.of("target_branch", run.getTargetBranch())
         );
-        runGitOrThrowWithMapper(
-                run,
-                "push_target_branch",
-                buildPushCommand(run, List.of("push", "origin", "HEAD:" + run.getTargetBranch())),
-                "push",
-                this::mapDirectPushError
-        );
+        for (RunRepositoryWorkspace repository : repositories) {
+            runGitOrThrowWithMapper(
+                    run,
+                    repository.root(),
+                    "push_target_branch",
+                    buildPushCommand(run, repository, List.of("push", "origin", "HEAD:" + repository.targetBranch())),
+                    "push",
+                    this::mapDirectPushError
+            );
+        }
         publishPipelineTxService.appendPublishAuditEvent(
                 run.getId(),
                 "publish_target_push_finished",
@@ -302,23 +360,28 @@ public class RunPublishService {
         );
     }
 
-    private void fetchTargetBranch(RunEntity run) {
+    private void fetchTargetBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         try {
-            runBranchSyncService.fetchBranch(run, "origin", run.getTargetBranch());
+            for (RunRepositoryWorkspace repository : repositories) {
+                runBranchSyncService.fetchBranch(run, repository, "origin", repository.targetBranch());
+            }
         } catch (RunBranchSyncService.BranchSyncException ex) {
             throw new PublishException("push", "TARGET_SYNC_FAILED", "Failed to fetch target branch");
         }
     }
 
-    private void ensureHeadContainsTarget(RunEntity run) {
-        Path root = resolveProjectRoot(run);
-        CommandResult result = runGit(
-                run,
-                "ff_check_target_branch",
-                List.of("git", "-C", root.toString(), "merge-base", "--is-ancestor", "origin/" + run.getTargetBranch(), "HEAD")
-        );
-        if (result.exitCode() != 0) {
-            throw new PublishException("push", "TARGET_BRANCH_MOVED", "Target branch moved and is not ancestor of HEAD");
+    private void ensureHeadContainsTarget(RunEntity run, List<RunRepositoryWorkspace> repositories) {
+        for (RunRepositoryWorkspace repository : repositories) {
+            Path root = repository.root();
+            CommandResult result = runGit(
+                    run,
+                    root,
+                    "ff_check_target_branch",
+                    List.of("git", "-C", root.toString(), "merge-base", "--is-ancestor", "origin/" + repository.targetBranch(), "HEAD")
+            );
+            if (result.exitCode() != 0) {
+                throw new PublishException("push", "TARGET_BRANCH_MOVED", "Target branch moved and is not ancestor of HEAD");
+            }
         }
     }
 
@@ -383,6 +446,21 @@ public class RunPublishService {
         );
     }
 
+    private CommandResult runGitOrThrow(RunEntity run, Path root, String opName, List<String> command, String step) {
+        CommandResult result = runGit(run, root, opName, command);
+        if (result.exitCode() == 0) {
+            return result;
+        }
+        throw new PublishException(
+                step,
+                "PUBLISH_STEP_FAILED",
+                step + " failed with exit code " + result.exitCode()
+                        + "; stdout_log=" + result.stdoutPath()
+                        + "; stderr_log=" + result.stderrPath()
+                        + "; stderr=" + TextUtil.truncate(result.stderr(), 2000)
+        );
+    }
+
     private CommandResult runGitOrThrowWithMapper(
             RunEntity run,
             String opName,
@@ -391,6 +469,21 @@ public class RunPublishService {
             java.util.function.Function<CommandResult, PublishException> errorMapper
     ) {
         CommandResult result = runGit(run, opName, command);
+        if (result.exitCode() == 0) {
+            return result;
+        }
+        throw errorMapper.apply(result);
+    }
+
+    private CommandResult runGitOrThrowWithMapper(
+            RunEntity run,
+            Path root,
+            String opName,
+            List<String> command,
+            String step,
+            java.util.function.Function<CommandResult, PublishException> errorMapper
+    ) {
+        CommandResult result = runGit(run, root, opName, command);
         if (result.exitCode() == 0) {
             return result;
         }
@@ -410,13 +503,20 @@ public class RunPublishService {
     }
 
     private List<String> buildPushCommand(RunEntity run, List<String> pushArgs) {
+        return buildPushCommand(run, repositoriesForRun(run).getFirst(), pushArgs);
+    }
+
+    private List<String> buildPushCommand(RunEntity run, RunRepositoryWorkspace repository, List<String> pushArgs) {
         Project project = resolveProject(run.getProjectId());
-        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
+        String repoUrl = TextUtil.trimToNull(repository.repoUrl());
+        if (repoUrl == null) {
+            repoUrl = TextUtil.trimToNull(project.getRepoUrl());
+        }
         if (repoUrl == null) {
             throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Project repo_url is empty");
         }
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        Path root = resolveProjectRoot(run);
+        Path root = repository.root();
         List<String> command = new ArrayList<>(List.of("git", "-C", root.toString()));
         String token = TextUtil.trimToNull(settings.scmApiToken());
         if (isHttpRepoUrl(repoUrl) && token != null) {
@@ -432,6 +532,10 @@ public class RunPublishService {
     }
 
     private CommandResult runGit(RunEntity run, String opName, List<String> command) {
+        return runGit(run, resolveProjectRoot(run), opName, command);
+    }
+
+    private CommandResult runGit(RunEntity run, Path root, String opName, List<String> command) {
         Path operationRoot = resolvePublishOperationRoot(run);
         String suffix = opName + "-" + System.nanoTime();
         Path stdoutPath = operationRoot.resolve(suffix + ".stdout.log");
@@ -441,7 +545,7 @@ public class RunPublishService {
                     new ProcessExecutionPort.ProcessExecutionRequest(
                             run.getId(),
                             command,
-                            resolveProjectRoot(run),
+                            root,
                             Math.max(10, settingsService.getAiTimeoutSeconds()),
                             stdoutPath,
                             stderrPath,
@@ -483,6 +587,21 @@ public class RunPublishService {
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
     }
 
+    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
+        if (runRepositoryWorkspaceService != null) {
+            return runRepositoryWorkspaceService.repositoriesForRun(run);
+        }
+        return List.of(new RunRepositoryWorkspace(
+                run.getId(),
+                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
+                resolveProjectRoot(run),
+                null,
+                run.getTargetBranch(),
+                run.getWorkBranch(),
+                run.getBaseHeadSha()
+        ));
+    }
+
     private Path resolveProjectRoot(RunEntity run) {
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         return projectRoot == null ? runWorkspacePaths.resolveRunWorkspaceRoot(run) : projectRoot;
@@ -504,16 +623,19 @@ public class RunPublishService {
     }
 
     private boolean isGitWorkspace(RunEntity run) {
-        Path root = resolveProjectRoot(run);
-        if (root == null || !root.toFile().isDirectory()) {
-            return false;
-        }
-        CommandResult result = runGit(
-                run,
-                "workspace_probe",
-                List.of("git", "-C", root.toString(), "rev-parse", "--is-inside-work-tree")
-        );
-        return result.exitCode() == 0;
+        return repositoriesForRun(run).stream().anyMatch(repository -> {
+            Path root = repository.root();
+            if (root == null || !root.toFile().isDirectory()) {
+                return false;
+            }
+            CommandResult result = runGit(
+                    run,
+                    root,
+                    "workspace_probe",
+                    List.of("git", "-C", root.toString(), "rev-parse", "--is-inside-work-tree")
+            );
+            return result.exitCode() == 0;
+        });
     }
 
     private String renderPublishCommitMessage(RunEntity run) {

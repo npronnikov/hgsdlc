@@ -16,6 +16,8 @@ import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -245,6 +247,93 @@ class RunPublishServiceTest {
         service.publishRun(runId);
 
         Mockito.verify(publishPipelineTxService).markPublishPushSucceeded(runId);
+        Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
+    }
+
+    @Test
+    void branchPublishUsesRepositoryRootsForMultiRepositoryRun() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.BRANCH);
+        UUID projectId = run.getProjectId();
+        Path runRoot = runWorkspaceRootFor(run);
+        Path missingMainRoot = runRoot.resolve(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG);
+        Path backRoot = runRoot.resolve("back");
+        Path frontRoot = runRoot.resolve("front");
+        Files.createDirectories(backRoot.resolve(".git"));
+        Files.createDirectories(frontRoot.resolve(".git"));
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        TaskExecutor taskExecutor = Runnable::run;
+        ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
+        ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+        AgentWorkspaceQuarantineService quarantineService = Mockito.mock(AgentWorkspaceQuarantineService.class);
+        RunBranchSyncService runBranchSyncService = Mockito.mock(RunBranchSyncService.class);
+        RunRepositoryWorkspaceService repositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+        RunRepositoryWorkspace back = new RunRepositoryWorkspace(
+                runId,
+                "back",
+                backRoot,
+                "https://example.com/back.git",
+                "main",
+                "codex/test",
+                "back-base"
+        );
+        RunRepositoryWorkspace front = new RunRepositoryWorkspace(
+                runId,
+                "front",
+                frontRoot,
+                "https://example.com/front.git",
+                "main",
+                "codex/test",
+                "front-base"
+        );
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(missingMainRoot);
+        Mockito.when(repositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(back, front));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            org.junit.jupiter.api.Assertions.assertNotEquals(missingMainRoot, request.workingDirectory());
+            if (request.command().contains("status")) {
+                return new ProcessExecutionPort.ProcessExecutionResult(0, "M file.txt\n", "", "stdout", "stderr");
+            }
+            if (request.command().contains("rev-parse")) {
+                return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
+            }
+            return ok();
+        });
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                quarantineService,
+                defaultTemplateService(),
+                defaultStepContextResolver(),
+                runBranchSyncService,
+                repositoryWorkspaceService
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(runBranchSyncService).ensureOnWorkBranch(run, back);
+        Mockito.verify(runBranchSyncService).ensureOnWorkBranch(run, front);
+        Mockito.verify(runBranchSyncService).configureLocalGitIdentity(run, back);
+        Mockito.verify(runBranchSyncService).configureLocalGitIdentity(run, front);
+        Mockito.verify(runBranchSyncService).pushWorkBranch(run, back, "origin");
+        Mockito.verify(runBranchSyncService).pushWorkBranch(run, front, "origin");
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
     }
 
@@ -484,6 +573,40 @@ class RunPublishServiceTest {
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver
     ) {
+        return newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                quarantineService,
+                projectPublicationTemplateService,
+                stepContextResolver,
+                Mockito.mock(RunBranchSyncService.class),
+                null
+        );
+    }
+
+    private RunPublishService newService(
+            ExecutionRunRepository runRepository,
+            ProjectRepository projectRepository,
+            PublishPipelineTxService publishPipelineTxService,
+            ProcessExecutionPort processExecutionPort,
+            SettingsService settingsService,
+            TaskExecutor taskExecutor,
+            ScmProviderRegistry scmProviderRegistry,
+            ScmPrService scmPrService,
+            RunWorkspacePaths runWorkspacePaths,
+            AgentWorkspaceQuarantineService quarantineService,
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            StepContextResolver stepContextResolver,
+            RunBranchSyncService runBranchSyncService,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+    ) {
         return new RunPublishService(
                 runRepository,
                 projectRepository,
@@ -495,7 +618,8 @@ class RunPublishServiceTest {
                 scmPrService,
                 runWorkspacePaths,
                 quarantineService,
-                Mockito.mock(RunBranchSyncService.class),
+                runBranchSyncService,
+                runRepositoryWorkspaceService,
                 projectPublicationTemplateService,
                 stepContextResolver,
                 new ObjectMapper(),
