@@ -1,16 +1,16 @@
 ---
-# Codex project rules metadata.
-# Materialized to AGENTS.md.
+# Codex bootstrap rules metadata.
+# Used as editable bootstrap template before the generated repository rules section.
 # Keep this block minimal to avoid context bloat in AGENTS.md.
 name: <project-name>
-scope: project-rules
+scope: project-rules-bootstrap
 target_agent: codex
 runtime_file: AGENTS.md
 description: >-
   <what this repository does and the main execution constraints>
 ---
 
-# Project rules
+# Project bootstrap rules
 
 ## Project overview
 - Describe the repository purpose, architecture, and the few constraints that most affect implementation.

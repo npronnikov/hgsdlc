@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -22,7 +23,6 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.project.ProjectRulesMaterializationPolicy;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.nio.file.Files;
@@ -59,7 +59,8 @@ class RunWorkspaceBootstrapTest {
                 new ObjectMapper(),
                 runWorkspacePaths,
                 Mockito.mock(RunRepositoryWorkspaceService.class),
-                Mockito.mock(RunRepositoryRepository.class)
+                Mockito.mock(RunRepositoryRepository.class),
+                new RepositoryRulesBootstrapSection()
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-codex");
@@ -105,7 +106,8 @@ class RunWorkspaceBootstrapTest {
                 new ObjectMapper(),
                 runWorkspacePaths,
                 runRepositoryWorkspaceService,
-                runRepositoryRepository
+                runRepositoryRepository,
+                new RepositoryRulesBootstrapSection()
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-qwen");
@@ -129,8 +131,7 @@ class RunWorkspaceBootstrapTest {
                         .repoUrl("https://example.com/repo.git")
                         .defaultBranch("main")
                         .status(ProjectStatus.ACTIVE)
-                        .rulesMarkdown("# Project rules\n")
-                        .rulesMaterializationPolicy(ProjectRulesMaterializationPolicy.PROJECT_DEFINED)
+                        .rulesBootstrapMarkdown("# Project rules\n")
                         .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .build()
@@ -157,7 +158,11 @@ class RunWorkspaceBootstrapTest {
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".git")));
         Assertions.assertTrue(Files.exists(projectRoot.resolve(".git")));
         Assertions.assertTrue(Files.exists(runWorkspaceRoot.resolve(".hgsdlc/nodes")));
-        Assertions.assertEquals("# Project rules\n", Files.readString(runWorkspaceRoot.resolve("QWEN.md")));
+        String qwenRules = Files.readString(runWorkspaceRoot.resolve("QWEN.md"));
+        Assertions.assertTrue(qwenRules.contains("# HGSDLC Runtime Rules"));
+        Assertions.assertTrue(qwenRules.contains("# Project rules"));
+        Assertions.assertTrue(qwenRules.contains("main/AGENTS.md"));
+        Assertions.assertTrue(qwenRules.contains("main/GIGACODE.md"));
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
         // Run diff baseline is captured from HEAD right after checkout, before any node runs.
         Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "abc123");
@@ -189,7 +194,8 @@ class RunWorkspaceBootstrapTest {
                 new ObjectMapper(),
                 runWorkspacePaths,
                 runRepositoryWorkspaceService,
-                runRepositoryRepository
+                runRepositoryRepository,
+                new RepositoryRulesBootstrapSection()
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-multirepo");
@@ -232,7 +238,6 @@ class RunWorkspaceBootstrapTest {
                         .repoUrl("https://example.com/main.git")
                         .defaultBranch("main")
                         .status(ProjectStatus.ACTIVE)
-                        .rulesMaterializationPolicy(ProjectRulesMaterializationPolicy.REPO_DEFINED)
                         .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .build()
@@ -250,6 +255,10 @@ class RunWorkspaceBootstrapTest {
 
         Assertions.assertTrue(Files.exists(mainRoot.resolve(".git")));
         Assertions.assertTrue(Files.exists(frontendRoot.resolve(".git")));
+        String qwenRules = Files.readString(runWorkspaceRoot.resolve("QWEN.md"));
+        Assertions.assertTrue(qwenRules.contains("- main:"));
+        Assertions.assertTrue(qwenRules.contains("- frontend:"));
+        Assertions.assertFalse(qwenRules.contains("- backend:"));
         Mockito.verify(runRepositoryRepository).recordBaseHeadSha(run.getId(), "main", "main-head");
         Mockito.verify(runRepositoryRepository).recordBaseHeadSha(run.getId(), "frontend", "frontend-head");
         Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "main-head");

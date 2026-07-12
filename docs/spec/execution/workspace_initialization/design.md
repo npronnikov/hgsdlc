@@ -20,7 +20,7 @@ last_updated: 2026-07-09
 
 | Класс | Ответственность |
 |-------|----------------|
-| `RunWorkspaceBootstrap` | checkout/worktree, context manifest, `.git/info/exclude`, project rules bootstrap |
+| `RunWorkspaceBootstrap` | checkout/worktree, context manifest, `.git/info/exclude`, runtime rules bootstrap |
 | `AiNodeExecutionService` | orchestration AI execution, quarantine lifecycle, вызов materialization |
 | `CodingAgentPort` | materialize skills/subagents/prompt package для конкретного coding agent |
 | `AgentRulesFile` | mapping coding agent → rules filename |
@@ -34,10 +34,10 @@ last_updated: 2026-07-09
 <workspaceRoot>/
 └── runs/
     └── <runId>/
+        ├── AGENTS.md                   ← runtime bootstrap rules для Codex
+        ├── CLAUDE.md / QWEN.md / GIGACODE.md
         ├── project/                    ← git checkout проекта
         │   ├── .git/
-        │   ├── AGENTS.md               ← project rules для Codex, если policy=PROJECT_DEFINED
-        │   ├── CLAUDE.md / QWEN.md / GIGACODE.md
         │   ├── .<agent>/
         │   │   ├── settings.json       ← optional runtime settings
         │   │   ├── skills/
@@ -63,7 +63,7 @@ last_updated: 2026-07-09
    - checkout work branch
    - append audit checkout_started / checkout_finished
    - record base HEAD SHA
-   - materialize project rules (если policy=PROJECT_DEFINED)
+   - materialize runtime bootstrap rules
    - обновить .git/info/exclude и .gitignore для runtime metadata
 3. создать:
    - .hgsdlc/context
@@ -75,17 +75,14 @@ last_updated: 2026-07-09
 
 ---
 
-## Materialization project rules
+## Materialization runtime bootstrap rules
 
-Project rules bootstrap выполняется в `RunWorkspaceBootstrap.materializeProjectRules(...)`.
+Rules bootstrap выполняется в `RunWorkspaceBootstrap.materializeBootstrapRules(...)`.
 
-Условия:
+Runtime всегда пишет root-файл, определяемый `AgentRulesFile.forAgent(...)`. Содержимое состоит из:
 
-- проект существует;
-- `rules_materialization_policy == PROJECT_DEFINED`;
-- `rules_markdown` непустой.
-
-Тогда runtime пишет markdown в файл, определяемый `AgentRulesFile.forAgent(...)`:
+- `rules_bootstrap_markdown` проекта, если он непустой;
+- системной секции repository rules, построенной по repositories, выбранным для конкретного run.
 
 | Агент | Rules file |
 |-------|------------|
@@ -94,7 +91,7 @@ Project rules bootstrap выполняется в `RunWorkspaceBootstrap.materia
 | `gigacode` | `GIGACODE.md` |
 | `codex` | `AGENTS.md` |
 
-Для `REPO_DEFINED` bootstrap не трогает существующий project rules file.
+Системная секция перечисляет `AGENTS.md`, `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри каждого выбранного repository alias. Repo-local files не перезаписываются bootstrap-логикой.
 
 ---
 

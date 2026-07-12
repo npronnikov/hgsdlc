@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.RepositoryAlias;
-import ru.hgd.sdlc.domain.project.ProjectRulesMaterializationPolicy;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -93,8 +92,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         project.setRepoUrl(repoUrl);
         project.setDefaultBranch(defaultBranch);
         project.setTeamId(command.teamId());
-        project.setRulesMarkdown(null);
-        project.setRulesMaterializationPolicy(ProjectRulesMaterializationPolicy.REPO_DEFINED);
+        project.setRulesBootstrapMarkdown(null);
         project.setStatus(ProjectStatus.ACTIVE);
         project.setCreatedAt(now);
         project.setUpdatedAt(now);
@@ -233,10 +231,8 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             throw new ConflictException("resource_version mismatch");
         }
 
-        String normalizedRulesMarkdown = normalizeMultiline(command.rulesMarkdown());
-        ProjectRulesMaterializationPolicy policy = ProjectRulesMaterializationPolicy.from(command.rulesMaterializationPolicy());
-        project.setRulesMarkdown(normalizedRulesMarkdown);
-        project.setRulesMaterializationPolicy(policy);
+        String normalizedRulesBootstrapMarkdown = normalizeMultiline(command.rulesBootstrapMarkdown());
+        project.setRulesBootstrapMarkdown(normalizedRulesBootstrapMarkdown);
         project.setUpdatedAt(Instant.now());
         return toResult(repository.saveAndFlush(project));
     }
@@ -274,8 +270,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getRepoUrl(),
                 project.getDefaultBranch(),
                 project.getTeamId(),
-                project.getRulesMarkdown(),
-                project.getRulesMaterializationPolicy(),
+                project.getRulesBootstrapMarkdown(),
                 project.getStatus(),
                 project.getLastRunId(),
                 project.getCreatedAt(),

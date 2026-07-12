@@ -1,9 +1,9 @@
 ---
-# Claude Code project rules metadata.
-# Materialized to CLAUDE.md.
+# Claude Code bootstrap rules metadata.
+# Used as editable bootstrap template before the generated repository rules section.
 # Keep this block concise; the main guidance should live in the markdown sections.
 name: <project-name>
-scope: project-rules
+scope: project-rules-bootstrap
 target_agent: claude
 runtime_file: CLAUDE.md
 description: >-
@@ -11,7 +11,7 @@ description: >-
 allowed-tools: <optional>
 ---
 
-# Project rules
+# Project bootstrap rules
 
 ## Project overview
 - Describe the product area, architecture, and code ownership boundaries that matter most.

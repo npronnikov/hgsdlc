@@ -141,3 +141,5 @@ databaseChangeLog:
       file: db/changelog/075-multirepo-repositories.sql
   - include:
       file: db/changelog/076-remove-primary-repo.sql
+  - include:
+      file: db/changelog/077-project-rules-bootstrap.sql

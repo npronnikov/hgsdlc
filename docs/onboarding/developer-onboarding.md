@@ -46,7 +46,7 @@
 
 | Свойство | Что это значит на практике |
 |----------|---------------------------|
-| **Управляемость поведения** | Project Rules задаются на уровне проекта и materialize в rules file выбранного coding agent. Skills и subagents подключаются к конкретным AI-нодам. Один и тот же запуск получает воспроизводимый набор инструкций |
+| **Управляемость поведения** | Project Rules задаются как bootstrap template проекта; runtime создаёт root rules file выбранного coding agent и добавляет системную секцию со ссылками на rule-файлы выбранных репозиториев. Skills и subagents подключаются к конкретным AI-нодам. Один и тот же запуск получает воспроизводимый набор инструкций |
 | **Структурированный контроль результата** | После каждой значимой ноды — точка проверки (Gate). Человек видит git-diff, артефакты, логи. Принимает или отправляет на доработку с конкретной инструкцией |
 | **Воспроизводимость** | Flow — это повторяемый сценарий. Запущенный сегодня и через месяц даст сопоставимый результат, потому что сценарий, skills, subagents и project rules фиксируются на уровне run |
 | **Командная работа** | Роли разделены: кто-то пишет flow, кто-то запускает, кто-то проверяет. Сценарий живёт в каталоге, а не в голове одного человека |
@@ -64,7 +64,7 @@
 
 **Flow** — декларативный YAML-сценарий: граф нод, описывающий что должен делать агент и где нужна проверка человека. Это центральная сущность системы — «программа» для агента.
 
-**Project Rules** — Markdown-инструкции проекта для конкретного coding agent. Runtime materialize их в файл, который реально читает агент: `AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode. Это не часть Flow YAML.
+**Project Rules** — Markdown bootstrap template проекта. Runtime создаёт файл, который реально читает агент (`AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode), вставляет туда template и добавляет неизменяемую секцию repository rules для выбранных репозиториев run. Это не часть Flow YAML.
 
 **Skill** — Markdown-документ с инструкцией для конкретной задачи. Например: «как строить C4-диаграммы», «как писать unit-тесты в этом проекте». Подключается к отдельной ноде.
 
@@ -351,19 +351,19 @@ stateDiagram-v2
     PUBLISHED --> [*] : Иммутабелен, доступен в каталоге
 ```
 
-### Project Rules — правила проекта для конкретного агента
+### Project Rules — bootstrap правил проекта
 
-Project Rules — это Markdown-документ проекта, который runtime materialize в файл, который реально читает coding agent: `AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode. Он задаёт **ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
+Project Rules — это Markdown bootstrap template проекта. Runtime создаёт root rules file выбранного coding agent (`AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md`), добавляет пользовательский template и системную секцию со ссылками на rule-файлы выбранных репозиториев. Template задаёт **общие ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
 
 **Данные Project Rules:**
 
 | Поле | Обязательно | Описание |
 |------|:-----------:|----------|
-| `rules_markdown` | Нет | Основной текст проектных инструкций |
-| `rules_materialization_policy` | Да | `REPO_DEFINED` или `PROJECT_DEFINED` |
-| coding agent проекта | Да | Определяет целевой файл: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md` |
+| `rules_bootstrap_markdown` | Нет | Редактируемый bootstrap template проекта |
+| selected repositories run | Да | Определяют системную repository rules section |
+| coding agent run | Да | Определяет root rules file: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md` |
 
-Как связывается с runtime: не через Flow YAML, а через страницу проекта `/projects/:projectId/rules`. При policy `PROJECT_DEFINED` runtime пишет этот markdown в целевой rules file; при `REPO_DEFINED` используется файл из репозитория, если он уже существует.
+Как связывается с runtime: не через Flow YAML, а через страницу проекта `/projects/:projectId/rules`. Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md`, `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
 
 ### Skill — инструкция для конкретной задачи
 
@@ -757,7 +757,7 @@ ru.hgd.sdlc/
 Следствие:
 
 - для Codex нужно использовать только неинтерактивный `codex exec ...`;
-- bootstrap правил нужно обеспечивать через `AGENTS.md` или через project-owned rules с policy `PROJECT_DEFINED`;
+- bootstrap правил нужно обеспечивать через root `AGENTS.md`, который runtime создаёт для каждого Codex run;
 - нельзя проектировать execution path, в котором Codex обязан сначала пройти через `"/init"` внутри headless process.
 - текущий runtime не сохраняет fake `agent_session_id` для первого запуска Codex;
 - rework с `session_policy=resume_previous_session` для Codex временно идёт через `codex exec resume --last`, пока runtime не начнёт сохранять реальный `thread_id`;
@@ -879,8 +879,8 @@ AiNodeExecutor.execute()
   │       transfer_mode=by_value → inline content в промпт (лимит 64KB)
   │
   ├─ 2. RunWorkspaceBootstrap.ensureWorkspacePrepared()
-  │       a. project rules (policy=PROJECT_DEFINED) → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md
-  │          audit: project_rules_materialized
+  │       a. bootstrap rules → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md в run root
+  │          audit: bootstrap_rules_materialized
   │       b. agent settings json → пишет .<agent>/settings.json (если включено)
   │          audit: agent_settings_json_materialized
   │
@@ -1018,7 +1018,7 @@ catalog-repo/
 
 ```
 <workspace_root>/<project_id>/              ← project root
-├── AGENTS.md                               ← project rules для Codex (если policy=PROJECT_DEFINED)
+├── AGENTS.md                               ← runtime bootstrap rules для Codex
 ├── .codex/
 │   ├── skills/
 │   │   └── restore-c4-architecture@1.0/

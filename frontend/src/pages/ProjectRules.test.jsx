@@ -93,22 +93,32 @@ describe('ProjectRules page', () => {
     document.body.innerHTML = '';
   });
 
-  it('loads project rules and saves markdown with materialization policy', async () => {
+  it('loads project rules and saves bootstrap template with generated repository rules preview', async () => {
     const user = userEvent.setup();
     apiRequest.mockImplementation(async (path, options) => {
       if (path === '/projects/project-1/rules' && !options) {
         return {
           id: 'project-1',
-          rules_markdown: '# Team rules',
-          rules_materialization_policy: 'REPO_DEFINED',
+          rules_bootstrap_markdown: '# Team rules',
+          project_type: 'MULTIREPO',
+          repositories: [
+            { alias: 'main', repo_url: 'https://example.com/main.git', default_branch: 'main' },
+            { alias: 'backend', repo_url: 'https://example.com/backend.git', default_branch: 'main' },
+          ],
+          generated_repository_rules_markdown: '## Repository rules\n\n- main:\n  - main/AGENTS.md\n- backend:\n  - backend/AGENTS.md\n',
           resource_version: 7,
         };
       }
       if (path === '/projects/project-1/rules' && options?.method === 'PATCH') {
         return {
           id: 'project-1',
-          rules_markdown: '# Updated team rules',
-          rules_materialization_policy: 'PROJECT_DEFINED',
+          rules_bootstrap_markdown: '# Updated team rules',
+          project_type: 'MULTIREPO',
+          repositories: [
+            { alias: 'main', repo_url: 'https://example.com/main.git', default_branch: 'main' },
+            { alias: 'backend', repo_url: 'https://example.com/backend.git', default_branch: 'main' },
+          ],
+          generated_repository_rules_markdown: '## Repository rules\n\n- main:\n  - main/AGENTS.md\n- backend:\n  - backend/AGENTS.md\n',
           resource_version: 8,
         };
       }
@@ -121,29 +131,31 @@ describe('ProjectRules page', () => {
 
     const editor = screen.getByLabelText('Project rules editor');
     fireEvent.change(editor, { target: { value: '# Updated team rules' } });
-    await user.click(screen.getByRole('button', { name: /Project defined/i }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/rules', {
         method: 'PATCH',
         body: JSON.stringify({
-          rules_markdown: '# Updated team rules',
-          rules_materialization_policy: 'PROJECT_DEFINED',
+          rules_bootstrap_markdown: '# Updated team rules',
           resource_version: 7,
         }),
       });
     });
 
     expect(await screen.findByDisplayValue('# Updated team rules')).toBeInTheDocument();
+    expect(screen.getByText(/Project type: Multirepo/)).toBeInTheDocument();
+    expect(screen.getByText(/At runtime, this section includes only repositories selected for the run/i)).toBeInTheDocument();
+    expect(screen.getByText(/backend\/AGENTS\.md/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Bootstrap template' })).toBeInTheDocument();
   });
 
-  it('loads markdown frontmatter into the rules editor', async () => {
+  it('loads markdown frontmatter into the bootstrap editor', async () => {
     apiRequest.mockImplementation(async (path, options) => {
       if (path === '/projects/project-1/rules' && !options) {
         return {
           id: 'project-1',
-          rules_markdown: `---
+          rules_bootstrap_markdown: `---
 scope: project-rules
 target_agent: codex
 runtime_file: AGENTS.md
@@ -154,7 +166,9 @@ runtime_file: AGENTS.md
 ## Delivery
 - keep tests green
 `,
-          rules_materialization_policy: 'PROJECT_DEFINED',
+          project_type: 'MONOREPO',
+          repositories: [{ alias: 'main', repo_url: 'https://example.com/main.git', default_branch: 'main' }],
+          generated_repository_rules_markdown: '## Repository rules\n\n- main:\n  - main/AGENTS.md\n',
           resource_version: 3,
         };
       }

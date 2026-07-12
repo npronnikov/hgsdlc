@@ -21,8 +21,8 @@ last_updated: 2026-07-09
 
 | Участник | Роль |
 |---------|------|
-| Система | Готовит checkout/workspace для Run, materialize project rules, settings JSON, skills и subagents |
-| Редактор проекта | Настраивает `Project Rules` на `/projects/:projectId/rules` и policy materialization |
+| Система | Готовит checkout/workspace для Run, materialize runtime bootstrap rules, settings JSON, skills и subagents |
+| Редактор проекта | Настраивает bootstrap template на `/projects/:projectId/rules` |
 | Автор flow | Объявляет `skill_refs` и `subagent_refs` на AI-нодах |
 | Admin | Настраивает runtime coding agent и optional agent settings JSON |
 
@@ -34,8 +34,8 @@ last_updated: 2026-07-09
 |--------|-----------|
 | **Project workspace** | Git-дерево проекта, в котором агент меняет код |
 | **Run scope** | Приватная runtime-директория для контекста, логов и артефактов нод |
-| **Project Rules** | Project-owned markdown-инструкции для конкретного coding agent |
-| **Rules materialization policy** | Политика materialization project rules: `REPO_DEFINED` или `PROJECT_DEFINED` |
+| **Project Rules** | Project-owned bootstrap template плюс runtime-generated repository rules section |
+| **Repository rules section** | Системная секция root rules file со ссылками на rule-файлы выбранных repositories |
 | **Skills** | Node-scoped инструкции, materialize из `skill_refs` текущей AI-ноды |
 | **Subagents** | Node-scoped provider-specific definitions, materialize из `subagent_refs` текущей AI-ноды |
 
@@ -71,28 +71,30 @@ last_updated: 2026-07-09
 
 ---
 
-### REQ-003: Project Rules materialize только на уровне проекта
+### REQ-003: Runtime bootstrap rules materialize на уровне Run
 
 Глобальные инструкции ДОЛЖНЫ задаваться не во Flow, а на уровне проекта.
 
-#### Сценарий: Policy `PROJECT_DEFINED`
-- **КОГДА** у проекта заполнен `rules_markdown`
-- **И** `rules_materialization_policy = PROJECT_DEFINED`
-- **ТОГДА** runtime записывает rules markdown в agent-specific root file
+#### Сценарий: Bootstrap rules file
+- **КОГДА** runtime готовит workspace Run
+- **ТОГДА** runtime записывает root rules file
 - **И** файл выбирается по coding agent:
   - `codex` → `AGENTS.md`
   - `claude` → `CLAUDE.md`
   - `qwen` → `QWEN.md`
   - `gigacode` → `GIGACODE.md`
+- **И** файл содержит `rules_bootstrap_markdown`, если он задан
+- **И** файл содержит generated repository rules section
 
-#### Сценарий: Policy `REPO_DEFINED`
-- **КОГДА** `rules_materialization_policy = REPO_DEFINED`
-- **ТОГДА** runtime не перезаписывает rules markdown file
-- **И** если файл уже есть в репозитории, агент использует его как project-owned input
+#### Сценарий: Repository rules section
+- **КОГДА** Run запущен с выбранными repositories
+- **ТОГДА** generated section перечисляет только selected repository aliases
+- **И** для каждого alias перечислены `AGENTS.md`, `CLAUDE.md`, `QWEN.md` и `GIGACODE.md`
+- **И** repo-local rules files не перезаписываются
 
-#### Сценарий: Пустой project rules markdown
-- **КОГДА** `rules_markdown` пустой или состоит только из whitespace
-- **ТОГДА** runtime не materialize rules file независимо от policy
+#### Сценарий: Пустой bootstrap template
+- **КОГДА** `rules_bootstrap_markdown` пустой или состоит только из whitespace
+- **ТОГДА** runtime всё равно materialize root rules file с generated repository rules section
 
 ---
 

@@ -1,16 +1,16 @@
 ---
-# Gigacode project rules metadata.
-# Materialized to GIGACODE.md.
+# Gigacode bootstrap rules metadata.
+# Used as editable bootstrap template before the generated repository rules section.
 # Keep metadata short; Gigacode primarily follows the markdown body below.
 name: <project-name>
-scope: project-rules
+scope: project-rules-bootstrap
 target_agent: gigacode
 runtime_file: GIGACODE.md
 description: >-
   <what this repository does and what the agent should optimize for>
 ---
 
-# Project rules
+# Project bootstrap rules
 
 ## Goal
 - Describe what the agent should optimize for in this repository.

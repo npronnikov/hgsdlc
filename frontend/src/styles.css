@@ -4544,6 +4544,21 @@ body {
   overflow: hidden;
 }
 
+.project-rules-generated-preview {
+  max-height: 280px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
 .rule-editor-layout {
   grid-template-columns: minmax(0, 1fr) 320px;
   flex: 1 1 auto;

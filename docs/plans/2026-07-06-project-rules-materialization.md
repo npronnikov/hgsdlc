@@ -1,8 +1,14 @@
 # Правила на уровне проекта + политика материализации
 
 Дата: 2026-07-06
-Статус: план / pre-implementation
+Статус: superseded
 Автор: Nick (план подготовлен ассистентом)
+
+> Superseded 2026-07-12: модель `PROJECT_DEFINED` / `REPO_DEFINED` заменена на единый
+> project rules bootstrap template. Runtime всегда создаёт root rules file выбранного
+> coding agent и добавляет generated repository rules section по selected repositories
+> конкретного run. Этот документ сохранён как исторический контекст и не является
+> актуальной спецификацией.
 
 ## 0. TL;DR
 

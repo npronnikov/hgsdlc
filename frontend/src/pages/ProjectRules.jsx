@@ -10,27 +10,17 @@ import { message } from '../ui/notifications.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 
-const MATERIALIZATION_OPTIONS = [
-  {
-    value: 'REPO_DEFINED',
-    label: 'Repo defined',
-    summary: 'Use repo file',
-    explanation: 'Runtime keeps the repository rules file as the active source. If no file is present in the repo, no rules are applied.',
-  },
-  {
-    value: 'PROJECT_DEFINED',
-    label: 'Project defined',
-    summary: 'Overrides from this settings',
-    explanation: 'Runtime materializes this rules into agent rules file.',
-  },
+const TEMPLATE_OPTIONS = [
+  { key: 'claude', label: 'Claude bootstrap template' },
+  { key: 'qwen', label: 'Qwen bootstrap template' },
+  { key: 'gigacode', label: 'Gigacode bootstrap template' },
+  { key: 'codex', label: 'Codex bootstrap template' },
 ];
 
-const TEMPLATE_OPTIONS = [
-  { key: 'claude', label: 'Claude rules template' },
-  { key: 'qwen', label: 'Qwen rules template' },
-  { key: 'gigacode', label: 'Gigacode rules template' },
-  { key: 'codex', label: 'Codex rules template' },
-];
+const PROJECT_TYPE_LABELS = {
+  MONOREPO: 'Monorepo',
+  MULTIREPO: 'Multirepo',
+};
 
 export default function ProjectRules({ embedded = false }) {
   const { projectId } = useParams();
@@ -40,8 +30,10 @@ export default function ProjectRules({ embedded = false }) {
   const [saving, setSaving] = useState(false);
   const [templateLoading, setTemplateLoading] = useState(false);
   const [resourceVersion, setResourceVersion] = useState(0);
-  const [rulesMarkdown, setRulesMarkdown] = useState('');
-  const [rulesMaterializationPolicy, setRulesMaterializationPolicy] = useState('REPO_DEFINED');
+  const [rulesBootstrapMarkdown, setRulesBootstrapMarkdown] = useState('');
+  const [projectType, setProjectType] = useState('MONOREPO');
+  const [repositories, setRepositories] = useState([]);
+  const [generatedRepositoryRulesMarkdown, setGeneratedRepositoryRulesMarkdown] = useState('');
   const [loadedTemplateLabel, setLoadedTemplateLabel] = useState('');
   const [loadedTemplateTargetFile, setLoadedTemplateTargetFile] = useState('');
 
@@ -54,8 +46,10 @@ export default function ProjectRules({ embedded = false }) {
         if (!active) {
           return;
         }
-        setRulesMarkdown(response?.rules_markdown || '');
-        setRulesMaterializationPolicy(response?.rules_materialization_policy || 'REPO_DEFINED');
+        setRulesBootstrapMarkdown(response?.rules_bootstrap_markdown || '');
+        setProjectType(response?.project_type || 'MONOREPO');
+        setRepositories(Array.isArray(response?.repositories) ? response.repositories : []);
+        setGeneratedRepositoryRulesMarkdown(response?.generated_repository_rules_markdown || '');
         setResourceVersion(response?.resource_version ?? 0);
         setLoadedTemplateLabel('');
         setLoadedTemplateTargetFile('');
@@ -82,13 +76,16 @@ export default function ProjectRules({ embedded = false }) {
       const response = await apiRequest(`/projects/${projectId}/rules`, {
         method: 'PATCH',
         body: JSON.stringify({
-          rules_markdown: rulesMarkdown,
-          rules_materialization_policy: rulesMaterializationPolicy,
+          rules_bootstrap_markdown: rulesBootstrapMarkdown,
           resource_version: resourceVersion,
         }),
       });
-      setRulesMarkdown(response?.rules_markdown || '');
-      setRulesMaterializationPolicy(response?.rules_materialization_policy || 'REPO_DEFINED');
+      setRulesBootstrapMarkdown(response?.rules_bootstrap_markdown || '');
+      setProjectType(response?.project_type || projectType);
+      setRepositories(Array.isArray(response?.repositories) ? response.repositories : repositories);
+      setGeneratedRepositoryRulesMarkdown(
+        response?.generated_repository_rules_markdown || generatedRepositoryRulesMarkdown,
+      );
       setResourceVersion(response?.resource_version ?? resourceVersion);
       message.success('Project rules saved');
     } catch (err) {
@@ -102,10 +99,10 @@ export default function ProjectRules({ embedded = false }) {
     setTemplateLoading(true);
     try {
       const response = await apiRequest(`/projects/${projectId}/rules/templates/${provider}`);
-      setRulesMarkdown(response?.template || '');
+      setRulesBootstrapMarkdown(response?.template || '');
       setLoadedTemplateLabel(TEMPLATE_OPTIONS.find((item) => item.key === provider)?.label || '');
       setLoadedTemplateTargetFile(response?.target_file || '');
-      message.success('Rules template loaded');
+      message.success('Bootstrap template loaded');
     } catch (err) {
       message.errorFrom(err, 'Failed to load rules template');
     } finally {
@@ -113,9 +110,8 @@ export default function ProjectRules({ embedded = false }) {
     }
   };
 
-  const selectedMaterializationOption = MATERIALIZATION_OPTIONS.find(
-    (item) => item.value === rulesMaterializationPolicy,
-  ) || MATERIALIZATION_OPTIONS[0];
+  const projectTypeLabel = PROJECT_TYPE_LABELS[projectType] || projectType || 'Monorepo';
+  const repositoryAliases = repositories.map((repository) => repository.alias).filter(Boolean);
 
   return (
     <div className={`rule-editor-page${embedded ? ' is-embedded' : ''}`}>
@@ -137,31 +133,22 @@ export default function ProjectRules({ embedded = false }) {
         ) : (
           <>
             <section className="project-rules-settings-section">
-              <h3>Materialization policy</h3>
-              <p>Defines which project rules runtime applies during flow execution.</p>
-              <div className="project-rules-policy-list">
-                {MATERIALIZATION_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className={`project-rules-policy-card ${rulesMaterializationPolicy === option.value ? 'is-selected' : ''}`}
-                    onClick={() => setRulesMaterializationPolicy(option.value)}
-                    disabled={loading || saving || templateLoading}
-                  >
-                    <span className="project-rules-policy-title">{option.label}</span>
-                    <span className="project-rules-policy-summary">{option.summary}</span>
-                  </button>
-                ))}
-              </div>
+              <h3>Runtime rules bootstrap</h3>
+              <p>
+                {`Project type: ${projectTypeLabel}`}
+                {repositoryAliases.length ? ` · Repositories: ${repositoryAliases.join(', ')}` : ''}
+              </p>
               <div className="project-rules-policy-explainer">
-                <span className="project-rules-setting-label">{selectedMaterializationOption.label}</span>
-                <span className="project-rules-setting-hint">{selectedMaterializationOption.explanation}</span>
+                <span className="project-rules-setting-label">Runtime rules file</span>
+                <span className="project-rules-setting-hint">
+                  Runtime creates the bootstrap rules file at the run root for the selected coding agent.
+                </span>
               </div>
             </section>
 
             <section className="project-rules-settings-section project-rules-editor-section">
-              <h3>Rules editor</h3>
-              <p>Markdown rules used by runtime when project-defined rules are selected.</p>
+              <h3>Bootstrap template</h3>
+              <p>Editable project instructions placed before the generated repository rules section.</p>
               <div className="project-rules-setting-row project-rules-editor-row">
                 <div className="project-rules-setting-row-header">
                   <div>
@@ -169,7 +156,7 @@ export default function ProjectRules({ embedded = false }) {
                       {loadedTemplateTargetFile ? `Editor · ${loadedTemplateTargetFile}` : 'Editor'}
                     </div>
                     <div className="project-rules-setting-hint">
-                      Edit project rules or load a provider-specific template.
+                      Edit bootstrap instructions or load a provider-specific starting template.
                     </div>
                   </div>
                   <div className="project-rules-editor-actions">
@@ -188,7 +175,7 @@ export default function ProjectRules({ embedded = false }) {
                         loading={templateLoading}
                         disabled={loading || saving}
                       >
-                        Load template
+                        Load bootstrap template
                       </Button>
                     </Dropdown>
                   </div>
@@ -197,8 +184,8 @@ export default function ProjectRules({ embedded = false }) {
                   <Editor
                     height="100%"
                     defaultLanguage="markdown"
-                    value={rulesMarkdown}
-                    onChange={(value) => setRulesMarkdown(value ?? '')}
+                    value={rulesBootstrapMarkdown}
+                    onChange={(value) => setRulesBootstrapMarkdown(value ?? '')}
                     onMount={(editor, monaco) => {
                       if (monaco) {
                         configureMonacoThemes(monaco);
@@ -223,6 +210,17 @@ export default function ProjectRules({ embedded = false }) {
                   />
                 </div>
               </div>
+            </section>
+
+            <section className="project-rules-settings-section">
+              <h3>Generated repository rules section</h3>
+              <p>
+                This section is added by runtime and cannot be edited here. Preview uses repositories configured for this project.
+                At runtime, this section includes only repositories selected for the run.
+              </p>
+              <pre className="project-rules-generated-preview">
+                {generatedRepositoryRulesMarkdown || '## Repository rules\n\nNo repositories configured.'}
+              </pre>
             </section>
           </>
         )}

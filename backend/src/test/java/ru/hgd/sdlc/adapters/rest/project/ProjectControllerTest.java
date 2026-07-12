@@ -227,8 +227,7 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         Project project = createProject("https://example.com/member-rules.git", ownTeam.getId());
 
         String payload = objectMapper.writeValueAsString(Map.of(
-                "rules_markdown", "# Team rules",
-                "rules_materialization_policy", "PROJECT_DEFINED",
+                "rules_bootstrap_markdown", "# Team rules",
                 "resource_version", project.getResourceVersion()
         ));
 
@@ -237,8 +236,10 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.rules_markdown").value("# Team rules"))
-                .andExpect(jsonPath("$.data.rules_materialization_policy").value("PROJECT_DEFINED"));
+                .andExpect(jsonPath("$.data.rules_bootstrap_markdown").value("# Team rules"))
+                .andExpect(jsonPath("$.data.project_type").value("MONOREPO"))
+                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
+                .andExpect(jsonPath("$.data.generated_repository_rules_markdown").value(org.hamcrest.Matchers.containsString("main/AGENTS.md")));
     }
 
     @Test
@@ -326,8 +327,7 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         Project project = createProject("https://example.com/member-rules-seq.git", ownTeam.getId());
 
         String firstPayload = objectMapper.writeValueAsString(Map.of(
-                "rules_markdown", "# v1",
-                "rules_materialization_policy", "PROJECT_DEFINED",
+                "rules_bootstrap_markdown", "# v1",
                 "resource_version", project.getResourceVersion()
         ));
 
@@ -343,17 +343,16 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         long returnedVersion = objectMapper.readTree(firstBody).path("data").path("resource_version").asLong(-1);
 
         String secondPayload = objectMapper.writeValueAsString(Map.of(
-                "rules_markdown", "# v2",
-                "rules_materialization_policy", "PROJECT_DEFINED",
+                "rules_bootstrap_markdown", "# v2",
                 "resource_version", returnedVersion
         ));
 
         mockMvc.perform(patch("/api/projects/{projectId}/rules", project.getId())
                         .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(secondPayload))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(secondPayload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.rules_markdown").value("# v2"));
+                .andExpect(jsonPath("$.data.rules_bootstrap_markdown").value("# v2"));
     }
 
     @Test
@@ -365,8 +364,7 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         Project project = createProject("https://example.com/product-owner-rules.git", ownTeam.getId());
 
         String payload = objectMapper.writeValueAsString(Map.of(
-                "rules_markdown", "# blocked",
-                "rules_materialization_policy", "PROJECT_DEFINED",
+                "rules_bootstrap_markdown", "# blocked",
                 "resource_version", project.getResourceVersion()
         ));
 

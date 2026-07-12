@@ -14,7 +14,6 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.project.ProjectRulesMaterializationPolicy;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -54,6 +53,8 @@ public class RunWorkspaceBootstrap {
     private final RunWorkspacePaths runWorkspacePaths;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private final RunRepositoryRepository runRepositoryRepository;
+    private final RepositoryRulesBootstrapSection repositoryRulesBootstrapSection;
+
     public RunWorkspaceBootstrap(
             WorkBranchService workBranchService,
             SettingsService settingsService,
@@ -66,7 +67,8 @@ public class RunWorkspaceBootstrap {
             ObjectMapper objectMapper,
             RunWorkspacePaths runWorkspacePaths,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
-            RunRepositoryRepository runRepositoryRepository
+            RunRepositoryRepository runRepositoryRepository,
+            RepositoryRulesBootstrapSection repositoryRulesBootstrapSection
     ) {
         this.workBranchService = workBranchService;
         this.settingsService = settingsService;
@@ -80,6 +82,7 @@ public class RunWorkspaceBootstrap {
         this.runWorkspacePaths = runWorkspacePaths;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.runRepositoryRepository = runRepositoryRepository;
+        this.repositoryRulesBootstrapSection = repositoryRulesBootstrapSection;
     }
 
     public void ensureWorkspacePrepared(RunEntity run) {
@@ -173,7 +176,7 @@ public class RunWorkspaceBootstrap {
                     jsonPayloads.mapOf("repositories", checkoutDetails)
             );
         }
-        materializeProjectRules(run, project, runWorkspaceRoot);
+        materializeBootstrapRules(run, project, runWorkspaceRoot, repositories);
         if (legacyRootRepository) {
             ensureRuntimeMetadataIgnored(projectRoot);
             ensureRuntimeNodeVisibilityInGitIgnore(projectRoot);
@@ -216,25 +219,38 @@ public class RunWorkspaceBootstrap {
         );
     }
 
-    private void materializeProjectRules(RunEntity run, Project project, Path projectRoot) {
-        if (project == null || project.getRulesMaterializationPolicy() != ProjectRulesMaterializationPolicy.PROJECT_DEFINED) {
-            return;
-        }
-        String rulesMarkdown = project.getRulesMarkdown();
-        if (rulesMarkdown == null || rulesMarkdown.isBlank()) {
-            return;
-        }
+    private void materializeBootstrapRules(
+            RunEntity run,
+            Project project,
+            Path runWorkspaceRoot,
+            List<RunRepositoryWorkspace> repositories
+    ) {
         String codingAgent = resolveRunCodingAgent(run);
-        Path rulesPath = projectRoot.resolve(AgentRulesFile.forAgent(codingAgent));
-        workspaceFs.writeFile(rulesPath, rulesMarkdown.getBytes(StandardCharsets.UTF_8));
+        String userTemplate = project == null ? null : TextUtil.trimToNull(project.getRulesBootstrapMarkdown());
+        String generatedSection = repositoryRulesBootstrapSection.render(
+                repositories.stream().map(RunRepositoryWorkspace::alias).toList()
+        );
+        String content = composeBootstrapRules(userTemplate, generatedSection);
+        Path rulesPath = runWorkspaceRoot.resolve(AgentRulesFile.forAgent(codingAgent));
+        workspaceFs.writeFile(rulesPath, content.getBytes(StandardCharsets.UTF_8));
         auditTxService.appendAudit(
-                run.getId(), null, null, "project_rules_materialized", ActorType.SYSTEM, "runtime",
+                run.getId(), null, null, "bootstrap_rules_materialized", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
                         "coding_agent", codingAgent,
                         "path", rulesPath.toString(),
-                        "policy", ProjectRulesMaterializationPolicy.PROJECT_DEFINED.name()
+                        "repositories", repositories.stream().map(RunRepositoryWorkspace::alias).toList(),
+                        "user_template_present", userTemplate != null
                 )
         );
+    }
+
+    private String composeBootstrapRules(String userTemplate, String generatedSection) {
+        StringBuilder content = new StringBuilder("# HGSDLC Runtime Rules\n\n");
+        if (userTemplate != null) {
+            content.append(userTemplate.stripTrailing()).append("\n\n");
+        }
+        content.append(generatedSection.stripTrailing()).append('\n');
+        return content.toString();
     }
 
     private void writeContextManifest(Path runScopeRoot, String featureRequest, List<String> contextFileManifest) {

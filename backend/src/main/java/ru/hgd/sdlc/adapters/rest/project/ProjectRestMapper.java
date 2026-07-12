@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.rest.project;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
@@ -28,10 +29,16 @@ import java.util.UUID;
 public class ProjectRestMapper {
     private final TeamRepository teamRepository;
     private final ProjectRepositoryRefRepository repositoryRefs;
+    private final RepositoryRulesBootstrapSection repositoryRulesBootstrapSection;
 
-    public ProjectRestMapper(TeamRepository teamRepository, ProjectRepositoryRefRepository repositoryRefs) {
+    public ProjectRestMapper(
+            TeamRepository teamRepository,
+            ProjectRepositoryRefRepository repositoryRefs,
+            RepositoryRulesBootstrapSection repositoryRulesBootstrapSection
+    ) {
         this.teamRepository = teamRepository;
         this.repositoryRefs = repositoryRefs;
+        this.repositoryRulesBootstrapSection = repositoryRulesBootstrapSection;
     }
 
     public ListProjectsQuery toListProjectsQuery() {
@@ -82,8 +89,7 @@ public class ProjectRestMapper {
         }
         return new UpdateProjectRulesCommand(
                 projectId,
-                request.rulesMarkdown(),
-                request.rulesMaterializationPolicy(),
+                request.rulesBootstrapMarkdown(),
                 request.resourceVersion()
         );
     }
@@ -234,18 +240,45 @@ public class ProjectRestMapper {
     public ProjectRulesResponse toProjectRulesResponse(ProjectResult result) {
         return new ProjectRulesResponse(
                 result.id(),
-                result.rulesMarkdown(),
-                result.rulesMaterializationPolicy() == null ? null : result.rulesMaterializationPolicy().name(),
+                result.rulesBootstrapMarkdown(),
+                projectType(result.repositories()),
+                toRuleRepositoryResponses(result),
+                repositoryRulesBootstrapSection.render(ruleRepositoryAliases(result)),
                 result.resourceVersion()
         );
     }
 
     public record ProjectRulesResponse(
             @JsonProperty("id") UUID id,
-            @JsonProperty("rules_markdown") String rulesMarkdown,
-            @JsonProperty("rules_materialization_policy") String rulesMaterializationPolicy,
+            @JsonProperty("rules_bootstrap_markdown") String rulesBootstrapMarkdown,
+            @JsonProperty("project_type") String projectType,
+            @JsonProperty("repositories") List<ProjectRepositoryResponse> repositories,
+            @JsonProperty("generated_repository_rules_markdown") String generatedRepositoryRulesMarkdown,
             @JsonProperty("resource_version") long resourceVersion
     ) {
+    }
+
+    private String projectType(List<ProjectRepositoryResult> repositories) {
+        return repositories != null && repositories.size() > 1 ? "MULTIREPO" : "MONOREPO";
+    }
+
+    private List<ProjectRepositoryResponse> toRuleRepositoryResponses(ProjectResult result) {
+        List<ProjectRepositoryResponse> responses = toRepositoryResponses(result.repositories());
+        if (!responses.isEmpty()) {
+            return responses;
+        }
+        return List.of(new ProjectRepositoryResponse(
+                null,
+                "main",
+                result.repoUrl(),
+                result.defaultBranch()
+        ));
+    }
+
+    private List<String> ruleRepositoryAliases(ProjectResult result) {
+        return toRuleRepositoryResponses(result).stream()
+                .map(ProjectRepositoryResponse::alias)
+                .toList();
     }
 
     public ProjectController.ProjectAutonomyResponse toProjectAutonomyResponse(ProjectAutonomyResult result) {

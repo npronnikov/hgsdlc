@@ -103,8 +103,14 @@ describe('ProjectSettings', () => {
       if (path === '/projects/project-1/rules' && !options) {
         return {
           id: 'project-1',
-          rules_markdown: '# Team rules',
-          rules_materialization_policy: 'PROJECT_DEFINED',
+          rules_bootstrap_markdown: '# Team rules',
+          project_type: 'MONOREPO',
+          repositories: [{
+            alias: 'main',
+            repo_url: 'https://example.com/main.git',
+            default_branch: 'main',
+          }],
+          generated_repository_rules_markdown: '## Repository rules\n\n- main:\n  - main/AGENTS.md\n',
           resource_version: 12,
         };
       }

@@ -1,16 +1,16 @@
 ---
-# Qwen project rules metadata.
-# Materialized to QWEN.md.
+# Qwen bootstrap rules metadata.
+# Used as editable bootstrap template before the generated repository rules section.
 # Keep metadata short; Qwen primarily follows the markdown body below.
 name: <project-name>
-scope: project-rules
+scope: project-rules-bootstrap
 target_agent: qwen
 runtime_file: QWEN.md
 description: >-
   <what this repository does and what the agent should optimize for>
 ---
 
-# Project rules
+# Project bootstrap rules
 
 ## Goal
 - Describe what the agent should optimize for in this repository.
