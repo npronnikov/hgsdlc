@@ -220,14 +220,23 @@ public class ArtifactPathResolver {
 
     private List<Path> resolveDbGlobMatches(
             UUID runId, String nodeId, Path projectRoot, String relativeGlobPattern) {
+        NodeExecutionEntity sourceExecution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        runId, nodeId, NodeExecutionStatus.SUCCEEDED)
+                .orElse(null);
+        if (sourceExecution == null) {
+            return List.of();
+        }
         List<ArtifactVersionEntity> candidates =
                 artifactVersionRepository.findByRunIdAndNodeIdAndKind(runId, nodeId, ArtifactKind.PRODUCED);
 
         PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + relativeGlobPattern);
 
         return candidates.stream()
+                .filter(av -> wasRecordedDuringExecution(av, sourceExecution))
                 .map(av -> Path.of(av.getPath()).toAbsolutePath().normalize())
                 .filter(abs -> abs.startsWith(projectRoot))
+                .filter(abs -> workspacePort.exists(abs) && !workspacePort.isDirectory(abs))
                 .map(abs -> projectRoot.relativize(abs))
                 .filter(matcher::matches)
                 .map(rel -> projectRoot.resolve(rel).normalize())
@@ -235,5 +244,15 @@ public class ArtifactPathResolver {
                 .stream()
                 .sorted(Comparator.comparing(Path::toString))
                 .toList();
+    }
+
+    private boolean wasRecordedDuringExecution(ArtifactVersionEntity artifact, NodeExecutionEntity execution) {
+        if (artifact.getCreatedAt() == null || execution.getStartedAt() == null) {
+            return false;
+        }
+        if (artifact.getCreatedAt().isBefore(execution.getStartedAt())) {
+            return false;
+        }
+        return execution.getFinishedAt() == null || !artifact.getCreatedAt().isAfter(execution.getFinishedAt());
     }
 }

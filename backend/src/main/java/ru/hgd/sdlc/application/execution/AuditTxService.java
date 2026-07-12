@@ -95,6 +95,7 @@ public class AuditTxService {
             artifact.setChecksum(checksum);
             artifact.setSizeBytes(sizeBytes);
             artifact.setVersionNo(artifact.getVersionNo() + 1);
+            artifact.setCreatedAt(Instant.now());
         } else {
             artifact = ArtifactVersionEntity.builder()
                     .id(UUID.randomUUID())
