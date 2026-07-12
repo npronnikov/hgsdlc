@@ -15,9 +15,15 @@ function detectLanguage(path) {
 }
 
 function normalizeChange(change, repoAlias = '') {
+  const alias = change?.repo_alias || repoAlias || '';
+  const repoPath = String(change?.path || '').trim();
+  const workspacePath = String(change?.workspace_path || '').trim()
+    || (alias && repoPath ? `${alias}/${repoPath}` : repoPath);
   return {
     ...change,
-    repo_alias: change?.repo_alias || repoAlias || '',
+    repo_alias: alias,
+    repo_path: repoPath,
+    path: workspacePath,
   };
 }
 

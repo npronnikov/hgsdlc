@@ -15,6 +15,23 @@ describe('ChangedFilesList', () => {
     expect(onSelect).toHaveBeenCalledWith('a.js');
   });
 
+  it('для repository groups показывает repo_path, но выбирает workspace path', () => {
+    const onSelect = vi.fn();
+    render(
+      <ChangedFilesList
+        changes={[{ path: 'front/app/page.tsx', repo_path: 'app/page.tsx', status: 'modified', repo_alias: 'front' }]}
+        repositoryGroups={[{
+          alias: 'front',
+          changes: [{ path: 'front/app/page.tsx', repo_path: 'app/page.tsx', status: 'modified', repo_alias: 'front' }],
+        }]}
+        selectedPath={null}
+        onSelect={onSelect}
+      />
+    );
+    fireEvent.click(screen.getByText('app/page.tsx'));
+    expect(onSelect).toHaveBeenCalledWith('front/app/page.tsx');
+  });
+
   it('показывает бейдж несохранённых правок только для файлов из dirtyPaths', () => {
     render(
       <ChangedFilesList

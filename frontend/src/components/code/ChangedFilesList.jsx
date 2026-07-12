@@ -43,10 +43,11 @@ export default function ChangedFilesList({ changes, repositoryGroups, selectedPa
             const dirty = !!dirtyPaths && dirtyPaths.has(change.path);
             const action = !!actionPaths && actionPaths.has(change.path);
             const alias = change.repo_alias || group.alias || '';
-            const aliasPrefix = alias ? `${alias}:` : '';
-            const displayPath = grouped && aliasPrefix && change.path.startsWith(aliasPrefix)
-              ? change.path.slice(aliasPrefix.length)
-              : change.path;
+            const slashPrefix = alias ? `${alias}/` : '';
+            const displayPath = change.repo_path
+              || (grouped && slashPrefix && change.path.startsWith(slashPrefix)
+                ? change.path.slice(slashPrefix.length)
+                : change.path);
             return (
               <button
                 type="button"

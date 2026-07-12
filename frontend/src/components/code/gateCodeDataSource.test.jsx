@@ -86,14 +86,14 @@ describe('createGateCodeDataSource', () => {
       repositories: [
         {
           alias: 'main',
-          changes: [{ path: 'main:README.md', status: 'modified', added: 1, removed: 0 }],
+          changes: [{ path: 'README.md', workspace_path: 'main/README.md', status: 'modified', added: 1, removed: 0 }],
           files_changed: 1,
           added_lines: 1,
           removed_lines: 0,
         },
         {
           alias: 'api',
-          changes: [{ path: 'api:src/App.java', status: 'added', added: 10, removed: 0 }],
+          changes: [{ path: 'src/App.java', workspace_path: 'api/src/App.java', status: 'added', added: 10, removed: 0 }],
           files_changed: 1,
           added_lines: 10,
           removed_lines: 0,
@@ -109,7 +109,8 @@ describe('createGateCodeDataSource', () => {
     expect(result.repositories.map((repository) => repository.alias)).toEqual(['main', 'api']);
     expect(result.repositories[1].changes[0]).toMatchObject({
       repo_alias: 'api',
-      path: 'api:src/App.java',
+      repo_path: 'src/App.java',
+      path: 'api/src/App.java',
     });
   });
 
