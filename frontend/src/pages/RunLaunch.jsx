@@ -781,7 +781,7 @@ export default function RunLaunch() {
                   <Row gutter={12} className="run-launch-control-row run-launch-secondary-fields-row">
                     <Col xs={24} md={12}>
                       <Form.Item
-                        label="Work branch"
+                        label="Work branch for all selected repos"
                         name="work_branch"
                       >
                         <Input placeholder="run/&lt;runId&gt; (default)" />

@@ -283,14 +283,14 @@ describe('RunLaunch multirepository selection', () => {
     expect(repositorySummary.compareDocumentPosition(flowLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps work branch and outbound hooks in the same form row', async () => {
+  it('keeps work branch for all selected repos and outbound hooks in the same form row', async () => {
     renderPage();
 
-    await screen.findByText('Work branch', {}, { timeout: 1000 });
+    await screen.findByText('Work branch for all selected repos', {}, { timeout: 1000 });
     const combinedRow = document.querySelector('.run-launch-secondary-fields-row');
 
     expect(combinedRow).toBeTruthy();
-    expect(within(combinedRow).getByText('Work branch')).toBeInTheDocument();
+    expect(within(combinedRow).getByText('Work branch for all selected repos')).toBeInTheDocument();
     expect(within(combinedRow).getByText('Outbound hooks')).toBeInTheDocument();
   });
 
