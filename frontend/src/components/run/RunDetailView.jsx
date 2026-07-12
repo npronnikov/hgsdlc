@@ -21,7 +21,7 @@ import {
 } from "../../utils/infoPanelHeight.js";
 import {
   ACTIVE_RUN_STATUSES, formatTokenCount, resolveRunType,
-  resolveWorkflowConfigAgent, nodeTimelineColor, isSamePollPayload,
+  resolveRunProjectName, resolveWorkflowConfigAgent, nodeTimelineColor, isSamePollPayload,
 } from "../../utils/runConsoleFormat.js";
 import { hasGateBeenNotified, markGateNotified } from "../../utils/notifiedGates.js";
 import { writeLastRunId } from "../../utils/lastRunStorage.js";
@@ -54,6 +54,7 @@ function renderTokenUsageSummary(tokenUsage) {
 export default function RunDetailView({ runId }) {
   const [run, setRun] = useState(null);
   const [nodes, setNodes] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [runtimeSettings, setRuntimeSettings] = useState(null);
   const [auditEventsCount, setAuditEventsCount] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -74,6 +75,10 @@ export default function RunDetailView({ runId }) {
   const [isGraphFullscreen, toggleGraphFullscreen] = useFullscreen(graphPanelRef);
   const [isInfoFullscreen, toggleInfoFullscreen] = useFullscreen(infoPanelRef);
   const [isTimelineFullscreen, toggleTimelineFullscreen] = useFullscreen(timelinePanelRef);
+
+  const projectNames = useMemo(() => new Map(
+    projects.map((project) => [project.id, project.name])
+  ), [projects]);
 
   const clampInfoPanelHeight = useCallback((height) => {
     const containerHeight = centerColumnRef.current?.clientHeight || 0;
@@ -180,6 +185,29 @@ export default function RunDetailView({ runId }) {
     setVisiblePanels(['run', 'graph', 'timeline', 'info']);
     load();
   }, [runId]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadProjects = async () => {
+      try {
+        const projectsData = await apiRequest('/projects');
+        if (!cancelled) {
+          setProjects(projectsData || []);
+        }
+      } catch (_) {
+        if (!cancelled) {
+          setProjects([]);
+        }
+      }
+    };
+
+    loadProjects();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const gate = run?.current_gate;
@@ -516,6 +544,7 @@ export default function RunDetailView({ runId }) {
   const runType = resolveRunType(run);
   const workspaceRoot = run.workspace_root || runtimeSettings?.workspace_root || '—';
   const workflowConfigAgent = resolveWorkflowConfigAgent(run);
+  const projectName = resolveRunProjectName(run, projectNames.get(run.project_id));
 
   const runSummaryItems = [
     { key: 'section-live', section: 'Live' },
@@ -540,7 +569,7 @@ export default function RunDetailView({ runId }) {
     },
     { key: 'section-context', section: 'Context' },
     { key: 'workflow', label: 'Workflow', tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
-    { key: 'target-branch', label: 'Target Branch', tone: 'neutral', value: <span className="mono">{run.target_branch || '—'}</span> },
+    { key: 'project', label: 'Project', tone: 'neutral', value: <span className="mono">{projectName}</span> },
     { key: 'workspace', label: 'Workspace', tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
     { key: 'workflow-config-agent', label: 'Workflow Config Agent', tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
     { key: 'token-usage', label: 'Token Usage', tone: 'metric', value: renderTokenUsageSummary(run.token_usage) },
