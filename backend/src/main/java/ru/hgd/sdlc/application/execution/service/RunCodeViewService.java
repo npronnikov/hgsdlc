@@ -128,6 +128,10 @@ public class RunCodeViewService {
                     .filter((c) -> !isRuntimeManaged(c.path(), managed) && !isRuntimeManaged(c.workspacePath(), managed))
                     .toList();
         }
+        all = all.stream()
+                .filter((c) -> !RunCodePathVisibility.isHidden(c.path())
+                        && !RunCodePathVisibility.isHidden(c.workspacePath()))
+                .toList();
         boolean truncated = all.size() > MAX_CHANGES;
         List<GitChangeEntry> changes = truncated ? all.subList(0, MAX_CHANGES) : all;
         List<RepositoryChangesResult> repositories = RepositoryChangesResult.groupByRepository(changes);
@@ -152,6 +156,9 @@ public class RunCodeViewService {
             throw new ValidationException("path escapes workspace root");
         }
         if (!workspacePort.exists(targetDir) || !workspacePort.isDirectory(targetDir)) {
+            throw new NotFoundException("Directory not found: " + relativeDir);
+        }
+        if (RunCodePathVisibility.isHidden(relativeDir)) {
             throw new NotFoundException("Directory not found: " + relativeDir);
         }
 
@@ -181,6 +188,9 @@ public class RunCodeViewService {
             }
             String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
             String projectRel = projectRelativePath(child, projectRoot);
+            if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
+                continue;
+            }
             if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
                 continue;
             }
@@ -190,7 +200,7 @@ public class RunCodeViewService {
             }
             String relPath = childRel;
             if (directory) {
-                if (!treeRoot.equals(projectRoot) && targetDir.equals(treeRoot)) {
+                if (".hgsdlc".equals(name) || (!treeRoot.equals(projectRoot) && targetDir.equals(treeRoot))) {
                     nodes.add(new RunCodeTreeNode(name, relPath, "dir", true, null, null, null, false));
                     continue;
                 }
@@ -232,6 +242,9 @@ public class RunCodeViewService {
         RunEntity run = getRun(runId);
         DiffBaseSelection selection = resolveDiffBase(run);
         String sanitized = gitReviewCore.sanitizePath(path);
+        if (RunCodePathVisibility.isHidden(sanitized)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         ResolvedWorkspacePath resolvedPath = resolveRunWorkspacePath(run, sanitized);
         Path resolved = resolvedPath.path();
         RepositoryPath repositoryPath = resolveRepositoryPath(run, sanitized);
@@ -286,6 +299,9 @@ public class RunCodeViewService {
     public RunFileContentResult readFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
+        if (RunCodePathVisibility.isHidden(sanitized)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         Path resolved = resolveRunWorkspacePath(run, sanitized).path();
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);
@@ -330,6 +346,9 @@ public class RunCodeViewService {
     public RunRawFileResult readRawFile(UUID runId, String path) {
         RunEntity run = getRun(runId);
         String sanitized = gitReviewCore.sanitizePath(path);
+        if (RunCodePathVisibility.isHidden(sanitized)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         Path resolved = resolveRunWorkspacePath(run, sanitized).path();
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);
@@ -392,6 +411,9 @@ public class RunCodeViewService {
                 }
                 String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
                 String projectRel = projectRelativePath(child, projectRoot);
+                if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
+                    continue;
+                }
                 if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
                     continue;
                 }

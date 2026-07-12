@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -231,6 +233,83 @@ class RunCodeViewServiceTest {
     }
 
     @Test
+    void treeHidesNoisyRunScopeDirectoriesUnderHgsdlc() {
+        RunEntity run = readyRun("base-sha");
+        Path hgsdlc = projectRoot.resolve(".hgsdlc");
+        Path runtime = hgsdlc.resolve(".runtime");
+        Path context = hgsdlc.resolve("context");
+        Path logs = hgsdlc.resolve("logs");
+        Path nodes = hgsdlc.resolve("nodes");
+        Path report = hgsdlc.resolve("report.md");
+        when(workspacePort.exists(hgsdlc)).thenReturn(true);
+        when(workspacePort.isDirectory(hgsdlc)).thenReturn(true);
+        when(workspacePort.isDirectory(runtime)).thenReturn(true);
+        when(workspacePort.isDirectory(context)).thenReturn(true);
+        when(workspacePort.isDirectory(logs)).thenReturn(true);
+        when(workspacePort.isDirectory(nodes)).thenReturn(true);
+        when(workspacePort.isDirectory(report)).thenReturn(false);
+        try {
+            when(workspacePort.listDirectChildren(hgsdlc)).thenReturn(List.of(runtime, context, logs, nodes, report));
+            when(workspacePort.listDirectChildren(nodes)).thenReturn(List.of());
+        } catch (java.io.IOException ex) {
+            throw new RuntimeException(ex);
+        }
+
+        RunCodeTreeResult result = service.listTree(run.getId(), ".hgsdlc");
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertFalse(byName.containsKey(".runtime"), ".hgsdlc/.runtime must be hidden");
+        assertFalse(byName.containsKey("context"), ".hgsdlc/context must be hidden");
+        assertFalse(byName.containsKey("logs"), ".hgsdlc/logs must be hidden");
+        assertTrue(byName.containsKey("nodes"), ".hgsdlc/nodes remains browsable");
+        assertTrue(byName.containsKey("report.md"), "non-noisy .hgsdlc file remains visible");
+    }
+
+    @Test
+    void treeHidesLogsAndCheckpointDirectoriesInsideNodeArtifacts() {
+        RunEntity run = readyRun("base-sha");
+        Path attempt = projectRoot.resolve(".hgsdlc/nodes/review/attempt-1");
+        Path log = attempt.resolve("agent.output.log");
+        Path checkpoint = attempt.resolve("checkpoint-before-agent");
+        Path report = attempt.resolve("report.md");
+        when(workspacePort.exists(attempt)).thenReturn(true);
+        when(workspacePort.isDirectory(attempt)).thenReturn(true);
+        when(workspacePort.isDirectory(log)).thenReturn(false);
+        when(workspacePort.isDirectory(checkpoint)).thenReturn(true);
+        when(workspacePort.isDirectory(report)).thenReturn(false);
+        try {
+            when(workspacePort.listDirectChildren(attempt)).thenReturn(List.of(log, checkpoint, report));
+        } catch (java.io.IOException ex) {
+            throw new RuntimeException(ex);
+        }
+
+        RunCodeTreeResult result = service.listTree(run.getId(), ".hgsdlc/nodes/review/attempt-1");
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertFalse(byName.containsKey("agent.output.log"), "node *.log files must be hidden");
+        assertFalse(byName.containsKey("checkpoint-before-agent"), "node checkpoint-* directories must be hidden");
+        assertTrue(byName.containsKey("report.md"), "node non-log artifacts remain visible");
+    }
+
+    @Test
+    void readFileRejectsHiddenRunScopePaths() throws Exception {
+        RunEntity run = readyRun("base-sha");
+        String hiddenPath = ".hgsdlc/nodes/review/attempt-1/agent.output.log";
+        Path resolved = projectRoot.resolve(hiddenPath);
+        when(core.sanitizePath(hiddenPath)).thenReturn(hiddenPath);
+        when(workspacePort.exists(resolved)).thenReturn(true);
+        when(workspacePort.isDirectory(resolved)).thenReturn(false);
+        when(workspacePort.size(resolved)).thenReturn(7L);
+        when(workspacePort.readChunk(eq(resolved), eq(0L), Mockito.anyInt()))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0, 7, "noise\n".getBytes(), 7));
+        when(workspacePort.readString(resolved, java.nio.charset.StandardCharsets.UTF_8)).thenReturn("noise\n");
+
+        assertThrows(NotFoundException.class, () -> service.readFile(run.getId(), hiddenPath));
+    }
+
+    @Test
     void changesTruncatedWhenOverCap() {
         RunEntity run = readyRun("base-sha");
         List<GitChangeEntry> many = new ArrayList<>();
@@ -245,6 +324,28 @@ class RunCodeViewServiceTest {
         assertEquals(RunCodeViewService.MAX_CHANGES, result.changes().size());
         assertEquals(RunCodeViewService.MAX_CHANGES, result.filesChanged());
         assertEquals("run_base", result.diffBase());
+    }
+
+    @Test
+    void changesHideNoisyRunScopePaths() {
+        RunEntity run = readyRun("base-sha");
+        when(core.listChanges(eq(run), any())).thenReturn(List.of(
+                new GitChangeEntry(".hgsdlc/nodes/review/attempt-1/agent.output.log",
+                        "untracked", 10, 0, false, false),
+                new GitChangeEntry(".hgsdlc/nodes/review/attempt-1/checkpoint-before/README.md",
+                        "untracked", 1, 0, false, false),
+                new GitChangeEntry(".hgsdlc/nodes/review/attempt-1/report.md",
+                        "untracked", 1, 0, false, false),
+                new GitChangeEntry("src/App.java", "modified", 1, 0, false, false)
+        ));
+
+        RunCodeChangesResult result = service.listChanges(run.getId());
+
+        List<String> paths = result.changes().stream().map(GitChangeEntry::path).toList();
+        assertFalse(paths.contains(".hgsdlc/nodes/review/attempt-1/agent.output.log"));
+        assertFalse(paths.contains(".hgsdlc/nodes/review/attempt-1/checkpoint-before/README.md"));
+        assertTrue(paths.contains(".hgsdlc/nodes/review/attempt-1/report.md"));
+        assertTrue(paths.contains("src/App.java"));
     }
 
     @Test

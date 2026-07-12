@@ -52,6 +52,9 @@ public class RunCodeEditService {
             throw new ForbiddenException("run_terminal: workspace is read-only for a finished run");
         }
         String sanitized = gitReviewCore.sanitizePath(path);
+        if (RunCodePathVisibility.isHidden(sanitized)) {
+            throw new NotFoundException("File not found: " + sanitized);
+        }
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         Path resolved = resolveWorkspacePath(run, projectRoot, sanitized);
         if (run.getStatus() == RunStatus.RUNNING) {
