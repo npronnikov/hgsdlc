@@ -4462,6 +4462,8 @@ body {
   flex-direction: column;
   gap: 28px;
   min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .project-rules-loading {
@@ -4495,9 +4497,9 @@ body {
 
 .project-rules-editor-section {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
-  min-height: 0;
+  min-height: max-content;
 }
 
 .project-rules-setting-row {
@@ -4529,16 +4531,36 @@ body {
   line-height: 1.35;
 }
 
+.project-rules-generated-section-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.project-rules-generated-section-header h3 {
+  margin-bottom: 0;
+}
+
+.project-rules-generated-section-header .anticon {
+  transition: transform 0.16s ease;
+}
+
+.project-rules-generated-section-header .anticon.is-open {
+  transform: rotate(180deg);
+}
+
 .project-rules-editor-row {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
-  min-height: 0;
+  min-height: max-content;
 }
 
 .project-rules-editor-frame {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 360px;
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;

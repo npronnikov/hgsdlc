@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Button, Dropdown, Space, Spin,
 } from 'antd';
+import { DownOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import { useParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
@@ -17,10 +18,7 @@ const TEMPLATE_OPTIONS = [
   { key: 'codex', label: 'Codex bootstrap template' },
 ];
 
-const PROJECT_TYPE_LABELS = {
-  MONOREPO: 'Monorepo',
-  MULTIREPO: 'Multirepo',
-};
+const BOOTSTRAP_EDITOR_HEIGHT = '360px';
 
 export default function ProjectRules({ embedded = false }) {
   const { projectId } = useParams();
@@ -31,11 +29,10 @@ export default function ProjectRules({ embedded = false }) {
   const [templateLoading, setTemplateLoading] = useState(false);
   const [resourceVersion, setResourceVersion] = useState(0);
   const [rulesBootstrapMarkdown, setRulesBootstrapMarkdown] = useState('');
-  const [projectType, setProjectType] = useState('MONOREPO');
-  const [repositories, setRepositories] = useState([]);
   const [generatedRepositoryRulesMarkdown, setGeneratedRepositoryRulesMarkdown] = useState('');
   const [loadedTemplateLabel, setLoadedTemplateLabel] = useState('');
   const [loadedTemplateTargetFile, setLoadedTemplateTargetFile] = useState('');
+  const [generatedSectionOpen, setGeneratedSectionOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -47,8 +44,6 @@ export default function ProjectRules({ embedded = false }) {
           return;
         }
         setRulesBootstrapMarkdown(response?.rules_bootstrap_markdown || '');
-        setProjectType(response?.project_type || 'MONOREPO');
-        setRepositories(Array.isArray(response?.repositories) ? response.repositories : []);
         setGeneratedRepositoryRulesMarkdown(response?.generated_repository_rules_markdown || '');
         setResourceVersion(response?.resource_version ?? 0);
         setLoadedTemplateLabel('');
@@ -81,8 +76,6 @@ export default function ProjectRules({ embedded = false }) {
         }),
       });
       setRulesBootstrapMarkdown(response?.rules_bootstrap_markdown || '');
-      setProjectType(response?.project_type || projectType);
-      setRepositories(Array.isArray(response?.repositories) ? response.repositories : repositories);
       setGeneratedRepositoryRulesMarkdown(
         response?.generated_repository_rules_markdown || generatedRepositoryRulesMarkdown,
       );
@@ -110,9 +103,6 @@ export default function ProjectRules({ embedded = false }) {
     }
   };
 
-  const projectTypeLabel = PROJECT_TYPE_LABELS[projectType] || projectType || 'Monorepo';
-  const repositoryAliases = repositories.map((repository) => repository.alias).filter(Boolean);
-
   return (
     <div className={`rule-editor-page${embedded ? ' is-embedded' : ''}`}>
       <HeaderActionsPortal>
@@ -132,20 +122,6 @@ export default function ProjectRules({ embedded = false }) {
           </div>
         ) : (
           <>
-            <section className="project-rules-settings-section">
-              <h3>Runtime rules bootstrap</h3>
-              <p>
-                {`Project type: ${projectTypeLabel}`}
-                {repositoryAliases.length ? ` · Repositories: ${repositoryAliases.join(', ')}` : ''}
-              </p>
-              <div className="project-rules-policy-explainer">
-                <span className="project-rules-setting-label">Runtime rules file</span>
-                <span className="project-rules-setting-hint">
-                  Runtime creates the bootstrap rules file at the run root for the selected coding agent.
-                </span>
-              </div>
-            </section>
-
             <section className="project-rules-settings-section project-rules-editor-section">
               <h3>Bootstrap template</h3>
               <p>Editable project instructions placed before the generated repository rules section.</p>
@@ -182,7 +158,7 @@ export default function ProjectRules({ embedded = false }) {
                 </div>
                 <div className="project-rules-editor-frame">
                   <Editor
-                    height="100%"
+                    height={BOOTSTRAP_EDITOR_HEIGHT}
                     defaultLanguage="markdown"
                     value={rulesBootstrapMarkdown}
                     onChange={(value) => setRulesBootstrapMarkdown(value ?? '')}
@@ -213,14 +189,27 @@ export default function ProjectRules({ embedded = false }) {
             </section>
 
             <section className="project-rules-settings-section">
-              <h3>Generated repository rules section</h3>
+              <div className="project-rules-generated-section-header">
+                <h3>Generated repository rules section</h3>
+                <Button
+                  size="small"
+                  icon={<DownOutlined className={generatedSectionOpen ? 'is-open' : ''} />}
+                  aria-expanded={generatedSectionOpen}
+                  aria-controls="project-rules-generated-section"
+                  onClick={() => setGeneratedSectionOpen((open) => !open)}
+                >
+                  {generatedSectionOpen ? 'Hide generated section' : 'Show generated section'}
+                </Button>
+              </div>
               <p>
                 This section is added by runtime and cannot be edited here. Preview uses repositories configured for this project.
                 At runtime, this section includes only repositories selected for the run.
               </p>
-              <pre className="project-rules-generated-preview">
-                {generatedRepositoryRulesMarkdown || '## Repository rules\n\nNo repositories configured.'}
-              </pre>
+              {generatedSectionOpen ? (
+                <pre id="project-rules-generated-section" className="project-rules-generated-preview">
+                  {generatedRepositoryRulesMarkdown || '## Repository rules\n\nNo repositories configured.'}
+                </pre>
+              ) : null}
             </section>
           </>
         )}

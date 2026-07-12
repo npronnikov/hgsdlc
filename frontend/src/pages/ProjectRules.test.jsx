@@ -33,9 +33,10 @@ vi.mock('../theme/ThemeContext.jsx', () => ({
 }));
 
 vi.mock('@monaco-editor/react', () => ({
-  default: ({ value = '', onChange }) => (
+  default: ({ value = '', onChange, height }) => (
     <textarea
       aria-label="Project rules editor"
+      data-editor-height={height}
       value={value}
       onChange={(event) => onChange?.(event.target.value)}
     />
@@ -144,8 +145,10 @@ describe('ProjectRules page', () => {
     });
 
     expect(await screen.findByDisplayValue('# Updated team rules')).toBeInTheDocument();
-    expect(screen.getByText(/Project type: Multirepo/)).toBeInTheDocument();
+    expect(screen.queryByText(/Runtime rules file/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Project type: Multirepo/)).not.toBeInTheDocument();
     expect(screen.getByText(/At runtime, this section includes only repositories selected for the run/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Show generated section/i }));
     expect(screen.getByText(/backend\/AGENTS\.md/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Bootstrap template' })).toBeInTheDocument();
   });
@@ -179,6 +182,57 @@ runtime_file: AGENTS.md
 
     expect(await screen.findByDisplayValue(/scope: project-rules/)).toBeInTheDocument();
     expect(screen.getByDisplayValue(/runtime_file: AGENTS\.md/)).toBeInTheDocument();
+  });
+
+  it('gives the bootstrap editor a stable visible height', async () => {
+    apiRequest.mockImplementation(async (path, options) => {
+      if (path === '/projects/project-1/rules' && !options) {
+        return {
+          id: 'project-1',
+          rules_bootstrap_markdown: '# Team rules',
+          project_type: 'MONOREPO',
+          repositories: [{ alias: 'main', repo_url: 'https://example.com/main.git', default_branch: 'main' }],
+          generated_repository_rules_markdown: '## Repository rules\n\n- main:\n  - main/AGENTS.md\n',
+          resource_version: 3,
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    renderRulesPage();
+
+    expect(await screen.findByLabelText('Project rules editor')).toHaveAttribute('data-editor-height', '360px');
+  });
+
+  it('keeps generated repository rules collapsed until opened', async () => {
+    const user = userEvent.setup();
+    apiRequest.mockImplementation(async (path, options) => {
+      if (path === '/projects/project-1/rules' && !options) {
+        return {
+          id: 'project-1',
+          rules_bootstrap_markdown: '# Team rules',
+          project_type: 'MULTIREPO',
+          repositories: [
+            { alias: 'main', repo_url: 'https://example.com/main.git', default_branch: 'main' },
+            { alias: 'backend', repo_url: 'https://example.com/backend.git', default_branch: 'main' },
+          ],
+          generated_repository_rules_markdown: '## Repository rules\n\n- main:\n  - main/AGENTS.md\n- backend:\n  - backend/AGENTS.md\n',
+          resource_version: 3,
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    renderRulesPage();
+
+    const toggle = await screen.findByRole('button', { name: /Show generated section/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/backend\/AGENTS\.md/)).not.toBeInTheDocument();
+
+    await user.click(toggle);
+
+    expect(screen.getByRole('button', { name: /Hide generated section/i })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/backend\/AGENTS\.md/)).toBeInTheDocument();
   });
 
   it('does not show dedicated project rules action in project menu', async () => {
