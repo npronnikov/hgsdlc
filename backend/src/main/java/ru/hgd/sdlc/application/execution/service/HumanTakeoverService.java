@@ -18,6 +18,8 @@ import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -37,6 +39,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -56,6 +59,7 @@ public class HumanTakeoverService {
     private final GateTransitionService gateTransitionService;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
+    private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private final IdentityPort identityPort;
     private final ClockPort clockPort;
 
@@ -73,6 +77,7 @@ public class HumanTakeoverService {
             GateTransitionService gateTransitionService,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             IdentityPort identityPort,
             ClockPort clockPort
     ) {
@@ -89,6 +94,7 @@ public class HumanTakeoverService {
         this.gateTransitionService = gateTransitionService;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
+        this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.identityPort = identityPort;
         this.clockPort = clockPort;
     }
@@ -103,15 +109,16 @@ public class HumanTakeoverService {
         String takeoverMode = normalizeTakeoverMode(command.takeoverMode());
         String actorId = identityPort.resolveActorId(user);
         Instant now = clockPort.now();
-        runBranchSyncService.ensureOnWorkBranch(ctx.run());
-        runBranchSyncService.configureLocalGitIdentity(ctx.run());
-        String snapshotCommitSha = runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
-                ctx.run(), ctx.gate(), command.comment(), user == null ? null : user.getUsername()
+        List<TakeoverRepositoryState> repositoryStates = startRepositoryTakeover(
+                ctx,
+                command,
+                user,
+                takeoverMode
         );
-        if (isIdeMode(takeoverMode)) {
-            runBranchSyncService.pushWorkBranch(ctx.run(), "origin");
+        if (repositoryStates.isEmpty()) {
+            throw new ValidationException("Run has no repository workspaces");
         }
-        String baseHeadSha = runBranchSyncService.resolveHead(ctx.run());
+        TakeoverRepositoryState primaryState = repositoryStates.getFirst();
 
         // Flip the run guard status (WAITING_GATE -> HUMAN_TAKEOVER) only after the gate is
         // recorded: each Tx step commits independently (REQUIRES_NEW), so keeping the guard flip
@@ -125,13 +132,14 @@ public class HumanTakeoverService {
                 takeoverPayload(
                         ctx.gate().getPayloadJson(),
                         ctx.run().getWorkBranch(),
-                        baseHeadSha,
+                        primaryState.baseHeadSha(),
                         "origin",
                         actorId,
                         now,
-                        snapshotCommitSha,
+                        primaryState.snapshotCommitSha(),
                         command.comment(),
-                        takeoverMode
+                        takeoverMode,
+                        repositoryStates
                 )
         );
         runStateTxService.startHumanTakeover(ctx.run().getId());
@@ -144,10 +152,13 @@ public class HumanTakeoverService {
                 actorId,
                 jsonPayloads.mapOf(
                         "takeover_branch", ctx.run().getWorkBranch(),
-                        "takeover_base_head_sha", baseHeadSha,
+                        "takeover_base_head_sha", primaryState.baseHeadSha(),
                         "takeover_remote_name", "origin",
                         "takeover_mode", takeoverMode,
-                        "takeover_snapshot_commit_sha", snapshotCommitSha,
+                        "takeover_snapshot_commit_sha", primaryState.snapshotCommitSha(),
+                        "takeover_repositories", repositoryStates.stream()
+                                .map(this::repositoryStatePayload)
+                                .toList(),
                         "comment", TextUtil.trimToNull(command.comment())
                 )
         );
@@ -182,36 +193,7 @@ public class HumanTakeoverService {
         String remoteHeadSha = null;
         if (isIdeMode(metadata.takeoverMode())) {
             try {
-                remoteHeadSha = runBranchSyncService.fetchBranch(ctx.run(), metadata.remoteName(), metadata.branch());
-            } catch (RuntimeException ex) {
-                auditTxService.appendAudit(
-                        ctx.run().getId(),
-                        ctx.gate().getNodeExecutionId(),
-                        ctx.gate().getId(),
-                        AuditEvent.HUMAN_TAKEOVER_FETCH_FAILED,
-                        ActorType.HUMAN,
-                        actorId,
-                        jsonPayloads.mapOf(
-                                "takeover_branch", metadata.branch(),
-                                "takeover_base_head_sha", metadata.baseHeadSha(),
-                                "error_message", ex.getMessage()
-                        )
-                );
-                throw ex;
-            }
-
-            try {
-                if (command.expectedRemoteHeadSha() != null
-                        && !command.expectedRemoteHeadSha().equalsIgnoreCase(remoteHeadSha)) {
-                    throw new ConflictException("expected_remote_head_sha mismatch");
-                }
-                if (metadata.baseHeadSha().equalsIgnoreCase(remoteHeadSha) && !command.allowUnchangedTakeover()) {
-                    throw new ConflictException("Takeover branch has no new commits to continue");
-                }
-                if (!runBranchSyncService.isAncestor(ctx.run(), metadata.baseHeadSha(), remoteHeadSha)) {
-                    throw new ConflictException("Takeover branch diverged from the stored baseline head");
-                }
-                runBranchSyncService.resetWorkBranchToCommit(ctx.run(), metadata.branch(), remoteHeadSha);
+                remoteHeadSha = fetchAndResetTakeoverRepositories(ctx.run(), metadata, command);
             } catch (ConflictException ex) {
                 auditTxService.appendAudit(
                         ctx.run().getId(),
@@ -240,7 +222,6 @@ public class HumanTakeoverService {
                         jsonPayloads.mapOf(
                                 "takeover_branch", metadata.branch(),
                                 "takeover_base_head_sha", metadata.baseHeadSha(),
-                                "takeover_remote_head_sha", remoteHeadSha,
                                 "error_message", ex.getMessage()
                         )
                 );
@@ -363,7 +344,8 @@ public class HumanTakeoverService {
             Instant startedAt,
             String snapshotCommitSha,
             String comment,
-            String takeoverMode
+            String takeoverMode,
+            List<TakeoverRepositoryState> repositoryStates
     ) {
         Map<String, Object> payload = jsonPayloads.parseMap(existingPayloadJson);
         payload.put("takeover_branch", branch);
@@ -378,7 +360,107 @@ public class HumanTakeoverService {
         if (TextUtil.trimToNull(comment) != null) {
             payload.put("takeover_comment", TextUtil.trimToNull(comment));
         }
+        payload.put("takeover_repositories", repositoryStates.stream()
+                .map(this::repositoryStatePayload)
+                .toList());
         return payload;
+    }
+
+    private List<TakeoverRepositoryState> startRepositoryTakeover(
+            GateContext ctx,
+            StartTakeoverCommand command,
+            User user,
+            String takeoverMode
+    ) {
+        List<TakeoverRepositoryState> states = new ArrayList<>();
+        for (RunRepositoryWorkspace repository : runRepositoryWorkspaceService.repositoriesForRun(ctx.run())) {
+            runBranchSyncService.ensureOnWorkBranch(ctx.run(), repository);
+            runBranchSyncService.configureLocalGitIdentity(ctx.run(), repository);
+            String snapshotCommitSha = runBranchSyncService.createHandoffSnapshotCommitIfNeeded(
+                    ctx.run(), repository, ctx.gate(), command.comment(), user == null ? null : user.getUsername()
+            );
+            if (isIdeMode(takeoverMode)) {
+                runBranchSyncService.pushWorkBranch(ctx.run(), repository, "origin");
+            }
+            String baseHeadSha = runBranchSyncService.resolveHead(ctx.run(), repository);
+            states.add(new TakeoverRepositoryState(
+                    repository.alias(),
+                    repository.workBranch(),
+                    "origin",
+                    baseHeadSha,
+                    snapshotCommitSha
+            ));
+        }
+        return states;
+    }
+
+    private String fetchAndResetTakeoverRepositories(
+            RunEntity run,
+            TakeoverMetadata metadata,
+            CompleteTakeoverCommand command
+    ) {
+        Map<String, TakeoverRepositoryMetadata> metadataByAlias = metadata.repositories().stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        TakeoverRepositoryMetadata::alias,
+                        repository -> repository,
+                        (left, ignored) -> left
+                ));
+        String firstRemoteHeadSha = null;
+        boolean changed = false;
+        List<TakeoverRepositoryReset> pendingResets = new ArrayList<>();
+        for (RunRepositoryWorkspace repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
+            TakeoverRepositoryMetadata repositoryMetadata = metadataByAlias.get(repository.alias());
+            if (repositoryMetadata == null) {
+                repositoryMetadata = new TakeoverRepositoryMetadata(
+                        repository.alias(),
+                        metadata.branch(),
+                        metadata.remoteName(),
+                        metadata.baseHeadSha()
+                );
+            }
+            String remoteHeadSha = runBranchSyncService.fetchBranch(
+                    run,
+                    repository,
+                    repositoryMetadata.remoteName(),
+                    repositoryMetadata.branch()
+            );
+            if (firstRemoteHeadSha == null) {
+                firstRemoteHeadSha = remoteHeadSha;
+                if (command.expectedRemoteHeadSha() != null
+                        && !command.expectedRemoteHeadSha().equalsIgnoreCase(remoteHeadSha)) {
+                    throw new ConflictException("expected_remote_head_sha mismatch");
+                }
+            }
+            if (!repositoryMetadata.baseHeadSha().equalsIgnoreCase(remoteHeadSha)) {
+                changed = true;
+            }
+            if (!runBranchSyncService.isAncestor(run, repository, repositoryMetadata.baseHeadSha(), remoteHeadSha)) {
+                throw new ConflictException("Takeover branch diverged from the stored baseline head");
+            }
+            pendingResets.add(new TakeoverRepositoryReset(repository, repositoryMetadata.branch(), remoteHeadSha));
+        }
+        if (!changed && !command.allowUnchangedTakeover()) {
+            throw new ConflictException("Takeover branch has no new commits to continue");
+        }
+        for (TakeoverRepositoryReset reset : pendingResets) {
+            runBranchSyncService.resetWorkBranchToCommit(
+                    run,
+                    reset.repository(),
+                    reset.branch(),
+                    reset.commitSha()
+            );
+        }
+        return firstRemoteHeadSha;
+    }
+
+    private Map<String, Object> repositoryStatePayload(TakeoverRepositoryState state) {
+        return jsonPayloads.mapOf(
+                "alias", state.alias(),
+                "branch", state.branch(),
+                "remote_name", state.remoteName(),
+                "base_head_sha", state.baseHeadSha(),
+                "snapshot_commit_sha", state.snapshotCommitSha()
+        );
     }
 
     private Map<String, Object> completedTakeoverPayload(String existingPayloadJson, String comment, String actorId, String remoteHeadSha) {
@@ -401,7 +483,28 @@ public class HumanTakeoverService {
         if (branch == null || baseHeadSha == null || remoteName == null) {
             throw new ValidationException("Gate takeover payload is incomplete");
         }
-        return new TakeoverMetadata(branch, baseHeadSha, remoteName, takeoverMode);
+        return new TakeoverMetadata(branch, baseHeadSha, remoteName, takeoverMode, parseTakeoverRepositories(payload));
+    }
+
+    private List<TakeoverRepositoryMetadata> parseTakeoverRepositories(Map<String, Object> payload) {
+        Object rawRepositories = payload.get("takeover_repositories");
+        if (!(rawRepositories instanceof List<?> repositories)) {
+            return List.of();
+        }
+        List<TakeoverRepositoryMetadata> parsed = new ArrayList<>();
+        for (Object rawRepository : repositories) {
+            if (!(rawRepository instanceof Map<?, ?> repository)) {
+                continue;
+            }
+            String alias = asString(repository.get("alias"));
+            String branch = asString(repository.get("branch"));
+            String remoteName = asString(repository.get("remote_name"));
+            String baseHeadSha = asString(repository.get("base_head_sha"));
+            if (alias != null && branch != null && remoteName != null && baseHeadSha != null) {
+                parsed.add(new TakeoverRepositoryMetadata(alias, branch, remoteName, baseHeadSha));
+            }
+        }
+        return parsed;
     }
 
     private boolean isIdeMode(String takeoverMode) {
@@ -441,6 +544,28 @@ public class HumanTakeoverService {
             String branch,
             String baseHeadSha,
             String remoteName,
-            String takeoverMode
+            String takeoverMode,
+            List<TakeoverRepositoryMetadata> repositories
+    ) {}
+
+    private record TakeoverRepositoryState(
+            String alias,
+            String branch,
+            String remoteName,
+            String baseHeadSha,
+            String snapshotCommitSha
+    ) {}
+
+    private record TakeoverRepositoryMetadata(
+            String alias,
+            String branch,
+            String remoteName,
+            String baseHeadSha
+    ) {}
+
+    private record TakeoverRepositoryReset(
+            RunRepositoryWorkspace repository,
+            String branch,
+            String commitSha
     ) {}
 }

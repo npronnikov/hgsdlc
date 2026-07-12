@@ -14,6 +14,8 @@ import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
+import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
+import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
@@ -56,6 +58,7 @@ public class GitReviewService {
     private final RunGitReviewCore gitReviewCore;
     private final WorkspacePort workspacePort;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+    private final ProjectWorkspacePathResolver projectWorkspacePathResolver;
 
     @Autowired
     public GitReviewService(
@@ -78,6 +81,7 @@ public class GitReviewService {
         this.gitReviewCore = gitReviewCore;
         this.workspacePort = workspacePort;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+        this.projectWorkspacePathResolver = new ProjectWorkspacePathResolver(runWorkspacePaths, runRepositoryWorkspaceService);
     }
 
     public GitReviewService(
@@ -421,24 +425,25 @@ public class GitReviewService {
     }
 
     private RepositoryPath resolveRepositoryPath(RunEntity run, String path) {
-        String normalized = TextUtil.trimToNull(path);
-        if (normalized == null) {
-            throw new ValidationException("path is required");
+        ProjectWorkspacePathResolution resolution;
+        try {
+            resolution = projectWorkspacePathResolver.resolveProjectPath(run, path);
+        } catch (RunStepService.NodeFailureException ex) {
+            throw new ValidationException(ex.getMessage());
         }
-        normalized = normalized.replace('\\', '/');
-        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
-        int slash = normalized.indexOf('/');
-        if (slash > 0) {
-            String alias = normalized.substring(0, slash);
-            RunRepositoryWorkspace repository = repositories.stream()
-                    .filter(candidate -> candidate.alias().equals(alias))
-                    .findFirst()
-                    .orElse(null);
-            if (repository != null) {
-                return new RepositoryPath(repository, normalized.substring(slash + 1));
-            }
-        }
-        return new RepositoryPath(repositories.getFirst(), normalized);
+        RunRepositoryWorkspace repository = repositoriesForRun(run).stream()
+                .filter(candidate -> candidate.alias().equals(resolution.repoSlug()))
+                .findFirst()
+                .orElseGet(() -> new RunRepositoryWorkspace(
+                        run.getId(),
+                        resolution.repoSlug(),
+                        resolution.repoRoot(),
+                        null,
+                        run.getTargetBranch(),
+                        run.getWorkBranch(),
+                        run.getBaseHeadSha()
+                ));
+        return new RepositoryPath(repository, resolution.repoRelativePath());
     }
 
     private GateChangesResult collectTakeoverGateChanges(GateInstanceEntity gate, RunEntity run) {

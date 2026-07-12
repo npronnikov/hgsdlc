@@ -87,10 +87,12 @@ public class RunBranchSyncService {
     }
 
     public String createHandoffSnapshotCommitIfNeeded(RunEntity run, GateInstanceEntity gate, String comment, String username) {
+        Path root = projectRoot(run);
         String status = trimStdout(runGitOrThrow(
                 run,
+                root,
                 "status_porcelain",
-                List.of("git", "-C", projectRoot(run).toString(), "status", "--porcelain")
+                List.of("git", "-C", root.toString(), "status", "--porcelain")
         ));
         if (status == null) {
             return null;
@@ -98,16 +100,51 @@ public class RunBranchSyncService {
 
         runGitOrThrow(
                 run,
+                root,
                 "handoff_add",
-                gitAddAllCommand(run)
+                gitAddAllCommand(run, root)
         );
         runGitOrThrow(
                 run,
+                root,
                 "handoff_commit",
-                List.of("git", "-C", projectRoot(run).toString(), "commit", "--allow-empty", "-m",
+                List.of("git", "-C", root.toString(), "commit", "--allow-empty", "-m",
                         buildSnapshotCommitMessage(run, gate, comment, username))
         );
         return resolveHead(run);
+    }
+
+    public String createHandoffSnapshotCommitIfNeeded(
+            RunEntity run,
+            RunRepositoryWorkspace repository,
+            GateInstanceEntity gate,
+            String comment,
+            String username
+    ) {
+        String status = trimStdout(runGitOrThrow(
+                run,
+                repository.root(),
+                "status_porcelain",
+                List.of("git", "-C", repository.root().toString(), "status", "--porcelain")
+        ));
+        if (status == null) {
+            return null;
+        }
+
+        runGitOrThrow(
+                run,
+                repository.root(),
+                "handoff_add",
+                gitAddAllCommand(run, repository.root())
+        );
+        runGitOrThrow(
+                run,
+                repository.root(),
+                "handoff_commit",
+                List.of("git", "-C", repository.root().toString(), "commit", "--allow-empty", "-m",
+                        buildSnapshotCommitMessage(run, gate, comment, username))
+        );
+        return resolveHead(run, repository);
     }
 
     public void pushWorkBranch(RunEntity run, String remoteName) {
@@ -327,8 +364,7 @@ public class RunBranchSyncService {
         return runWorkspacePaths.resolveProjectRoot(run);
     }
 
-    private List<String> gitAddAllCommand(RunEntity run) {
-        Path root = projectRoot(run);
+    private List<String> gitAddAllCommand(RunEntity run, Path root) {
         if (root.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
             return List.of("git", "-C", root.toString(), "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
         }

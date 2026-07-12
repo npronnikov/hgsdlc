@@ -15,6 +15,8 @@ import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
+import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
+import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
@@ -36,6 +38,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Run-level, read-only code viewing: lazy workspace tree, changed-file list, per-file diff and
@@ -72,6 +75,7 @@ public class RunCodeViewService {
     private final ObjectMapper objectMapper;
     private final ProducedArtifactPaths producedArtifactPaths;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+    private final ProjectWorkspacePathResolver projectWorkspacePathResolver;
 
     @Autowired
     public RunCodeViewService(
@@ -81,7 +85,8 @@ public class RunCodeViewService {
             RunGitReviewCore gitReviewCore,
             ObjectMapper objectMapper,
             ProducedArtifactPaths producedArtifactPaths,
-            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
+            ProjectWorkspacePathResolver projectWorkspacePathResolver
     ) {
         this.runRepository = runRepository;
         this.runWorkspacePaths = runWorkspacePaths;
@@ -90,6 +95,7 @@ public class RunCodeViewService {
         this.objectMapper = objectMapper;
         this.producedArtifactPaths = producedArtifactPaths;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+        this.projectWorkspacePathResolver = projectWorkspacePathResolver;
     }
 
     public RunCodeViewService(
@@ -107,7 +113,29 @@ public class RunCodeViewService {
                 gitReviewCore,
                 objectMapper,
                 producedArtifactPaths,
-                null
+                null,
+                new ProjectWorkspacePathResolver(runWorkspacePaths)
+        );
+    }
+
+    public RunCodeViewService(
+            ExecutionRunRepository runRepository,
+            RunWorkspacePaths runWorkspacePaths,
+            WorkspacePort workspacePort,
+            RunGitReviewCore gitReviewCore,
+            ObjectMapper objectMapper,
+            ProducedArtifactPaths producedArtifactPaths,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService
+    ) {
+        this(
+                runRepository,
+                runWorkspacePaths,
+                workspacePort,
+                gitReviewCore,
+                objectMapper,
+                producedArtifactPaths,
+                runRepositoryWorkspaceService,
+                new ProjectWorkspacePathResolver(runWorkspacePaths, runRepositoryWorkspaceService)
         );
     }
 
@@ -118,7 +146,10 @@ public class RunCodeViewService {
         if (!isWorkspaceReady(run)) {
             return new RunCodeChangesResult(runId, selection.label(), false, List.of(), 0, 0, 0, false);
         }
-        List<RepositoryChangesResult> allRepositories = collectRepositoryChanges(run, selection.base());
+        List<RepositoryChangesResult> allRepositories = collectRepositoryChanges(
+                run,
+                repository -> resolveDiffBase(run, repository).base()
+        );
         List<GitChangeEntry> all = allRepositories.stream()
                 .flatMap(repository -> repository.changes().stream())
                 .toList();
@@ -151,6 +182,7 @@ public class RunCodeViewService {
         if (!isWorkspaceReady(run)) {
             return new RunCodeTreeResult(false, relativeDir, List.of());
         }
+        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
         Path targetDir = treeRoot.resolve(relativeDir).normalize();
         if (!targetDir.startsWith(treeRoot)) {
             throw new ValidationException("path escapes workspace root");
@@ -163,14 +195,20 @@ public class RunCodeViewService {
         }
 
         Map<String, GitChangeEntry> changeByPath = new java.util.HashMap<>();
-        for (GitChangeEntry change : gitReviewCore.listChanges(run, resolveDiffBase(run).base())) {
-            changeByPath.put(change.path(), change);
+        for (RepositoryChangesResult repositoryChanges : collectRepositoryChanges(
+                run,
+                repository -> resolveDiffBase(run, repository).base()
+        )) {
+            for (GitChangeEntry change : repositoryChanges.changes()) {
+                changeByPath.put(change.path(), change);
+                changeByPath.put(change.workspacePath(), change);
+            }
         }
         String agentDir = gitReviewCore.excludedAgentDir(run);
         Set<String> managed = runtimeManagedPaths(run);
         // Single batched git-ignore query per tree build (not per file) — see
         // RunGitReviewCore#listGitIgnoredPaths.
-        Set<String> gitIgnored = gitReviewCore.listGitIgnoredPaths(run);
+        Map<String, Set<String>> gitIgnoredByAlias = gitIgnoredByAlias(run, repositories);
         Set<String> produced = producedArtifactPaths.declaredForRun(run);
 
         List<Path> children;
@@ -188,14 +226,20 @@ public class RunCodeViewService {
             }
             String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
             String projectRel = projectRelativePath(child, projectRoot);
+            RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
             if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
                 continue;
             }
             if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
                 continue;
             }
+            String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
             boolean directory = workspacePort.isDirectory(child);
-            if (projectRel != null && isGitIgnored(projectRel, directory, gitIgnored)) {
+            if (visibilityRel != null && isGitIgnored(
+                    visibilityRel,
+                    directory,
+                    repositoryPath == null ? gitIgnoredByAlias.get(null) : gitIgnoredByAlias.get(repositoryPath.alias())
+            )) {
                 continue;
             }
             String relPath = childRel;
@@ -204,12 +248,15 @@ public class RunCodeViewService {
                     nodes.add(new RunCodeTreeNode(name, relPath, "dir", true, null, null, null, false));
                     continue;
                 }
-                nodes.add(collapseDirectory(child, treeRoot, projectRoot, agentDir, gitIgnored, managed));
+                nodes.add(collapseDirectory(child, treeRoot, projectRoot, repositories, agentDir, gitIgnoredByAlias, managed));
                 continue;
             }
             Long size = safeSize(child);
             Boolean binary = size == null ? null : isBinary(child, size);
-            GitChangeEntry change = changeByPath.get(projectRel == null ? relPath : projectRel);
+            GitChangeEntry change = changeByPath.get(relPath);
+            if (change == null) {
+                change = changeByPath.get(projectRel == null ? relPath : projectRel);
+            }
             nodes.add(new RunCodeTreeNode(
                     name, relPath, "file", false, size, binary,
                     change == null ? null : change.status(),
@@ -231,7 +278,7 @@ public class RunCodeViewService {
      * child matches on {@code path + "/"} while a file child matches on the exact path.
      */
     private boolean isGitIgnored(String relPath, boolean directory, Set<String> gitIgnored) {
-        if (gitIgnored.isEmpty()) {
+        if (gitIgnored == null || gitIgnored.isEmpty()) {
             return false;
         }
         return directory ? gitIgnored.contains(relPath + "/") : gitIgnored.contains(relPath);
@@ -240,15 +287,17 @@ public class RunCodeViewService {
     @Transactional(readOnly = true)
     public RunFileDiffResult buildFileDiff(UUID runId, String path) {
         RunEntity run = getRun(runId);
-        DiffBaseSelection selection = resolveDiffBase(run);
         String sanitized = gitReviewCore.sanitizePath(path);
         if (RunCodePathVisibility.isHidden(sanitized)) {
             throw new NotFoundException("File not found: " + sanitized);
         }
         ResolvedWorkspacePath resolvedPath = resolveRunWorkspacePath(run, sanitized);
         Path resolved = resolvedPath.path();
-        RepositoryPath repositoryPath = resolveRepositoryPath(run, sanitized);
+        RepositoryPath repositoryPath = repositoryPathFromResolution(run, resolvedPath.projectResolution());
         boolean repositoryAware = runRepositoryWorkspaceService != null;
+        DiffBaseSelection selection = repositoryAware && repositoryPath != null
+                ? resolveDiffBase(run, repositoryPath.repository())
+                : resolveDiffBase(run);
 
         if (workspacePort.exists(resolved) && !workspacePort.isDirectory(resolved)) {
             Long size = safeSize(resolved);
@@ -259,10 +308,7 @@ public class RunCodeViewService {
                 return new RunFileDiffResult(runId, sanitized, selection.label(), "", "", "", true, false);
             }
         }
-        String gitPath = resolvedPath.projectRelativePath();
-        if (gitPath == null && repositoryPath.aliasMatched()) {
-            gitPath = repositoryPath.repoRelativePath();
-        }
+        String gitPath = repositoryPath == null ? null : repositoryPath.repoRelativePath();
         if (gitPath == null) {
             return buildWorkspaceOnlyFileDiff(runId, sanitized, selection.label(), resolved);
         }
@@ -376,14 +422,23 @@ public class RunCodeViewService {
             Path startDir,
             Path treeRoot,
             Path projectRoot,
+            List<RunRepositoryWorkspace> repositories,
             String agentDir,
-            Set<String> gitIgnored,
+            Map<String, Set<String>> gitIgnoredByAlias,
             Set<String> managed
     ) {
         Path current = startDir;
         StringBuilder name = new StringBuilder(current.getFileName().toString());
         for (int depth = 0; depth < 64; depth++) {
-            List<Path> visible = visibleChildren(current, treeRoot, projectRoot, agentDir, gitIgnored, managed);
+            List<Path> visible = visibleChildren(
+                    current,
+                    treeRoot,
+                    projectRoot,
+                    repositories,
+                    agentDir,
+                    gitIgnoredByAlias,
+                    managed
+            );
             if (visible.size() != 1 || !workspacePort.isDirectory(visible.get(0))) {
                 break;
             }
@@ -398,8 +453,9 @@ public class RunCodeViewService {
             Path dir,
             Path treeRoot,
             Path projectRoot,
+            List<RunRepositoryWorkspace> repositories,
             String agentDir,
-            Set<String> gitIgnored,
+            Map<String, Set<String>> gitIgnoredByAlias,
             Set<String> managed
     ) {
         try {
@@ -411,13 +467,19 @@ public class RunCodeViewService {
                 }
                 String childRel = treeRoot.relativize(child).toString().replace('\\', '/');
                 String projectRel = projectRelativePath(child, projectRoot);
+                RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
                 if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
                     continue;
                 }
                 if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
                     continue;
                 }
-                if (projectRel != null && isGitIgnored(projectRel, workspacePort.isDirectory(child), gitIgnored)) {
+                String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
+                if (visibilityRel != null && isGitIgnored(
+                        visibilityRel,
+                        workspacePort.isDirectory(child),
+                        repositoryPath == null ? gitIgnoredByAlias.get(null) : gitIgnoredByAlias.get(repositoryPath.alias())
+                )) {
                     continue;
                 }
                 result.add(child);
@@ -488,17 +550,28 @@ public class RunCodeViewService {
         return new DiffBaseSelection(new RunGitReviewCore.WorkingTreeBase("HEAD"), "head");
     }
 
-    private List<RepositoryChangesResult> collectRepositoryChanges(RunEntity run, RunGitReviewCore.DiffBase base) {
+    private DiffBaseSelection resolveDiffBase(RunEntity run, RunRepositoryWorkspace repository) {
+        String baseSha = TextUtil.trimToNull(repository.baseHeadSha());
+        if (baseSha != null) {
+            return new DiffBaseSelection(new RunGitReviewCore.WorkingTreeBase(baseSha), "run_base");
+        }
+        return resolveDiffBase(run);
+    }
+
+    private List<RepositoryChangesResult> collectRepositoryChanges(
+            RunEntity run,
+            Function<RunRepositoryWorkspace, RunGitReviewCore.DiffBase> baseResolver
+    ) {
         if (runRepositoryWorkspaceService == null) {
             return List.of(RepositoryChangesResult.from(
                     RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
-                    gitReviewCore.listChanges(run, base)
+                    gitReviewCore.listChanges(run, resolveDiffBase(run).base())
             ));
         }
         return repositoriesForRun(run).stream()
                 .map(repository -> RepositoryChangesResult.from(
                         repository.alias(),
-                        gitReviewCore.listChanges(run, repository, base)
+                        gitReviewCore.listChanges(run, repository, baseResolver.apply(repository))
                 ))
                 .toList();
     }
@@ -518,25 +591,31 @@ public class RunCodeViewService {
         ));
     }
 
-    private RepositoryPath resolveRepositoryPath(RunEntity run, String path) {
-        String normalized = TextUtil.trimToNull(path);
-        if (normalized == null) {
-            throw new ValidationException("path is required");
+    private Map<String, Set<String>> gitIgnoredByAlias(RunEntity run, List<RunRepositoryWorkspace> repositories) {
+        Map<String, Set<String>> ignored = new java.util.HashMap<>();
+        if (runRepositoryWorkspaceService == null) {
+            Set<String> legacyIgnored = gitReviewCore.listGitIgnoredPaths(run);
+            ignored.put(null, legacyIgnored);
+            ignored.put(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG, legacyIgnored);
+            return ignored;
         }
-        normalized = normalized.replace('\\', '/');
-        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
-        int slash = normalized.indexOf('/');
-        if (slash > 0) {
-            String alias = normalized.substring(0, slash);
-            RunRepositoryWorkspace repository = repositories.stream()
-                    .filter(candidate -> candidate.alias().equals(alias))
-                    .findFirst()
-                    .orElse(null);
-            if (repository != null) {
-                return new RepositoryPath(repository, normalized.substring(slash + 1), true);
+        for (RunRepositoryWorkspace repository : repositories) {
+            ignored.put(repository.alias(), gitReviewCore.listGitIgnoredPaths(run, repository));
+        }
+        return ignored;
+    }
+
+    private RepositoryWorkspacePath repositoryWorkspacePath(Path path, List<RunRepositoryWorkspace> repositories) {
+        Path normalized = path.toAbsolutePath().normalize();
+        for (RunRepositoryWorkspace repository : repositories) {
+            Path root = repository.root().toAbsolutePath().normalize();
+            if (!normalized.startsWith(root)) {
+                continue;
             }
+            String relative = root.relativize(normalized).toString().replace('\\', '/');
+            return new RepositoryWorkspacePath(repository.alias(), relative);
         }
-        return new RepositoryPath(repositories.getFirst(), normalized, false);
+        return null;
     }
 
     private boolean isWorkspaceReady(RunEntity run) {
@@ -565,13 +644,52 @@ public class RunCodeViewService {
             throw new ValidationException("path escapes workspace root");
         }
         if (workspacePort.exists(workspacePath)) {
-            return new ResolvedWorkspacePath(workspacePath, projectRelativePath(workspacePath, projectRoot));
+            ProjectWorkspacePathResolution resolution = resolveProjectPathOrNull(run, sanitized, true);
+            if (resolution != null && !resolution.absolutePath().toAbsolutePath().normalize()
+                    .equals(workspacePath.toAbsolutePath().normalize())) {
+                resolution = null;
+            }
+            return new ResolvedWorkspacePath(workspacePath, resolution);
         }
-        Path projectPath = projectRoot.resolve(sanitized).normalize();
-        if (!projectPath.startsWith(projectRoot)) {
-            throw new ValidationException("path escapes repository root");
+        ProjectWorkspacePathResolution resolution = resolveProjectPathOrNull(run, sanitized, false);
+        return new ResolvedWorkspacePath(resolution.absolutePath(), resolution);
+    }
+
+    private ProjectWorkspacePathResolution resolveProjectPathOrNull(
+            RunEntity run,
+            String sanitized,
+            boolean allowWorkspaceOnly
+    ) {
+        try {
+            return projectWorkspacePathResolver.resolveProjectPath(run, sanitized);
+        } catch (RunStepService.NodeFailureException ex) {
+            if (allowWorkspaceOnly) {
+                return null;
+            }
+            throw new ValidationException(ex.getMessage());
         }
-        return new ResolvedWorkspacePath(projectPath, projectRelativePath(projectPath, projectRoot));
+    }
+
+    private RepositoryPath repositoryPathFromResolution(
+            RunEntity run,
+            ProjectWorkspacePathResolution resolution
+    ) {
+        if (resolution == null) {
+            return null;
+        }
+        RunRepositoryWorkspace repository = repositoriesForRun(run).stream()
+                .filter(candidate -> candidate.alias().equals(resolution.repoSlug()))
+                .findFirst()
+                .orElseGet(() -> new RunRepositoryWorkspace(
+                        run.getId(),
+                        resolution.repoSlug(),
+                        resolution.repoRoot(),
+                        null,
+                        run.getTargetBranch(),
+                        run.getWorkBranch(),
+                        run.getBaseHeadSha()
+                ));
+        return new RepositoryPath(repository, resolution.repoRelativePath());
     }
 
     private String projectRelativePath(Path path, Path projectRoot) {
@@ -676,7 +794,9 @@ public class RunCodeViewService {
 
     private record DiffBaseSelection(RunGitReviewCore.DiffBase base, String label) {}
 
-    private record ResolvedWorkspacePath(Path path, String projectRelativePath) {}
+    private record ResolvedWorkspacePath(Path path, ProjectWorkspacePathResolution projectResolution) {}
 
-    private record RepositoryPath(RunRepositoryWorkspace repository, String repoRelativePath, boolean aliasMatched) {}
+    private record RepositoryPath(RunRepositoryWorkspace repository, String repoRelativePath) {}
+
+    private record RepositoryWorkspacePath(String alias, String repositoryRelativePath) {}
 }

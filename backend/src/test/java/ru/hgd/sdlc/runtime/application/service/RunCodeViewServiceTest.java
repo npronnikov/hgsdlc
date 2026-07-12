@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
@@ -26,6 +27,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -172,6 +174,144 @@ class RunCodeViewServiceTest {
         RunCodeChangesResult result = repositoryAwareService.listChanges(runId);
 
         assertTrue(result.workspaceReady());
+    }
+
+    @Test
+    void listChangesUsesRepositoryBaseHeadShaForEachRepository() {
+        UUID runId = UUID.randomUUID();
+        Path runRoot = Path.of("/ws/run-multirepo-bases").toAbsolutePath();
+        Path backRoot = runRoot.resolve("back");
+        Path frontRoot = runRoot.resolve("front");
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(runRoot.toString())
+                .baseHeadSha("back-base")
+                .build();
+        RunRepositoryWorkspaceService workspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+        RunRepositoryWorkspace back = new RunRepositoryWorkspace(
+                runId,
+                "back",
+                backRoot,
+                "https://example.com/back.git",
+                "main",
+                "run/test",
+                "back-base"
+        );
+        RunRepositoryWorkspace front = new RunRepositoryWorkspace(
+                runId,
+                "front",
+                frontRoot,
+                "https://example.com/front.git",
+                "main",
+                "run/test",
+                "front-base"
+        );
+        RunCodeViewService repositoryAwareService = new RunCodeViewService(
+                runRepository,
+                runWorkspacePaths,
+                workspacePort,
+                core,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                producedArtifactPaths,
+                workspaceService
+        );
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        when(workspaceService.repositoriesForRun(run)).thenReturn(List.of(back, front));
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        when(runWorkspacePaths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
+        when(workspacePort.exists(backRoot)).thenReturn(true);
+        when(workspacePort.exists(backRoot.resolve(".git"))).thenReturn(true);
+        when(workspacePort.exists(frontRoot)).thenReturn(true);
+        when(workspacePort.exists(frontRoot.resolve(".git"))).thenReturn(true);
+        when(core.listChanges(eq(run), eq(back), any())).thenReturn(List.of());
+        when(core.listChanges(eq(run), eq(front), any())).thenReturn(List.of());
+        when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
+
+        RunCodeChangesResult result = repositoryAwareService.listChanges(runId);
+
+        assertTrue(result.workspaceReady());
+        ArgumentCaptor<RunGitReviewCore.DiffBase> backBase =
+                ArgumentCaptor.forClass(RunGitReviewCore.DiffBase.class);
+        ArgumentCaptor<RunGitReviewCore.DiffBase> frontBase =
+                ArgumentCaptor.forClass(RunGitReviewCore.DiffBase.class);
+        Mockito.verify(core).listChanges(eq(run), eq(back), backBase.capture());
+        Mockito.verify(core).listChanges(eq(run), eq(front), frontBase.capture());
+        RunGitReviewCore.WorkingTreeBase backWorkingBase =
+                assertInstanceOf(RunGitReviewCore.WorkingTreeBase.class, backBase.getValue());
+        RunGitReviewCore.WorkingTreeBase frontWorkingBase =
+                assertInstanceOf(RunGitReviewCore.WorkingTreeBase.class, frontBase.getValue());
+        assertEquals("back-base", backWorkingBase.ref());
+        assertEquals("front-base", frontWorkingBase.ref());
+    }
+
+    @Test
+    void treeShowsRepositoryAliasesForMultiRepositoryRunWithoutResolvingMainRoot() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path runRoot = Path.of("/ws/run-multirepo").toAbsolutePath();
+        Path missingMainRoot = runRoot.resolve("main");
+        Path backRoot = runRoot.resolve("back");
+        Path frontRoot = runRoot.resolve("front");
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(runRoot.toString())
+                .baseHeadSha("base-sha")
+                .build();
+        RunRepositoryWorkspaceService workspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+        RunRepositoryWorkspace back = new RunRepositoryWorkspace(
+                runId,
+                "back",
+                backRoot,
+                "https://example.com/back.git",
+                "main",
+                "run/test",
+                "base-sha"
+        );
+        RunRepositoryWorkspace front = new RunRepositoryWorkspace(
+                runId,
+                "front",
+                frontRoot,
+                "https://example.com/front.git",
+                "main",
+                "run/test",
+                "base-sha"
+        );
+        RunCodeViewService repositoryAwareService = new RunCodeViewService(
+                runRepository,
+                runWorkspacePaths,
+                workspacePort,
+                core,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                producedArtifactPaths,
+                workspaceService
+        );
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        when(workspaceService.repositoriesForRun(run)).thenReturn(List.of(back, front));
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(missingMainRoot);
+        when(runWorkspacePaths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
+        when(workspacePort.exists(runRoot)).thenReturn(true);
+        when(workspacePort.exists(backRoot)).thenReturn(true);
+        when(workspacePort.exists(backRoot.resolve(".git"))).thenReturn(true);
+        when(workspacePort.exists(frontRoot)).thenReturn(true);
+        when(workspacePort.exists(frontRoot.resolve(".git"))).thenReturn(true);
+        when(workspacePort.isDirectory(runRoot)).thenReturn(true);
+        when(workspacePort.isDirectory(backRoot)).thenReturn(true);
+        when(workspacePort.isDirectory(frontRoot)).thenReturn(true);
+        when(core.listChanges(eq(run), eq(back), any())).thenReturn(List.of());
+        when(core.listChanges(eq(run), eq(front), any())).thenReturn(List.of());
+        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
+        when(workspacePort.listDirectChildren(runRoot)).thenReturn(List.of(backRoot, frontRoot));
+
+        RunCodeTreeResult result = repositoryAwareService.listTree(runId, null);
+
+        Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
+                .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
+        assertTrue(result.workspaceReady());
+        assertTrue(byName.containsKey("back"));
+        assertTrue(byName.containsKey("front"));
+        Mockito.verify(core, Mockito.never()).listChanges(eq(run), any(RunGitReviewCore.DiffBase.class));
+        Mockito.verify(core, Mockito.never()).listGitIgnoredPaths(run);
     }
 
     @Test

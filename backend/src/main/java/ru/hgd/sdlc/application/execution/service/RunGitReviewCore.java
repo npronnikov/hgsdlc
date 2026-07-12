@@ -381,8 +381,13 @@ public class RunGitReviewCore {
      * {@code docs/superpowers/specs/2026-07-05-hgsdlc-visibility-produced-artifacts-design.md}.
      */
     public Set<String> listGitIgnoredPaths(RunEntity run) {
+        return listGitIgnoredPaths(run, defaultRepositoryWorkspace(run));
+    }
+
+    public Set<String> listGitIgnoredPaths(RunEntity run, RunRepositoryWorkspace repository) {
         CommandResult result = runGitQuery(
                 run,
+                repository.root(),
                 List.of("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
         );
         if (result.exitCode() != 0) {
