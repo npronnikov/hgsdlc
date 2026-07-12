@@ -28,6 +28,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
+import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -182,27 +183,20 @@ public class RunLifecycleService {
         Set<String> flowAliases = multirepoFlowPathService.extractProjectPathAliases(flowModel);
 
         if (flowModel.isMultirepositoryEnabled()) {
-            Set<String> selectedAliasesForFlow = new TreeSet<>(selectedAliases);
-            if (!flowAliases.contains(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY)) {
-                selectedAliasesForFlow.remove(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY);
-            }
             Map<String, String> mapping = command.repositoryAliasMapping();
-            if (flowAliases.equals(selectedAliasesForFlow) && mapping.isEmpty()) {
+            if (flowAliases.equals(selectedAliases) && mapping.isEmpty()) {
                 mapping = flowAliases.stream().collect(java.util.stream.Collectors.toMap(alias -> alias, alias -> alias));
             }
-            multirepoFlowPathService.validateAliasMapping(flowAliases, selectedAliasesForFlow, mapping);
+            multirepoFlowPathService.validateAliasMapping(flowAliases, selectedAliases, mapping);
             multirepoFlowPathService.applyAliasMappingAndNormalizeSnapshot(flowModel, mapping);
-        } else if (selectedAliases.size() > 1) {
-            throw new ValidationException("single-repository flow cannot launch with multiple repositories");
         }
 
+        String flowRepositoryAlias = resolveFlowRepositoryAlias(flowModel, selectedAliases, command.flowRepositoryAlias());
         Map<String, String> effectiveBranches = resolveEffectiveBranches(selectedRepositories, command);
-        String primaryAlias = selectedRepositories.stream()
-                .filter(ProjectRepositoryEntity::isPrimaryRepo)
-                .findFirst()
-                .map(ProjectRepositoryEntity::getAlias)
-                .orElse(ru.hgd.sdlc.domain.project.RepositoryAlias.PRIMARY);
-        String normalizedBranch = effectiveBranches.get(primaryAlias);
+        String legacyMirrorAlias = flowModel.isMultirepositoryEnabled()
+                ? selectedRepositories.getFirst().getAlias()
+                : flowRepositoryAlias;
+        String normalizedBranch = effectiveBranches.get(legacyMirrorAlias);
         if (TextUtil.trimToNull(normalizedBranch) == null) {
             throw new ValidationException("primary repository target branch is required");
         }
@@ -241,7 +235,11 @@ public class RunLifecycleService {
 
         String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
         List<String> manifestEntries = List.of();
-        flowSnapshotPathNormalizer.normalize(flowModel);
+        if (flowModel.isMultirepositoryEnabled()) {
+            flowSnapshotPathNormalizer.normalize(flowModel);
+        } else {
+            flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
+        }
         Instant createdAt = clockPort.now();
         RunEntity run = runStateTxService.createRun(
                 runId,
@@ -271,6 +269,7 @@ public class RunLifecycleService {
                 command.scheduleId(),
                 command.scheduledFor()
         );
+        java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
         runRepositoryRepository.saveAll(selectedRepositories.stream()
                 .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
                         .id(UUID.randomUUID())
@@ -280,7 +279,7 @@ public class RunLifecycleService {
                         .repoUrl(projectRepo.getRepoUrl())
                         .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
                         .workBranch(workBranch)
-                        .primaryRepo(projectRepo.isPrimaryRepo())
+                        .selectionOrder(selectionOrder.getAndIncrement())
                         .publishStatus(initialPublishStatus)
                         .pushStatus(initialPushStatus)
                         .prStatus(initialPrStatus)
@@ -293,6 +292,27 @@ public class RunLifecycleService {
                 command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
         );
         return run;
+    }
+
+    private String resolveFlowRepositoryAlias(FlowModel flowModel, Set<String> selectedAliases, String requestedAlias) {
+        if (flowModel.isMultirepositoryEnabled()) {
+            return null;
+        }
+        if (selectedAliases == null || selectedAliases.isEmpty()) {
+            throw new ValidationException("repository_aliases must select at least one repository");
+        }
+        String normalized = TextUtil.trimToNull(requestedAlias);
+        if (normalized == null) {
+            if (selectedAliases.size() == 1) {
+                return selectedAliases.iterator().next();
+            }
+            throw new ValidationException("flow_repository_alias is required when single-repository flow selects multiple repositories");
+        }
+        normalized = RepositoryAlias.requireValid(normalized);
+        if (!selectedAliases.contains(normalized)) {
+            throw new ValidationException("flow_repository_alias must be one of selected repository aliases");
+        }
+        return normalized;
     }
 
     private Map<String, String> resolveEffectiveBranches(
@@ -315,13 +335,12 @@ public class RunLifecycleService {
         }
         String legacyTargetBranch = TextUtil.trimToNull(command.targetBranch());
         if (legacyTargetBranch != null) {
-            selectedRepositories.stream()
-                    .filter(ProjectRepositoryEntity::isPrimaryRepo)
-                    .findFirst()
-                    .ifPresent(primaryRepo -> overrides.putIfAbsent(
-                            primaryRepo.getAlias(),
-                            createRunValidator.normalizeBranch(legacyTargetBranch)
-                    ));
+            if (!selectedRepositories.isEmpty()) {
+                overrides.putIfAbsent(
+                        selectedRepositories.getFirst().getAlias(),
+                        createRunValidator.normalizeBranch(legacyTargetBranch)
+                );
+            }
         }
         Map<String, String> effectiveBranches = new HashMap<>();
         for (ProjectRepositoryEntity repository : selectedRepositories) {

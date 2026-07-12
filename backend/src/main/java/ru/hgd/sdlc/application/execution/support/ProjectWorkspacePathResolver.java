@@ -43,6 +43,43 @@ public class ProjectWorkspacePathResolver {
         if (multirepoResolution != null) {
             return multirepoResolution;
         }
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService == null
+                ? List.of()
+                : runRepositoryWorkspaceService.repositoriesForRun(run);
+        if (repositories.size() > 1) {
+            int slash = normalizedInput.indexOf('/');
+            if (slash > 0) {
+                throw violation("Project path repository alias is not selected: " + normalizedInput.substring(0, slash));
+            }
+            throw violation("Project path must include repository alias: " + rawPath);
+        }
+        if (repositories.size() == 1) {
+            RunRepositoryWorkspace repository = repositories.getFirst();
+            String aliasPrefix = repository.alias() + "/";
+            boolean explicitSelectedAlias = normalizedInput.equals(repository.alias())
+                    || normalizedInput.startsWith(aliasPrefix);
+            String repoRelativeRaw = explicitSelectedAlias
+                    ? (normalizedInput.equals(repository.alias()) ? "" : normalizedInput.substring(aliasPrefix.length()))
+                    : normalizedInput;
+            String repoRelative = normalizeRelativePath(repoRelativeRaw, rawPath);
+            if (repoRelative.isBlank()) {
+                throw violation("Project path must point inside repository " + repository.alias() + ": " + rawPath);
+            }
+            Path absolute = repository.root().resolve(repoRelative).normalize();
+            if (!absolute.startsWith(repository.root())) {
+                throw violation("Path escapes repository root: " + rawPath);
+            }
+            return new ProjectWorkspacePathResolution(
+                    rawPath,
+                    repository.alias() + "/" + repoRelative,
+                    repository.alias(),
+                    repository.root(),
+                    repoRelative,
+                    absolute,
+                    explicitSelectedAlias,
+                    glob
+            );
+        }
         boolean explicitMain = normalizedInput.equals(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG)
                 || normalizedInput.startsWith(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/");
         String repoRelativeRaw = explicitMain

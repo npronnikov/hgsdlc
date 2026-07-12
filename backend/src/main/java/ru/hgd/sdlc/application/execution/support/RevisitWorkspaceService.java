@@ -212,11 +212,14 @@ public class RevisitWorkspaceService {
             String targetNodeId
     ) {
         List<java.util.Map<String, Object>> result = new ArrayList<>();
-        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+        List<RunRepositoryWorkspace> runRepositories = repositoriesForRun(run);
+        for (RunRepositoryWorkspace repository : runRepositories) {
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             ensureOperationRoot(repositoryOperationRoot);
             String checkpointRef = checkpointRefFor(run, targetExecution, repository, primaryCheckpointRef);
-            String restoreTarget = repository.primary() ? primaryPreAttemptSha : checkpointRef;
+            String restoreTarget = repository.alias().equals(runRepositories.getFirst().alias())
+                    ? primaryPreAttemptSha
+                    : checkpointRef;
             cleanUntrackedProjectFiles(
                     run,
                     restoreTarget,
@@ -255,8 +258,7 @@ public class RevisitWorkspaceService {
                 null,
                 run.getTargetBranch(),
                 run.getWorkBranch(),
-                run.getBaseHeadSha(),
-                true
+                run.getBaseHeadSha()
         ));
     }
 
@@ -266,7 +268,8 @@ public class RevisitWorkspaceService {
             RunRepositoryWorkspace repository,
             String primaryCheckpointRef
     ) {
-        if (repository.primary() && TextUtil.trimToNull(primaryCheckpointRef) != null) {
+        RunRepositoryWorkspace defaultRepository = repositoriesForRun(run).getFirst();
+        if (repository.alias().equals(defaultRepository.alias()) && TextUtil.trimToNull(primaryCheckpointRef) != null) {
             return primaryCheckpointRef;
         }
         return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()

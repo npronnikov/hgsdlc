@@ -3586,6 +3586,18 @@ body {
   white-space: nowrap;
 }
 
+.run-launch-flow-alias-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.run-launch-flow-alias-status {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .run-launch-repository-branch-tag.ant-tag {
   margin: 0;
   border-color: var(--border-strong);

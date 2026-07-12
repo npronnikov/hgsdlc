@@ -27,7 +27,7 @@ public class RunRepositoryWorkspaceService {
 
     public List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        var repositories = runRepositoryRepository.findByRunIdOrderByPrimaryDescAliasAsc(run.getId());
+        var repositories = runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId());
         if (repositories.isEmpty()) {
             String repoUrl = run.getProjectId() == null
                     ? null
@@ -41,8 +41,7 @@ public class RunRepositoryWorkspaceService {
                     repoUrl,
                     run.getTargetBranch(),
                     run.getWorkBranch(),
-                    run.getBaseHeadSha(),
-                    true
+                    run.getBaseHeadSha()
             ));
         }
         return repositories.stream()
@@ -53,8 +52,7 @@ public class RunRepositoryWorkspaceService {
                         repo.getRepoUrl(),
                         repo.getTargetBranch(),
                         repo.getWorkBranch(),
-                        repo.getBaseHeadSha(),
-                        repo.isPrimaryRepo()
+                        repo.getBaseHeadSha()
                 ))
                 .toList();
     }

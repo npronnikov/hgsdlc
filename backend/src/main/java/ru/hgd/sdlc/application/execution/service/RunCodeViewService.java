@@ -514,8 +514,7 @@ public class RunCodeViewService {
                 null,
                 run.getTargetBranch(),
                 run.getWorkBranch(),
-                run.getBaseHeadSha(),
-                true
+                run.getBaseHeadSha()
         ));
     }
 
@@ -537,14 +536,15 @@ public class RunCodeViewService {
                 return new RepositoryPath(repository, normalized.substring(slash + 1), true);
             }
         }
-        RunRepositoryWorkspace primary = repositories.stream()
-                .filter(RunRepositoryWorkspace::primary)
-                .findFirst()
-                .orElse(repositories.getFirst());
-        return new RepositoryPath(primary, normalized, false);
+        return new RepositoryPath(repositories.getFirst(), normalized, false);
     }
 
     private boolean isWorkspaceReady(RunEntity run) {
+        if (runRepositoryWorkspaceService != null) {
+            return repositoriesForRun(run).stream()
+                    .anyMatch(repository -> workspacePort.exists(repository.root())
+                            && workspacePort.exists(repository.root().resolve(".git")));
+        }
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         return workspacePort.exists(projectRoot) && workspacePort.exists(projectRoot.resolve(".git"));
     }

@@ -182,8 +182,8 @@ class GateApproveCommitServiceTest {
                 "step", Map.of()
         ));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(
-                new RunRepositoryWorkspace(runId, "main", mainRoot, "https://example.com/main.git", "main", "work/demo", null, true),
-                new RunRepositoryWorkspace(runId, "frontend", frontendRoot, "https://example.com/frontend.git", "main", "work/demo", null, false)
+                new RunRepositoryWorkspace(runId, "main", mainRoot, "https://example.com/main.git", "main", "work/demo", null),
+                new RunRepositoryWorkspace(runId, "frontend", frontendRoot, "https://example.com/frontend.git", "main", "work/demo", null)
         ));
         Mockito.when(gitCommandRunner.runGitCommand(
                 Mockito.eq(runId),
@@ -277,8 +277,8 @@ class GateApproveCommitServiceTest {
                 "step", Map.of()
         ));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(
-                new RunRepositoryWorkspace(runId, "main", mainRoot, "https://example.com/main.git", "main", "work/demo", null, true),
-                new RunRepositoryWorkspace(runId, "frontend", frontendRoot, "https://example.com/frontend.git", "main", "work/demo", null, false)
+                new RunRepositoryWorkspace(runId, "main", mainRoot, "https://example.com/main.git", "main", "work/demo", null),
+                new RunRepositoryWorkspace(runId, "frontend", frontendRoot, "https://example.com/frontend.git", "main", "work/demo", null)
         ));
         Mockito.when(gitCommandRunner.runGitCommand(
                 Mockito.eq(runId),

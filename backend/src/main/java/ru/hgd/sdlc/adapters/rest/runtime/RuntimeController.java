@@ -491,6 +491,7 @@ public class RuntimeController {
             @JsonProperty("debug_mode") Boolean debugMode,
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {}
 
@@ -508,6 +509,7 @@ public class RuntimeController {
             @JsonProperty("debug_mode") Boolean debugMode,
             @JsonProperty("repository_aliases") List<String> repositoryAliases,
             @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {}
 
@@ -575,6 +577,7 @@ public class RuntimeController {
                 request.debugMode(),
                 request.repositoryAliases(),
                 request.repositoryAliasMapping(),
+                request.flowRepositoryAlias(),
                 request.repositoryBranchOverrides()
         );
     }

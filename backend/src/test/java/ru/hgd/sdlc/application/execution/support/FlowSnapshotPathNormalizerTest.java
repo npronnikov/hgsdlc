@@ -69,6 +69,63 @@ class FlowSnapshotPathNormalizerTest {
     }
 
     @Test
+    void singleRepositorySnapshotUsesSelectedRepositoryAlias() {
+        FlowModel flow = FlowModel.builder()
+                .multirepository(false)
+                .nodes(List.of(NodeModel.builder()
+                        .id("ai")
+                        .expectedMutations(List.of(PathRequirement.builder()
+                                .scope("project")
+                                .path("src/App.java")
+                                .build()))
+                        .build()))
+                .build();
+
+        normalizer.normalize(flow, "hgsdlc");
+
+        Assertions.assertEquals(
+                "hgsdlc/src/App.java",
+                flow.getNodes().getFirst().getExpectedMutations().getFirst().getPath()
+        );
+    }
+
+    @Test
+    void singleRepositorySnapshotDoesNotDoublePrefixSelectedAlias() {
+        PathRequirement producedArtifact = PathRequirement.builder()
+                .scope("project")
+                .path("hgsdlc/docs/input.md")
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .nodes(List.of(NodeModel.builder()
+                        .id("draft")
+                        .producedArtifacts(List.of(producedArtifact))
+                        .build()))
+                .build();
+
+        normalizer.normalize(flowModel, "hgsdlc");
+
+        Assertions.assertEquals("hgsdlc/docs/input.md", producedArtifact.getPath());
+    }
+
+    @Test
+    void singleRepositorySnapshotRewritesLegacyMainPrefixToSelectedAlias() {
+        PathRequirement producedArtifact = PathRequirement.builder()
+                .scope("project")
+                .path("main/docs/input.md")
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .nodes(List.of(NodeModel.builder()
+                        .id("draft")
+                        .producedArtifacts(List.of(producedArtifact))
+                        .build()))
+                .build();
+
+        normalizer.normalize(flowModel, "hgsdlc");
+
+        Assertions.assertEquals("hgsdlc/docs/input.md", producedArtifact.getPath());
+    }
+
+    @Test
     void multirepositorySnapshotKeepsWorkspaceRelativeProjectPaths() {
         PathRequirement producedArtifact = PathRequirement.builder()
                 .scope("project")

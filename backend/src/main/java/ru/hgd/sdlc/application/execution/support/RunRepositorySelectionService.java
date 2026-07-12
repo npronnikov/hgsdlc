@@ -3,12 +3,11 @@ package ru.hgd.sdlc.application.execution.support;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
-import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
+import java.util.LinkedHashSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -22,19 +21,29 @@ public class RunRepositorySelectionService {
     }
 
     public List<ProjectRepositoryEntity> resolveSelectedRepositories(UUID projectId, List<String> requestedAliases) {
-        List<ProjectRepositoryEntity> all = projectRepositoryRefRepository.findByProjectIdOrderByPrimaryDescAliasAsc(projectId);
+        List<ProjectRepositoryEntity> all = projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(projectId);
         Map<String, ProjectRepositoryEntity> byAlias = all.stream()
                 .collect(Collectors.toMap(ProjectRepositoryEntity::getAlias, Function.identity()));
-        TreeSet<String> selected = new TreeSet<>(requestedAliases == null ? List.of() : requestedAliases);
-        selected.add(RepositoryAlias.PRIMARY);
+        LinkedHashSet<String> selected = new LinkedHashSet<>();
+        if (requestedAliases != null) {
+            for (String requestedAlias : requestedAliases) {
+                selected.add(String.valueOf(requestedAlias).trim());
+            }
+        }
+        if (selected.isEmpty() && all.size() == 1) {
+            selected.add(all.getFirst().getAlias());
+        }
+        if (selected.isEmpty()) {
+            throw new ValidationException("repository_aliases must select at least one repository");
+        }
         for (String alias : selected) {
-            RepositoryAlias.requireValid(alias);
+            ru.hgd.sdlc.domain.project.RepositoryAlias.requireValid(alias);
             if (!byAlias.containsKey(alias)) {
                 throw new ValidationException("project repository alias not found: " + alias);
             }
         }
-        return all.stream()
-                .filter(repo -> selected.contains(repo.getAlias()))
+        return selected.stream()
+                .map(byAlias::get)
                 .toList();
     }
 }

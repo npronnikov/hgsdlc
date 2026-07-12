@@ -42,7 +42,6 @@ export function repositoryAliasOptions(project) {
   return projectRepositories(project).map((repository) => ({
     value: repository.alias,
     label: repository.alias,
-    disabled: repository.alias === MAIN_REPOSITORY_ALIAS,
   }));
 }
 
@@ -50,22 +49,31 @@ export function repositoryAliases(project) {
   return projectRepositories(project).map((repository) => repository.alias);
 }
 
-export function buildRepositoryLaunchPayload({ flow, project, aliases, repositoryAliasMapping }) {
+export function buildRepositoryLaunchPayload({
+  flow,
+  project,
+  aliases,
+  repositoryAliasMapping,
+  flowRepositoryAlias,
+}) {
+  const selectedAliases = (Array.isArray(aliases) ? aliases : [])
+    .map((alias) => String(alias || '').trim())
+    .filter(Boolean);
   if (!isMultirepositoryFlow(flow)) {
-    return {};
+    const payload = selectedAliases.length > 0 ? { repository_aliases: selectedAliases } : {};
+    const normalizedFlowRepositoryAlias = String(flowRepositoryAlias || '').trim();
+    if (normalizedFlowRepositoryAlias) {
+      payload.flow_repository_alias = normalizedFlowRepositoryAlias;
+    }
+    return payload;
   }
   const availableAliases = new Set(repositoryAliases(project));
   const flowAliases = extractFlowRepositoryAliases(flow);
   const defaultAliases = flowAliases.length > 0
-    ? [MAIN_REPOSITORY_ALIAS, ...flowAliases]
+    ? flowAliases
     : repositoryAliases(project);
-  const selectedAliases = (Array.isArray(aliases) && aliases.length > 0 ? aliases : defaultAliases)
-    .map((alias) => String(alias || '').trim())
-    .filter((alias) => alias && availableAliases.has(alias));
-  const normalizedAliases = selectedAliases.includes(MAIN_REPOSITORY_ALIAS)
-    ? selectedAliases
-    : [MAIN_REPOSITORY_ALIAS, ...selectedAliases];
-  const uniqueAliases = Array.from(new Set(normalizedAliases));
+  const uniqueAliases = Array.from(new Set((selectedAliases.length > 0 ? selectedAliases : defaultAliases)
+    .filter((alias) => availableAliases.has(alias))));
   const mapping = repositoryAliasMapping
     || buildRepositoryAliasMapping({ flowAliases, selectedAliases: uniqueAliases })
     || {};

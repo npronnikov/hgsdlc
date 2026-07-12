@@ -97,15 +97,12 @@ public class RunWorkspaceBootstrap {
                         project == null ? null : project.getRepoUrl(),
                         run.getTargetBranch(),
                         run.getWorkBranch(),
-                        run.getBaseHeadSha(),
-                        true
+                        run.getBaseHeadSha()
                 ))
                 : runRepositoryWorkspaceService.repositoriesForRun(run);
-        Path projectRoot = repositories.stream()
-                .filter(RunRepositoryWorkspace::primary)
-                .findFirst()
-                .map(RunRepositoryWorkspace::root)
-                .orElseGet(() -> runWorkspacePaths.resolvePrimaryRepositoryRoot(run));
+        Path projectRoot = repositories.isEmpty()
+                ? runWorkspacePaths.resolvePrimaryRepositoryRoot(run)
+                : repositories.getFirst().root();
 
         List<Map<String, Object>> checkoutDetails = new ArrayList<>();
         boolean anyCheckoutNeeded = repositories.stream()
@@ -141,7 +138,7 @@ public class RunWorkspaceBootstrap {
                 runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.alias(), baseHeadSha);
                 // Capture the run diff baseline: HEAD right after the work branch is prepared,
                 // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
-                if (repository.primary()) {
+                if (repository.alias().equals(repositories.getFirst().alias())) {
                     runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
                 }
                 checkoutDetails.add(jsonPayloads.mapOf(

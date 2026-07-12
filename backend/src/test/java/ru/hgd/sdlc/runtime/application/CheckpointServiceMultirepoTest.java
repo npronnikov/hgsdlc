@@ -61,8 +61,8 @@ class CheckpointServiceMultirepoTest {
                 .status(NodeExecutionStatus.RUNNING)
                 .startedAt(Instant.parse("2026-07-11T12:00:00Z"))
                 .build();
-        RunRepositoryWorkspace main = repository(run, "main", true);
-        RunRepositoryWorkspace frontend = repository(run, "frontend", false);
+        RunRepositoryWorkspace main = repository(run, "main");
+        RunRepositoryWorkspace frontend = repository(run, "frontend");
 
         Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
         Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
@@ -113,7 +113,7 @@ class CheckpointServiceMultirepoTest {
         return new CommandResult(0, stdout, "", "stdout", "stderr");
     }
 
-    private RunRepositoryWorkspace repository(RunEntity run, String alias, boolean primary) {
+    private RunRepositoryWorkspace repository(RunEntity run, String alias) {
         return new RunRepositoryWorkspace(
                 run.getId(),
                 alias,
@@ -121,8 +121,7 @@ class CheckpointServiceMultirepoTest {
                 "https://example.com/" + alias + ".git",
                 "main",
                 "codex/test",
-                null,
-                primary
+                null
         );
     }
 }

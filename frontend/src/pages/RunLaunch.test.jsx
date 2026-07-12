@@ -11,6 +11,14 @@ vi.mock('../api/request.js', () => ({
   apiRequest: vi.fn(),
 }));
 
+vi.mock('../ui/notifications.js', () => ({
+  message: {
+    success: vi.fn(),
+    error: vi.fn(),
+    errorFrom: vi.fn(),
+  },
+}));
+
 vi.mock('../components/HeaderActionsPortal.jsx', () => ({
   default: ({ children }) => <>{children}</>,
 }));
@@ -51,37 +59,6 @@ const multirepoProject = {
   ],
 };
 
-const remappedProject = {
-  id: 'project-remapped',
-  name: 'Remapped Platform',
-  status: 'active',
-  repo_url: 'https://example.com/main.git',
-  default_branch: 'main',
-  repositories: [
-    {
-      id: 'repo-main',
-      alias: 'main',
-      repo_url: 'https://example.com/main.git',
-      default_branch: 'main',
-      primary: true,
-    },
-    {
-      id: 'repo-api',
-      alias: 'api',
-      repo_url: 'https://example.com/api.git',
-      default_branch: 'develop',
-      primary: false,
-    },
-    {
-      id: 'repo-ui',
-      alias: 'ui',
-      repo_url: 'https://example.com/ui.git',
-      default_branch: 'main',
-      primary: false,
-    },
-  ],
-};
-
 const monorepoProject = {
   id: 'project-single',
   name: 'Core',
@@ -95,6 +72,34 @@ const monorepoProject = {
       repo_url: 'https://example.com/core.git',
       default_branch: 'trunk',
       primary: true,
+    },
+  ],
+};
+
+const remappedProject = {
+  id: 'project-remapped',
+  name: 'Remapped Platform',
+  status: 'active',
+  repo_url: 'https://example.com/back.git',
+  default_branch: 'main',
+  repositories: [
+    {
+      id: 'repo-back',
+      alias: 'back',
+      repo_url: 'https://example.com/back.git',
+      default_branch: 'main',
+    },
+    {
+      id: 'repo-front',
+      alias: 'front',
+      repo_url: 'https://example.com/front.git',
+      default_branch: 'develop',
+    },
+    {
+      id: 'repo-docs',
+      alias: 'docs',
+      repo_url: 'https://example.com/docs.git',
+      default_branch: 'main',
     },
   ],
 };
@@ -133,21 +138,39 @@ nodes:
         path: frontend:src/App.jsx
 `;
 
+const singleRepoFlowYaml = `
+id: flow-single
+version: "1.0"
+canonical_name: single@1.0
+title: Single
+start_node_id: ai
+multirepository: false
+nodes:
+  - id: ai
+    title: AI
+    type: ai
+    expected_mutations:
+      - scope: project
+        path: src/App.java
+`;
+
 describe('RunLaunch multirepository selection', () => {
-  function mockLaunchData({ project = multirepoProject, flowYaml = multirepoFlowYaml } = {}) {
+  function mockLaunchData({ project = multirepoProject, flowYaml = multirepoFlowYaml, flows } = {}) {
+    const flowList = flows || [{
+      flow_id: 'flow-1',
+      canonical_name: 'multi@1.0',
+      status: 'published',
+      lifecycle_status: 'active',
+      coding_agent: 'qwen',
+      multirepository: true,
+      flow_yaml: flowYaml,
+    }];
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
         return [project];
       }
       if (path === '/flows') {
-        return [{
-          flow_id: 'flow-1',
-          canonical_name: 'multi@1.0',
-          status: 'published',
-          lifecycle_status: 'active',
-          coding_agent: 'qwen',
-          multirepository: true,
-        }];
+        return flowList.map(({ flow_yaml: _, ...summary }) => summary);
       }
       if (path === '/settings/runtime') {
         return { coding_agent: 'qwen' };
@@ -163,11 +186,19 @@ describe('RunLaunch multirepository selection', () => {
         };
       }
       if (path === '/flows/flow-1') {
-        return {
+        return flowList.find((flow) => flow.flow_id === 'flow-1') || {
           flow_id: 'flow-1',
           canonical_name: 'multi@1.0',
           multirepository: true,
           flow_yaml: flowYaml,
+        };
+      }
+      if (path === '/flows/flow-single') {
+        return flowList.find((flow) => flow.flow_id === 'flow-single') || {
+          flow_id: 'flow-single',
+          canonical_name: 'single@1.0',
+          multirepository: false,
+          flow_yaml: singleRepoFlowYaml,
         };
       }
       if (path === '/runs') {
@@ -195,9 +226,9 @@ describe('RunLaunch multirepository selection', () => {
     expect((await screen.findAllByText('repo alias', {}, { timeout: 1000 })).length).toBeGreaterThan(0);
     expect((await screen.findAllByText('branch', {}, { timeout: 1000 })).length).toBeGreaterThan(0);
     expect(screen.getAllByText('main').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('develop').length).toBeGreaterThan(0);
-    expect(screen.getByText('main -> main')).toBeInTheDocument();
-    expect(screen.getByText('api -> develop')).toBeInTheDocument();
+    const repositorySummary = screen.getByLabelText('Selected repository branches');
+    expect(within(repositorySummary).getAllByText('main').length).toBeGreaterThan(0);
+    expect(within(repositorySummary).queryByText('api')).not.toBeInTheDocument();
   });
 
   it('uses compact project-card styling for repository details', async () => {
@@ -218,7 +249,7 @@ describe('RunLaunch multirepository selection', () => {
 
     await user.click(screen.getByRole('button', { name: /Branch overrides/i }));
 
-    expect(screen.getByLabelText("Checkout branch override for repo 'api'")).toBeInTheDocument();
+    expect(screen.getByLabelText("Checkout branch override for repo 'main'")).toBeInTheDocument();
   });
 
   it('offers branch overrides for monorepo projects from the hidden section', async () => {
@@ -230,7 +261,7 @@ describe('RunLaunch multirepository selection', () => {
     const repositoriesItem = screen.getByText('Repositories to be used for this launch').closest('.ant-form-item');
     expect(repositoriesItem).toBeTruthy();
     expect(repositoriesItem.querySelector('.ant-select-multiple')).toBeNull();
-    expect(within(repositoriesItem).getByText('main -> trunk')).toBeInTheDocument();
+    expect(within(repositoriesItem).getByText('repo:main->branch(trunk)')).toBeInTheDocument();
     expect(screen.queryByLabelText("Checkout branch override for repo 'main'")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Branch overrides/i }));
@@ -284,8 +315,8 @@ describe('RunLaunch multirepository selection', () => {
     });
     const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
     const payload = JSON.parse(createCall[1].body);
-    expect(payload.repository_aliases).toEqual(['main', 'api']);
-    expect(payload.repository_alias_mapping).toEqual({ api: 'api' });
+    expect(payload.repository_aliases).toEqual(['main']);
+    expect(payload.repository_alias_mapping).toEqual({ api: 'main' });
     expect(payload.target_branch).toBeUndefined();
   });
 
@@ -299,7 +330,7 @@ describe('RunLaunch multirepository selection', () => {
     await user.click(await screen.findByText('multi@1.0'));
 
     await user.click(screen.getByRole('button', { name: /Branch overrides/i }));
-    await user.type(await screen.findByLabelText("Checkout branch override for repo 'api'"), 'release/api');
+    await user.type(await screen.findByLabelText("Checkout branch override for repo 'main'"), 'release/main');
     await user.type(screen.getByLabelText('Feature request'), 'Update API service');
     await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /Launch/i }));
@@ -312,10 +343,10 @@ describe('RunLaunch multirepository selection', () => {
     });
     const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
     const payload = JSON.parse(createCall[1].body);
-    expect(payload.repository_branch_overrides).toEqual({ api: 'release/api' });
+    expect(payload.repository_branch_overrides).toEqual({ main: 'release/main' });
   });
 
-  it('requires explicit repository mapping when flow aliases differ from selected aliases', async () => {
+  it('maps multirepo flow aliases to selected project aliases by position', async () => {
     const user = userEvent.setup();
     mockLaunchData({ project: remappedProject, flowYaml: remappedFlowYaml });
     renderPage();
@@ -329,9 +360,96 @@ describe('RunLaunch multirepository selection', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: /Launch/i }));
 
-    expect(await screen.findByText('Map flow repositories')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^OK$/i }));
-
-    expect(apiRequest.mock.calls.some(([path]) => path === '/runs')).toBe(false);
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/runs', expect.objectContaining({
+        method: 'POST',
+        body: expect.any(String),
+      }));
+    });
+    const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
+    const payload = JSON.parse(createCall[1].body);
+    expect(payload.repository_aliases).toEqual(['back', 'front']);
+    expect(payload.repository_alias_mapping).toEqual({
+      backend: 'back',
+      frontend: 'front',
+    });
   });
+
+  it('launches a single-repository flow on a multirepo project with selected checkout repositories and one flow alias', async () => {
+    const user = userEvent.setup();
+    mockLaunchData({
+      flows: [
+        {
+          flow_id: 'flow-1',
+          canonical_name: 'multi@1.0',
+          status: 'published',
+          lifecycle_status: 'active',
+          coding_agent: 'qwen',
+          multirepository: true,
+          flow_yaml: multirepoFlowYaml,
+        },
+        {
+          flow_id: 'flow-single',
+          canonical_name: 'single@1.0',
+          status: 'published',
+          lifecycle_status: 'active',
+          coding_agent: 'qwen',
+          multirepository: false,
+          flow_yaml: singleRepoFlowYaml,
+        },
+      ],
+    });
+    renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('single@1.0'));
+
+    const repositoriesItem = screen.getByText('Repositories to be used for this launch').closest('.ant-form-item');
+    expect(repositoriesItem.querySelector('.ant-select-multiple')).toBeTruthy();
+    fireEvent.mouseDown(within(repositoriesItem).getByRole('combobox'));
+    const apiOption = (await screen.findAllByText('api'))
+      .find((element) => element.closest('.ant-select-item-option'));
+    fireEvent.click(apiOption.closest('.ant-select-item-option'));
+    await user.click(screen.getByLabelText('Use api as flow alias'));
+
+    const repositorySummary = screen.getByLabelText('Selected repository branches');
+    const projectArtifactsStatus = within(repositorySummary).getByText('project artifacts');
+    const contextOnlyStatus = within(repositorySummary).getByText('context only');
+    expect(projectArtifactsStatus).toHaveClass('mono', 'run-launch-repository-value');
+    expect(contextOnlyStatus).toHaveClass('mono', 'run-launch-repository-value');
+
+    await user.type(screen.getByLabelText('Feature request'), 'Update API service');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: /Launch/i }));
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/runs', expect.objectContaining({
+        method: 'POST',
+        body: expect.any(String),
+      }));
+    });
+    const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
+    const payload = JSON.parse(createCall[1].body);
+    expect(payload.repository_aliases).toEqual(['main', 'api']);
+    expect(payload.flow_repository_alias).toEqual('api');
+    expect(payload.repository_alias_mapping).toBeUndefined();
+  });
+
+  it('blocks multirepo flows for single-repository projects with an inline alert', async () => {
+    const user = userEvent.setup();
+    mockLaunchData({ project: monorepoProject });
+    renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('multi@1.0'));
+
+    expect(await screen.findByText('Multirepository flows require a multirepository project.')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Feature request'), 'Update API service');
+    expect(screen.getByRole('button', { name: /Launch/i })).toBeDisabled();
+  });
+
 });

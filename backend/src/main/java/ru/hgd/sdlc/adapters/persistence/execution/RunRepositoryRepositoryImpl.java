@@ -20,8 +20,8 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
     }
 
     @Override
-    public List<RunRepositoryEntity> findByRunIdOrderByPrimaryDescAliasAsc(UUID runId) {
-        return repository.findByRunIdOrderByPrimaryRepoDescAliasAsc(runId);
+    public List<RunRepositoryEntity> findByRunIdOrderBySelectionOrderAscAliasAsc(UUID runId) {
+        return repository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
     }
 
     @Override

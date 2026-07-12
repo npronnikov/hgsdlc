@@ -14,7 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface RunRepositoryJpaRepository extends JpaRepository<RunRepositoryEntity, UUID> {
-    List<RunRepositoryEntity> findByRunIdOrderByPrimaryRepoDescAliasAsc(UUID runId);
+    List<RunRepositoryEntity> findByRunIdOrderBySelectionOrderAscAliasAsc(UUID runId);
 
     Optional<RunRepositoryEntity> findByRunIdAndAlias(UUID runId, String alias);
 

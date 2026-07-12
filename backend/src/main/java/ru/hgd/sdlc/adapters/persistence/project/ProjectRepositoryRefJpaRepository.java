@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface ProjectRepositoryRefJpaRepository extends JpaRepository<ProjectRepositoryEntity, UUID> {
-    List<ProjectRepositoryEntity> findByProjectIdOrderByPrimaryRepoDescAliasAsc(UUID projectId);
+    List<ProjectRepositoryEntity> findByProjectIdOrderByAliasAsc(UUID projectId);
 
     Optional<ProjectRepositoryEntity> findByProjectIdAndAlias(UUID projectId, String alias);
 

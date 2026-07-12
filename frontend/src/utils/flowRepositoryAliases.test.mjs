@@ -22,7 +22,7 @@ describe('flow repository aliases', () => {
       }],
     };
 
-    assert.deepEqual(extractFlowRepositoryAliases(flow), ['backend', 'docs', 'frontend']);
+    assert.deepEqual(extractFlowRepositoryAliases(flow), ['docs', 'backend', 'frontend']);
   });
 
   it('returns empty aliases for single repository flows', () => {
@@ -39,12 +39,24 @@ describe('flow repository aliases', () => {
   it('builds identity mapping when flow and project aliases match', () => {
     const mapping = buildRepositoryAliasMapping({
       flowAliases: ['backend', 'frontend'],
-      selectedAliases: ['main', 'backend', 'frontend'],
+      selectedAliases: ['backend', 'frontend'],
     });
 
     assert.deepEqual(mapping, {
       backend: 'backend',
       frontend: 'frontend',
+    });
+  });
+
+  it('builds positional mapping from flow aliases to selected project aliases', () => {
+    const mapping = buildRepositoryAliasMapping({
+      flowAliases: ['backend', 'frontend'],
+      selectedAliases: ['api', 'ui', 'docs'],
+    });
+
+    assert.deepEqual(mapping, {
+      backend: 'api',
+      frontend: 'ui',
     });
   });
 
@@ -56,8 +68,8 @@ describe('flow repository aliases', () => {
     });
 
     assert.equal(state.launchable, true);
-    assert.deepEqual(state.effectiveMapping, { backend: 'backend' });
-    assert.deepEqual(state.contextOnlyAliases, ['docs']);
+    assert.deepEqual(state.effectiveMapping, { backend: 'main' });
+    assert.deepEqual(state.contextOnlyAliases, ['backend', 'docs']);
     assert.deepEqual(state.missingFlowAliases, []);
   });
 
@@ -68,10 +80,10 @@ describe('flow repository aliases', () => {
       mapping: {},
     });
 
-    assert.equal(state.launchable, false);
-    assert.deepEqual(state.effectiveMapping, {});
-    assert.deepEqual(state.missingFlowAliases, ['backend', 'frontend']);
-    assert.deepEqual(state.contextOnlyAliases, ['api', 'ui']);
+    assert.equal(state.launchable, true);
+    assert.deepEqual(state.effectiveMapping, { backend: 'main', frontend: 'api' });
+    assert.deepEqual(state.missingFlowAliases, []);
+    assert.deepEqual(state.contextOnlyAliases, ['ui']);
   });
 
   it('accepts explicit mapping and leaves unmapped selected repositories as context only', () => {
@@ -83,7 +95,7 @@ describe('flow repository aliases', () => {
 
     assert.equal(state.launchable, true);
     assert.deepEqual(state.effectiveMapping, { backend: 'api' });
-    assert.deepEqual(state.contextOnlyAliases, ['docs']);
+    assert.deepEqual(state.contextOnlyAliases, ['main', 'docs']);
     assert.deepEqual(state.missingFlowAliases, []);
   });
 
@@ -122,7 +134,59 @@ nodes:
 
     assert.deepEqual(payload, {
       repository_aliases: ['main', 'api'],
-      repository_alias_mapping: { api: 'api' },
+      repository_alias_mapping: { api: 'main' },
+    });
+  });
+
+  it('does not force main for multirepo launch payload', () => {
+    const flow = {
+      multirepository: true,
+      nodes: [
+        { id: 'ai', expected_mutations: [{ scope: 'project', path: 'api:src/App.java' }] },
+      ],
+    };
+    const project = {
+      repositories: [
+        { alias: 'hgsdlc', repo_url: 'git@example.com:org/hgsdlc.git', default_branch: 'main' },
+        { alias: 'api', repo_url: 'git@example.com:org/api.git', default_branch: 'main' },
+      ],
+    };
+
+    const payload = buildRepositoryLaunchPayload({
+      flow,
+      project,
+      aliases: ['api'],
+      repositoryAliasMapping: { api: 'api' },
+    });
+
+    assert.deepEqual(payload.repository_aliases, ['api']);
+    assert.deepEqual(payload.repository_alias_mapping, { api: 'api' });
+  });
+
+  it('builds single-flow launch payload with multiple checkout aliases and one flow repository alias', () => {
+    const flow = {
+      multirepository: false,
+      nodes: [
+        { id: 'ai', expected_mutations: [{ scope: 'project', path: 'src/App.java' }] },
+      ],
+    };
+    const project = {
+      repositories: [
+        { alias: 'back', repo_url: 'git@example.com:org/back.git', default_branch: 'main' },
+        { alias: 'front', repo_url: 'git@example.com:org/front.git', default_branch: 'main' },
+      ],
+    };
+
+    const payload = buildRepositoryLaunchPayload({
+      flow,
+      project,
+      aliases: ['back', 'front'],
+      flowRepositoryAlias: 'front',
+    });
+
+    assert.deepEqual(payload, {
+      repository_aliases: ['back', 'front'],
+      flow_repository_alias: 'front',
     });
   });
 });

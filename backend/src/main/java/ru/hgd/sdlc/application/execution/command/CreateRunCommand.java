@@ -23,6 +23,7 @@ public record CreateRunCommand(
         Instant scheduledFor,
         List<String> repositoryAliases,
         Map<String, String> repositoryAliasMapping,
+        String flowRepositoryAlias,
         Map<String, String> repositoryBranchOverrides
 ) {
     public CreateRunCommand(
@@ -60,6 +61,7 @@ public record CreateRunCommand(
                 scheduledFor,
                 List.of(),
                 Map.of(),
+                null,
                 Map.of()
         );
     }
@@ -98,6 +100,7 @@ public record CreateRunCommand(
                 scheduledFor,
                 List.of(),
                 Map.of(),
+                null,
                 Map.of()
         );
     }
@@ -134,6 +137,7 @@ public record CreateRunCommand(
                 null,
                 List.of(),
                 Map.of(),
+                null,
                 Map.of()
         );
     }
@@ -169,6 +173,7 @@ public record CreateRunCommand(
                 null,
                 List.of(),
                 Map.of(),
+                null,
                 Map.of()
         );
     }
@@ -203,7 +208,51 @@ public record CreateRunCommand(
                 null,
                 List.of(),
                 Map.of(),
+                null,
                 Map.of()
+        );
+    }
+
+    public CreateRunCommand(
+            UUID projectId,
+            String targetBranch,
+            String flowCanonicalName,
+            String featureRequest,
+            String launchSource,
+            String aiSessionMode,
+            String publishMode,
+            String gateMode,
+            String workBranch,
+            String prCommitStrategy,
+            Map<String, Object> env,
+            List<RunOutboundHookEntry> outboundHooks,
+            Boolean debugMode,
+            UUID scheduleId,
+            Instant scheduledFor,
+            List<String> repositoryAliases,
+            Map<String, String> repositoryAliasMapping,
+            Map<String, String> repositoryBranchOverrides
+    ) {
+        this(
+                projectId,
+                targetBranch,
+                flowCanonicalName,
+                featureRequest,
+                launchSource,
+                aiSessionMode,
+                publishMode,
+                gateMode,
+                workBranch,
+                prCommitStrategy,
+                env,
+                outboundHooks,
+                debugMode,
+                scheduleId,
+                scheduledFor,
+                repositoryAliases,
+                repositoryAliasMapping,
+                null,
+                repositoryBranchOverrides
         );
     }
 
@@ -211,6 +260,7 @@ public record CreateRunCommand(
         outboundHooks = outboundHooks == null ? List.of() : List.copyOf(outboundHooks);
         repositoryAliases = repositoryAliases == null ? List.of() : List.copyOf(repositoryAliases);
         repositoryAliasMapping = repositoryAliasMapping == null ? Map.of() : Map.copyOf(repositoryAliasMapping);
+        flowRepositoryAlias = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(flowRepositoryAlias);
         repositoryBranchOverrides = repositoryBranchOverrides == null ? Map.of() : Map.copyOf(repositoryBranchOverrides);
     }
 }

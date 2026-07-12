@@ -57,8 +57,8 @@ class RevisitWorkspaceServiceTest {
                 .checkpointRef("refs/hgdlc/checkpoints/" + run.getId() + "/draft/main/base")
                 .startedAt(Instant.parse("2026-07-11T12:00:00Z"))
                 .build();
-        RunRepositoryWorkspace main = repository(run, "main", true);
-        RunRepositoryWorkspace frontend = repository(run, "frontend", false);
+        RunRepositoryWorkspace main = repository(run, "main");
+        RunRepositoryWorkspace frontend = repository(run, "frontend");
 
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), "draft"))
                 .thenReturn(Optional.of(target));
@@ -95,7 +95,7 @@ class RevisitWorkspaceServiceTest {
                 Mockito.eq(run.getId()), Mockito.anyList(), Mockito.eq(frontend.root()), Mockito.any(), Mockito.any());
     }
 
-    private RunRepositoryWorkspace repository(RunEntity run, String alias, boolean primary) {
+    private RunRepositoryWorkspace repository(RunEntity run, String alias) {
         return new RunRepositoryWorkspace(
                 run.getId(),
                 alias,
@@ -103,8 +103,7 @@ class RevisitWorkspaceServiceTest {
                 "https://example.com/" + alias + ".git",
                 "main",
                 "codex/test",
-                null,
-                primary
+                null
         );
     }
 }

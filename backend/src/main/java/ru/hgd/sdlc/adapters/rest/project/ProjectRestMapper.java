@@ -202,14 +202,13 @@ public class ProjectRestMapper {
                         repo.id(),
                         repo.alias(),
                         repo.repoUrl(),
-                        repo.defaultBranch(),
-                        repo.primary()
+                        repo.defaultBranch()
                 ))
                 .toList();
     }
 
     private List<ProjectRepositoryResponse> toRepositoryResponses(Project project) {
-        List<ProjectRepositoryEntity> repositories = repositoryRefs.findByProjectIdOrderByPrimaryDescAliasAsc(project.getId());
+        List<ProjectRepositoryEntity> repositories = repositoryRefs.findByProjectIdOrderByAliasAsc(project.getId());
         if (repositories.isEmpty()) {
             return List.of(toSyntheticMainRepositoryResponse(project));
         }
@@ -218,8 +217,7 @@ public class ProjectRestMapper {
                         repo.getId(),
                         repo.getAlias(),
                         repo.getRepoUrl(),
-                        repo.getDefaultBranch(),
-                        repo.isPrimaryRepo()
+                        repo.getDefaultBranch()
                 ))
                 .toList();
     }
@@ -229,8 +227,7 @@ public class ProjectRestMapper {
                 null,
                 "main",
                 project.getRepoUrl(),
-                project.getDefaultBranch(),
-                true
+                project.getDefaultBranch()
         );
     }
 

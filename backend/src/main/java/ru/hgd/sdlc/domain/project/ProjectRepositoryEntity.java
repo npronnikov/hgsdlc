@@ -38,9 +38,6 @@ public class ProjectRepositoryEntity {
     @Column(name = "default_branch", nullable = false, length = 255)
     private String defaultBranch;
 
-    @Column(name = "primary_repo", nullable = false)
-    private boolean primaryRepo;
-
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

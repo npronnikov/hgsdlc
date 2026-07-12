@@ -197,9 +197,9 @@ public abstract class RuntimeIntegrationTestBase {
         jdbcTemplate.update(
                 """
                 INSERT INTO project_repositories (
-                    id, project_id, alias, repo_url, default_branch, primary_repo, created_at, updated_at, resource_version
+                    id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version
                 )
-                VALUES (?, ?, 'main', ?, ?, TRUE, ?, ?, 0)
+                VALUES (?, ?, 'main', ?, ?, ?, ?, 0)
                 """,
                 UUID.randomUUID(),
                 saved.getId(),

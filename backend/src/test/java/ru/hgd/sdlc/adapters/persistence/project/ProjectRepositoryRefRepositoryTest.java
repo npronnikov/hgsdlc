@@ -30,17 +30,17 @@ class ProjectRepositoryRefRepositoryTest {
     }
 
     @Test
-    void projectRepositoriesAreReturnedInPrimaryThenAliasOrder() {
+    void projectRepositoriesAreReturnedInAliasOrder() {
         UUID projectId = UUID.randomUUID();
-        saveProjectRepository(projectId, "frontend", false);
-        saveProjectRepository(projectId, "main", true);
+        saveProjectRepository(projectId, "frontend");
+        saveProjectRepository(projectId, "main");
 
-        List<ProjectRepositoryEntity> result = repository.findByProjectIdOrderByPrimaryDescAliasAsc(projectId);
+        List<ProjectRepositoryEntity> result = repository.findByProjectIdOrderByAliasAsc(projectId);
 
-        Assertions.assertEquals(List.of("main", "frontend"), result.stream().map(ProjectRepositoryEntity::getAlias).toList());
+        Assertions.assertEquals(List.of("frontend", "main"), result.stream().map(ProjectRepositoryEntity::getAlias).toList());
     }
 
-    private void saveProjectRepository(UUID projectId, String alias, boolean primary) {
+    private void saveProjectRepository(UUID projectId, String alias) {
         Instant now = Instant.now();
         repository.saveAll(List.of(ProjectRepositoryEntity.builder()
                 .id(UUID.randomUUID())
@@ -48,7 +48,6 @@ class ProjectRepositoryRefRepositoryTest {
                 .alias(alias)
                 .repoUrl("https://example.com/" + alias + ".git")
                 .defaultBranch("main")
-                .primaryRepo(primary)
                 .createdAt(now)
                 .updatedAt(now)
                 .build()));

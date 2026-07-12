@@ -6,7 +6,6 @@ public record ProjectRepositoryResult(
         UUID id,
         String alias,
         String repoUrl,
-        String defaultBranch,
-        boolean primary
+        String defaultBranch
 ) {
 }

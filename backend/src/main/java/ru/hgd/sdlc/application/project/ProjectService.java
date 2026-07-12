@@ -100,9 +100,9 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         project.setUpdatedAt(now);
 
         List<ProjectRepositoryEntity> repositories = normalizeRepositoriesForCreate(project, command, now);
-        ProjectRepositoryEntity primary = primaryRepository(repositories);
-        project.setRepoUrl(primary.getRepoUrl());
-        project.setDefaultBranch(primary.getDefaultBranch());
+        ProjectRepositoryEntity legacyMirror = firstRepository(repositories);
+        project.setRepoUrl(legacyMirror.getRepoUrl());
+        project.setDefaultBranch(legacyMirror.getDefaultBranch());
 
         Project saved = repository.saveAndFlush(project);
         List<ProjectRepositoryEntity> savedRepositories = repositoryRefs.saveAll(repositories);
@@ -129,7 +129,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         }
 
         boolean updated = false;
-        boolean mainRepositoryMirrorUpdated = false;
+        boolean legacyRepositoryMirrorUpdated = false;
         if (command.name() != null) {
             String name = normalize(command.name());
             if (name == null) {
@@ -145,7 +145,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             }
             project.setRepoUrl(repoUrl);
             updated = true;
-            mainRepositoryMirrorUpdated = true;
+            legacyRepositoryMirrorUpdated = true;
         }
         if (command.description() != null) {
             project.setDescription(normalize(command.description()));
@@ -158,7 +158,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             }
             project.setDefaultBranch(branch);
             updated = true;
-            mainRepositoryMirrorUpdated = true;
+            legacyRepositoryMirrorUpdated = true;
         }
         if (command.teamId() != null && !command.teamId().equals(project.getTeamId())) {
             project.setTeamId(command.teamId());
@@ -172,14 +172,14 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                     command.repositories(),
                     now
             );
-            ProjectRepositoryEntity primary = primaryRepository(repositories);
-            project.setRepoUrl(primary.getRepoUrl());
-            project.setDefaultBranch(primary.getDefaultBranch());
+            ProjectRepositoryEntity legacyMirror = firstRepository(repositories);
+            project.setRepoUrl(legacyMirror.getRepoUrl());
+            project.setDefaultBranch(legacyMirror.getDefaultBranch());
             syncRemovedRepositories(project.getId(), repositories);
             savedRepositories = repositoryRefs.saveAll(repositories);
             updated = true;
-        } else if (mainRepositoryMirrorUpdated) {
-            savedRepositories = repositoryRefs.saveAll(List.of(syncMainRepositoryMirror(project, Instant.now())));
+        } else if (legacyRepositoryMirrorUpdated) {
+            savedRepositories = repositoryRefs.saveAll(List.of(syncLegacyRepositoryMirror(project, Instant.now())));
         }
         if (!updated) {
             throw new ValidationException("No fields to update");
@@ -258,12 +258,12 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getLastRunId(),
                 project.getUpdatedAt(),
                 project.getResourceVersion(),
-                toRepositoryResults(repositoryRefs.findByProjectIdOrderByPrimaryDescAliasAsc(project.getId()))
+                toRepositoryResults(repositoryRefs.findByProjectIdOrderByAliasAsc(project.getId()))
         );
     }
 
     private ProjectResult toResult(Project project) {
-        return toResult(project, repositoryRefs.findByProjectIdOrderByPrimaryDescAliasAsc(project.getId()));
+        return toResult(project, repositoryRefs.findByProjectIdOrderByAliasAsc(project.getId()));
     }
 
     private ProjectResult toResult(Project project, List<ProjectRepositoryEntity> repositories) {
@@ -307,7 +307,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             Instant now
     ) {
         Map<String, ProjectRepositoryEntity> existingByAlias = repositoryRefs
-                .findByProjectIdOrderByPrimaryDescAliasAsc(projectId)
+                .findByProjectIdOrderByAliasAsc(projectId)
                 .stream()
                 .collect(java.util.stream.Collectors.toMap(ProjectRepositoryEntity::getAlias, repo -> repo));
         return normalizeRepositoryCommands(projectId, requested, existingByAlias, now);
@@ -320,7 +320,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             Instant now
     ) {
         if (requested == null || requested.isEmpty()) {
-            throw new ValidationException("project repositories must include alias main");
+            throw new ValidationException("project repositories must include at least one repository");
         }
 
         Map<String, ProjectRepositoryEntity> byAlias = new LinkedHashMap<>();
@@ -351,34 +351,31 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             entity.setAlias(alias);
             entity.setRepoUrl(repoUrl);
             entity.setDefaultBranch(defaultBranch);
-            entity.setPrimaryRepo(RepositoryAlias.PRIMARY.equals(alias));
             entity.setUpdatedAt(now);
             byAlias.put(alias, entity);
         }
 
-        if (!byAlias.containsKey(RepositoryAlias.PRIMARY)) {
-            throw new ValidationException("project repositories must include alias main");
-        }
-
-        return byAlias.values().stream()
-                .sorted(repositoryOrder())
-                .toList();
+        return List.copyOf(byAlias.values());
     }
 
     private void syncRemovedRepositories(UUID projectId, List<ProjectRepositoryEntity> repositories) {
         Set<String> requestedAliases = repositories.stream()
                 .map(ProjectRepositoryEntity::getAlias)
                 .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
-        List<String> aliasesToDelete = repositoryRefs.findByProjectIdOrderByPrimaryDescAliasAsc(projectId).stream()
+        List<String> aliasesToDelete = repositoryRefs.findByProjectIdOrderByAliasAsc(projectId).stream()
                 .map(ProjectRepositoryEntity::getAlias)
                 .filter(alias -> !requestedAliases.contains(alias))
                 .toList();
         repositoryRefs.deleteByProjectIdAndAliasIn(projectId, aliasesToDelete);
     }
 
-    private ProjectRepositoryEntity syncMainRepositoryMirror(Project project, Instant now) {
-        ProjectRepositoryEntity entity = repositoryRefs
-                .findByProjectIdAndAlias(project.getId(), RepositoryAlias.PRIMARY)
+    private ProjectRepositoryEntity syncLegacyRepositoryMirror(Project project, Instant now) {
+        List<ProjectRepositoryEntity> repositories = repositoryRefs.findByProjectIdOrderByAliasAsc(project.getId());
+        ProjectRepositoryEntity entity = repositories.isEmpty()
+                ? null
+                : repositories.getFirst();
+        if (entity == null) {
+            entity = repositoryRefs.findByProjectIdAndAlias(project.getId(), RepositoryAlias.PRIMARY)
                 .orElseGet(() -> {
                     ProjectRepositoryEntity created = new ProjectRepositoryEntity();
                     created.setId(UUID.randomUUID());
@@ -387,18 +384,18 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                     created.setCreatedAt(now);
                     return created;
                 });
+        }
         entity.setRepoUrl(project.getRepoUrl());
         entity.setDefaultBranch(project.getDefaultBranch());
-        entity.setPrimaryRepo(true);
         entity.setUpdatedAt(now);
         return entity;
     }
 
-    private ProjectRepositoryEntity primaryRepository(List<ProjectRepositoryEntity> repositories) {
-        return repositories.stream()
-                .filter(ProjectRepositoryEntity::isPrimaryRepo)
-                .findFirst()
-                .orElseThrow(() -> new ValidationException("project repositories must include alias main"));
+    private ProjectRepositoryEntity firstRepository(List<ProjectRepositoryEntity> repositories) {
+        if (repositories == null || repositories.isEmpty()) {
+            throw new ValidationException("project repositories must include at least one repository");
+        }
+        return repositories.getFirst();
     }
 
     private List<ProjectRepositoryResult> toRepositoryResults(List<ProjectRepositoryEntity> repositories) {
@@ -411,15 +408,13 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                         repo.getId(),
                         repo.getAlias(),
                         repo.getRepoUrl(),
-                        repo.getDefaultBranch(),
-                        repo.isPrimaryRepo()
+                        repo.getDefaultBranch()
                 ))
                 .toList();
     }
 
     private Comparator<ProjectRepositoryEntity> repositoryOrder() {
-        return Comparator.comparing(ProjectRepositoryEntity::isPrimaryRepo).reversed()
-                .thenComparing(ProjectRepositoryEntity::getAlias);
+        return Comparator.comparing(ProjectRepositoryEntity::getAlias);
     }
 
     private String normalize(String value) {

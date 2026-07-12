@@ -46,6 +46,19 @@ class ProjectWorkspacePathResolverPhase1Test {
         Assertions.assertEquals(fixture.runRoot.resolve("main/src/App.java"), result.absolutePath());
     }
 
+    @Test
+    void singleRepoExplicitSelectedAliasResolvesUnderSelectedAliasFolder() {
+        TestFixture fixture = fixture(List.of("hgsdlc"));
+
+        ProjectWorkspacePathResolution result = fixture.resolver.resolveProjectPath(fixture.run, "hgsdlc/src/App.java");
+
+        Assertions.assertEquals("hgsdlc", result.repoSlug());
+        Assertions.assertEquals("src/App.java", result.repoRelativePath());
+        Assertions.assertEquals("hgsdlc/src/App.java", result.workspacePath());
+        Assertions.assertEquals(fixture.runRoot.resolve("hgsdlc/src/App.java"), result.absolutePath());
+        Assertions.assertTrue(result.explicitRepoPrefix());
+    }
+
     private TestFixture fixture(List<String> aliases) {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(new DefaultWorkspaceAdapter());
@@ -64,8 +77,7 @@ class ProjectWorkspacePathResolverPhase1Test {
                         "https://example.com/" + alias + ".git",
                         "main",
                         "codex/test",
-                        null,
-                        "main".equals(alias)
+                        null
                 ))
                 .toList());
         return new TestFixture(

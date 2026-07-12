@@ -87,7 +87,8 @@ public class CheckpointService {
             String primaryCheckpointSha = null;
             String primaryCheckpointRef = null;
             boolean anyCreatedNow = false;
-            for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+            List<RunRepositoryWorkspace> runRepositories = repositoriesForRun(run);
+            for (RunRepositoryWorkspace repository : runRepositories) {
                 Path operationRoot = nodeOperationRoot.resolve("checkpoint-" + repository.alias());
                 Path workingDirectory = repository.root();
                 ensureOperationRoot(operationRoot);
@@ -103,7 +104,7 @@ public class CheckpointService {
                     createdNow = true;
                 }
                 anyCreatedNow = anyCreatedNow || createdNow;
-                if (repository.primary()) {
+                if (repository.alias().equals(runRepositories.getFirst().alias())) {
                     primaryCheckpointSha = checkpointSha;
                     primaryCheckpointRef = checkpointRef;
                 }
@@ -156,8 +157,7 @@ public class CheckpointService {
                 null,
                 run.getTargetBranch(),
                 run.getWorkBranch(),
-                run.getBaseHeadSha(),
-                true
+                run.getBaseHeadSha()
         ));
     }
 

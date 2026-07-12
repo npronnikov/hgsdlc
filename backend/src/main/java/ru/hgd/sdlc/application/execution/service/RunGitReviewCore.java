@@ -704,8 +704,7 @@ public class RunGitReviewCore {
                 null,
                 run.getTargetBranch(),
                 run.getWorkBranch(),
-                run.getBaseHeadSha(),
-                true
+                run.getBaseHeadSha()
         );
     }
 

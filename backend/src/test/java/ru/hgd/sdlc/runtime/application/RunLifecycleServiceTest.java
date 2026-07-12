@@ -63,6 +63,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 
@@ -158,7 +159,6 @@ class RunLifecycleServiceTest {
                         .alias("main")
                         .repoUrl("https://git.example.com/repo.git")
                         .defaultBranch("main")
-                        .primaryRepo(true)
                         .build()));
         Mockito.when(multirepoFlowPathService.extractProjectPathAliases(Mockito.any())).thenReturn(java.util.Set.of());
     }
@@ -461,7 +461,6 @@ class RunLifecycleServiceTest {
         Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> repositories) ->
                 repositories.size() == 1
                         && "main".equals(repositories.getFirst().getAlias())
-                        && repositories.getFirst().isPrimaryRepo()
                         && "main".equals(repositories.getFirst().getTargetBranch())
                         && "main".equals(repositories.getFirst().getWorkBranch())
         ));
@@ -471,8 +470,8 @@ class RunLifecycleServiceTest {
     void createRunUsesProjectRepositoryDefaultBranchesWhenTargetBranchMissing() {
         UUID projectId = UUID.randomUUID();
         List<ProjectRepositoryEntity> repositories = List.of(
-                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
-                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop", false)
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk"),
+                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop")
         );
         arrangeSuccessfulCreateRun(projectId, repositories);
         CreateRunCommand command = new CreateRunCommand(
@@ -529,11 +528,139 @@ class RunLifecycleServiceTest {
         Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
                 saved.size() == 2
                         && saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
-                                && repo.isPrimaryRepo()
                                 && "trunk".equals(repo.getTargetBranch()))
                         && saved.stream().anyMatch(repo -> "frontend".equals(repo.getAlias())
-                                && !repo.isPrimaryRepo()
                                 && "develop".equals(repo.getTargetBranch()))
+        ));
+    }
+
+    @Test
+    void singleRepositoryFlowUsesFlowRepositoryAliasWhenMultipleRepositoriesAreSelected() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        List<ProjectRepositoryEntity> repositories = List.of(
+                projectRepository(projectId, "api", "git@example.com:org/api.git", "main"),
+                projectRepository(projectId, "web", "git@example.com:org/web.git", "develop")
+        );
+        arrangeSuccessfulCreateRun(projectId, repositories);
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .multirepository(false)
+                .nodes(List.of(
+                        NodeModel.builder()
+                                .id("draft")
+                                .nodeKind("ai")
+                                .instruction("Implement")
+                                .expectedMutations(List.of(PathRequirement.builder()
+                                        .scope("project")
+                                        .path("src/App.java")
+                                        .build()))
+                                .build(),
+                        NodeModel.builder().id("done").nodeKind("terminal").build()
+                ))
+                .build());
+        Mockito.when(multirepoFlowPathService.extractProjectPathAliases(Mockito.any())).thenReturn(Set.of());
+
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("api", "web"),
+                Map.of(),
+                "web",
+                Map.of()
+        );
+
+        service.createRun(command, null);
+
+        ArgumentCaptor<String> flowSnapshotCaptor = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(runStateTxService).createRun(
+                Mockito.any(),
+                Mockito.eq(projectId),
+                Mockito.eq("develop"),
+                Mockito.eq("my-flow@1.0"),
+                flowSnapshotCaptor.capture(),
+                Mockito.eq(RunLaunchSource.RUN_CONSOLE),
+                Mockito.eq(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS),
+                Mockito.isNull(),
+                Mockito.eq(RunPublishMode.LOCAL),
+                Mockito.eq("run/work"),
+                Mockito.isNull(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("draft"),
+                Mockito.eq("Implement feature"),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("/tmp/workspace/runs/run-1"),
+                Mockito.eq("system"),
+                Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
+                Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
+                Mockito.eq(false),
+                Mockito.eq(false),
+                Mockito.isNull(),
+                Mockito.isNull()
+        );
+        FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
+        Assertions.assertEquals(
+                "web/src/App.java",
+                savedSnapshot.getNodes().getFirst().getExpectedMutations().getFirst().getPath()
+        );
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+                saved.size() == 2
+                        && saved.stream().anyMatch(repo -> "api".equals(repo.getAlias()))
+                        && saved.stream().anyMatch(repo -> "web".equals(repo.getAlias()))
+        ));
+    }
+
+    @Test
+    void singleRepositoryFlowStoresSelectedRepositoryAliasSnapshot() {
+        UUID projectId = UUID.randomUUID();
+        List<ProjectRepositoryEntity> repositories = List.of(
+                projectRepository(projectId, "api", "git@example.com:org/api.git", "develop")
+        );
+        arrangeSuccessfulCreateRun(projectId, repositories);
+
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("api"),
+                Map.of(),
+                Map.of()
+        );
+
+        service.createRun(command, null);
+
+        Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
+                saved.size() == 1
+                        && "api".equals(saved.getFirst().getAlias())
+                        && "develop".equals(saved.getFirst().getTargetBranch())
         ));
     }
 
@@ -541,8 +668,8 @@ class RunLifecycleServiceTest {
     void createRunStoresRepositoryBranchOverridesAsEffectiveBranches() {
         UUID projectId = UUID.randomUUID();
         List<ProjectRepositoryEntity> repositories = List.of(
-                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
-                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop", false)
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk"),
+                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop")
         );
         arrangeSuccessfulCreateRun(projectId, repositories);
         CreateRunCommand command = new CreateRunCommand(
@@ -581,9 +708,8 @@ class RunLifecycleServiceTest {
     void createRunAllowsExtraSelectedRepositoriesAsContextOnly() {
         UUID projectId = UUID.randomUUID();
         List<ProjectRepositoryEntity> repositories = List.of(
-                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
-                projectRepository(projectId, "api", "https://git.example.com/api.git", "develop", false),
-                projectRepository(projectId, "docs", "https://git.example.com/docs.git", "main", false)
+                projectRepository(projectId, "api", "https://git.example.com/api.git", "develop"),
+                projectRepository(projectId, "docs", "https://git.example.com/docs.git", "main")
         );
         arrangeSuccessfulCreateRun(projectId, repositories);
         Mockito.when(multirepoFlowPathService.extractProjectPathAliases(Mockito.any()))
@@ -604,7 +730,7 @@ class RunLifecycleServiceTest {
                 false,
                 null,
                 null,
-                List.of("main", "api", "docs"),
+                List.of("api", "docs"),
                 Map.of("backend", "api"),
                 Map.of()
         );
@@ -617,7 +743,7 @@ class RunLifecycleServiceTest {
                 Mockito.eq(Map.of("backend", "api"))
         );
         Mockito.verify(runRepositoryRepository).saveAll(Mockito.argThat((List<RunRepositoryEntity> saved) ->
-                saved.size() == 3
+                saved.size() == 2
                         && saved.stream().anyMatch(repo -> "api".equals(repo.getAlias()))
                         && saved.stream().anyMatch(repo -> "docs".equals(repo.getAlias()))
         ));
@@ -627,8 +753,8 @@ class RunLifecycleServiceTest {
     void createRunPrefersRepositoryOverrideOverLegacyTargetBranchForPrimary() {
         UUID projectId = UUID.randomUUID();
         List<ProjectRepositoryEntity> repositories = List.of(
-                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true),
-                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop", false)
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk"),
+                projectRepository(projectId, "frontend", "https://git.example.com/frontend.git", "develop")
         );
         arrangeSuccessfulCreateRun(projectId, repositories);
         CreateRunCommand command = new CreateRunCommand(
@@ -692,7 +818,7 @@ class RunLifecycleServiceTest {
     void createRunRejectsRepositoryBranchOverrideForUnselectedAlias() {
         UUID projectId = UUID.randomUUID();
         List<ProjectRepositoryEntity> repositories = List.of(
-                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk", true)
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "trunk")
         );
         arrangeSuccessfulCreateRun(projectId, repositories);
         CreateRunCommand command = new CreateRunCommand(
@@ -879,8 +1005,7 @@ class RunLifecycleServiceTest {
             UUID projectId,
             String alias,
             String repoUrl,
-            String defaultBranch,
-            boolean primaryRepo
+            String defaultBranch
     ) {
         return ProjectRepositoryEntity.builder()
                 .id(UUID.randomUUID())
@@ -888,7 +1013,6 @@ class RunLifecycleServiceTest {
                 .alias(alias)
                 .repoUrl(repoUrl)
                 .defaultBranch(defaultBranch)
-                .primaryRepo(primaryRepo)
                 .build();
     }
 

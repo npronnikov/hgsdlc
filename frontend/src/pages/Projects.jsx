@@ -50,11 +50,9 @@ function normalizeRepositories(values) {
   return rows
     .map((repository, index) => {
       const repoUrl = repository?.repo_url?.trim() || '';
-      const derivedAlias = index === 0
-        ? MAIN_REPOSITORY_ALIAS
-        : deriveRepositoryAlias(repoUrl);
+      const derivedAlias = deriveRepositoryAlias(repoUrl) || MAIN_REPOSITORY_ALIAS;
       return {
-        alias: (index === 0 ? MAIN_REPOSITORY_ALIAS : repository?.alias?.trim() || derivedAlias),
+        alias: (repository?.alias?.trim() || derivedAlias),
         repo_url: repoUrl,
         default_branch: repository?.default_branch?.trim() || 'main',
       };
@@ -178,12 +176,12 @@ export default function Projects() {
       const values = await form.validateFields();
       setSubmitting(true);
       const repositories = normalizeRepositories(values);
-      const primaryRepository = repositories.find((repository) => repository.alias === MAIN_REPOSITORY_ALIAS) || repositories[0];
+      const legacyMirrorRepository = repositories[0];
       const payload = {
         name: values.name?.trim(),
         description: values.description?.trim() || '',
-        repo_url: primaryRepository?.repo_url,
-        default_branch: primaryRepository?.default_branch || 'main',
+        repo_url: legacyMirrorRepository?.repo_url,
+        default_branch: legacyMirrorRepository?.default_branch || 'main',
         team_id: values.team_id || undefined,
         repositories,
       };
@@ -460,7 +458,7 @@ export default function Projects() {
                           rules={[{ required: true, message: 'Alias is required' }]}
                           style={{ marginBottom: 0 }}
                         >
-                          <Input disabled={index === 0} placeholder="alias" />
+                          <Input placeholder="alias" />
                         </Form.Item>
                         <Form.Item
                           {...fieldProps}
@@ -472,9 +470,6 @@ export default function Projects() {
                             aria-label={index === 0 ? 'Repository URL' : `Repository URL ${index + 1}`}
                             placeholder="git@example.com:org/repo.git"
                             onBlur={(event) => {
-                              if (index === 0) {
-                                return;
-                              }
                               const currentAlias = form.getFieldValue(['repositories', field.name, 'alias']);
                               if (!currentAlias) {
                                 form.setFieldValue(['repositories', field.name, 'alias'], deriveRepositoryAlias(event.target.value));

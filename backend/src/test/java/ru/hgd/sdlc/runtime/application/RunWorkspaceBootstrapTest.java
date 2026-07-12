@@ -142,8 +142,7 @@ class RunWorkspaceBootstrapTest {
                 "https://example.com/repo.git",
                 "main",
                 "codex/test",
-                null,
-                true
+                null
         );
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(mainWorkspace));
         Mockito.when(workBranchService.runGitCheckout(Mockito.eq(run), Mockito.eq(mainWorkspace)))
@@ -213,8 +212,7 @@ class RunWorkspaceBootstrapTest {
                 "https://example.com/main.git",
                 "main",
                 "codex/test",
-                null,
-                true
+                null
         );
         RunRepositoryWorkspace frontendWorkspace = new RunRepositoryWorkspace(
                 run.getId(),
@@ -223,8 +221,7 @@ class RunWorkspaceBootstrapTest {
                 "https://example.com/frontend.git",
                 "main",
                 "codex/test",
-                null,
-                false
+                null
         );
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run))
                 .thenReturn(List.of(mainWorkspace, frontendWorkspace));

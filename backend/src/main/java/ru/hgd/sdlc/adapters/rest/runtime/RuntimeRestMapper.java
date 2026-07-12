@@ -42,6 +42,7 @@ public class RuntimeRestMapper {
                 null,
                 request.repositoryAliases(),
                 request.repositoryAliasMapping(),
+                request.flowRepositoryAlias(),
                 request.repositoryBranchOverrides()
         );
     }

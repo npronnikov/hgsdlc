@@ -416,8 +416,7 @@ public class GitReviewService {
                 null,
                 run.getTargetBranch(),
                 run.getWorkBranch(),
-                run.getBaseHeadSha(),
-                true
+                run.getBaseHeadSha()
         ));
     }
 
@@ -439,11 +438,7 @@ public class GitReviewService {
                 return new RepositoryPath(repository, normalized.substring(slash + 1));
             }
         }
-        RunRepositoryWorkspace primary = repositories.stream()
-                .filter(RunRepositoryWorkspace::primary)
-                .findFirst()
-                .orElse(repositories.getFirst());
-        return new RepositoryPath(primary, normalized);
+        return new RepositoryPath(repositories.getFirst(), normalized);
     }
 
     private GateChangesResult collectTakeoverGateChanges(GateInstanceEntity gate, RunEntity run) {
@@ -451,7 +446,8 @@ public class GitReviewService {
         if (metadata.localMode()) {
             List<RepositoryChangesResult> repositories = collectRepositoryChanges(
                     run,
-                    repository -> new RunGitReviewCore.WorkingTreeBase(takeoverBaseHeadSha(metadata, repository))
+                    repository -> new RunGitReviewCore.WorkingTreeBase(
+                            takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias(run)))
             );
             return buildTakeoverChangesResult(
                     gate, run, repositories, metadata.baseHeadSha(), null, "Review local takeover changes");
@@ -463,7 +459,10 @@ public class GitReviewService {
                 repository -> {
                     TakeoverReviewState reviewState = reviewStates.get(repository.alias());
                     if (reviewState == null) {
-                        reviewState = new TakeoverReviewState(takeoverBaseHeadSha(metadata, repository), "HEAD");
+                        reviewState = new TakeoverReviewState(
+                                takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias(run)),
+                                "HEAD"
+                        );
                     }
                     return new RunGitReviewCore.RangeBase(reviewState.baseHeadSha(), reviewState.reviewHeadSha());
                 }
@@ -515,7 +514,8 @@ public class GitReviewService {
             fileDiff = gitReviewCore.buildFileDiff(
                     run,
                     repositoryPath.repository(),
-                    new RunGitReviewCore.WorkingTreeBase(takeoverBaseHeadSha(metadata, repositoryPath.repository())),
+                    new RunGitReviewCore.WorkingTreeBase(
+                            takeoverBaseHeadSha(metadata, repositoryPath.repository(), defaultRepositoryAlias(run))),
                     repositoryPath.repoRelativePath()
             );
         } else {
@@ -605,8 +605,10 @@ public class GitReviewService {
 
     private Map<String, TakeoverReviewState> fetchTakeoverReviewStates(RunEntity run, TakeoverMetadata metadata) {
         Map<String, TakeoverReviewState> states = new LinkedHashMap<>();
-        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
-            String headSha = repository.primary()
+        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        String defaultRepositoryAlias = repositories.getFirst().alias();
+        for (RunRepositoryWorkspace repository : repositories) {
+            String headSha = repository.alias().equals(defaultRepositoryAlias)
                     ? runBranchSyncService.fetchBranch(run, metadata.remoteName(), metadata.branch())
                     : runBranchSyncService.fetchBranch(
                             run,
@@ -614,7 +616,10 @@ public class GitReviewService {
                             metadata.remoteName(),
                             takeoverBranchName(metadata, repository)
                     );
-            states.put(repository.alias(), new TakeoverReviewState(takeoverBaseHeadSha(metadata, repository), headSha));
+            states.put(repository.alias(), new TakeoverReviewState(
+                    takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias),
+                    headSha
+            ));
         }
         return states;
     }
@@ -624,11 +629,9 @@ public class GitReviewService {
             TakeoverMetadata metadata,
             Map<String, TakeoverReviewState> reviewStates
     ) {
-        return repositoriesForRun(run).stream()
-                .filter(RunRepositoryWorkspace::primary)
-                .map(repository -> reviewStates.get(repository.alias()))
-                .filter(Objects::nonNull)
-                .findFirst()
+        String defaultRepositoryAlias = defaultRepositoryAlias(run);
+        TakeoverReviewState defaultReviewState = reviewStates.get(defaultRepositoryAlias);
+        return Optional.ofNullable(defaultReviewState)
                 .orElseGet(() -> new TakeoverReviewState(metadata.baseHeadSha(), "HEAD"));
     }
 
@@ -639,12 +642,13 @@ public class GitReviewService {
             String reviewHeadSha
     ) {
         TakeoverMetadata metadata = parseTakeoverMetadata(gate);
+        String defaultRepositoryAlias = defaultRepositoryAlias(run);
         String resolvedReviewHeadSha = TextUtil.trimToNull(reviewHeadSha);
-        if (!repository.primary()) {
+        if (!repository.alias().equals(defaultRepositoryAlias)) {
             resolvedReviewHeadSha = null;
         }
         if (resolvedReviewHeadSha == null) {
-            resolvedReviewHeadSha = repository.primary()
+            resolvedReviewHeadSha = repository.alias().equals(defaultRepositoryAlias)
                     ? runBranchSyncService.fetchBranch(run, metadata.remoteName(), metadata.branch())
                     : runBranchSyncService.fetchBranch(
                             run,
@@ -653,19 +657,30 @@ public class GitReviewService {
                             takeoverBranchName(metadata, repository)
                     );
         }
-        return new TakeoverReviewState(takeoverBaseHeadSha(metadata, repository), resolvedReviewHeadSha);
+        return new TakeoverReviewState(
+                takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias),
+                resolvedReviewHeadSha
+        );
     }
 
-    private String takeoverBaseHeadSha(TakeoverMetadata metadata, RunRepositoryWorkspace repository) {
+    private String takeoverBaseHeadSha(
+            TakeoverMetadata metadata,
+            RunRepositoryWorkspace repository,
+            String defaultRepositoryAlias
+    ) {
         String mappedBase = metadata.repositoryBaseHeadShas().get(repository.alias());
         if (mappedBase != null) {
             return mappedBase;
         }
-        if (repository.primary()) {
+        if (repository.alias().equals(defaultRepositoryAlias)) {
             return metadata.baseHeadSha();
         }
         String repositoryBase = TextUtil.trimToNull(repository.baseHeadSha());
         return repositoryBase == null ? "HEAD" : repositoryBase;
+    }
+
+    private String defaultRepositoryAlias(RunEntity run) {
+        return repositoriesForRun(run).getFirst().alias();
     }
 
     private String takeoverBranchName(TakeoverMetadata metadata, RunRepositoryWorkspace repository) {

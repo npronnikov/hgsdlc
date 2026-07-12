@@ -39,16 +39,31 @@ class RunRepositoryRepositoryTest {
         Assertions.assertEquals("abc123", loaded.getBaseHeadSha());
     }
 
+    @Test
+    void runRepositoriesAreReturnedInSelectionOrder() {
+        UUID runId = UUID.randomUUID();
+        saveRunRepository(runId, "api", 1);
+        saveRunRepository(runId, "web", 0);
+
+        List<RunRepositoryEntity> loaded = repository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
+
+        Assertions.assertEquals(List.of("web", "api"), loaded.stream().map(RunRepositoryEntity::getAlias).toList());
+    }
+
     private RunRepositoryEntity saveRunRepository(String alias) {
+        return saveRunRepository(UUID.randomUUID(), alias, 0);
+    }
+
+    private RunRepositoryEntity saveRunRepository(UUID runId, String alias, int selectionOrder) {
         Instant now = Instant.now();
         RunRepositoryEntity repo = RunRepositoryEntity.builder()
                 .id(UUID.randomUUID())
-                .runId(UUID.randomUUID())
+                .runId(runId)
                 .alias(alias)
                 .repoUrl("https://example.com/" + alias + ".git")
                 .targetBranch("main")
                 .workBranch("run/test")
-                .primaryRepo("main".equals(alias))
+                .selectionOrder(selectionOrder)
                 .createdAt(now)
                 .updatedAt(now)
                 .build();

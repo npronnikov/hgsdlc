@@ -81,11 +81,9 @@ function normalizeRepositories(values) {
   return rows
     .map((repository, index) => {
       const repoUrl = repository?.repo_url?.trim() || '';
-      const derivedAlias = index === 0
-        ? MAIN_REPOSITORY_ALIAS
-        : deriveRepositoryAlias(repoUrl);
+      const derivedAlias = deriveRepositoryAlias(repoUrl) || MAIN_REPOSITORY_ALIAS;
       return {
-        alias: (index === 0 ? MAIN_REPOSITORY_ALIAS : repository?.alias?.trim() || derivedAlias),
+        alias: repository?.alias?.trim() || derivedAlias,
         repo_url: repoUrl,
         default_branch: repository?.default_branch?.trim() || 'main',
       };
@@ -116,7 +114,7 @@ function RepositoryFormList({ form }) {
                   rules={[{ required: true, message: 'Alias is required' }]}
                   style={{ marginBottom: 0 }}
                 >
-                  <Input disabled={index === 0} placeholder="alias" />
+                  <Input placeholder="alias" />
                 </Form.Item>
                 <Form.Item
                   {...fieldProps}
@@ -128,9 +126,6 @@ function RepositoryFormList({ form }) {
                     aria-label={index === 0 ? 'Repository URL' : `Repository URL ${index + 1}`}
                     placeholder="git@example.com:org/repo.git"
                     onBlur={(event) => {
-                      if (index === 0) {
-                        return;
-                      }
                       const currentAlias = form.getFieldValue(['repositories', field.name, 'alias']);
                       if (!currentAlias) {
                         form.setFieldValue(['repositories', field.name, 'alias'], deriveRepositoryAlias(event.target.value));
@@ -298,15 +293,15 @@ export default function ProjectSettings() {
     try {
       const values = await repositoryForm.validateFields();
       const repositories = normalizeRepositories(values);
-      const primaryRepository = repositories.find((repository) => repository.alias === MAIN_REPOSITORY_ALIAS) || repositories[0];
+      const legacyMirrorRepository = repositories[0];
       setSaving(true);
       const saved = await apiRequest(`/projects/${projectId}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: project?.name,
           description: project?.description || '',
-          repo_url: primaryRepository?.repo_url,
-          default_branch: primaryRepository?.default_branch || 'main',
+          repo_url: legacyMirrorRepository?.repo_url,
+          default_branch: legacyMirrorRepository?.default_branch || 'main',
           team_id: project?.team_id || undefined,
           resource_version: project?.resource_version,
           repositories,
@@ -370,11 +365,11 @@ export default function ProjectSettings() {
               </div>
             ) : (
               <Form form={repositoryForm} layout="vertical">
-                <SettingSection title="Runtime repositories" desc="The main repository is used for legacy flows; additional aliases can be referenced as alias:path in multirepo flows." last>
+                <SettingSection title="Runtime repositories" desc="Source repositories available to flows and runtime workspaces." last>
                   <Form.Item
                     label="Repositories"
                     required
-                    extra="The first row is always alias main. Additional repository aliases are derived from URL when left blank."
+                    extra="The first row is used for legacy project defaults. Aliases are derived from URL when left blank."
                   >
                     <RepositoryFormList form={repositoryForm} />
                   </Form.Item>

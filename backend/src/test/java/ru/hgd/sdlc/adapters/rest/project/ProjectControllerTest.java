@@ -107,10 +107,10 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String createBody = mockMvc.perform(post("/api/projects")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createPayload))
+                .content(createPayload))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
-                .andExpect(jsonPath("$.data.repositories[1].alias").value("docs"))
+                .andExpect(jsonPath("$.data.repositories[0].alias").value("docs"))
+                .andExpect(jsonPath("$.data.repositories[1].alias").value("main"))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
@@ -119,21 +119,21 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         UUID projectId = UUID.fromString(created.path("id").asText());
 
         mockMvc.perform(get("/api/projects/{projectId}", projectId)
-                        .header("Authorization", "Bearer " + token))
+                .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
-                .andExpect(jsonPath("$.data.repositories[1].alias").value("docs"))
-                .andExpect(jsonPath("$.data.repositories[1].repo_url").value("https://example.com/docs.git"))
-                .andExpect(jsonPath("$.data.repositories[1].default_branch").value("develop"));
+                .andExpect(jsonPath("$.data.repositories[0].alias").value("docs"))
+                .andExpect(jsonPath("$.data.repositories[1].alias").value("main"))
+                .andExpect(jsonPath("$.data.repositories[0].repo_url").value("https://example.com/docs.git"))
+                .andExpect(jsonPath("$.data.repositories[0].default_branch").value("develop"));
 
         mockMvc.perform(get("/api/projects")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].id").value(projectId.toString()))
-                .andExpect(jsonPath("$.data[0].repositories[0].alias").value("main"))
-                .andExpect(jsonPath("$.data[0].repositories[1].alias").value("docs"))
-                .andExpect(jsonPath("$.data[0].repositories[1].repo_url").value("https://example.com/docs.git"))
-                .andExpect(jsonPath("$.data[0].repositories[1].default_branch").value("develop"));
+                .andExpect(jsonPath("$.data[0].repositories[0].alias").value("docs"))
+                .andExpect(jsonPath("$.data[0].repositories[1].alias").value("main"))
+                .andExpect(jsonPath("$.data[0].repositories[0].repo_url").value("https://example.com/docs.git"))
+                .andExpect(jsonPath("$.data[0].repositories[0].default_branch").value("develop"));
     }
 
     @Test

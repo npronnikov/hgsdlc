@@ -153,10 +153,7 @@ public class GateApproveCommitService {
             committed = true;
         }
         if (!committed && !repositories.isEmpty()) {
-            RunRepositoryWorkspace repository = repositories.stream()
-                    .filter(RunRepositoryWorkspace::primary)
-                    .findFirst()
-                    .orElse(repositories.get(0));
+            RunRepositoryWorkspace repository = repositories.getFirst();
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             RepositoryCommitResult emptyCommit = commitRepository(run, repository, repositoryOperationRoot, message, true);
             results = new java.util.ArrayList<>(results.stream()
@@ -219,8 +216,7 @@ public class GateApproveCommitService {
                 null,
                 run.getTargetBranch(),
                 run.getWorkBranch(),
-                run.getBaseHeadSha(),
-                true
+                run.getBaseHeadSha()
         ));
     }
 

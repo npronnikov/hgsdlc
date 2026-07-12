@@ -32,6 +32,7 @@ class RuntimeRestMapperTest {
                 false,
                 List.of("main", "api"),
                 Map.of("backend", "api"),
+                "api",
                 Map.of("api", "release/api")
         );
 
@@ -39,6 +40,7 @@ class RuntimeRestMapperTest {
 
         Assertions.assertEquals(List.of("main", "api"), command.repositoryAliases());
         Assertions.assertEquals(Map.of("backend", "api"), command.repositoryAliasMapping());
+        Assertions.assertEquals("api", command.flowRepositoryAlias());
         Assertions.assertEquals(Map.of("api", "release/api"), command.repositoryBranchOverrides());
     }
 }

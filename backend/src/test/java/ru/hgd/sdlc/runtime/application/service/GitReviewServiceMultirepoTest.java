@@ -82,8 +82,8 @@ class GitReviewServiceMultirepoTest {
                 .enabled(true)
                 .createdAt(Instant.parse("2026-07-11T12:00:00Z"))
                 .build();
-        RunRepositoryWorkspace main = repository(run, "main", true);
-        RunRepositoryWorkspace frontend = repository(run, "frontend", false);
+        RunRepositoryWorkspace main = repository(run, "main");
+        RunRepositoryWorkspace frontend = repository(run, "frontend");
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -141,8 +141,8 @@ class GitReviewServiceMultirepoTest {
                 "takeover_mode", "local"
         ));
         User admin = admin();
-        RunRepositoryWorkspace main = repository(run, "main", true, "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", false, "front-run-base");
+        RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -205,8 +205,8 @@ class GitReviewServiceMultirepoTest {
                 "takeover_remote_name", "origin",
                 "takeover_mode", "local"
         ));
-        RunRepositoryWorkspace main = repository(run, "main", true, "main-run-base");
-        RunRepositoryWorkspace frontend = repository(run, "front", false, "front-run-base");
+        RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
+        RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
 
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
@@ -230,11 +230,11 @@ class GitReviewServiceMultirepoTest {
         );
     }
 
-    private RunRepositoryWorkspace repository(RunEntity run, String alias, boolean primary) {
-        return repository(run, alias, primary, null);
+    private RunRepositoryWorkspace repository(RunEntity run, String alias) {
+        return repository(run, alias, null);
     }
 
-    private RunRepositoryWorkspace repository(RunEntity run, String alias, boolean primary, String baseHeadSha) {
+    private RunRepositoryWorkspace repository(RunEntity run, String alias, String baseHeadSha) {
         return new RunRepositoryWorkspace(
                 run.getId(),
                 alias,
@@ -242,8 +242,7 @@ class GitReviewServiceMultirepoTest {
                 "https://example.com/" + alias + ".git",
                 "main",
                 "codex/test",
-                baseHeadSha,
-                primary
+                baseHeadSha
         );
     }
 

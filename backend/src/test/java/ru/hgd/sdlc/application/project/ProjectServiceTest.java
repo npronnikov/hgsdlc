@@ -67,14 +67,16 @@ class ProjectServiceTest {
     }
 
     @Test
-    void updateProjectRejectsMissingMainRepository() {
+    void updateProjectMirrorsFirstRepositoryWithoutMainAlias() {
         UUID projectId = UUID.randomUUID();
         Project existing = existingProject(projectId, 3L);
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         Mockito.when(repository.findById(projectId)).thenReturn(Optional.of(existing));
+        Mockito.when(repository.saveAndFlush(Mockito.any(Project.class)))
+                .thenAnswer((invocation) -> invocation.getArgument(0));
         ProjectService service = new ProjectService(repository, repositoryRefsReturningSaved());
 
-        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.update(new UpdateProjectCommand(
+        ProjectResult result = service.update(new UpdateProjectCommand(
                 projectId,
                 existing.getName(),
                 existing.getDescription(),
@@ -83,9 +85,10 @@ class ProjectServiceTest {
                 existing.getTeamId(),
                 existing.getResourceVersion(),
                 List.of(new ProjectRepositoryCommand("frontend", "https://example.com/frontend.git", "main"))
-        )));
+        ));
 
-        Assertions.assertEquals("project repositories must include alias main", ex.getMessage());
+        Assertions.assertEquals("https://example.com/frontend.git", result.repoUrl());
+        Assertions.assertEquals(List.of("frontend"), result.repositories().stream().map(ProjectRepositoryResult::alias).toList());
     }
 
     @Test
@@ -191,7 +194,7 @@ class ProjectServiceTest {
     private ProjectRepositoryRefRepository repositoryRefsReturningSaved() {
         ProjectRepositoryRefRepository repository = Mockito.mock(ProjectRepositoryRefRepository.class);
         Mockito.when(repository.saveAll(Mockito.anyList())).thenAnswer((invocation) -> invocation.getArgument(0));
-        Mockito.when(repository.findByProjectIdOrderByPrimaryDescAliasAsc(Mockito.any(UUID.class))).thenReturn(List.of());
+        Mockito.when(repository.findByProjectIdOrderByAliasAsc(Mockito.any(UUID.class))).thenReturn(List.of());
         return repository;
     }
 }

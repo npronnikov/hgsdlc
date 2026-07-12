@@ -49,8 +49,9 @@ public class RunRepositoryEntity {
     @Column(name = "base_head_sha", length = 64)
     private String baseHeadSha;
 
-    @Column(name = "primary_repo", nullable = false)
-    private boolean primaryRepo;
+    @Column(name = "selection_order", nullable = false)
+    @Builder.Default
+    private int selectionOrder = 0;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "publish_status", nullable = false, length = 32)

@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface RunRepositoryRepository {
-    List<RunRepositoryEntity> findByRunIdOrderByPrimaryDescAliasAsc(UUID runId);
+    List<RunRepositoryEntity> findByRunIdOrderBySelectionOrderAscAliasAsc(UUID runId);
 
     Optional<RunRepositoryEntity> findByRunIdAndAlias(UUID runId, String alias);
 

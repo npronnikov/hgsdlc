@@ -46,37 +46,37 @@ export function extractFlowRepositoryAliases(flow) {
       }
     }
   }
-  return Array.from(aliases).sort();
+  return Array.from(aliases);
+}
+
+function uniqueAliases(values) {
+  return Array.from(new Set((Array.isArray(values) ? values : [])
+    .map((alias) => String(alias || '').trim())
+    .filter(Boolean)));
 }
 
 export function buildRepositoryAliasMapping({ flowAliases, selectedAliases }) {
-  const flowAliasSet = new Set((Array.isArray(flowAliases) ? flowAliases : [])
-    .map((alias) => String(alias || '').trim())
-    .filter(Boolean));
-  const selectedAliasSet = new Set((Array.isArray(selectedAliases) ? selectedAliases : [])
-    .map((alias) => String(alias || '').trim())
-    .filter((alias) => alias && alias !== 'main'));
-  if (flowAliasSet.size !== selectedAliasSet.size) {
+  const normalizedFlowAliases = uniqueAliases(flowAliases);
+  const normalizedSelectedAliases = uniqueAliases(selectedAliases);
+  if (normalizedSelectedAliases.length < normalizedFlowAliases.length) {
     return null;
   }
-  for (const alias of flowAliasSet) {
-    if (!selectedAliasSet.has(alias)) {
-      return null;
-    }
-  }
-  return Object.fromEntries(Array.from(flowAliasSet).sort().map((alias) => [alias, alias]));
+  return Object.fromEntries(normalizedFlowAliases.map((alias, index) => [
+    alias,
+    normalizedSelectedAliases[index],
+  ]));
 }
 
-function uniqueSortedAliases(values, { includeMain = true } = {}) {
+function uniqueSortedAliases(values) {
   return Array.from(new Set((Array.isArray(values) ? values : [])
     .map((alias) => String(alias || '').trim())
-    .filter((alias) => alias && (includeMain || alias !== 'main'))))
+    .filter(Boolean)))
     .sort();
 }
 
 export function buildRepositoryMappingState({ flowAliases, selectedAliases, mapping }) {
-  const normalizedFlowAliases = uniqueSortedAliases(flowAliases);
-  const normalizedSelectedAliases = uniqueSortedAliases(selectedAliases);
+  const normalizedFlowAliases = uniqueAliases(flowAliases);
+  const normalizedSelectedAliases = uniqueAliases(selectedAliases);
   const selectedAliasSet = new Set(normalizedSelectedAliases);
   const normalizedMapping = mapping && typeof mapping === 'object' ? mapping : {};
 
@@ -85,10 +85,10 @@ export function buildRepositoryMappingState({ flowAliases, selectedAliases, mapp
   const invalidTargets = [];
   const targetCounts = new Map();
 
-  for (const flowAlias of normalizedFlowAliases) {
+  for (const [index, flowAlias] of normalizedFlowAliases.entries()) {
     const hasExplicitTarget = Object.prototype.hasOwnProperty.call(normalizedMapping, flowAlias);
     const explicitTarget = String(normalizedMapping[flowAlias] ?? '').trim();
-    const target = hasExplicitTarget ? explicitTarget : (selectedAliasSet.has(flowAlias) ? flowAlias : '');
+    const target = hasExplicitTarget ? explicitTarget : (normalizedSelectedAliases[index] || '');
     if (!target) {
       missingFlowAliases.push(flowAlias);
       continue;
@@ -108,12 +108,12 @@ export function buildRepositoryMappingState({ flowAliases, selectedAliases, mapp
     .sort();
   const mappedTargets = new Set(Object.values(effectiveMapping));
   const contextOnlyAliases = normalizedSelectedAliases
-    .filter((alias) => alias !== 'main' && !mappedTargets.has(alias));
+    .filter((alias) => !mappedTargets.has(alias));
 
   return {
     flowAliases: normalizedFlowAliases,
     selectedAliases: normalizedSelectedAliases,
-    selectedNonPrimaryAliases: normalizedSelectedAliases.filter((alias) => alias !== 'main'),
+    selectedNonPrimaryAliases: normalizedSelectedAliases,
     effectiveMapping,
     missingFlowAliases,
     invalidTargets: uniqueSortedAliases(invalidTargets),

@@ -10,7 +10,6 @@ public record RunRepositoryWorkspace(
         String repoUrl,
         String targetBranch,
         String workBranch,
-        String baseHeadSha,
-        boolean primary
+        String baseHeadSha
 ) {
 }

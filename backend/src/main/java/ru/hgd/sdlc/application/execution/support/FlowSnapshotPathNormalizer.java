@@ -13,6 +13,11 @@ import java.util.List;
 public class FlowSnapshotPathNormalizer {
 
     public FlowModel normalize(FlowModel flowModel) {
+        return normalize(flowModel, RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG);
+    }
+
+    public FlowModel normalize(FlowModel flowModel, String repositoryAlias) {
+        String alias = ru.hgd.sdlc.domain.project.RepositoryAlias.requireValid(repositoryAlias);
         if (flowModel == null || flowModel.isMultirepositoryEnabled()) {
             return flowModel;
         }
@@ -21,31 +26,31 @@ public class FlowSnapshotPathNormalizer {
             return flowModel;
         }
         for (NodeModel node : nodes) {
-            normalizeExecutionContext(node.getExecutionContext());
-            normalizePathRequirements(node.getProducedArtifacts());
-            normalizePathRequirements(node.getExpectedMutations());
+            normalizeExecutionContext(node.getExecutionContext(), alias);
+            normalizePathRequirements(node.getProducedArtifacts(), alias);
+            normalizePathRequirements(node.getExpectedMutations(), alias);
         }
         return flowModel;
     }
 
-    private void normalizeExecutionContext(List<ExecutionContextEntry> entries) {
+    private void normalizeExecutionContext(List<ExecutionContextEntry> entries, String alias) {
         if (entries == null) {
             return;
         }
         for (ExecutionContextEntry entry : entries) {
             if (entry != null && isProjectScope(entry.getScope())) {
-                entry.setPath(toPrimaryRepositoryPath(entry.getPath()));
+                entry.setPath(toRepositoryPath(entry.getPath(), alias));
             }
         }
     }
 
-    private void normalizePathRequirements(List<PathRequirement> requirements) {
+    private void normalizePathRequirements(List<PathRequirement> requirements, String alias) {
         if (requirements == null) {
             return;
         }
         for (PathRequirement requirement : requirements) {
             if (requirement != null && isProjectScope(requirement.getScope())) {
-                requirement.setPath(toPrimaryRepositoryPath(requirement.getPath()));
+                requirement.setPath(toRepositoryPath(requirement.getPath(), alias));
             }
         }
     }
@@ -54,7 +59,7 @@ public class FlowSnapshotPathNormalizer {
         return "project".equals(TextUtil.normalize(scope));
     }
 
-    private String toPrimaryRepositoryPath(String rawPath) {
+    private String toRepositoryPath(String rawPath, String alias) {
         String value = TextUtil.trimToNull(rawPath);
         if (value == null) {
             return rawPath;
@@ -63,10 +68,18 @@ public class FlowSnapshotPathNormalizer {
         while (normalized.startsWith("./")) {
             normalized = normalized.substring(2);
         }
-        if (normalized.equals(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG)
-                || normalized.startsWith(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/")) {
+        if (normalized.equals(alias) || normalized.startsWith(alias + "/")) {
             return normalized;
         }
-        return RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/" + normalized;
+        if (normalized.equals(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG)) {
+            return alias;
+        }
+        if (normalized.startsWith(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/")) {
+            if (RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG.equals(alias)) {
+                return normalized;
+            }
+            return alias + "/" + normalized.substring((RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG + "/").length());
+        }
+        return alias + "/" + normalized;
     }
 }

@@ -9,6 +9,8 @@ import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -125,6 +127,51 @@ class RunCodeViewServiceTest {
         assertTrue(byName.containsKey(".hgsdlc"), "run artifacts directory must be visible at workspace root");
         assertEquals("main", byName.get("main").path());
         assertEquals(".hgsdlc", byName.get(".hgsdlc").path());
+    }
+
+    @Test
+    void listChangesIsReadyForSingleRepositoryRunWithNonMainAlias() {
+        UUID runId = UUID.randomUUID();
+        Path runRoot = Path.of("/ws/run-hgsdlc").toAbsolutePath();
+        Path repoRoot = runRoot.resolve("hgsdlc");
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(runRoot.toString())
+                .baseHeadSha("base-sha")
+                .build();
+        RunRepositoryWorkspaceService workspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
+                runId,
+                "hgsdlc",
+                repoRoot,
+                "https://example.com/hgsdlc.git",
+                "main",
+                "run/test",
+                "base-sha"
+        );
+        RunCodeViewService repositoryAwareService = new RunCodeViewService(
+                runRepository,
+                runWorkspacePaths,
+                workspacePort,
+                core,
+                new com.fasterxml.jackson.databind.ObjectMapper(),
+                producedArtifactPaths,
+                workspaceService
+        );
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        when(workspaceService.repositoriesForRun(run)).thenReturn(List.of(repository));
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        when(runWorkspacePaths.resolveRunScopeRoot(runRoot)).thenReturn(runRoot.resolve(".hgsdlc"));
+        when(workspacePort.exists(repoRoot)).thenReturn(true);
+        when(workspacePort.exists(repoRoot.resolve(".git"))).thenReturn(true);
+        when(core.listChanges(eq(run), eq(repository), any())).thenReturn(List.of());
+        when(core.excludedAgentDir(run)).thenReturn(null);
+        when(core.listGitIgnoredPaths(run)).thenReturn(Set.of());
+        when(producedArtifactPaths.declaredForRun(run)).thenReturn(Set.of());
+
+        RunCodeChangesResult result = repositoryAwareService.listChanges(runId);
+
+        assertTrue(result.workspaceReady());
     }
 
     @Test

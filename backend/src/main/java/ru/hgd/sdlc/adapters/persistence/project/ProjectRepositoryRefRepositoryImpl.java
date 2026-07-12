@@ -18,8 +18,8 @@ public class ProjectRepositoryRefRepositoryImpl implements ProjectRepositoryRefR
     }
 
     @Override
-    public List<ProjectRepositoryEntity> findByProjectIdOrderByPrimaryDescAliasAsc(UUID projectId) {
-        return repository.findByProjectIdOrderByPrimaryRepoDescAliasAsc(projectId);
+    public List<ProjectRepositoryEntity> findByProjectIdOrderByAliasAsc(UUID projectId) {
+        return repository.findByProjectIdOrderByAliasAsc(projectId);
     }
 
     @Override
