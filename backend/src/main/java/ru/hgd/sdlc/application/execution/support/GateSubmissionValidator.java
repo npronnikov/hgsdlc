@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
@@ -130,9 +131,17 @@ public class GateSubmissionValidator {
     // положил манифест в run-scope стейджинг) — пишем в объявленный scope, сохраняя прежнее поведение
     // и не ломая declaration-only флоу. Declared scope у артефакта остаётся run (требование FlowValidator).
     private Path resolveEditablePath(RunEntity run, NodeExecutionEntity execution, String artifactPath, String declaredScope) {
-        Path real = artifactPathResolver.resolveProducedArtifactPath(run, execution, "project", artifactPath);
-        if (workspacePort.exists(real) && !workspacePort.isDirectory(real)) {
-            return real;
+        if ("project".equals(artifactPathResolver.defaultScope(declaredScope))) {
+            return artifactPathResolver.resolveProducedArtifactPath(run, execution, "project", artifactPath);
+        }
+        try {
+            Path real = artifactPathResolver.resolveProducedArtifactPath(run, execution, "project", artifactPath);
+            if (workspacePort.exists(real) && !workspacePort.isDirectory(real)) {
+                return real;
+            }
+        } catch (RunStepService.NodeFailureException ignored) {
+            // Run-scoped human_input artifacts may be bare paths even in multi-repo runs.
+            // A failed project probe just means there is no unambiguous project file to edit.
         }
         return artifactPathResolver.resolveProducedArtifactPath(run, execution, declaredScope, artifactPath);
     }

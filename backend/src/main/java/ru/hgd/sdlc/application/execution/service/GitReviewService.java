@@ -613,14 +613,10 @@ public class GitReviewService {
         List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
         String defaultRepositoryAlias = repositories.getFirst().alias();
         for (RunRepositoryWorkspace repository : repositories) {
-            String headSha = repository.alias().equals(defaultRepositoryAlias)
-                    ? runBranchSyncService.fetchBranch(run, metadata.remoteName(), metadata.branch())
-                    : runBranchSyncService.fetchBranch(
-                            run,
-                            repository,
-                            metadata.remoteName(),
-                            takeoverBranchName(metadata, repository)
-                    );
+            String branchName = repository.alias().equals(defaultRepositoryAlias)
+                    ? metadata.branch()
+                    : takeoverBranchName(metadata, repository);
+            String headSha = runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName);
             states.put(repository.alias(), new TakeoverReviewState(
                     takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias),
                     headSha
@@ -653,14 +649,10 @@ public class GitReviewService {
             resolvedReviewHeadSha = null;
         }
         if (resolvedReviewHeadSha == null) {
-            resolvedReviewHeadSha = repository.alias().equals(defaultRepositoryAlias)
-                    ? runBranchSyncService.fetchBranch(run, metadata.remoteName(), metadata.branch())
-                    : runBranchSyncService.fetchBranch(
-                            run,
-                            repository,
-                            metadata.remoteName(),
-                            takeoverBranchName(metadata, repository)
-                    );
+            String branchName = repository.alias().equals(defaultRepositoryAlias)
+                    ? metadata.branch()
+                    : takeoverBranchName(metadata, repository);
+            resolvedReviewHeadSha = runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName);
         }
         return new TakeoverReviewState(
                 takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias),
@@ -720,19 +712,28 @@ public class GitReviewService {
     }
 
     private Map<String, String> extractRepositoryBaseHeadShas(JsonNode payload) {
-        JsonNode node = payload.get("takeover_repository_base_head_shas");
-        if (node == null || !node.isObject()) {
-            return Map.of();
-        }
         Map<String, String> result = new LinkedHashMap<>();
-        node.fields().forEachRemaining(entry -> {
-            String alias = TextUtil.trimToNull(entry.getKey());
-            String sha = TextUtil.trimToNull(entry.getValue().asText(null));
-            if (alias != null && sha != null) {
-                result.put(alias, sha);
-            }
-        });
-        return result;
+        JsonNode legacyNode = payload.get("takeover_repository_base_head_shas");
+        if (legacyNode != null && legacyNode.isObject()) {
+            legacyNode.fields().forEachRemaining(entry -> {
+                String alias = TextUtil.trimToNull(entry.getKey());
+                String sha = TextUtil.trimToNull(entry.getValue().asText(null));
+                if (alias != null && sha != null) {
+                    result.put(alias, sha);
+                }
+            });
+        }
+        JsonNode repositoriesNode = payload.get("takeover_repositories");
+        if (repositoriesNode != null && repositoriesNode.isArray()) {
+            repositoriesNode.forEach(repositoryNode -> {
+                String alias = TextUtil.trimToNull(repositoryNode.path("alias").asText(null));
+                String sha = TextUtil.trimToNull(repositoryNode.path("base_head_sha").asText(null));
+                if (alias != null && sha != null) {
+                    result.put(alias, sha);
+                }
+            });
+        }
+        return result.isEmpty() ? Map.of() : result;
     }
 
     private record TakeoverMetadata(
