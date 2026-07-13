@@ -143,3 +143,5 @@ databaseChangeLog:
       file: db/changelog/076-remove-primary-repo.sql
   - include:
       file: db/changelog/077-project-rules-bootstrap.sql
+  - include:
+      file: db/changelog/078-run-schedule-repositories-json.sql

@@ -55,6 +55,18 @@ public class RunScheduleEntity {
     @Column(name = "outbound_hooks_json", columnDefinition = "TEXT")
     private String outboundHooksJson;
 
+    @Column(name = "repository_aliases_json", columnDefinition = "TEXT")
+    private String repositoryAliasesJson;
+
+    @Column(name = "repository_alias_mapping_json", columnDefinition = "TEXT")
+    private String repositoryAliasMappingJson;
+
+    @Column(name = "flow_repository_alias", length = 64)
+    private String flowRepositoryAlias;
+
+    @Column(name = "repository_branch_overrides_json", columnDefinition = "TEXT")
+    private String repositoryBranchOverridesJson;
+
     @Column(name = "debug_mode", nullable = false)
     private boolean debugMode;
 
