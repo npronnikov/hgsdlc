@@ -71,6 +71,57 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void launchRunAcceptsRepositorySelectionFields() throws Exception {
+        var flow = createPublishedFlow("external-multirepo-flow", aiEnvFlowYaml("external-multirepo-flow"), "ai-step");
+        String apiKey = createApiKeyForProject(project.getId());
+        jdbcTemplate.update(
+                """
+                INSERT INTO project_repositories (
+                    id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'api', ?, 'develop', ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                project.getId(),
+                project.getRepoUrl(),
+                Instant.now(),
+                Instant.now()
+        );
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "External multirepo run",
+                "publish_mode", "local",
+                "env", Map.of("ticket", "ABC-1", "team", "core"),
+                "repository_aliases", java.util.List.of("api"),
+                "flow_repository_alias", "api",
+                "repository_branch_overrides", Map.of("api", "release/api")
+        ));
+
+        MvcResult result = mockMvc.perform(post("/api/external/v1/runs/launch")
+                        .header("Authorization", "ApiKey " + apiKey)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.run_id").isString())
+                .andReturn();
+
+        UUID runId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("run_id")
+                .asText());
+        var rows = jdbcTemplate.queryForList(
+                "SELECT alias, target_branch FROM run_repositories WHERE run_id = ?",
+                runId
+        );
+        Assertions.assertEquals(1, rows.size());
+        Assertions.assertEquals("api", rows.getFirst().get("ALIAS"));
+        Assertions.assertEquals("release/api", rows.getFirst().get("TARGET_BRANCH"));
+    }
+
+    @Test
     void launchRunMissingRequiredEnvReturnsBadRequest() throws Exception {
         var flow = createPublishedFlow("external-env-missing-flow", aiEnvFlowYaml("external-env-missing-flow"), "ai-step");
         String apiKey = createApiKeyForProject(project.getId());

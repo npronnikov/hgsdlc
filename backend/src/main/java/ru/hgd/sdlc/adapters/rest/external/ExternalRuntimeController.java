@@ -82,7 +82,11 @@ public class ExternalRuntimeController {
                         .toList(),
                 request.debugMode(),
                 null,
-                null
+                null,
+                request.repositoryAliases(),
+                request.repositoryAliasMapping(),
+                request.flowRepositoryAlias(),
+                request.repositoryBranchOverrides()
         );
 
         RunEntity run = executionCommandUseCase.createRun(command, null);
@@ -113,7 +117,11 @@ public class ExternalRuntimeController {
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("env") Map<String, Object> env,
             @JsonProperty("outbound_hooks") java.util.List<ExternalRunOutboundHookRequest> outboundHooks,
-            @JsonProperty("debug_mode") Boolean debugMode
+            @JsonProperty("debug_mode") Boolean debugMode,
+            @JsonProperty("repository_aliases") java.util.List<String> repositoryAliases,
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {}
 
     record ExternalRunOutboundHookRequest(@JsonProperty("hook_id") UUID hookId) {}
