@@ -45,6 +45,10 @@ public class RunScheduleService {
     };
     private static final TypeReference<List<Map<String, String>>> OUTBOUND_HOOKS_TYPE = new TypeReference<>() {
     };
+    private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
+    };
+    private static final TypeReference<Map<String, String>> STRING_MAP_TYPE = new TypeReference<>() {
+    };
     private static final List<RunStatus> ACTIVE_RUN_STATUSES = List.of(
             RunStatus.CREATED,
             RunStatus.RUNNING,
@@ -117,6 +121,10 @@ public class RunScheduleService {
                 .prCommitStrategy(prCommitStrategy)
                 .envJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()))
                 .outboundHooksJson(toOutboundHooksJson(command.outboundHooks()))
+                .repositoryAliasesJson(jsonPayloads.toJson(command.repositoryAliases()))
+                .repositoryAliasMappingJson(jsonPayloads.toJson(command.repositoryAliasMapping()))
+                .flowRepositoryAlias(command.flowRepositoryAlias())
+                .repositoryBranchOverridesJson(jsonPayloads.toJson(command.repositoryBranchOverrides()))
                 .debugMode(Boolean.TRUE.equals(command.debugMode()))
                 .cronExpr(cronExpr)
                 .timezone(zoneId.getId())
@@ -168,6 +176,10 @@ public class RunScheduleService {
         schedule.setPrCommitStrategy(prCommitStrategy);
         schedule.setEnvJson(jsonPayloads.toJson(command.env() == null ? Map.of() : command.env()));
         schedule.setOutboundHooksJson(toOutboundHooksJson(command.outboundHooks()));
+        schedule.setRepositoryAliasesJson(jsonPayloads.toJson(command.repositoryAliases()));
+        schedule.setRepositoryAliasMappingJson(jsonPayloads.toJson(command.repositoryAliasMapping()));
+        schedule.setFlowRepositoryAlias(command.flowRepositoryAlias());
+        schedule.setRepositoryBranchOverridesJson(jsonPayloads.toJson(command.repositoryBranchOverrides()));
         schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
         schedule.setCronExpr(cronExpr);
         schedule.setTimezone(zoneId.getId());
@@ -323,7 +335,11 @@ public class RunScheduleService {
                 parseOutboundHooksJson(schedule.getOutboundHooksJson()),
                 schedule.isDebugMode(),
                 schedule.getId(),
-                scheduledFor
+                scheduledFor,
+                parseStringListJson(schedule.getRepositoryAliasesJson()),
+                parseStringMapJson(schedule.getRepositoryAliasMappingJson()),
+                schedule.getFlowRepositoryAlias(),
+                parseStringMapJson(schedule.getRepositoryBranchOverridesJson())
         );
     }
 
@@ -359,7 +375,11 @@ public class RunScheduleService {
                 command.outboundHooks(),
                 command.debugMode(),
                 null,
-                null
+                null,
+                command.repositoryAliases(),
+                command.repositoryAliasMapping(),
+                command.flowRepositoryAlias(),
+                command.repositoryBranchOverrides()
         ));
         parseCron(command.cronExpr());
         parseZone(command.timezone());
@@ -396,6 +416,28 @@ public class RunScheduleService {
                     .toList();
         } catch (Exception ex) {
             throw new ValidationException("Failed to parse schedule outbound_hooks_json");
+        }
+    }
+
+    private List<String> parseStringListJson(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(rawJson, STRING_LIST_TYPE);
+        } catch (Exception ex) {
+            throw new ValidationException("Failed to parse schedule repository_aliases_json");
+        }
+    }
+
+    private Map<String, String> parseStringMapJson(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(rawJson, STRING_MAP_TYPE);
+        } catch (Exception ex) {
+            throw new ValidationException("Failed to parse schedule repository mapping json");
         }
     }
 

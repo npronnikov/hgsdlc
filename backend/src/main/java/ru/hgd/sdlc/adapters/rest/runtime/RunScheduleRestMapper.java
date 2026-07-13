@@ -1,13 +1,28 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Component
 public class RunScheduleRestMapper {
+    private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
+    };
+    private static final TypeReference<Map<String, String>> STRING_MAP_TYPE = new TypeReference<>() {
+    };
+
+    private final ObjectMapper objectMapper;
+
+    public RunScheduleRestMapper(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
     public CreateRunScheduleCommand toCreateCommand(RunScheduleController.RunScheduleCreateRequest request) {
         return new CreateRunScheduleCommand(
                 request.projectId(),
@@ -26,7 +41,11 @@ public class RunScheduleRestMapper {
                 request.debugMode(),
                 request.cronExpr(),
                 request.timezone(),
-                request.overlapStrategy()
+                request.overlapStrategy(),
+                request.repositoryAliases(),
+                request.repositoryAliasMapping(),
+                request.flowRepositoryAlias(),
+                request.repositoryBranchOverrides()
         );
     }
 
@@ -56,8 +75,34 @@ public class RunScheduleRestMapper {
                 schedule.getNextFireAt(),
                 schedule.getCreatedAt(),
                 schedule.getUpdatedAt(),
-                schedule.getResourceVersion()
+                schedule.getResourceVersion(),
+                parseStringList(schedule.getRepositoryAliasesJson()),
+                parseStringMap(schedule.getRepositoryAliasMappingJson()),
+                schedule.getFlowRepositoryAlias(),
+                parseStringMap(schedule.getRepositoryBranchOverridesJson())
         );
+    }
+
+    private List<String> parseStringList(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(rawJson, STRING_LIST_TYPE);
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
+    private Map<String, String> parseStringMap(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(rawJson, STRING_MAP_TYPE);
+        } catch (Exception ex) {
+            return Map.of();
+        }
     }
 
     private java.util.List<RuntimeController.RunOutboundHookRequest> parseOutboundHooks(String rawJson) {
@@ -65,7 +110,7 @@ public class RunScheduleRestMapper {
             return java.util.List.of();
         }
         try {
-            com.fasterxml.jackson.databind.JsonNode node = new com.fasterxml.jackson.databind.ObjectMapper().readTree(rawJson);
+            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(rawJson);
             if (!node.isArray()) {
                 return java.util.List.of();
             }

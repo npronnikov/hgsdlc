@@ -20,6 +20,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
@@ -80,6 +81,48 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
         JsonNode payload = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
         UUID scheduleId = UUID.fromString(payload.path("id").asText());
         Assertions.assertTrue(runScheduleRepository.findById(scheduleId).isPresent());
+    }
+
+    @Test
+    void createSchedulePersistsRepositorySelectionFields() throws Exception {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("project_id", project.getId());
+        request.put("target_branch", "main");
+        request.put("flow_canonical_name", flow.getCanonicalName());
+        request.put("feature_request", "Scheduled multirepo launch");
+        request.put("ai_session_mode", "isolated_attempt_sessions");
+        request.put("publish_mode", "local");
+        request.put("gate_mode", "require_all_gates");
+        request.put("cron_expr", "0 */30 * * * *");
+        request.put("timezone", "UTC");
+        request.put("overlap_strategy", "skip");
+        request.put("repository_aliases", java.util.List.of("main", "api"));
+        request.put("repository_alias_mapping", Map.of("backend", "api"));
+        request.put("flow_repository_alias", "api");
+        request.put("repository_branch_overrides", Map.of("api", "release/api"));
+        String body = objectMapper.writeValueAsString(request);
+
+        var result = mockMvc.perform(post("/api/run-schedules")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.repository_aliases[0]").value("main"))
+                .andExpect(jsonPath("$.data.repository_aliases[1]").value("api"))
+                .andExpect(jsonPath("$.data.repository_alias_mapping.backend").value("api"))
+                .andExpect(jsonPath("$.data.flow_repository_alias").value("api"))
+                .andExpect(jsonPath("$.data.repository_branch_overrides.api").value("release/api"))
+                .andReturn();
+
+        UUID scheduleId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString())
+                .path("data")
+                .path("id")
+                .asText());
+        var saved = runScheduleRepository.findById(scheduleId).orElseThrow();
+        Assertions.assertTrue(saved.getRepositoryAliasesJson().contains("api"));
+        Assertions.assertTrue(saved.getRepositoryAliasMappingJson().contains("backend"));
+        Assertions.assertEquals("api", saved.getFlowRepositoryAlias());
+        Assertions.assertTrue(saved.getRepositoryBranchOverridesJson().contains("release/api"));
     }
 
     @Test

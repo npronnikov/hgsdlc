@@ -101,7 +101,11 @@ public class RunScheduleController {
             @JsonProperty("debug_mode") Boolean debugMode,
             @JsonProperty("cron_expr") String cronExpr,
             @JsonProperty("timezone") String timezone,
-            @JsonProperty("overlap_strategy") String overlapStrategy
+            @JsonProperty("overlap_strategy") String overlapStrategy,
+            @JsonProperty("repository_aliases") List<String> repositoryAliases,
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {
     }
 
@@ -130,7 +134,11 @@ public class RunScheduleController {
             @JsonProperty("next_fire_at") Instant nextFireAt,
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("updated_at") Instant updatedAt,
-            @JsonProperty("resource_version") long resourceVersion
+            @JsonProperty("resource_version") long resourceVersion,
+            @JsonProperty("repository_aliases") List<String> repositoryAliases,
+            @JsonProperty("repository_alias_mapping") Map<String, String> repositoryAliasMapping,
+            @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
+            @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides
     ) {
     }
 }

@@ -19,9 +19,17 @@ public record CreateRunScheduleCommand(
         Boolean debugMode,
         String cronExpr,
         String timezone,
-        String overlapStrategy
+        String overlapStrategy,
+        List<String> repositoryAliases,
+        Map<String, String> repositoryAliasMapping,
+        String flowRepositoryAlias,
+        Map<String, String> repositoryBranchOverrides
 ) {
     public CreateRunScheduleCommand {
         outboundHooks = outboundHooks == null ? List.of() : List.copyOf(outboundHooks);
+        repositoryAliases = repositoryAliases == null ? List.of() : List.copyOf(repositoryAliases);
+        repositoryAliasMapping = repositoryAliasMapping == null ? Map.of() : Map.copyOf(repositoryAliasMapping);
+        flowRepositoryAlias = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(flowRepositoryAlias);
+        repositoryBranchOverrides = repositoryBranchOverrides == null ? Map.of() : Map.copyOf(repositoryBranchOverrides);
     }
 }
