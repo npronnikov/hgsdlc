@@ -32,8 +32,8 @@ public class RunScheduleDispatchJob {
     }
 
     @Scheduled(
-            fixedDelayString = "${runtime.schedule.dispatch-interval-ms:15000}",
-            initialDelayString = "${runtime.schedule.dispatch-initial-delay-ms:10000}"
+            fixedDelayString = "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:15000}}",
+            initialDelayString = "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}"
     )
     public void dispatchDueSchedules() {
         Instant now = clockPort.now();

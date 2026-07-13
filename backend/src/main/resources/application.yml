@@ -68,6 +68,10 @@ catalog:
 runtime:
   # Approximate budget for all execution_context artifact_ref entries with transfer_mode=by_value per node run.
   max-inline-artifact-tokens: 16384
+  scheduler:
+    run-schedules:
+      dispatch-interval-ms: ${RUN_SCHEDULE_DISPATCH_INTERVAL_MS:15000}
+      dispatch-initial-delay-ms: ${RUN_SCHEDULE_DISPATCH_INITIAL_DELAY_MS:10000}
 
 scm:
   providers:
