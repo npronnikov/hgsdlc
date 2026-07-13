@@ -218,21 +218,42 @@ describe('RunLaunch multirepository selection', () => {
     document.body.innerHTML = '';
   });
 
-  it('shows repository selection and branch ownership for multirepo projects', async () => {
+  it('shows repository branch ownership for multirepo flows', async () => {
+    const user = userEvent.setup();
     renderPage();
 
     await waitFor(() => expect(screen.getByText('Repositories to be used for this launch')).toBeInTheDocument());
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('multi@1.0'));
+
     expect(screen.queryByText('Primary target branch')).not.toBeInTheDocument();
     expect((await screen.findAllByText('repo alias', {}, { timeout: 1000 })).length).toBeGreaterThan(0);
     expect((await screen.findAllByText('branch', {}, { timeout: 1000 })).length).toBeGreaterThan(0);
     expect(screen.getAllByText('main').length).toBeGreaterThan(0);
     const repositorySummary = screen.getByLabelText('Selected repository branches');
     expect(within(repositorySummary).getAllByText('main').length).toBeGreaterThan(0);
-    expect(within(repositorySummary).queryByText('api')).not.toBeInTheDocument();
+    expect(within(repositorySummary).getAllByText('api').length).toBeGreaterThan(0);
   });
 
-  it('uses compact project-card styling for repository details', async () => {
+  it('selects all project repositories by default for multirepo projects', async () => {
     renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+
+    const repositoriesItem = screen.getByText('Repositories to be used for this launch').closest('.ant-form-item');
+    expect(within(repositoriesItem).getByText('repo:main->branch(main)')).toBeInTheDocument();
+    expect(within(repositoriesItem).getByText('repo:api->branch(develop)')).toBeInTheDocument();
+  });
+
+  it('uses compact project-card styling for multirepo repository details', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('multi@1.0'));
 
     const repositorySummary = await screen.findByLabelText('Selected repository branches', {}, { timeout: 1000 });
 
@@ -270,17 +291,17 @@ describe('RunLaunch multirepository selection', () => {
     expect(screen.getByPlaceholderText('trunk')).toBeInTheDocument();
   });
 
-  it('orders project branch controls before repository summary and flow selection', async () => {
+  it('orders project branch controls before repository selection and flow selection', async () => {
     renderPage();
 
     const projectLabel = await screen.findByText('Project', {}, { timeout: 1000 });
     const branchOverridesButton = screen.getByRole('button', { name: /Branch overrides/i });
-    const repositorySummary = screen.getByLabelText('Selected repository branches');
+    const repositoriesLabel = screen.getByText('Repositories to be used for this launch');
     const flowLabel = screen.getByText('Flow');
 
     expect(projectLabel.compareDocumentPosition(branchOverridesButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(branchOverridesButton.compareDocumentPosition(repositorySummary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(repositorySummary.compareDocumentPosition(flowLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(branchOverridesButton.compareDocumentPosition(repositoriesLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(repositoriesLabel.compareDocumentPosition(flowLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('keeps work branch for all selected repos and outbound hooks in the same form row', async () => {
@@ -315,7 +336,7 @@ describe('RunLaunch multirepository selection', () => {
     });
     const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
     const payload = JSON.parse(createCall[1].body);
-    expect(payload.repository_aliases).toEqual(['main']);
+    expect(payload.repository_aliases).toEqual(['main', 'api']);
     expect(payload.repository_alias_mapping).toEqual({ api: 'main' });
     expect(payload.target_branch).toBeUndefined();
   });
@@ -368,14 +389,14 @@ describe('RunLaunch multirepository selection', () => {
     });
     const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
     const payload = JSON.parse(createCall[1].body);
-    expect(payload.repository_aliases).toEqual(['back', 'front']);
+    expect(payload.repository_aliases).toEqual(['back', 'front', 'docs']);
     expect(payload.repository_alias_mapping).toEqual({
       backend: 'back',
       frontend: 'front',
     });
   });
 
-  it('launches a single-repository flow on a multirepo project with selected checkout repositories and one flow alias', async () => {
+  it('launches a single-repository flow on a multirepo project with selected checkout repositories and one artifacts repository', async () => {
     const user = userEvent.setup();
     mockLaunchData({
       flows: [
@@ -408,17 +429,65 @@ describe('RunLaunch multirepository selection', () => {
 
     const repositoriesItem = screen.getByText('Repositories to be used for this launch').closest('.ant-form-item');
     expect(repositoriesItem.querySelector('.ant-select-multiple')).toBeTruthy();
-    fireEvent.mouseDown(within(repositoriesItem).getByRole('combobox'));
+    expect(within(repositoriesItem).getByText('repo:api->branch(develop)')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Selected repository branches')).not.toBeInTheDocument();
+
+    const artifactsItem = screen.getByText('Repository to store project scoped artifacts').closest('.ant-form-item');
+    fireEvent.mouseDown(within(artifactsItem).getByRole('combobox'));
     const apiOption = (await screen.findAllByText('api'))
       .find((element) => element.closest('.ant-select-item-option'));
     fireEvent.click(apiOption.closest('.ant-select-item-option'));
-    await user.click(screen.getByLabelText('Use api as flow alias'));
 
-    const repositorySummary = screen.getByLabelText('Selected repository branches');
-    const projectArtifactsStatus = within(repositorySummary).getByText('project artifacts');
-    const contextOnlyStatus = within(repositorySummary).getByText('context only');
-    expect(projectArtifactsStatus).toHaveClass('mono', 'run-launch-repository-value');
-    expect(contextOnlyStatus).toHaveClass('mono', 'run-launch-repository-value');
+    await user.type(screen.getByLabelText('Feature request'), 'Update API service');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: /Launch/i }));
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/runs', expect.objectContaining({
+        method: 'POST',
+        body: expect.any(String),
+      }));
+    });
+    const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
+    const payload = JSON.parse(createCall[1].body);
+    expect(payload.repository_aliases).toEqual(['main', 'api']);
+    expect(payload.flow_repository_alias).toEqual('api');
+    expect(payload.repository_alias_mapping).toBeUndefined();
+  });
+
+  it('uses a Flow-side project artifacts repository select for normal flows with multiple selected repositories', async () => {
+    const user = userEvent.setup();
+    mockLaunchData({
+      flows: [
+        {
+          flow_id: 'flow-single',
+          canonical_name: 'single@1.0',
+          status: 'published',
+          lifecycle_status: 'active',
+          coding_agent: 'qwen',
+          multirepository: false,
+          flow_yaml: singleRepoFlowYaml,
+        },
+      ],
+    });
+    renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('single@1.0'));
+
+    expect(screen.queryByLabelText('Selected repository branches')).not.toBeInTheDocument();
+    const artifactsItem = await screen.findByText('Repository to store project scoped artifacts');
+    const flowRow = artifactsItem.closest('.run-launch-flow-select-row');
+    expect(flowRow).toBeTruthy();
+    expect(within(flowRow).getByText('main')).toBeInTheDocument();
+    expect(within(flowRow).queryByText('repo:main->branch(main)')).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(within(flowRow).getAllByRole('combobox')[1]);
+    const apiOption = (await screen.findAllByText('api'))
+      .find((element) => element.closest('.ant-select-item-option'));
+    fireEvent.click(apiOption.closest('.ant-select-item-option'));
 
     await user.type(screen.getByLabelText('Feature request'), 'Update API service');
     await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());

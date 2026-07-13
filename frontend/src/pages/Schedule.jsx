@@ -43,7 +43,6 @@ import {
   defaultRepositoryAliasesForFlow,
   isMultirepositoryFlow,
   projectRepositories,
-  repositoryAliasOptions,
 } from '../utils/repositoryLaunch.js';
 import {
   buildRepositoryAliasMapping,
@@ -105,6 +104,18 @@ function toRequestRowStatus(scheduleStatus) {
   return 'failed';
 }
 
+function buildRepositoryBranchOverrides(values) {
+  const selectedAliases = new Set(Array.isArray(values.repository_aliases) ? values.repository_aliases : []);
+  const overrides = Object.fromEntries(
+    Object.entries(values.repository_branch_overrides || {})
+      .map(([alias, branch]) => [String(alias || '').trim(), String(branch || '').trim()])
+      .filter(([alias, branch]) => alias && branch && selectedAliases.has(alias))
+  );
+  return Object.keys(overrides).length > 0
+    ? { repository_branch_overrides: overrides }
+    : {};
+}
+
 export default function Schedule() {
   const navigate = useNavigate();
   const [form] = Form.useForm();
@@ -118,6 +129,8 @@ export default function Schedule() {
   const [selectedProjectId, setSelectedProjectId] = useState(null);
   const [selectedFlowId, setSelectedFlowId] = useState(null);
   const [flowDetails, setFlowDetails] = useState(null);
+  const [branchOverridesOpen, setBranchOverridesOpen] = useState(false);
+  const [repositoryMappingOpen, setRepositoryMappingOpen] = useState(false);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState({});
   const [requiredEnvVars, setRequiredEnvVars] = useState([]);
   const [flowDetailsLoading, setFlowDetailsLoading] = useState(false);
@@ -128,6 +141,12 @@ export default function Schedule() {
   const publishModeOptions = usePublishModes('schedule');
   const publishModeValue = Form.useWatch('publish_mode', form);
   const repositoryAliasesValue = Form.useWatch('repository_aliases', form);
+  const selectedRepositoryAliasList = useMemo(
+    () => (Array.isArray(repositoryAliasesValue) ? repositoryAliasesValue : [])
+      .map((alias) => String(alias || '').trim())
+      .filter(Boolean),
+    [repositoryAliasesValue]
+  );
 
   const flowById = useMemo(
     () => new Map((flows || []).map((flow) => [flow.flow_id, flow])),
@@ -153,11 +172,72 @@ export default function Schedule() {
     () => projectRepositories(selectedProject),
     [selectedProject]
   );
+  const selectedProjectIsMultirepository = selectedProjectRepositories.length > 1;
   const selectedProjectRepositoryOptions = useMemo(
-    () => repositoryAliasOptions(selectedProject),
-    [selectedProject]
+    () => selectedProjectRepositories.map((repository) => {
+      const defaultBranch = repository?.default_branch || 'main';
+      return {
+        value: repository.alias,
+        tagLabel: `repo:${repository.alias}->branch(${defaultBranch})`,
+        label: (
+          <div className="run-launch-repository-option">
+            <span>
+              <span className="run-launch-repository-label">alias</span>
+              <span className="mono">{repository.alias}</span>
+            </span>
+            <span>
+              <span className="run-launch-repository-label">branch</span>
+              <span className="mono">{defaultBranch}</span>
+            </span>
+          </div>
+        ),
+      };
+    }),
+    [selectedProjectRepositories]
+  );
+  const selectedScheduleRepositories = useMemo(
+    () => selectedProjectRepositories
+      .filter((repository) => selectedRepositoryAliasList.includes(repository.alias)),
+    [selectedProjectRepositories, selectedRepositoryAliasList]
   );
   const selectedFlowIsMultirepository = isMultirepositoryFlow(flowDetails);
+  const selectedFlowIsSingleRepository = Boolean(
+    selectedFlowId
+    && selectedFlowId !== EDITING_FLOW_SENTINEL
+    && flowDetails
+    && !selectedFlowIsMultirepository
+  );
+  const selectedProjectAliasOptionsForArtifacts = useMemo(
+    () => selectedScheduleRepositories
+      .map((repository) => ({ value: repository.alias, label: repository.alias })),
+    [selectedScheduleRepositories]
+  );
+  const repositoryMappingState = useMemo(() => {
+    if (!selectedFlowIsMultirepository) {
+      return null;
+    }
+    return buildRepositoryMappingState({
+      flowAliases: extractFlowRepositoryAliases(flowDetails),
+      selectedAliases: selectedRepositoryAliasList,
+      mapping: repositoryAliasMapping,
+    });
+  }, [flowDetails, repositoryAliasMapping, selectedFlowIsMultirepository, selectedRepositoryAliasList]);
+  const flowAliasByProjectAlias = useMemo(() => {
+    const entries = Object.entries(repositoryMappingState?.effectiveMapping || {});
+    return Object.fromEntries(entries.map(([flowAlias, projectAlias]) => [projectAlias, flowAlias]));
+  }, [repositoryMappingState?.effectiveMapping]);
+  const selectedProjectAliasOptionsForMapping = useMemo(
+    () => selectedScheduleRepositories
+      .map((repository) => ({ value: repository.alias, label: repository.alias })),
+    [selectedScheduleRepositories]
+  );
+  const flowAliasOptionsForMapping = useMemo(
+    () => (repositoryMappingState?.flowAliases || [])
+      .map((alias) => ({ value: alias, label: alias })),
+    [repositoryMappingState?.flowAliases]
+  );
+  const showProjectArtifactsRepositorySelect = selectedFlowIsSingleRepository
+    && selectedRepositoryAliasList.length > 1;
   const publishModeSelectOptions = useMemo(
     () => toPublishModeSelectOptions(publishModeOptions),
     [publishModeOptions]
@@ -166,11 +246,13 @@ export default function Schedule() {
     const options = flows.map((flow) => ({
       value: flow.flow_id,
       label: flow.canonical_name || flow.flow_id,
+      canonicalName: flow.canonical_name || '',
     }));
     if (editingSchedule?.flow_canonical_name && !flowIdByCanonicalName.has(editingSchedule.flow_canonical_name)) {
       options.unshift({
         value: EDITING_FLOW_SENTINEL,
         label: `${editingSchedule.flow_canonical_name} (current)`,
+        canonicalName: editingSchedule.flow_canonical_name,
       });
     }
     return options;
@@ -223,6 +305,7 @@ export default function Schedule() {
       const defaultAliases = defaultRepositoryAliasesForFlow(project, flowDetails);
       form.setFieldValue('repository_aliases', defaultAliases);
       form.setFieldValue('flow_repository_alias', defaultAliases[0]);
+      form.setFieldValue('repository_branch_overrides', {});
       setRepositoryAliasMapping(buildRepositoryAliasMapping({
         flowAliases: extractFlowRepositoryAliases(flowDetails),
         selectedAliases: defaultAliases,
@@ -244,6 +327,7 @@ export default function Schedule() {
   useEffect(() => {
     if (!selectedFlowId) {
       setFlowDetails(null);
+      setRepositoryMappingOpen(false);
       setRepositoryAliasMapping({});
       setRequiredEnvVars([]);
       form.setFieldValue('env', {});
@@ -352,6 +436,7 @@ export default function Schedule() {
         timezone: values.timezone,
         overlap_strategy: values.overlap_strategy,
         ...repositoryPayload,
+        ...buildRepositoryBranchOverrides(values),
       };
       if (editingSchedule?.id) {
         await updateSchedule(editingSchedule.id, payload);
@@ -364,6 +449,8 @@ export default function Schedule() {
       setEditingSchedule(null);
       form.resetFields();
       setSelectedFlowId(null);
+      setBranchOverridesOpen(false);
+      setRepositoryMappingOpen(false);
       await loadData();
     } catch (err) {
       if (err?.errorFields) return;
@@ -378,6 +465,8 @@ export default function Schedule() {
     setSelectedFlowId(null);
     setRequiredEnvVars([]);
     setFlowDetails(null);
+    setBranchOverridesOpen(false);
+    setRepositoryMappingOpen(false);
     setRepositoryAliasMapping({});
     setCreateOpen(true);
     const project = projectById.get(selectedProjectId) || projects[0] || null;
@@ -386,6 +475,7 @@ export default function Schedule() {
       project_id: selectedProjectId || undefined,
       repository_aliases: defaultAliases,
       flow_repository_alias: defaultAliases[0],
+      repository_branch_overrides: {},
       ai_session_mode: 'isolated_attempt_sessions',
       gate_mode: 'require_all_gates',
       overlap_strategy: 'skip',
@@ -411,6 +501,8 @@ export default function Schedule() {
     setEditingSchedule(row);
     setSelectedProjectId(row.project_id || null);
     setSelectedFlowId(flowId);
+    setBranchOverridesOpen(false);
+    setRepositoryMappingOpen(false);
     setCreateOpen(true);
     form.setFieldsValue({
       project_id: row.project_id,
@@ -474,7 +566,25 @@ export default function Schedule() {
     {
       title: 'Project',
       dataIndex: 'project_id',
-      render: (value) => projectById.get(value)?.name || value,
+      render: (value, row) => {
+        const repositoryAliases = Array.isArray(row.repository_aliases)
+          ? row.repository_aliases.filter(Boolean)
+          : [];
+        return (
+          <Space direction="vertical" size={4}>
+            <span>{projectById.get(value)?.name || value}</span>
+            {repositoryAliases.length > 0 && (
+              <Space size={[4, 4]} wrap>
+                {repositoryAliases.map((alias) => (
+                  <Tag key={alias} className="schedule-project-repository-tag">
+                    {alias}
+                  </Tag>
+                ))}
+              </Space>
+            )}
+          </Space>
+        );
+      },
     },
     {
       title: 'Flow',
@@ -570,6 +680,7 @@ export default function Schedule() {
         row.status,
         row.overlap_strategy,
         row.gate_mode,
+        ...(Array.isArray(row.repository_aliases) ? row.repository_aliases : []),
         row.cron_expr,
         row.last_run_status,
       ].join(' ').toLowerCase();
@@ -602,6 +713,24 @@ export default function Schedule() {
       flowAliases: extractFlowRepositoryAliases(flowDetails),
       selectedAliases: nextAliases,
     }) || {});
+  };
+
+  const handleFlowAliasMappingChange = (projectAlias, flowAlias) => {
+    setRepositoryAliasMapping((current) => {
+      const currentEntries = Object.entries(current || {});
+      const existingFlowAliasForProject = currentEntries
+        .find(([, existingProjectAlias]) => existingProjectAlias === projectAlias)?.[0];
+      const next = Object.fromEntries(Object.entries(current || {})
+        .filter(([existingFlowAlias, existingProjectAlias]) => (
+          existingFlowAlias !== flowAlias && existingProjectAlias !== projectAlias
+        )));
+      if (flowAlias) {
+        next[flowAlias] = projectAlias;
+      } else if (existingFlowAliasForProject) {
+        next[existingFlowAliasForProject] = '';
+      }
+      return next;
+    });
   };
 
   return (
@@ -695,6 +824,8 @@ export default function Schedule() {
           setEditingSchedule(null);
           setSelectedFlowId(null);
           setRequiredEnvVars([]);
+          setBranchOverridesOpen(false);
+          setRepositoryMappingOpen(false);
           form.resetFields();
         }}
         onOk={submitSchedule}
@@ -707,6 +838,7 @@ export default function Schedule() {
             <Form.Item
               name="project_id"
               label="Project"
+              className="schedule-project-item"
               rules={[{ required: true, message: 'Select project' }]}
             >
               <Select
@@ -715,79 +847,160 @@ export default function Schedule() {
               />
             </Form.Item>
 
-            {selectedProjectRepositoryOptions.length > 0 && (
-              selectedProjectRepositories.length > 1 ? (
-                <Form.Item
-                  name="repository_aliases"
-                  label="Repositories to be used for this schedule"
-                  rules={[{ required: true, message: 'Select repositories' }]}
-                >
-                  <Select
-                    mode="multiple"
-                    options={selectedProjectRepositoryOptions}
-                    placeholder="Select repository aliases"
-                    onChange={handleRepositoryAliasesChange}
-                  />
-                </Form.Item>
-              ) : (
-                <Form.Item
-                  name="repository_aliases"
-                  label="Repositories to be used for this schedule"
-                  rules={[{ required: true, message: 'Select repository' }]}
-                  getValueProps={(value) => ({
-                    value: Array.isArray(value) ? value[0] : undefined,
-                  })}
-                  getValueFromEvent={(value) => (value ? [value] : [])}
-                >
-                  <Select
-                    options={selectedProjectRepositoryOptions}
-                    placeholder="Select repository alias"
-                    onChange={(value) => handleRepositoryAliasesChange(value)}
-                  />
-                </Form.Item>
-              )
-            )}
+            <div className="schedule-repositories-overrides">
+              <div className="schedule-repositories-row">
+                {selectedProjectRepositoryOptions.length > 0 && (
+                  selectedProjectRepositories.length > 1 ? (
+                    <Form.Item
+                      name="repository_aliases"
+                      label="Repositories to be used for this schedule"
+                      rules={[{ required: true, message: 'Select repositories' }]}
+                    >
+                      <Select
+                        mode="multiple"
+                        options={selectedProjectRepositoryOptions}
+                        optionLabelProp="tagLabel"
+                        placeholder="Select repository aliases"
+                        onChange={handleRepositoryAliasesChange}
+                      />
+                    </Form.Item>
+                  ) : (
+                    <Form.Item
+                      name="repository_aliases"
+                      label="Repositories to be used for this schedule"
+                      rules={[{ required: true, message: 'Select repository' }]}
+                      getValueProps={(value) => ({
+                        value: Array.isArray(value) ? value[0] : undefined,
+                      })}
+                      getValueFromEvent={(value) => (value ? [value] : [])}
+                    >
+                      <Select
+                        options={selectedProjectRepositoryOptions}
+                        optionLabelProp="tagLabel"
+                        placeholder="Select repository alias"
+                        onChange={(value) => handleRepositoryAliasesChange(value)}
+                      />
+                    </Form.Item>
+                  )
+                )}
+                {selectedScheduleRepositories.length > 0 && (
+                  <Button
+                    type="text"
+                    className="run-launch-branch-overrides-trigger"
+                    aria-expanded={branchOverridesOpen}
+                    onClick={() => setBranchOverridesOpen((value) => !value)}
+                  >
+                    Branch overrides
+                  </Button>
+                )}
+              </div>
 
-            {!selectedFlowIsMultirepository && selectedProjectRepositories.length > 1 && (
-              <Form.Item
-                name="flow_repository_alias"
-                label="Flow repository"
-                rules={[{ required: true, message: 'Select flow repository' }]}
-              >
-                <Select
-                  options={selectedProjectRepositoryOptions.filter((option) => (
-                    Array.isArray(repositoryAliasesValue)
-                      ? repositoryAliasesValue.includes(option.value)
-                      : true
+              {selectedScheduleRepositories.length > 0 && branchOverridesOpen && (
+                <div className="run-launch-branch-overrides-fields">
+                  {selectedScheduleRepositories.map((repository) => (
+                    <Form.Item
+                      key={repository.alias}
+                      label={`Checkout branch override for repo '${repository.alias}'`}
+                      name={['repository_branch_overrides', repository.alias]}
+                      className="run-launch-repository-branch-override"
+                    >
+                      <Input placeholder={repository.default_branch || 'main'} />
+                    </Form.Item>
                   ))}
-                />
-              </Form.Item>
-            )}
+                </div>
+              )}
+            </div>
 
-            {!selectedFlowIsMultirepository && selectedProjectRepositories.length <= 1 && (
+            {!showProjectArtifactsRepositorySelect && !selectedFlowIsMultirepository && (
               <Form.Item name="flow_repository_alias" hidden>
                 <Input />
               </Form.Item>
             )}
 
-            <Form.Item
-              name="target_branch"
-              label="Target branch"
-              rules={[{ required: true, message: 'Specify target branch' }]}
-            >
-              <Input />
-            </Form.Item>
+            {selectedProjectIsMultirepository ? (
+              <Form.Item name="target_branch" hidden>
+                <Input />
+              </Form.Item>
+            ) : (
+              <Form.Item
+                name="target_branch"
+                label="Target branch"
+                rules={[{ required: true, message: 'Specify target branch' }]}
+              >
+                <Input />
+              </Form.Item>
+            )}
 
-            <Form.Item
-              name="flow_id"
-              label="Flow"
-              rules={[{ required: true, message: 'Select flow' }]}
-            >
-              <Select
-                options={flowOptions}
-                onChange={(value) => setSelectedFlowId(value)}
-              />
-            </Form.Item>
+            <div className="schedule-flow-select-row">
+              <Form.Item
+                name="flow_id"
+                label="Flow"
+                rules={[{ required: true, message: 'Select flow' }]}
+              >
+                <Select
+                  options={flowOptions}
+                  showSearch
+                  optionFilterProp="label"
+                  filterOption={(input, option) => {
+                    const query = input.toLowerCase();
+                    const searchableText = `${option?.canonicalName || ''} ${option?.label || ''}`;
+                    return searchableText.toLowerCase().includes(query);
+                  }}
+                  onChange={(value) => setSelectedFlowId(value)}
+                />
+              </Form.Item>
+
+              {showProjectArtifactsRepositorySelect && (
+                <Form.Item
+                  name="flow_repository_alias"
+                  label="Repository to store project scoped artifacts"
+                  rules={[{ required: true, message: 'Select repository for project artifacts' }]}
+                >
+                  <Select
+                    options={selectedProjectAliasOptionsForArtifacts}
+                    placeholder="Select repository alias"
+                  />
+                </Form.Item>
+              )}
+
+              {selectedProjectIsMultirepository && selectedFlowId && selectedFlowIsMultirepository && (
+                <Button
+                  type="text"
+                  className="run-launch-branch-overrides-trigger"
+                  aria-expanded={repositoryMappingOpen}
+                  onClick={() => setRepositoryMappingOpen((value) => !value)}
+                >
+                  Map aliases
+                </Button>
+              )}
+            </div>
+
+            {repositoryMappingOpen && selectedProjectAliasOptionsForMapping.length > 0 && (
+              <div className="run-launch-alias-mapping-fields">
+                {selectedProjectAliasOptionsForMapping.map((projectAliasOption) => (
+                  <div key={projectAliasOption.value} className="run-launch-alias-mapping-row">
+                    <div className="run-launch-alias-mapping-cell">
+                      <span className="run-launch-repository-label">project alias</span>
+                      <Select
+                        value={projectAliasOption.value}
+                        options={selectedProjectAliasOptionsForMapping}
+                        disabled
+                      />
+                    </div>
+                    <div className="run-launch-alias-mapping-cell">
+                      <span className="run-launch-repository-label">flow alias</span>
+                      <Select
+                        allowClear
+                        value={flowAliasByProjectAlias[projectAliasOption.value] || undefined}
+                        options={flowAliasOptionsForMapping}
+                        placeholder="—"
+                        onChange={(value) => handleFlowAliasMappingChange(projectAliasOption.value, value)}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <Form.Item
               name="publish_mode"
@@ -860,27 +1073,6 @@ export default function Schedule() {
               />
             </Form.Item>
           </div>
-
-          {selectedFlowIsMultirepository && (
-            <Card size="small" title="Repository mapping" style={{ marginTop: 8 }}>
-              {extractFlowRepositoryAliases(flowDetails).map((flowAlias) => (
-                <Form.Item key={flowAlias} label={`Flow alias '${flowAlias}'`}>
-                  <Select
-                    value={repositoryAliasMapping[flowAlias]}
-                    options={selectedProjectRepositoryOptions.filter((option) => (
-                      Array.isArray(repositoryAliasesValue)
-                        ? repositoryAliasesValue.includes(option.value)
-                        : true
-                    ))}
-                    onChange={(projectAlias) => setRepositoryAliasMapping((current) => ({
-                      ...current,
-                      [flowAlias]: projectAlias,
-                    }))}
-                  />
-                </Form.Item>
-              ))}
-            </Card>
-          )}
 
           <Form.Item
             name="feature_request"

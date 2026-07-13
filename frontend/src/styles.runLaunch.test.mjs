@@ -21,3 +21,11 @@ describe('RunLaunch styles', () => {
     assert.equal(statusRule.includes('line-height:'), false);
   });
 });
+
+describe('Schedule styles', () => {
+  it('keeps the Flow selector at half-row width next to project artifact repository', () => {
+    const flowRowRule = cssRule('.schedule-flow-select-row');
+
+    assert.match(flowRowRule, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/);
+  });
+});

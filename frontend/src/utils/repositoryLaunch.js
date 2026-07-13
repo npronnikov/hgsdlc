@@ -49,16 +49,12 @@ export function repositoryAliases(project) {
   return projectRepositories(project).map((repository) => repository.alias);
 }
 
-export function defaultRepositoryAliasesForFlow(project, flowDetails) {
+export function defaultRepositoryAliasesForFlow(project) {
   const aliases = repositoryAliases(project);
   if (aliases.length === 0) {
     return [];
   }
-  if (isMultirepositoryFlow(flowDetails)) {
-    const flowAliases = extractFlowRepositoryAliases(flowDetails);
-    return flowAliases.length > 0 ? aliases.slice(0, flowAliases.length) : aliases;
-  }
-  return [aliases[0]];
+  return aliases;
 }
 
 export function buildRepositoryLaunchPayload({

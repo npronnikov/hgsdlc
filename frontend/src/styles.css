@@ -3626,7 +3626,15 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  align-items: center;
+  align-items: end;
+}
+
+.run-launch-flow-select-row .ant-form-item {
+  margin-bottom: 0;
+}
+
+.run-launch-flow-artifacts-item.ant-form-item {
+  min-width: 220px;
 }
 
 .run-launch-branch-overrides-trigger.ant-btn {
@@ -9079,6 +9087,10 @@ body {
   vertical-align: top;
 }
 
+.schedule-project-repository-tag.ant-tag {
+  margin: 0;
+}
+
 .autonomy-page {
   display: grid;
   gap: 12px;
@@ -9440,8 +9452,64 @@ body {
   gap: 0 12px;
 }
 
+.schedule-flow-select-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 12px;
+  align-items: end;
+}
+
+.schedule-project-item.ant-form-item,
+.schedule-repositories-overrides {
+  grid-column: 1 / -1;
+}
+
+.schedule-repositories-overrides {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.schedule-repositories-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.schedule-repositories-row .ant-form-item {
+  margin-bottom: 24px;
+}
+
+.schedule-repositories-row .run-launch-branch-overrides-trigger.ant-btn {
+  justify-self: start;
+  margin-bottom: 24px;
+}
+
+.schedule-flow-select-row .ant-form-item {
+  margin-bottom: 24px;
+}
+
+.schedule-flow-select-row .run-launch-branch-overrides-trigger.ant-btn {
+  justify-self: start;
+  margin-bottom: 24px;
+}
+
+.schedule-form-grid > .run-launch-alias-mapping-fields {
+  grid-column: 1 / -1;
+}
+
 @media (max-width: 900px) {
   .schedule-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .schedule-flow-select-row {
+    grid-template-columns: 1fr;
+  }
+
+  .schedule-repositories-row {
     grid-template-columns: 1fr;
   }
 }
