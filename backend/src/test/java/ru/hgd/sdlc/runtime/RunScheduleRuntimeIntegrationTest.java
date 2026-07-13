@@ -67,6 +67,42 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void activeDueScheduleCreatesRunWithSelectedRepositories() {
+        Instant now = Instant.now();
+        jdbcTemplate.update(
+                """
+                INSERT INTO project_repositories (
+                    id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'api', ?, 'develop', ?, ?, 0)
+                """,
+                UUID.randomUUID(),
+                project.getId(),
+                project.getRepoUrl(),
+                now,
+                now
+        );
+
+        RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        schedule.setRepositoryAliasesJson("[\"api\"]");
+        schedule.setFlowRepositoryAlias("api");
+        schedule.setRepositoryBranchOverridesJson("{\"api\":\"release/api\"}");
+        runScheduleRepository.save(schedule);
+
+        dispatchJob.dispatchDueSchedules();
+
+        RunEntity run = runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).orElseThrow();
+        var rows = jdbcTemplate.queryForList(
+                "SELECT alias, target_branch, selection_order FROM run_repositories WHERE run_id = ? ORDER BY selection_order",
+                run.getId()
+        );
+        Assertions.assertEquals(1, rows.size());
+        Assertions.assertEquals("api", rows.getFirst().get("ALIAS"));
+        Assertions.assertEquals("release/api", rows.getFirst().get("TARGET_BRANCH"));
+        Assertions.assertEquals(0, ((Number) rows.getFirst().get("SELECTION_ORDER")).intValue());
+    }
+
+    @Test
     void startupAfterDowntimeDoesNotBackfillMissedWindows() {
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
         schedule.setNextFireAt(Instant.now().minus(3, ChronoUnit.DAYS));
