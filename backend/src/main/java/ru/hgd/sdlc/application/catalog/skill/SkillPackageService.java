@@ -12,7 +12,6 @@ import java.util.*;
 @Service
 public class SkillPackageService {
     private static final long DEFAULT_MAX_FILE_BYTES = 300L * 1024L;
-    private static final long DEFAULT_MAX_PACKAGE_BYTES = 1_800L * DEFAULT_MAX_FILE_BYTES;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
 
     public PreparedPackage prepareForSave(List<SkillFilePayload> requestFiles) {
@@ -22,7 +21,6 @@ public class SkillPackageService {
 
         List<PreparedSkillFile> files = new ArrayList<>();
         Set<String> paths = new HashSet<>();
-        long totalBytes = 0L;
         int skillMdCount = 0;
 
         for (SkillFilePayload requestFile : requestFiles) {
@@ -47,10 +45,6 @@ public class SkillPackageService {
             long sizeBytes = textContent.getBytes(StandardCharsets.UTF_8).length;
             if (sizeBytes > DEFAULT_MAX_FILE_BYTES) {
                 throw new ValidationException("file too large: " + path);
-            }
-            totalBytes += sizeBytes;
-            if (totalBytes > DEFAULT_MAX_PACKAGE_BYTES) {
-                throw new ValidationException("package size limit exceeded");
             }
             files.add(new PreparedSkillFile(
                     path,
