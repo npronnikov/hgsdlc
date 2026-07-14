@@ -11,18 +11,13 @@ import java.util.*;
 
 @Service
 public class SkillPackageService {
-    public static final String CONTENT_FORMAT_PACKAGE = "package";
-    private static final int DEFAULT_MAX_FILES = 6;
     private static final long DEFAULT_MAX_FILE_BYTES = 300L * 1024L;
-    private static final long DEFAULT_MAX_PACKAGE_BYTES = DEFAULT_MAX_FILES * DEFAULT_MAX_FILE_BYTES;
+    private static final long DEFAULT_MAX_PACKAGE_BYTES = 1_800L * DEFAULT_MAX_FILE_BYTES;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
 
     public PreparedPackage prepareForSave(List<SkillFilePayload> requestFiles) {
         if (requestFiles == null || requestFiles.isEmpty()) {
             throw new ValidationException("files are required");
-        }
-        if (requestFiles.size() > DEFAULT_MAX_FILES) {
-            throw new ValidationException("files limit exceeded: " + DEFAULT_MAX_FILES);
         }
 
         List<PreparedSkillFile> files = new ArrayList<>();

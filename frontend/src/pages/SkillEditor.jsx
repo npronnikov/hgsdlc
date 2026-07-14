@@ -106,7 +106,6 @@ const getDraftForMajor = (versions, major) => (
 );
 const requiredLabel = (label) => `${label} *`;
 const DEFAULT_SKILL_FILE = { path: 'SKILL.md', text_content: '', is_executable: false };
-const MAX_FILES = 6;
 const ROOT_DIRS = ['scripts', 'templates', 'assets'];
 const normalizePath = (raw = '') => raw.trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '');
 const getParentPath = (path) => {
@@ -479,10 +478,6 @@ export default function SkillEditor() {
     }
     if (folderPaths.includes(path)) {
       message.error('File conflicts with an existing folder');
-      return;
-    }
-    if (packageFiles.length >= MAX_FILES) {
-      message.error(`File limit exceeded (max ${MAX_FILES})`);
       return;
     }
     const parent = getParentPath(path);
