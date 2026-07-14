@@ -45,6 +45,7 @@ const scopeOptions = [
   { value: 'team', label: 'Team' },
 ];
 const LOCKED_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing', 'published']);
+const DESCRIPTION_MAX_LENGTH = 1024;
 
 const DEFAULT_VERSION = '0.1';
 const parseMajorMinor = (version) => {
@@ -1106,6 +1107,7 @@ export default function SkillEditor() {
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 rows={4}
+                maxLength={DESCRIPTION_MAX_LENGTH}
                 placeholder="Brief description of the Skill purpose"
                 title="Short skill purpose description for search and cards."
                 style={{ marginTop: 4 }}

@@ -107,6 +107,40 @@ class SkillServiceTest {
         Assertions.assertThrows(IllegalStateException.class, () -> service.save(command));
     }
 
+    @Test
+    void saveRejectsDescriptionLongerThan1024Characters() {
+        Mockito.doThrow(new IllegalStateException("package service should not be reached"))
+                .when(mockSkillPackageService)
+                .prepareForSave(Mockito.any());
+
+        User user = buildUser(Role.FLOW_CONFIGURATOR);
+        SaveSkillCommand command = new SaveSkillCommand(
+                "skill-id",
+                "Test Skill",
+                "a".repeat(1025),
+                "skill-id",
+                "claude",
+                "TEAM01",
+                "BACK",
+                null,
+                null,
+                "team",
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of(new SkillFilePayload("SKILL.md", "# Skill\n\ncoding_agent: claude\n", null)),
+                false,
+                false,
+                null,
+                0L,
+                user
+        );
+
+        Assertions.assertThrows(ValidationException.class, () -> service.save(command));
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private SaveSkillCommand buildSkillCommand(String skillId, String scope, User user) {
