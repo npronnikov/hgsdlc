@@ -35,13 +35,13 @@ function repositoriesForForm(project) {
     ? project.repositories
     : [{
         alias: MAIN_REPOSITORY_ALIAS,
-        repo_url: project?.repo_url || '',
-        default_branch: project?.default_branch || 'main',
+        repo_url: '',
+        default_branch: 'main',
       }];
   return repositories.map((repository, index) => ({
     alias: repository.alias || (index === 0 ? MAIN_REPOSITORY_ALIAS : ''),
     repo_url: repository.repo_url || '',
-    default_branch: repository.default_branch || project?.default_branch || 'main',
+    default_branch: repository.default_branch || 'main',
   }));
 }
 
@@ -63,18 +63,14 @@ function normalizeRepositories(values) {
 function repositoriesForCard(project) {
   const repositories = Array.isArray(project?.repositories) && project.repositories.length > 0
     ? project.repositories
-    : [{
-        alias: MAIN_REPOSITORY_ALIAS,
-        repo_url: project?.repo_url || '',
-        default_branch: project?.default_branch || 'main',
-      }];
+    : [];
   return repositories
     .map((repository, index) => ({
       alias: repository?.alias || (index === 0 ? MAIN_REPOSITORY_ALIAS : `repo-${index + 1}`),
       repo_url: repository?.repo_url || '',
-      default_branch: repository?.default_branch || project?.default_branch || 'main',
+      default_branch: repository?.default_branch || 'main',
     }))
-    .filter((repository) => repository.repo_url || repository.default_branch);
+    .filter((repository) => repository.repo_url);
 }
 
 function shortenMiddle(value, maxLength = PROJECT_CARD_REPO_URL_LIMIT) {
@@ -176,12 +172,9 @@ export default function Projects() {
       const values = await form.validateFields();
       setSubmitting(true);
       const repositories = normalizeRepositories(values);
-      const legacyMirrorRepository = repositories[0];
       const payload = {
         name: values.name?.trim(),
         description: values.description?.trim() || '',
-        repo_url: legacyMirrorRepository?.repo_url,
-        default_branch: legacyMirrorRepository?.default_branch || 'main',
         team_id: values.team_id || undefined,
         repositories,
       };

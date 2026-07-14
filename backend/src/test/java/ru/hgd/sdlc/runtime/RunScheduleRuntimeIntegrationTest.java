@@ -17,7 +17,6 @@ import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
-import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
@@ -78,7 +77,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 """,
                 UUID.randomUUID(),
                 project.getId(),
-                project.getRepoUrl(),
+                projectRepoUrl(project),
                 now,
                 now
         );
@@ -178,9 +177,6 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
                 .publishMode(RunPublishMode.LOCAL)
                 .workBranch("run/" + UUID.randomUUID())
-                .publishStatus(RunPublishStatus.PENDING)
-                .pushStatus(RunPublishStatus.PENDING)
-                .prStatus(RunPublishStatus.SKIPPED)
                 .status(RunStatus.RUNNING)
                 .currentNodeId("complete")
                 .featureRequest("active")

@@ -7,8 +7,6 @@ public record UpdateProjectCommand(
         UUID projectId,
         String name,
         String description,
-        String repoUrl,
-        String defaultBranch,
         UUID teamId,
         Long resourceVersion,
         List<ProjectRepositoryCommand> repositories
@@ -21,11 +19,9 @@ public record UpdateProjectCommand(
             UUID projectId,
             String name,
             String description,
-            String repoUrl,
-            String defaultBranch,
             UUID teamId,
             Long resourceVersion
     ) {
-        this(projectId, name, description, repoUrl, defaultBranch, teamId, resourceVersion, null);
+        this(projectId, name, description, teamId, resourceVersion, null);
     }
 }

@@ -15,12 +15,14 @@ import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -33,6 +35,7 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -62,10 +65,12 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
     private final BenchmarkRepository benchmarkRepository;
 
     private final ProjectRepository projectRepository;
+    private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
     private final SkillRepository skillRepository;
     private final ExecutionRunRepository runtimeRunRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final RunStateTxService runStateTxService;
+    private final RunRepositoryRepository runRepositoryRepository;
     private final RunLifecycleService runLifecycleService;
     private final GateDecisionService gateDecisionService;
     private final ExecutionCommandUseCase executionCommandUseCase;
@@ -78,10 +83,12 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
     public BenchmarkService(
             BenchmarkRepository benchmarkRepository,
             ProjectRepository projectRepository,
+            ProjectRepositoryRefRepository projectRepositoryRefRepository,
             SkillRepository skillRepository,
             ExecutionRunRepository runtimeRunRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
             RunStateTxService runStateTxService,
+            RunRepositoryRepository runRepositoryRepository,
             RunLifecycleService runLifecycleService,
             GateDecisionService gateDecisionService,
             ExecutionCommandUseCase executionCommandUseCase,
@@ -93,10 +100,12 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
     ) {
         this.benchmarkRepository = benchmarkRepository;
         this.projectRepository = projectRepository;
+        this.projectRepositoryRefRepository = projectRepositoryRefRepository;
         this.skillRepository = skillRepository;
         this.runtimeRunRepository = runtimeRunRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.runStateTxService = runStateTxService;
+        this.runRepositoryRepository = runRepositoryRepository;
         this.runLifecycleService = runLifecycleService;
         this.gateDecisionService = gateDecisionService;
         this.executionCommandUseCase = executionCommandUseCase;
@@ -283,7 +292,13 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         Path runARootPath = Path.of(workspaceRoot).resolve(runAId.toString()).toAbsolutePath().normalize();
         Path runBRootPath = Path.of(workspaceRoot).resolve(runBId.toString()).toAbsolutePath().normalize();
 
-        String targetBranch = project.getDefaultBranch() != null ? project.getDefaultBranch() : "main";
+        List<ProjectRepositoryEntity> projectRepositories = projectRepositoryRefRepository
+                .findByProjectIdOrderByAliasAsc(project.getId());
+        if (projectRepositories.isEmpty()) {
+            throw new ValidationException("Project repositories must include at least one repository");
+        }
+        ProjectRepositoryEntity primaryRepository = projectRepositories.getFirst();
+        String targetBranch = primaryRepository.getDefaultBranch() != null ? primaryRepository.getDefaultBranch() : "main";
 
         runStateTxService.createRun(
                 runAId,
@@ -310,6 +325,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 false,
                 false
         );
+        saveBenchmarkRunRepository(runAId, primaryRepository, targetBranch, "benchmark-" + benchmarkRunId + "-a", now);
 
         runStateTxService.createRun(
                 runBId,
@@ -336,6 +352,7 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
                 false,
                 false
         );
+        saveBenchmarkRunRepository(runBId, primaryRepository, targetBranch, "benchmark-" + benchmarkRunId + "-b", now);
 
         // Persist BenchmarkRun
         BenchmarkRunEntity benchmarkRun = BenchmarkRunEntity.builder()
@@ -373,6 +390,30 @@ public class BenchmarkService implements BenchmarkQueryUseCase, BenchmarkCommand
         });
 
         return benchmarkRun;
+    }
+
+    private void saveBenchmarkRunRepository(
+            UUID runId,
+            ProjectRepositoryEntity projectRepository,
+            String targetBranch,
+            String workBranch,
+            Instant now
+    ) {
+        runRepositoryRepository.saveAll(List.of(RunRepositoryEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .projectRepositoryId(projectRepository.getId())
+                .alias(projectRepository.getAlias())
+                .repoUrl(projectRepository.getRepoUrl())
+                .targetBranch(targetBranch)
+                .workBranch(workBranch)
+                .selectionOrder(0)
+                .publishStatus(RunPublishStatus.SKIPPED)
+                .pushStatus(RunPublishStatus.SKIPPED)
+                .prStatus(RunPublishStatus.SKIPPED)
+                .createdAt(now)
+                .updatedAt(now)
+                .build()));
     }
 
     @Override

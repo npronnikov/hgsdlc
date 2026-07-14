@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -42,6 +43,7 @@ class RunCleanupServiceTest {
     private ExecutionArtifactVersionRepository artifactVersionRepository;
     private ExecutionAuditEventRepository auditEventRepository;
     private ExecutionRunScheduleRepository runScheduleRepository;
+    private RunRepositoryRepository runRepositoryRepository;
     private ProjectRepository projectRepository;
     private BenchmarkRepository benchmarkRepository;
     private WebhookRepository webhookRepository;
@@ -59,6 +61,7 @@ class RunCleanupServiceTest {
         artifactVersionRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
         auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
         runScheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
+        runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
         benchmarkRepository = Mockito.mock(BenchmarkRepository.class);
         webhookRepository = Mockito.mock(WebhookRepository.class);
@@ -75,6 +78,7 @@ class RunCleanupServiceTest {
                 artifactVersionRepository,
                 auditEventRepository,
                 runScheduleRepository,
+                runRepositoryRepository,
                 projectRepository,
                 benchmarkRepository,
                 webhookRepository,
@@ -126,8 +130,6 @@ class RunCleanupServiceTest {
         Project project = Project.builder()
                 .id(oldRun.getProjectId())
                 .name("Cleanup Project")
-                .repoUrl("https://example.com/repo.git")
-                .defaultBranch("main")
                 .lastRunId(oldRunId)
                 .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
                 .updatedAt(Instant.parse("2026-04-01T00:00:00Z"))
@@ -161,6 +163,7 @@ class RunCleanupServiceTest {
         Mockito.verify(artifactVersionRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(gateInstanceRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(nodeExecutionRepository).deleteByRunIdIn(List.of(oldRunId));
+        Mockito.verify(runRepositoryRepository).deleteByRunIdIn(List.of(oldRunId));
         Mockito.verify(benchmarkRepository).deleteRuns(List.of(benchmarkRun));
         Mockito.verify(runRepository).deleteByIdIn(List.of(oldRunId));
         Mockito.verify(workspacePort).deleteIfExists(workspacePath.resolve("child.txt"));

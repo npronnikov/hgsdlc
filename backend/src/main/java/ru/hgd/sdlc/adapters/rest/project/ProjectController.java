@@ -70,8 +70,6 @@ public class ProjectController {
                 : new ProjectCreateRequest(
                         request.name(),
                         request.description(),
-                        request.repoUrl(),
-                        request.defaultBranch(),
                         resolvedTeamId,
                         request.repositories()
                 );

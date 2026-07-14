@@ -20,12 +20,15 @@ import ru.hgd.sdlc.domain.benchmark.ArtifactType;
 import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillProvider;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -53,14 +56,17 @@ class BenchmarkServiceTest {
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        ProjectRepositoryRefRepository projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
                 benchmarkRepository,
                 projectRepository,
+                projectRepositoryRefRepository,
                 skillRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
+                Mockito.mock(RunRepositoryRepository.class),
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -75,8 +81,6 @@ class BenchmarkServiceTest {
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(Project.builder()
                 .id(projectId)
                 .name("demo")
-                .repoUrl("https://example.com/repo.git")
-                .defaultBranch("main")
                 .build()));
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
@@ -99,14 +103,17 @@ class BenchmarkServiceTest {
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        ProjectRepositoryRefRepository projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
                 benchmarkRepository,
                 projectRepository,
+                projectRepositoryRefRepository,
                 skillRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
+                Mockito.mock(RunRepositoryRepository.class),
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -134,8 +141,6 @@ class BenchmarkServiceTest {
         Project project = Project.builder()
                 .id(projectId)
                 .name("demo")
-                .repoUrl("https://example.com/repo.git")
-                .defaultBranch("main")
                 .build();
         SkillVersion skillA = SkillVersion.builder()
                 .id(UUID.randomUUID())
@@ -150,6 +155,8 @@ class BenchmarkServiceTest {
 
         Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(projectId))
+                .thenReturn(List.of(projectRepository(projectId)));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
         Mockito.when(skillRepository.findFirstBySkillIdAndStatusOrderBySavedAtDesc(
                 Mockito.eq("skill-a"),
@@ -176,15 +183,18 @@ class BenchmarkServiceTest {
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        ProjectRepositoryRefRepository projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         TaskExecutor taskExecutor = Runnable::run;
         ObjectMapper objectMapper = new ObjectMapper();
         BenchmarkService service = new BenchmarkService(
                 benchmarkRepository,
                 projectRepository,
+                projectRepositoryRefRepository,
                 skillRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
+                Mockito.mock(RunRepositoryRepository.class),
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -210,8 +220,6 @@ class BenchmarkServiceTest {
         Project project = Project.builder()
                 .id(projectId)
                 .name("demo")
-                .repoUrl("https://example.com/repo.git")
-                .defaultBranch("main")
                 .build();
         SkillVersion skillA = SkillVersion.builder()
                 .id(UUID.randomUUID())
@@ -226,6 +234,8 @@ class BenchmarkServiceTest {
 
         Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(projectId))
+                .thenReturn(List.of(projectRepository(projectId)));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
         Mockito.when(skillRepository.findFirstBySkillIdAndStatusOrderBySavedAtDesc(
                 Mockito.eq("skill-a"),
@@ -286,14 +296,17 @@ class BenchmarkServiceTest {
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        ProjectRepositoryRefRepository projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
                 benchmarkRepository,
                 projectRepository,
+                projectRepositoryRefRepository,
                 skillRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
+                Mockito.mock(RunRepositoryRepository.class),
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -320,8 +333,6 @@ class BenchmarkServiceTest {
         Project project = Project.builder()
                 .id(projectId)
                 .name("demo")
-                .repoUrl("https://example.com/repo.git")
-                .defaultBranch("main")
                 .build();
         SkillVersion skillA = SkillVersion.builder()
                 .id(UUID.randomUUID())
@@ -375,14 +386,17 @@ class BenchmarkServiceTest {
         ExecutionCommandUseCase runtimeCommandService = Mockito.mock(ExecutionCommandUseCase.class);
         BenchmarkDiffService diffService = Mockito.mock(BenchmarkDiffService.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
+        ProjectRepositoryRefRepository projectRepositoryRefRepository = Mockito.mock(ProjectRepositoryRefRepository.class);
         TaskExecutor taskExecutor = Runnable::run;
         BenchmarkService service = new BenchmarkService(
                 benchmarkRepository,
                 projectRepository,
+                projectRepositoryRefRepository,
                 skillRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
+                Mockito.mock(RunRepositoryRepository.class),
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -438,8 +452,6 @@ class BenchmarkServiceTest {
         Project sourceProject = Project.builder()
                 .id(sourceProjectId)
                 .name("source-project")
-                .repoUrl("https://example.com/repo.git")
-                .defaultBranch("main")
                 .build();
 
         SkillVersion skillA = SkillVersion.builder()
@@ -467,6 +479,8 @@ class BenchmarkServiceTest {
         Mockito.when(runtimeRunRepository.findById(sourceRunAId)).thenReturn(Optional.of(sourceRuntimeRun));
         Mockito.when(benchmarkRepository.findCaseById(caseId)).thenReturn(Optional.of(benchCase));
         Mockito.when(projectRepository.findById(sourceProjectId)).thenReturn(Optional.of(sourceProject));
+        Mockito.when(projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(sourceProjectId))
+                .thenReturn(List.of(projectRepository(sourceProjectId)));
         Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/hgd-bench-tests");
         Mockito.when(skillRepository.findById(sourceVersionA)).thenReturn(Optional.of(skillA));
         Mockito.when(skillRepository.findById(sourceVersionB)).thenReturn(Optional.of(skillB));
@@ -525,10 +539,12 @@ class BenchmarkServiceTest {
         BenchmarkService service = new BenchmarkService(
                 benchmarkRepository,
                 projectRepository,
+                Mockito.mock(ProjectRepositoryRefRepository.class),
                 skillRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
+                Mockito.mock(RunRepositoryRepository.class),
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -592,10 +608,12 @@ class BenchmarkServiceTest {
         BenchmarkService service = new BenchmarkService(
                 benchmarkRepository,
                 projectRepository,
+                Mockito.mock(ProjectRepositoryRefRepository.class),
                 skillRepository,
                 runtimeRunRepository,
                 gateInstanceRepository,
                 runStateTxService,
+                Mockito.mock(RunRepositoryRepository.class),
                 runLifecycleService,
                 gateDecisionService,
                 runtimeCommandService,
@@ -641,5 +659,17 @@ class BenchmarkServiceTest {
         ClockPort clockPort = Mockito.mock(ClockPort.class);
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-01-01T00:00:00Z"));
         return clockPort;
+    }
+
+    private ProjectRepositoryEntity projectRepository(UUID projectId) {
+        return ProjectRepositoryEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(projectId)
+                .alias("main")
+                .repoUrl("https://example.com/project.git")
+                .defaultBranch("main")
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build();
     }
 }

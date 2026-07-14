@@ -429,7 +429,7 @@ export default function FlowDebugger() {
     prevGateIdRef.current = gateId ?? null;
   }, [run?.current_gate?.gate_id]);
 
-  const runDraft = async (featureRequest, targetBranch, publishMode, workBranch, envValues) => {
+  const runDraft = async (featureRequest, publishMode, workBranch, envValues) => {
     if (!flow || !selectedProjectId) {
       message.error('Select project before starting debug run');
       return false;
@@ -446,7 +446,6 @@ export default function FlowDebugger() {
         return false;
       }
       const idempotencyKey = uuidv4();
-      const normalizedTargetBranch = (targetBranch || selectedProject.default_branch || 'main').trim();
       const normalizedPublishMode = (publishMode || 'local').trim().toLowerCase();
       // Если пользователь явно задал work branch — используем его (после trim).
       // Иначе оставляем прежний дебаг-дефолт `debug/<timestamp>`, чтобы каждый
@@ -458,7 +457,6 @@ export default function FlowDebugger() {
         headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({
           project_id: selectedProject.id,
-          target_branch: normalizedTargetBranch,
           flow_canonical_name: debugCanonicalName,
           feature_request: featureRequest.trim(),
           launch_source: 'run_console',
@@ -516,7 +514,6 @@ export default function FlowDebugger() {
     const selectedProject = projects.find((project) => project.id === selectedProjectId);
     runDraftForm.setFieldsValue({
       feature_request: '',
-      target_branch: selectedProject?.default_branch || 'main',
       work_branch: '',
       env: {},
     });
@@ -528,7 +525,6 @@ export default function FlowDebugger() {
       const values = await runDraftForm.validateFields();
       const started = await runDraft(
         values.feature_request,
-        values.target_branch,
         values.publish_mode,
         values.work_branch,
         values.env,
@@ -1044,7 +1040,7 @@ export default function FlowDebugger() {
               value={selectedProjectId || undefined}
               options={projects.map((project) => ({
                 value: project.id,
-                label: `${project.name} (${project.default_branch || 'main'})`,
+                label: project.name,
               }))}
               onChange={setSelectedProjectId}
             />
@@ -1436,16 +1432,6 @@ export default function FlowDebugger() {
       >
         <Form form={runDraftForm} layout="vertical">
           <Row gutter={12}>
-            <Col xs={24} md={12}>
-              <Form.Item
-                label="Source branch (branch off from)"
-                name="target_branch"
-                rules={[{ required: true, message: 'Specify source branch' }]}
-                tooltip="The base branch the run will clone and create the work branch from. Also the PR base for publish_mode=pr."
-              >
-                <Input placeholder="main" />
-              </Form.Item>
-            </Col>
             <Col xs={24} md={12}>
               <Form.Item
                 label="Work branch (commits land here)"

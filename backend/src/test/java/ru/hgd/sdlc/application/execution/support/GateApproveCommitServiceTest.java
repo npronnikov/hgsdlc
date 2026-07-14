@@ -128,7 +128,7 @@ class GateApproveCommitServiceTest {
     }
 
     @Test
-    void commitApproveRepositoriesSkipsCleanRepositoriesAndCommitsDirtyRepositories() throws Exception {
+    void commitApproveRepositoriesCreatesMarkerCommitForEveryRepository() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -198,7 +198,7 @@ class GateApproveCommitServiceTest {
                 return new CommandResult(0, workingDirectory.equals(frontendRoot) ? "M src/App.jsx\n" : "", "", "", "");
             }
             if (command.contains("rev-parse")) {
-                return new CommandResult(0, "frontend-sha\n", "", "", "");
+                return new CommandResult(0, workingDirectory.equals(mainRoot) ? "main-sha\n" : "frontend-sha\n", "", "", "");
             }
             return new CommandResult(0, "", "", "", "");
         });
@@ -217,13 +217,14 @@ class GateApproveCommitServiceTest {
         List<GateApproveCommitService.RepositoryCommitResult> results =
                 service.commitApproveRepositories(run, gate, "Looks good", "alice");
 
-        org.junit.jupiter.api.Assertions.assertEquals(List.of("skipped_clean", "committed"),
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("committed_empty", "committed"),
                 results.stream().map(GateApproveCommitService.RepositoryCommitResult::status).toList());
+        org.junit.jupiter.api.Assertions.assertEquals("main-sha", results.get(0).commitSha());
         org.junit.jupiter.api.Assertions.assertEquals("frontend-sha", results.get(1).commitSha());
     }
 
     @Test
-    void commitApproveRepositoriesCreatesEmptyPrimaryCommitWhenAllRepositoriesAreClean() throws Exception {
+    void commitApproveRepositoriesCreatesEmptyCommitForEveryCleanRepository() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -288,8 +289,9 @@ class GateApproveCommitServiceTest {
                 Mockito.any(Path.class)
         )).thenAnswer(invocation -> {
             List<String> command = invocation.getArgument(1);
+            Path workingDirectory = invocation.getArgument(2);
             if (command.contains("rev-parse")) {
-                return new CommandResult(0, "main-sha\n", "", "", "");
+                return new CommandResult(0, workingDirectory.equals(mainRoot) ? "main-sha\n" : "frontend-sha\n", "", "", "");
             }
             return new CommandResult(0, "", "", "", "");
         });
@@ -308,9 +310,10 @@ class GateApproveCommitServiceTest {
         List<GateApproveCommitService.RepositoryCommitResult> results =
                 service.commitApproveRepositories(run, gate, "Looks good", "alice");
 
-        org.junit.jupiter.api.Assertions.assertEquals(List.of("committed_empty", "skipped_clean"),
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("committed_empty", "committed_empty"),
                 results.stream().map(GateApproveCommitService.RepositoryCommitResult::status).toList());
         org.junit.jupiter.api.Assertions.assertEquals("main-sha", results.get(0).commitSha());
+        org.junit.jupiter.api.Assertions.assertEquals("frontend-sha", results.get(1).commitSha());
 
         ArgumentCaptor<List<String>> commandCaptor = ArgumentCaptor.forClass(List.class);
         Mockito.verify(gitCommandRunner, Mockito.atLeastOnce()).runGitCommand(
@@ -320,7 +323,11 @@ class GateApproveCommitServiceTest {
                 Mockito.any(Path.class),
                 Mockito.any(Path.class)
         );
-        org.junit.jupiter.api.Assertions.assertTrue(commandCaptor.getAllValues().stream()
-                .anyMatch(command -> command.contains("commit") && command.contains("--allow-empty")));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                2,
+                commandCaptor.getAllValues().stream()
+                        .filter(command -> command.contains("commit") && command.contains("--allow-empty"))
+                        .count()
+        );
     }
 }

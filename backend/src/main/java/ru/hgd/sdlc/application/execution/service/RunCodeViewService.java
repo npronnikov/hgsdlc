@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -32,7 +31,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -153,12 +151,6 @@ public class RunCodeViewService {
         List<GitChangeEntry> all = allRepositories.stream()
                 .flatMap(repository -> repository.changes().stream())
                 .toList();
-        Set<String> managed = runtimeManagedPaths(run);
-        if (!managed.isEmpty()) {
-            all = all.stream()
-                    .filter((c) -> !isRuntimeManaged(c.path(), managed) && !isRuntimeManaged(c.workspacePath(), managed))
-                    .toList();
-        }
         all = all.stream()
                 .filter((c) -> !RunCodePathVisibility.isHidden(c.path())
                         && !RunCodePathVisibility.isHidden(c.workspacePath()))
@@ -205,7 +197,6 @@ public class RunCodeViewService {
             }
         }
         String agentDir = gitReviewCore.excludedAgentDir(run);
-        Set<String> managed = runtimeManagedPaths(run);
         // Single batched git-ignore query per tree build (not per file) — see
         // RunGitReviewCore#listGitIgnoredPaths.
         Map<String, Set<String>> gitIgnoredByAlias = gitIgnoredByAlias(run, repositories);
@@ -230,9 +221,6 @@ public class RunCodeViewService {
             if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
                 continue;
             }
-            if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
-                continue;
-            }
             String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
             boolean directory = workspacePort.isDirectory(child);
             if (visibilityRel != null && isGitIgnored(
@@ -248,7 +236,7 @@ public class RunCodeViewService {
                     nodes.add(new RunCodeTreeNode(name, relPath, "dir", true, null, null, null, false));
                     continue;
                 }
-                nodes.add(collapseDirectory(child, treeRoot, projectRoot, repositories, agentDir, gitIgnoredByAlias, managed));
+                nodes.add(collapseDirectory(child, treeRoot, projectRoot, repositories, agentDir, gitIgnoredByAlias));
                 continue;
             }
             Long size = safeSize(child);
@@ -424,8 +412,7 @@ public class RunCodeViewService {
             Path projectRoot,
             List<RunRepositoryWorkspace> repositories,
             String agentDir,
-            Map<String, Set<String>> gitIgnoredByAlias,
-            Set<String> managed
+            Map<String, Set<String>> gitIgnoredByAlias
     ) {
         Path current = startDir;
         StringBuilder name = new StringBuilder(current.getFileName().toString());
@@ -436,8 +423,7 @@ public class RunCodeViewService {
                     projectRoot,
                     repositories,
                     agentDir,
-                    gitIgnoredByAlias,
-                    managed
+                    gitIgnoredByAlias
             );
             if (visible.size() != 1 || !workspacePort.isDirectory(visible.get(0))) {
                 break;
@@ -455,8 +441,7 @@ public class RunCodeViewService {
             Path projectRoot,
             List<RunRepositoryWorkspace> repositories,
             String agentDir,
-            Map<String, Set<String>> gitIgnoredByAlias,
-            Set<String> managed
+            Map<String, Set<String>> gitIgnoredByAlias
     ) {
         try {
             List<Path> result = new ArrayList<>();
@@ -469,9 +454,6 @@ public class RunCodeViewService {
                 String projectRel = projectRelativePath(child, projectRoot);
                 RepositoryWorkspacePath repositoryPath = repositoryWorkspacePath(child, repositories);
                 if (RunCodePathVisibility.isHidden(childRel) || RunCodePathVisibility.isHidden(projectRel)) {
-                    continue;
-                }
-                if (projectRel != null && isRuntimeManaged(projectRel, managed)) {
                     continue;
                 }
                 String visibilityRel = repositoryPath == null ? projectRel : repositoryPath.repositoryRelativePath();
@@ -488,58 +470,6 @@ public class RunCodeViewService {
         } catch (IOException ex) {
             return List.of();
         }
-    }
-
-    /**
-     * Paths the agent workspace quarantine is currently managing (project files swapped out for
-     * runtime-materialized agent config, e.g. {@code CLAUDE.md}, {@code .claude}, {@code AGENT.md}).
-     * These are transient runtime state that the quarantine restores after the node, so the live
-     * code editor hides them — otherwise the run would appear to "delete" the project's CLAUDE.md
-     * and "add" the injected runtime rules. Only entries not yet RESTORED are hidden.
-     */
-    private Set<String> runtimeManagedPaths(RunEntity run) {
-        Path manifest = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
-                .resolve("quarantine")
-                .resolve("quarantine.json");
-        if (!workspacePort.exists(manifest)) {
-            return Set.of();
-        }
-        try {
-            JsonNode root = objectMapper.readTree(workspacePort.readString(manifest, StandardCharsets.UTF_8));
-            JsonNode entries = root.path("entries");
-            if (!entries.isArray()) {
-                return Set.of();
-            }
-            Set<String> managed = new HashSet<>();
-            for (JsonNode entry : entries) {
-                String state = entry.path("state").asText("");
-                if ("RESTORED".equals(state)) {
-                    continue;
-                }
-                String path = TextUtil.trimToNull(entry.path("path").asText(null));
-                if (path != null) {
-                    managed.add(path.replace('\\', '/'));
-                }
-            }
-            return managed;
-        } catch (IOException ex) {
-            return Set.of();
-        }
-    }
-
-    private boolean isRuntimeManaged(String path, Set<String> managed) {
-        if (managed.isEmpty() || path == null) {
-            return false;
-        }
-        if (managed.contains(path)) {
-            return true;
-        }
-        for (String prefix : managed) {
-            if (path.startsWith(prefix + "/")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private DiffBaseSelection resolveDiffBase(RunEntity run) {

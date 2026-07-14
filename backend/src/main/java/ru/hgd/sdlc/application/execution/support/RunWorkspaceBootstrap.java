@@ -31,15 +31,6 @@ import java.util.UUID;
 public class RunWorkspaceBootstrap {
 
     private static final Logger log = LoggerFactory.getLogger(RunWorkspaceBootstrap.class);
-    private static final List<String> RUNTIME_NODE_VISIBILITY_PATTERNS = List.of(
-            "!.hgsdlc/",
-            ".hgsdlc/*",
-            "!.hgsdlc/nodes/",
-            "!.hgsdlc/nodes/**",
-            ".hgsdlc/nodes/**/*.log",
-            ".hgsdlc/nodes/**/prompt.md",
-            ".hgsdlc/nodes/**/step-summary.json"
-    );
 
     private final WorkBranchService workBranchService;
     private final SettingsService settingsService;
@@ -87,22 +78,11 @@ public class RunWorkspaceBootstrap {
 
     public void ensureWorkspacePrepared(RunEntity run) {
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        boolean legacyRootRepository = workspacePort.exists(runWorkspaceRoot.resolve(".git"));
         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
         workspaceFs.createDirectories(runWorkspaceRoot);
         workspaceFs.createDirectories(runScopeRoot);
         Project project = run.getProjectId() == null ? null : resolveProject(run.getProjectId());
-        List<RunRepositoryWorkspace> repositories = legacyRootRepository
-                ? List.of(new RunRepositoryWorkspace(
-                        run.getId(),
-                        RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
-                        runWorkspaceRoot,
-                        project == null ? null : project.getRepoUrl(),
-                        run.getTargetBranch(),
-                        run.getWorkBranch(),
-                        run.getBaseHeadSha()
-                ))
-                : runRepositoryWorkspaceService.repositoriesForRun(run);
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         Path projectRoot = repositories.isEmpty()
                 ? runWorkspacePaths.resolvePrimaryRepositoryRoot(run)
                 : repositories.getFirst().root();
@@ -177,9 +157,8 @@ public class RunWorkspaceBootstrap {
             );
         }
         materializeBootstrapRules(run, project, runWorkspaceRoot, repositories);
-        if (legacyRootRepository) {
-            ensureRuntimeMetadataIgnored(projectRoot);
-            ensureRuntimeNodeVisibilityInGitIgnore(projectRoot);
+        for (RunRepositoryWorkspace repository : repositories) {
+            ensureRuntimeMetadataIgnored(repository.root());
         }
 
         workspaceFs.createDirectories(runScopeRoot.resolve("context"));
@@ -313,38 +292,6 @@ public class RunWorkspaceBootstrap {
             );
         } catch (IOException ex) {
             log.warn("Failed to update git exclude for runtime metadata at {}", excludePath, ex);
-        }
-    }
-
-    private void ensureRuntimeNodeVisibilityInGitIgnore(Path projectRoot) {
-        Path gitIgnorePath = projectRoot.resolve(".gitignore");
-        try {
-            String content = workspacePort.exists(gitIgnorePath)
-                    ? workspacePort.readString(gitIgnorePath, StandardCharsets.UTF_8)
-                    : "";
-            List<String> preservedLines = content.lines()
-                    .filter(line -> !RUNTIME_NODE_VISIBILITY_PATTERNS.contains(line.trim()))
-                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-            StringBuilder updated = new StringBuilder();
-            for (String line : preservedLines) {
-                updated.append(line).append('\n');
-            }
-            if (!preservedLines.isEmpty()) {
-                updated.append('\n');
-            }
-            for (String pattern : RUNTIME_NODE_VISIBILITY_PATTERNS) {
-                updated.append(pattern).append('\n');
-            }
-            String nextContent = updated.toString();
-            if (nextContent.equals(content)) {
-                return;
-            }
-            workspacePort.writeString(
-                    gitIgnorePath, nextContent, StandardCharsets.UTF_8,
-                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.CREATE
-            );
-        } catch (IOException ex) {
-            log.warn("Failed to update .gitignore for runtime node visibility at {}", gitIgnorePath, ex);
         }
     }
 

@@ -66,7 +66,7 @@ export default function BenchmarkRunConfigDialog({
             value={projectId || undefined}
             options={projects.map((project) => ({
               value: project.id,
-              label: `${project.name}${project.default_branch ? ` (${project.default_branch})` : ''}`,
+              label: `${project.name}${project.repositories?.[0]?.default_branch ? ` (${project.repositories[0].default_branch})` : ''}`,
             }))}
             onChange={onProjectChange}
             className="dialog-input"

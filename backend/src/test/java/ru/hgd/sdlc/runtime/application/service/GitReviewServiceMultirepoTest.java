@@ -23,6 +23,7 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -110,7 +111,7 @@ class GitReviewServiceMultirepoTest {
     }
 
     @Test
-    void localTakeoverGateChangesUseEachRepositoryBaseHead() throws Exception {
+    void localTakeoverGateChangesFailWhenSelectedRepositoryBaseHeadIsMissingFromPayload() throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         ObjectMapper objectMapper = new ObjectMapper();
@@ -147,30 +148,17 @@ class GitReviewServiceMultirepoTest {
         Mockito.when(gateInstanceRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(main, frontend));
-        Mockito.when(gitReviewCore.listChanges(
-                Mockito.eq(run),
-                Mockito.eq(main),
-                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("main-takeover-base"))
-        )).thenReturn(List.of(new GitChangeEntry(
-                "main", "openspec/tasks.md", "main/openspec/tasks.md", "modified", 1, 0, false, false
-        )));
-        Mockito.when(gitReviewCore.listChanges(
-                Mockito.eq(run),
-                Mockito.eq(frontend),
-                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("front-run-base"))
-        )).thenReturn(List.of(new GitChangeEntry(
-                "front", "app/page.tsx", "front/app/page.tsx", "modified", 2, 1, false, false
-        )));
 
-        GateChangesResult result = service.collectGateChanges(gateId, admin);
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.collectGateChanges(gateId, admin)
+        );
 
-        Assertions.assertEquals(2, result.gitChanges().size());
-        Assertions.assertEquals(List.of("main", "front"),
-                result.repositories().stream().map(repository -> repository.alias()).toList());
+        Assertions.assertTrue(ex.getMessage().contains("front"));
         Mockito.verify(gitReviewCore, Mockito.never()).listChanges(
                 Mockito.eq(run),
                 Mockito.eq(frontend),
-                Mockito.eq(new RunGitReviewCore.WorkingTreeBase("main-takeover-base"))
+                Mockito.any(RunGitReviewCore.DiffBase.class)
         );
     }
 
@@ -203,7 +191,13 @@ class GitReviewServiceMultirepoTest {
                 "takeover_branch", "run/" + runId,
                 "takeover_base_head_sha", "main-takeover-base",
                 "takeover_remote_name", "origin",
-                "takeover_mode", "local"
+                "takeover_mode", "local",
+                "takeover_repositories", List.of(
+                        Map.of("alias", "main", "branch", "run/" + runId, "remote_name", "origin",
+                                "base_head_sha", "main-takeover-base"),
+                        Map.of("alias", "front", "branch", "codex/test", "remote_name", "origin",
+                                "base_head_sha", "front-run-base")
+                )
         ));
         RunRepositoryWorkspace main = repository(run, "main", "main-run-base");
         RunRepositoryWorkspace frontend = repository(run, "front", "front-run-base");
@@ -325,7 +319,13 @@ class GitReviewServiceMultirepoTest {
         GateInstanceEntity gate = takeoverGate(gateId, runId, objectMapper, Map.of(
                 "takeover_branch", "run/" + runId,
                 "takeover_base_head_sha", "main-takeover-base",
-                "takeover_remote_name", "origin"
+                "takeover_remote_name", "origin",
+                "takeover_repositories", List.of(
+                        Map.of("alias", "back", "branch", "run/" + runId, "remote_name", "origin",
+                                "base_head_sha", "main-takeover-base"),
+                        Map.of("alias", "front", "branch", "codex/test", "remote_name", "origin",
+                                "base_head_sha", "front-run-base")
+                )
         ));
         RunRepositoryWorkspace back = repository(run, "back", "back-run-base");
         RunRepositoryWorkspace front = repository(run, "front", "front-run-base");

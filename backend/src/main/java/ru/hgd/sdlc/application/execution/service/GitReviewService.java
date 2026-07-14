@@ -672,8 +672,7 @@ public class GitReviewService {
         if (repository.alias().equals(defaultRepositoryAlias)) {
             return metadata.baseHeadSha();
         }
-        String repositoryBase = TextUtil.trimToNull(repository.baseHeadSha());
-        return repositoryBase == null ? "HEAD" : repositoryBase;
+        throw new ValidationException("Takeover base SHA is missing for repository " + repository.alias());
     }
 
     private String defaultRepositoryAlias(RunEntity run) {

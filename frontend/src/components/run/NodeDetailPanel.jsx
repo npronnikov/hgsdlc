@@ -521,6 +521,11 @@ function NodeDetailPanel({
   const runStartedAtLabel = formatDateTime(run?.started_at);
   const fullUserRequest = String(run?.feature_request || '');
   const hasUserRequest = fullUserRequest.trim().length > 0;
+  const runRepositories = Array.isArray(run?.repositories) ? run.repositories : [];
+  const primaryRunRepository = runRepositories[0] || null;
+  const publishCommitSha = primaryRunRepository?.publish_commit_sha || null;
+  const publishPrUrl = primaryRunRepository?.pr_url || null;
+  const publishPrNumber = primaryRunRepository?.pr_number || null;
 
   const copyFullUserRequest = useCallback(async () => {
     if (!hasUserRequest) {
@@ -807,7 +812,7 @@ function NodeDetailPanel({
       {
         key: 'push',
         label: 'Push',
-        status: publishPhaseVisible ? run?.push_status : null,
+        status: publishPhaseVisible ? primaryRunRepository?.push_status : null,
         hint: run?.publish_mode === 'direct_push'
           ? 'Push HEAD directly to target branch'
           : 'Push work branch to remote',
@@ -815,7 +820,7 @@ function NodeDetailPanel({
       {
         key: 'pr',
         label: 'Pull Request',
-        status: publishPhaseVisible ? run?.pr_status : null,
+        status: publishPhaseVisible ? primaryRunRepository?.pr_status : null,
         hint: 'Open pull request to target branch',
       },
     ];
@@ -947,14 +952,14 @@ function NodeDetailPanel({
                 <Col xs={24} md={12} xl={6}>
                   <div className="publish-meta-card">
                     <Text className="publish-meta-label">Final commit</Text>
-                    <div className="publish-meta-value mono">{shortSha(run?.publish_commit_sha)}</div>
+                    <div className="publish-meta-value mono">{shortSha(publishCommitSha)}</div>
                   </div>
                 </Col>
                 <Col xs={24} md={12} xl={6}>
                   <div className="publish-meta-card">
                     <Text className="publish-meta-label">PR</Text>
                     <div className="publish-meta-value">
-                      {run?.pr_number ? `#${run.pr_number}` : '—'}
+                      {publishPrNumber ? `#${publishPrNumber}` : '—'}
                     </div>
                   </div>
                 </Col>
@@ -980,12 +985,12 @@ function NodeDetailPanel({
               ))}
             </Row>
 
-            {run?.pr_url && (
+            {publishPrUrl && (
               <Card size="small" className="publish-link-card">
                 <Space size={8} wrap>
                   <LinkOutlined />
                   <Text strong>Pull request:</Text>
-                  <a href={run.pr_url} target="_blank" rel="noreferrer" className="publish-pr-link">{run.pr_url}</a>
+                  <a href={publishPrUrl} target="_blank" rel="noreferrer" className="publish-pr-link">{publishPrUrl}</a>
                 </Space>
               </Card>
             )}
@@ -1014,16 +1019,17 @@ function NodeDetailPanel({
                   children: (
                     <Descriptions bordered size="small" column={1}>
                       <Descriptions.Item label="Work branch">{run?.work_branch || '—'}</Descriptions.Item>
+                      <Descriptions.Item label="Repository">{primaryRunRepository?.alias || '—'}</Descriptions.Item>
                       <Descriptions.Item label="Publish mode">{run?.publish_mode || '—'}</Descriptions.Item>
                       <Descriptions.Item label="PR commit strategy">{run?.pr_commit_strategy || '—'}</Descriptions.Item>
                       <Descriptions.Item label="Publish error step">{run?.publish_error_step || '—'}</Descriptions.Item>
-                      <Descriptions.Item label="Final commit SHA">{run?.publish_commit_sha || '—'}</Descriptions.Item>
+                      <Descriptions.Item label="Final commit SHA">{publishCommitSha || '—'}</Descriptions.Item>
                       <Descriptions.Item label="PR URL">
-                        {run?.pr_url ? (
-                          <a href={run.pr_url} target="_blank" rel="noreferrer">{run.pr_url}</a>
+                        {publishPrUrl ? (
+                          <a href={publishPrUrl} target="_blank" rel="noreferrer">{publishPrUrl}</a>
                         ) : '—'}
                       </Descriptions.Item>
-                      <Descriptions.Item label="PR number">{run?.pr_number ?? '—'}</Descriptions.Item>
+                      <Descriptions.Item label="PR number">{publishPrNumber ?? '—'}</Descriptions.Item>
                     </Descriptions>
                   ),
                 },

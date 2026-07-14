@@ -46,6 +46,7 @@ class RunWorkspaceBootstrapTest {
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
+        RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
 
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 Mockito.mock(WorkBranchService.class),
@@ -58,13 +59,14 @@ class RunWorkspaceBootstrapTest {
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
                 runWorkspacePaths,
-                Mockito.mock(RunRepositoryWorkspaceService.class),
+                runRepositoryWorkspaceService,
                 Mockito.mock(RunRepositoryRepository.class),
                 new RepositoryRulesBootstrapSection()
         );
 
         Path runWorkspaceRoot = tempDir.resolve("run-codex");
-        Files.createDirectories(runWorkspaceRoot.resolve(".git"));
+        Path projectRoot = runWorkspaceRoot.resolve("main");
+        Files.createDirectories(projectRoot.resolve(".git"));
 
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())
@@ -73,6 +75,15 @@ class RunWorkspaceBootstrapTest {
                 .featureRequest("Implement codex support")
                 .contextFileManifestJson("[]")
                 .build();
+        Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(new RunRepositoryWorkspace(
+                run.getId(),
+                "main",
+                projectRoot,
+                "https://example.com/repo.git",
+                "main",
+                "codex/test",
+                null
+        )));
 
         bootstrap.ensureWorkspacePrepared(run);
 
@@ -128,8 +139,6 @@ class RunWorkspaceBootstrapTest {
                 Project.builder()
                         .id(run.getProjectId())
                         .name("demo")
-                        .repoUrl("https://example.com/repo.git")
-                        .defaultBranch("main")
                         .status(ProjectStatus.ACTIVE)
                         .rulesBootstrapMarkdown("# Project rules\n")
                         .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
@@ -235,8 +244,6 @@ class RunWorkspaceBootstrapTest {
                 Project.builder()
                         .id(run.getProjectId())
                         .name("demo")
-                        .repoUrl("https://example.com/main.git")
-                        .defaultBranch("main")
                         .status(ProjectStatus.ACTIVE)
                         .createdAt(Instant.parse("2026-06-25T12:00:00Z"))
                         .updatedAt(Instant.parse("2026-06-25T12:00:00Z"))

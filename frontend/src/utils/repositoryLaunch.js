@@ -9,16 +9,12 @@ const MAIN_REPOSITORY_ALIAS = 'main';
 export function projectRepositories(project) {
   const repositories = Array.isArray(project?.repositories) && project.repositories.length > 0
     ? project.repositories
-    : [{
-        alias: MAIN_REPOSITORY_ALIAS,
-        repo_url: project?.repo_url || '',
-        default_branch: project?.default_branch || 'main',
-      }];
+    : [];
   return repositories
     .map((repository, index) => ({
       alias: String(repository?.alias || (index === 0 ? MAIN_REPOSITORY_ALIAS : '')).trim(),
       repo_url: repository?.repo_url || '',
-      default_branch: repository?.default_branch || project?.default_branch || 'main',
+      default_branch: repository?.default_branch || 'main',
     }))
     .filter((repository) => repository.alias);
 }

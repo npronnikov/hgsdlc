@@ -208,7 +208,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
 
         RunEntity waitingPublishRun = runtimeCommandService.createRun(
                 new CreateRunCommand(
-                        createProject(project.getRepoUrl()).getId(),
+                        createProject(projectRepoUrl(project)).getId(),
                         "main",
                         terminalFlowCanonicalName,
                         "Leave waiting publish run unchanged",

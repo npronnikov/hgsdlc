@@ -24,7 +24,7 @@ public class RuntimeRestMapper {
     ) {
         return new CreateRunCommand(
                 projectId,
-                request.targetBranch(),
+                null,
                 request.flowCanonicalName(),
                 request.featureRequest(),
                 launchSource.apiValue(),
@@ -70,7 +70,8 @@ public class RuntimeRestMapper {
             RunEntity run,
             GateInstanceEntity currentGate,
             UUID teamId,
-            String teamName
+            String teamName,
+            List<RunRepositoryEntity> repositories
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -78,7 +79,8 @@ public class RuntimeRestMapper {
                 null,
                 parseJson(run.getTokenUsageJson()),
                 teamId,
-                teamName
+                teamName,
+                runRepositories(repositories)
         );
     }
 
@@ -86,7 +88,8 @@ public class RuntimeRestMapper {
             RunEntity run,
             GateInstanceEntity currentGate,
             UUID teamId,
-            String teamName
+            String teamName,
+            List<RunRepositoryEntity> repositories
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -94,8 +97,18 @@ public class RuntimeRestMapper {
                 parseJson(run.getFlowSnapshotJson()),
                 parseJson(run.getTokenUsageJson()),
                 teamId,
-                teamName
+                teamName,
+                runRepositories(repositories)
         );
+    }
+
+    private List<RuntimeController.RunRepositoryResponse> runRepositories(List<RunRepositoryEntity> repositories) {
+        if (repositories == null) {
+            return List.of();
+        }
+        return repositories.stream()
+                .map(RuntimeController.RunRepositoryResponse::from)
+                .toList();
     }
 
     public RuntimeController.GateSummaryResponse toGateSummaryResponse(GateInstanceEntity gate) {

@@ -60,8 +60,6 @@ public class ProjectRestMapper {
         return new CreateProjectCommand(
                 request.name(),
                 request.description(),
-                request.repoUrl(),
-                request.defaultBranch(),
                 request.teamId(),
                 toRepositoryCommands(request.repositories())
         );
@@ -75,8 +73,6 @@ public class ProjectRestMapper {
                 projectId,
                 request.name(),
                 request.description(),
-                request.repoUrl(),
-                request.defaultBranch(),
                 request.teamId(),
                 request.resourceVersion(),
                 toRepositoryCommandsOrNull(request.repositories())
@@ -108,8 +104,6 @@ public class ProjectRestMapper {
                 result.id(),
                 result.name(),
                 result.description(),
-                result.repoUrl(),
-                result.defaultBranch(),
                 result.teamId(),
                 team == null ? null : team.getName(),
                 result.status().name().toLowerCase(),
@@ -127,8 +121,6 @@ public class ProjectRestMapper {
                 result.id(),
                 result.name(),
                 result.description(),
-                result.repoUrl(),
-                result.defaultBranch(),
                 result.teamId(),
                 team == null ? null : team.getName(),
                 result.status().name().toLowerCase(),
@@ -145,8 +137,6 @@ public class ProjectRestMapper {
                 project.getId(),
                 project.getName(),
                 project.getDescription(),
-                project.getRepoUrl(),
-                project.getDefaultBranch(),
                 project.getTeamId(),
                 team == null ? null : team.getName(),
                 project.getStatus().name().toLowerCase(),
@@ -164,8 +154,6 @@ public class ProjectRestMapper {
                 project.getId(),
                 project.getName(),
                 project.getDescription(),
-                project.getRepoUrl(),
-                project.getDefaultBranch(),
                 project.getTeamId(),
                 team == null ? null : team.getName(),
                 project.getStatus().name().toLowerCase(),
@@ -215,9 +203,6 @@ public class ProjectRestMapper {
 
     private List<ProjectRepositoryResponse> toRepositoryResponses(Project project) {
         List<ProjectRepositoryEntity> repositories = repositoryRefs.findByProjectIdOrderByAliasAsc(project.getId());
-        if (repositories.isEmpty()) {
-            return List.of(toSyntheticMainRepositoryResponse(project));
-        }
         return repositories.stream()
                 .map(repo -> new ProjectRepositoryResponse(
                         repo.getId(),
@@ -226,15 +211,6 @@ public class ProjectRestMapper {
                         repo.getDefaultBranch()
                 ))
                 .toList();
-    }
-
-    private ProjectRepositoryResponse toSyntheticMainRepositoryResponse(Project project) {
-        return new ProjectRepositoryResponse(
-                null,
-                "main",
-                project.getRepoUrl(),
-                project.getDefaultBranch()
-        );
     }
 
     public ProjectRulesResponse toProjectRulesResponse(ProjectResult result) {
@@ -264,15 +240,7 @@ public class ProjectRestMapper {
 
     private List<ProjectRepositoryResponse> toRuleRepositoryResponses(ProjectResult result) {
         List<ProjectRepositoryResponse> responses = toRepositoryResponses(result.repositories());
-        if (!responses.isEmpty()) {
-            return responses;
-        }
-        return List.of(new ProjectRepositoryResponse(
-                null,
-                "main",
-                result.repoUrl(),
-                result.defaultBranch()
-        ));
+        return responses;
     }
 
     private List<String> ruleRepositoryAliases(ProjectResult result) {

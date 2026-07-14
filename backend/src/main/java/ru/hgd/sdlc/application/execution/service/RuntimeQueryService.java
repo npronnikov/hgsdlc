@@ -37,6 +37,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
+    private final RunRepositoryRepository runRepositoryRepository;
     private final GitReviewService gitReviewService;
     private final NodeLogService nodeLogService;
     private final WorkspacePort workspacePort;
@@ -49,6 +50,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionArtifactVersionRepository artifactVersionRepository,
             ExecutionAuditEventRepository auditEventRepository,
+            RunRepositoryRepository runRepositoryRepository,
             GitReviewService gitReviewService,
             NodeLogService nodeLogService,
             WorkspacePort workspacePort,
@@ -60,6 +62,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         this.gateInstanceRepository = gateInstanceRepository;
         this.artifactVersionRepository = artifactVersionRepository;
         this.auditEventRepository = auditEventRepository;
+        this.runRepositoryRepository = runRepositoryRepository;
         this.gitReviewService = gitReviewService;
         this.nodeLogService = nodeLogService;
         this.workspacePort = workspacePort;
@@ -93,6 +96,13 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             return runs;
         }
         return runs.subList(0, limit);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<RunRepositoryEntity> findRunRepositories(UUID runId) {
+        getRunEntity(runId);
+        return runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
     }
 
     @Transactional(readOnly = true)

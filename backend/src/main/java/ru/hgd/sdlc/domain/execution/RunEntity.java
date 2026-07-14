@@ -61,30 +61,11 @@ public class RunEntity {
     @Builder.Default
     private RunPublishStatus publishStatus = RunPublishStatus.PENDING;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "push_status", nullable = false, length = 32)
-    @Builder.Default
-    private RunPublishStatus pushStatus = RunPublishStatus.PENDING;
-
-    @Enumerated(EnumType.STRING)
-    @Column(name = "pr_status", nullable = false, length = 32)
-    @Builder.Default
-    private RunPublishStatus prStatus = RunPublishStatus.PENDING;
-
     @Column(name = "publish_error_step", length = 64)
     private String publishErrorStep;
 
-    @Column(name = "publish_commit_sha", length = 64)
-    private String publishCommitSha;
-
     @Column(name = "base_head_sha", length = 64)
     private String baseHeadSha;
-
-    @Column(name = "pr_url", length = 1024)
-    private String prUrl;
-
-    @Column(name = "pr_number")
-    private Integer prNumber;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)

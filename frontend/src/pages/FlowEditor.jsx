@@ -41,6 +41,7 @@ export default function FlowEditor() {
   const location = useLocation();
   const navigate = useNavigate();
   const isCreateMode = flowId === 'create' || location.pathname.endsWith('/flows/create');
+  const [startedInCreateMode] = useState(isCreateMode);
   const editor = useFlowEditor({ flowId, isCreateMode });
 
   const {
@@ -74,6 +75,7 @@ export default function FlowEditor() {
   const [yamlEditorValue, setYamlEditorValue] = useState('');
   const canvasCardRef = useRef(null);
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
+  const canShowDebugRun = debugFlowTarget && !isCreateMode && !startedInCreateMode && currentStatus !== 'published';
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
   const flowCanvasKey = `${graphDirection}-${nodes[0]?.data?.edgeDirection || 'none'}`;
 
@@ -143,7 +145,7 @@ export default function FlowEditor() {
                 </Button>
               </>
             )}
-            {debugFlowTarget && !isCreateMode && currentStatus !== 'published' && (
+            {canShowDebugRun && (
               <Button
                 type="default"
                 icon={<BugOutlined />}

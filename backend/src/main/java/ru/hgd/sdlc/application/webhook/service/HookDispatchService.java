@@ -146,7 +146,6 @@ public class HookDispatchService {
         }
         payload.put("targetBranch", run.getTargetBranch());
         payload.put("workBranch", run.getWorkBranch());
-        payload.put("prUrl", run.getPrUrl());
         payload.put("startedAt", run.getStartedAt());
         payload.put("finishedAt", run.getFinishedAt());
         payload.put("triggeredBy", run.getCreatedBy());

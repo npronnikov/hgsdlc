@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -56,11 +57,30 @@ class SettingsControllerTest {
     }
 
     @Test
-    void runtimeSettingsRequireOperatorRole() throws Exception {
+    void runtimeSettingsReadableForAuthenticatedTeamMember() throws Exception {
         String token = loginAsTeamMember();
 
         mockMvc.perform(get("/api/settings/runtime")
                         .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.workspace_root").exists())
+                .andExpect(jsonPath("$.data.coding_agent").exists());
+    }
+
+    @Test
+    void runtimeSettingsUpdateRequiresOperatorRole() throws Exception {
+        String token = loginAsTeamMember();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "workspace_root", "/tmp/hgsdlc",
+                "coding_agent", "codex",
+                "ai_timeout_seconds", 60
+        ));
+
+        mockMvc.perform(put("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
                 .andExpect(status().isForbidden());
     }
 
@@ -251,7 +271,11 @@ class SettingsControllerTest {
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", projectName,
                 "description", "Project for API key name resolution",
-                "repo_url", "https://example.com/" + projectName.replace(' ', '-').toLowerCase() + ".git"
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://example.com/" + projectName.replace(' ', '-').toLowerCase() + ".git",
+                        "default_branch", "main"
+                ))
         ));
 
         String createBody = mockMvc.perform(post("/api/projects")

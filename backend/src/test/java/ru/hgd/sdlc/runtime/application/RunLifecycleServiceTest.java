@@ -175,8 +175,6 @@ class RunLifecycleServiceTest {
                 .id(projectId)
                 .status(ProjectStatus.ACTIVE)
                 .name("Project")
-                .repoUrl("https://git.example.com/repo.git")
-                .defaultBranch("main")
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
@@ -199,8 +197,6 @@ class RunLifecycleServiceTest {
                 .id(projectId)
                 .status(ProjectStatus.ACTIVE)
                 .name("Project")
-                .repoUrl("https://git.example.com/repo.git")
-                .defaultBranch("main")
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
@@ -259,8 +255,6 @@ class RunLifecycleServiceTest {
                 .id(projectId)
                 .status(ProjectStatus.ACTIVE)
                 .name("Project")
-                .repoUrl("https://git.example.com/repo.git")
-                .defaultBranch("main")
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
@@ -321,8 +315,6 @@ class RunLifecycleServiceTest {
                 .id(projectId)
                 .status(ProjectStatus.ACTIVE)
                 .name("Project")
-                .repoUrl("https://git.example.com/repo.git")
-                .defaultBranch("main")
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
@@ -867,8 +859,6 @@ class RunLifecycleServiceTest {
                 .id(projectId)
                 .status(ProjectStatus.ACTIVE)
                 .name("Project")
-                .repoUrl("https://git.example.com/repo.git")
-                .defaultBranch("main")
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();
@@ -913,8 +903,6 @@ class RunLifecycleServiceTest {
                 .id(projectId)
                 .status(ProjectStatus.ACTIVE)
                 .name("Project")
-                .repoUrl("https://git.example.com/repo.git")
-                .defaultBranch("main")
                 .createdAt(Instant.now())
                 .updatedAt(Instant.now())
                 .build();

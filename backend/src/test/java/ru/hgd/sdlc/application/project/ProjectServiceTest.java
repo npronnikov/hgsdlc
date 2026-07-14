@@ -23,29 +23,26 @@ import ru.hgd.sdlc.application.project.result.ProjectRepositoryResult;
 class ProjectServiceTest {
 
     @Test
-    void createUsesDefaultBranchWhenMissing() {
+    void createRequiresRepositories() {
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         Mockito.when(repository.saveAndFlush(Mockito.any(Project.class)))
                 .thenAnswer((invocation) -> invocation.getArgument(0));
 
         ProjectRepositoryRefRepository repositoryRefs = repositoryRefsReturningSaved();
         ProjectService service = new ProjectService(repository, repositoryRefs);
-        ProjectResult result = service.create(new CreateProjectCommand(
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.create(new CreateProjectCommand(
                 "My Project",
-                null,
-                "https://example.com/repo.git",
                 null,
                 null,
                 List.of()
-        ));
+        )));
 
-        Assertions.assertEquals("main", result.defaultBranch());
-        Assertions.assertEquals(ProjectStatus.ACTIVE, result.status());
-        Assertions.assertNotNull(result.id());
+        Assertions.assertEquals("project repositories must include at least one repository", ex.getMessage());
     }
 
     @Test
-    void createProjectCreatesMainRepositoryWhenRepositoriesAreOmitted() {
+    void createUsesRepositoryDefaultBranchWhenMissing() {
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         Mockito.when(repository.saveAndFlush(Mockito.any(Project.class)))
                 .thenAnswer((invocation) -> invocation.getArgument(0));
@@ -55,18 +52,19 @@ class ProjectServiceTest {
         ProjectResult result = service.create(new CreateProjectCommand(
                 "Roadmap",
                 null,
-                "https://example.com/roadmap.git",
-                "main",
                 Project.DEFAULT_TEAM_ID,
-                List.of()
+                List.of(new ProjectRepositoryCommand("main", "https://example.com/roadmap.git", null))
         ));
 
         Assertions.assertEquals(List.of("main"), result.repositories().stream().map(ProjectRepositoryResult::alias).toList());
         Assertions.assertEquals("https://example.com/roadmap.git", result.repositories().getFirst().repoUrl());
+        Assertions.assertEquals("main", result.repositories().getFirst().defaultBranch());
+        Assertions.assertEquals(ProjectStatus.ACTIVE, result.status());
+        Assertions.assertNotNull(result.id());
     }
 
     @Test
-    void updateProjectMirrorsFirstRepositoryWithoutMainAlias() {
+    void updateProjectWithRepositoriesDoesNotMirrorFirstRepositoryToProject() {
         UUID projectId = UUID.randomUUID();
         Project existing = existingProject(projectId, 3L);
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
@@ -79,14 +77,11 @@ class ProjectServiceTest {
                 projectId,
                 existing.getName(),
                 existing.getDescription(),
-                existing.getRepoUrl(),
-                existing.getDefaultBranch(),
                 existing.getTeamId(),
                 existing.getResourceVersion(),
                 List.of(new ProjectRepositoryCommand("frontend", "https://example.com/frontend.git", "main"))
         ));
 
-        Assertions.assertEquals("https://example.com/frontend.git", result.repoUrl());
         Assertions.assertEquals(List.of("frontend"), result.repositories().stream().map(ProjectRepositoryResult::alias).toList());
     }
 
@@ -102,8 +97,6 @@ class ProjectServiceTest {
                 projectId,
                 existing.getName(),
                 existing.getDescription(),
-                existing.getRepoUrl(),
-                existing.getDefaultBranch(),
                 existing.getTeamId(),
                 existing.getResourceVersion(),
                 List.of(
@@ -128,8 +121,6 @@ class ProjectServiceTest {
                 () -> service.update(new UpdateProjectCommand(
                         projectId,
                         "New Name",
-                        null,
-                        null,
                         null,
                         null,
                         1L,
@@ -161,8 +152,6 @@ class ProjectServiceTest {
                 "New Name",
                 null,
                 null,
-                null,
-                null,
                 3L,
                 null
         ));
@@ -176,8 +165,6 @@ class ProjectServiceTest {
         project.setId(id);
         project.setName("Existing");
         project.setDescription("Existing description");
-        project.setRepoUrl("https://example.com/old.git");
-        project.setDefaultBranch("main");
         project.setRulesBootstrapMarkdown("existing rules");
         project.setStatus(ProjectStatus.ACTIVE);
         project.setCreatedAt(now);

@@ -68,6 +68,10 @@ const OVERLAP_LABELS = {
   queue_one: 'Queue one pending window',
   start_anyway: 'Start anyway (parallel)',
 };
+
+function defaultBranchForProject(project) {
+  return projectRepositories(project)[0]?.default_branch || 'main';
+}
 const GATE_MODE_LABELS = {
   skip_all_gates: 'Skip all gates',
   require_all_gates: 'Require all gates',
@@ -279,7 +283,7 @@ export default function Schedule() {
       if (!selectedProjectId && activeProjects.length > 0) {
         setSelectedProjectId(activeProjects[0].id);
         form.setFieldValue('project_id', activeProjects[0].id);
-        form.setFieldValue('target_branch', activeProjects[0].default_branch || 'main');
+        form.setFieldValue('target_branch', defaultBranchForProject(activeProjects[0]));
         const defaultAliases = defaultRepositoryAliasesForFlow(activeProjects[0], null);
         form.setFieldValue('repository_aliases', defaultAliases);
         form.setFieldValue('flow_repository_alias', defaultAliases[0]);
@@ -301,7 +305,7 @@ export default function Schedule() {
     if (editingSchedule) return;
     const project = projectById.get(selectedProjectId);
     if (project) {
-      form.setFieldValue('target_branch', project.default_branch || 'main');
+      form.setFieldValue('target_branch', defaultBranchForProject(project));
       const defaultAliases = defaultRepositoryAliasesForFlow(project, flowDetails);
       form.setFieldValue('repository_aliases', defaultAliases);
       form.setFieldValue('flow_repository_alias', defaultAliases[0]);
@@ -473,7 +477,7 @@ export default function Schedule() {
     const defaultAliases = defaultRepositoryAliasesForFlow(project, null);
     form.setFieldsValue({
       project_id: selectedProjectId || undefined,
-      target_branch: project?.default_branch || 'main',
+      target_branch: defaultBranchForProject(project),
       repository_aliases: defaultAliases,
       flow_repository_alias: defaultAliases[0],
       repository_branch_overrides: {},

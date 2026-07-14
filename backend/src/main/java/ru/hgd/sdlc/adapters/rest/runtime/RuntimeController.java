@@ -16,6 +16,7 @@ import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
@@ -70,7 +71,13 @@ public class RuntimeController {
         RunEntity run = executionQueryUseCase.findRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponseWithFlowSnapshot(run, currentGate, team.teamId(), team.teamName());
+        return mapper.toRunResponseWithFlowSnapshot(
+                run,
+                currentGate,
+                team.teamId(),
+                team.teamName(),
+                executionQueryUseCase.findRunRepositories(runId)
+        );
     }
 
     @GetMapping("/runs")
@@ -110,7 +117,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.resumeRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
     }
 
     @PostMapping("/runs/{runId}/cancel")
@@ -119,7 +126,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
     }
 
     @PostMapping("/runs/{runId}/retry")
@@ -129,7 +136,7 @@ public class RuntimeController {
         executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
     }
 
     @PostMapping("/runs/{runId}/recover")
@@ -138,7 +145,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
     }
 
     @PostMapping("/runs/{runId}/publish/retry")
@@ -147,7 +154,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName());
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
     }
 
     @GetMapping("/runs/{runId}/nodes")
@@ -478,7 +485,6 @@ public class RuntimeController {
 
     public record RunCreateRequest(
             @JsonProperty("project_id") UUID projectId,
-            @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("ai_session_mode") String aiSessionMode,
@@ -496,7 +502,6 @@ public class RuntimeController {
     ) {}
 
     public record ProjectRunCreateRequest(
-            @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("ai_session_mode") String aiSessionMode,
@@ -552,7 +557,8 @@ public class RuntimeController {
                             run,
                             executionQueryUseCase.findCurrentGate(run.getId()).orElse(null),
                             team.teamId(),
-                            team.teamName()
+                            team.teamName(),
+                            executionQueryUseCase.findRunRepositories(run.getId())
                     );
                 })
                 .toList();
@@ -564,7 +570,6 @@ public class RuntimeController {
         }
         return new RunCreateRequest(
                 projectId,
-                request.targetBranch(),
                 request.flowCanonicalName(),
                 request.featureRequest(),
                 request.aiSessionMode(),
@@ -616,12 +621,7 @@ public class RuntimeController {
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("pr_commit_strategy") String prCommitStrategy,
             @JsonProperty("publish_status") String publishStatus,
-            @JsonProperty("push_status") String pushStatus,
-            @JsonProperty("pr_status") String prStatus,
             @JsonProperty("publish_error_step") String publishErrorStep,
-            @JsonProperty("publish_commit_sha") String publishCommitSha,
-            @JsonProperty("pr_url") String prUrl,
-            @JsonProperty("pr_number") Integer prNumber,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("run_session_id") String runSessionId,
@@ -639,7 +639,8 @@ public class RuntimeController {
             @JsonProperty("current_gate") GateSummaryResponse currentGate,
             @JsonProperty("debug_mode") boolean debugMode,
             @JsonProperty("flow_snapshot") Object flowSnapshot,
-            @JsonProperty("token_usage") Object tokenUsage
+            @JsonProperty("token_usage") Object tokenUsage,
+            @JsonProperty("repositories") List<RunRepositoryResponse> repositories
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
             return from(run, currentGate, null, null, null, null);
@@ -657,6 +658,18 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName
         ) {
+            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of());
+        }
+
+        static RunResponse from(
+                RunEntity run,
+                GateSummaryResponse currentGate,
+                Object flowSnapshot,
+                Object tokenUsage,
+                UUID teamId,
+                String teamName,
+                List<RunRepositoryResponse> repositories
+        ) {
             return new RunResponse(
                     run.getId(),
                     run.getProjectId(),
@@ -667,12 +680,7 @@ public class RuntimeController {
                     run.getPublishMode() == null ? null : run.getPublishMode().name().toLowerCase(),
                     run.getPrCommitStrategy() == null ? null : run.getPrCommitStrategy().name().toLowerCase(),
                     run.getPublishStatus() == null ? null : run.getPublishStatus().name().toLowerCase(),
-                    run.getPushStatus() == null ? null : run.getPushStatus().name().toLowerCase(),
-                    run.getPrStatus() == null ? null : run.getPrStatus().name().toLowerCase(),
                     run.getPublishErrorStep(),
-                    run.getPublishCommitSha(),
-                    run.getPrUrl(),
-                    run.getPrNumber(),
                     run.getFlowCanonicalName(),
                     run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
                     run.getRunSessionId(),
@@ -690,7 +698,38 @@ public class RuntimeController {
                     currentGate,
                     run.isDebugMode(),
                     flowSnapshot,
-                    tokenUsage
+                    tokenUsage,
+                    repositories == null ? List.of() : repositories
+            );
+        }
+    }
+
+    public record RunRepositoryResponse(
+            @JsonProperty("alias") String alias,
+            @JsonProperty("repo_url") String repoUrl,
+            @JsonProperty("target_branch") String targetBranch,
+            @JsonProperty("work_branch") String workBranch,
+            @JsonProperty("base_head_sha") String baseHeadSha,
+            @JsonProperty("publish_status") String publishStatus,
+            @JsonProperty("push_status") String pushStatus,
+            @JsonProperty("pr_status") String prStatus,
+            @JsonProperty("publish_commit_sha") String publishCommitSha,
+            @JsonProperty("pr_url") String prUrl,
+            @JsonProperty("pr_number") Integer prNumber
+    ) {
+        static RunRepositoryResponse from(RunRepositoryEntity repository) {
+            return new RunRepositoryResponse(
+                    repository.getAlias(),
+                    repository.getRepoUrl(),
+                    repository.getTargetBranch(),
+                    repository.getWorkBranch(),
+                    repository.getBaseHeadSha(),
+                    repository.getPublishStatus() == null ? null : repository.getPublishStatus().name().toLowerCase(),
+                    repository.getPushStatus() == null ? null : repository.getPushStatus().name().toLowerCase(),
+                    repository.getPrStatus() == null ? null : repository.getPrStatus().name().toLowerCase(),
+                    repository.getPublishCommitSha(),
+                    repository.getPrUrl(),
+                    repository.getPrNumber()
             );
         }
     }

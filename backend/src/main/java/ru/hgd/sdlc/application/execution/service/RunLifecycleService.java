@@ -333,15 +333,6 @@ public class RunLifecycleService {
             }
             overrides.put(alias, createRunValidator.normalizeBranch(branch));
         }
-        String legacyTargetBranch = TextUtil.trimToNull(command.targetBranch());
-        if (legacyTargetBranch != null) {
-            if (!selectedRepositories.isEmpty()) {
-                overrides.putIfAbsent(
-                        selectedRepositories.getFirst().getAlias(),
-                        createRunValidator.normalizeBranch(legacyTargetBranch)
-                );
-            }
-        }
         Map<String, String> effectiveBranches = new HashMap<>();
         for (ProjectRepositoryEntity repository : selectedRepositories) {
             String defaultBranch = createRunValidator.normalizeBranch(repository.getDefaultBranch());

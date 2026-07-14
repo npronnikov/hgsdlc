@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
 
@@ -29,8 +30,6 @@ class ProjectServiceRepositoryAliasTest {
         service.create(new CreateProjectCommand(
                 "HGS DLC",
                 null,
-                "git@example.com:org/hgsdlc.git",
-                "main",
                 null,
                 List.of(new ProjectRepositoryCommand("hgsdlc", "git@example.com:org/hgsdlc.git", "develop"))
         ));
@@ -46,7 +45,7 @@ class ProjectServiceRepositoryAliasTest {
     }
 
     @Test
-    void createProjectWithoutRepositoryListStillKeepsLegacyMainFallback() {
+    void createProjectWithoutRepositoryListIsRejected() {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         ProjectRepositoryRefRepository repositoryRefs = Mockito.mock(ProjectRepositoryRefRepository.class);
         Mockito.when(projectRepository.saveAndFlush(Mockito.any(Project.class)))
@@ -56,17 +55,14 @@ class ProjectServiceRepositoryAliasTest {
 
         ProjectService service = new ProjectService(projectRepository, repositoryRefs);
 
-        service.create(new CreateProjectCommand(
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.create(new CreateProjectCommand(
                 "Legacy",
                 null,
-                "git@example.com:org/legacy.git",
-                "main",
                 null,
                 List.of()
-        ));
+        )));
 
-        ArgumentCaptor<List<ProjectRepositoryEntity>> captor = ArgumentCaptor.forClass(List.class);
-        Mockito.verify(repositoryRefs).saveAll(captor.capture());
-        Assertions.assertEquals("main", captor.getValue().getFirst().getAlias());
+        Assertions.assertEquals("project repositories must include at least one repository", ex.getMessage());
+        Mockito.verify(repositoryRefs, Mockito.never()).saveAll(Mockito.anyList());
     }
 }

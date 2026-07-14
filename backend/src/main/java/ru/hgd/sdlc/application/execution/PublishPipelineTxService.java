@@ -76,17 +76,6 @@ public class PublishPipelineTxService {
         );
         run.setStatus(RunStatus.WAITING_PUBLISH);
         run.setPublishStatus(RunPublishStatus.PENDING);
-        if (run.getPublishMode() == RunPublishMode.PR) {
-            run.setPushStatus(RunPublishStatus.PENDING);
-            run.setPrStatus(RunPublishStatus.PENDING);
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH
-                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
-            run.setPushStatus(RunPublishStatus.PENDING);
-            run.setPrStatus(RunPublishStatus.SKIPPED);
-        } else {
-            run.setPushStatus(RunPublishStatus.SKIPPED);
-            run.setPrStatus(RunPublishStatus.SKIPPED);
-        }
         run.setPublishErrorStep(null);
         run.setErrorCode(null);
         run.setErrorMessage(null);
@@ -116,23 +105,6 @@ public class PublishPipelineTxService {
         }
         run.setStatus(RunStatus.WAITING_PUBLISH);
         run.setPublishStatus(RunPublishStatus.RUNNING);
-        if (run.getPublishMode() == RunPublishMode.PR) {
-            if (run.getPushStatus() == RunPublishStatus.FAILED) {
-                run.setPushStatus(RunPublishStatus.PENDING);
-            }
-            if (run.getPrStatus() == RunPublishStatus.FAILED) {
-                run.setPrStatus(RunPublishStatus.PENDING);
-            }
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH
-                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
-            if (run.getPushStatus() == RunPublishStatus.FAILED || run.getPushStatus() == RunPublishStatus.SKIPPED) {
-                run.setPushStatus(RunPublishStatus.PENDING);
-            }
-            run.setPrStatus(RunPublishStatus.SKIPPED);
-        } else {
-            run.setPushStatus(RunPublishStatus.SKIPPED);
-            run.setPrStatus(RunPublishStatus.SKIPPED);
-        }
         run.setPublishErrorStep(null);
         run.setErrorCode(null);
         run.setErrorMessage(null);
@@ -146,7 +118,6 @@ public class PublishPipelineTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishCommitSucceeded(UUID runId, String publishCommitSha) {
         RunEntity run = getRun(runId);
-        run.setPublishCommitSha(TextUtil.trimToNull(publishCommitSha));
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(
@@ -181,7 +152,6 @@ public class PublishPipelineTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishPushSucceeded(UUID runId) {
         RunEntity run = getRun(runId);
-        run.setPushStatus(RunPublishStatus.SUCCEEDED);
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(runId, null, null, "publish_push_succeeded", ActorType.SYSTEM, "runtime",
@@ -192,9 +162,6 @@ public class PublishPipelineTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishPrSucceeded(UUID runId, String prUrl, Integer prNumber) {
         RunEntity run = getRun(runId);
-        run.setPrStatus(RunPublishStatus.SUCCEEDED);
-        run.setPrUrl(TextUtil.trimToNull(prUrl));
-        run.setPrNumber(prNumber);
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(
@@ -221,11 +188,6 @@ public class PublishPipelineTxService {
         run.setStatus(RunStatus.PUBLISH_FAILED);
         run.setPublishStatus(RunPublishStatus.FAILED);
         String normalizedStep = TextUtil.trimToNull(step);
-        if ("push".equals(normalizedStep)) {
-            run.setPushStatus(RunPublishStatus.FAILED);
-        } else if ("create_pr".equals(normalizedStep)) {
-            run.setPrStatus(RunPublishStatus.FAILED);
-        }
         run.setPublishErrorStep(normalizedStep);
         run.setErrorCode(TextUtil.trimToNull(errorCode) == null ? "PUBLISH_FAILED" : TextUtil.trimToNull(errorCode));
         run.setErrorMessage(TextUtil.trimToNull(errorMessage));
@@ -256,17 +218,6 @@ public class PublishPipelineTxService {
         }
         run.setStatus(RunStatus.COMPLETED);
         run.setPublishStatus(RunPublishStatus.SUCCEEDED);
-        if (run.getPublishMode() == RunPublishMode.PR) {
-            run.setPushStatus(RunPublishStatus.SUCCEEDED);
-            run.setPrStatus(RunPublishStatus.SUCCEEDED);
-        } else if (run.getPublishMode() == RunPublishMode.BRANCH
-                || run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
-            run.setPushStatus(RunPublishStatus.SUCCEEDED);
-            run.setPrStatus(RunPublishStatus.SKIPPED);
-        } else {
-            run.setPushStatus(RunPublishStatus.SKIPPED);
-            run.setPrStatus(RunPublishStatus.SKIPPED);
-        }
         run.setPublishErrorStep(null);
         run.setErrorCode(null);
         run.setErrorMessage(null);
@@ -301,12 +252,6 @@ public class PublishPipelineTxService {
         String failedStep = run.getPublishErrorStep();
         run.setStatus(RunStatus.WAITING_PUBLISH);
         run.setPublishStatus(RunPublishStatus.PENDING);
-        if (run.getPushStatus() == RunPublishStatus.FAILED) {
-            run.setPushStatus(RunPublishStatus.PENDING);
-        }
-        if (run.getPrStatus() == RunPublishStatus.FAILED) {
-            run.setPrStatus(RunPublishStatus.PENDING);
-        }
         run.setPublishErrorStep(null);
         run.setErrorCode(null);
         run.setErrorMessage(null);

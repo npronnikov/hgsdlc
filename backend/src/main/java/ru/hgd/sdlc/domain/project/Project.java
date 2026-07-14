@@ -26,12 +26,6 @@ public class Project {
     @Column(length = 2000)
     private String description;
 
-    @Column(name = "repo_url", nullable = false, length = 512)
-    private String repoUrl;
-
-    @Column(name = "default_branch", nullable = false, length = 255)
-    private String defaultBranch;
-
     @Column(name = "rules_bootstrap_markdown")
     private String rulesBootstrapMarkdown;
 

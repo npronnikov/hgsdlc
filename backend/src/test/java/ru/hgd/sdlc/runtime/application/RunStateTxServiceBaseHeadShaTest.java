@@ -8,9 +8,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -39,8 +37,6 @@ class RunStateTxServiceBaseHeadShaTest {
                 Mockito.mock(ExecutionAuditEventRepository.class),
                 Mockito.mock(JsonPayloads.class),
                 Mockito.mock(ClockPort.class),
-                Mockito.mock(RunWorkspacePaths.class),
-                Mockito.mock(AgentWorkspaceQuarantineService.class),
                 Mockito.mock(HookDispatchService.class)
         );
     }

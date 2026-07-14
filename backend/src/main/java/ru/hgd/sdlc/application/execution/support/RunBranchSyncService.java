@@ -5,8 +5,6 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import org.springframework.stereotype.Service;
 
@@ -309,21 +307,7 @@ public class RunBranchSyncService {
     }
 
     private List<String> buildRemoteCommand(RunEntity run, List<String> gitArgs) {
-        Project project = projectRepository.findById(run.getProjectId())
-                .orElseThrow(() -> new NotFoundException("Project not found: " + run.getProjectId()));
-        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
         List<String> command = new ArrayList<>(List.of("git", "-C", projectRoot(run).toString()));
-        if (repoUrl != null && isHttpRepoUrl(repoUrl)) {
-            String token = TextUtil.trimToNull(settingsService.getRuntimeSettings().scmApiToken());
-            if (token != null) {
-                String username = TextUtil.trimToNull(settingsService.getRuntimeSettings().gitUsername());
-                if (username == null) {
-                    username = DEFAULT_PUSH_USER;
-                }
-                command.add("-c");
-                command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, token));
-            }
-        }
         command.addAll(gitArgs);
         return command;
     }

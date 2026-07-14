@@ -405,10 +405,18 @@ public class HumanTakeoverService {
                         repository -> repository,
                         (left, ignored) -> left
                 ));
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        if (repositories.size() > 1) {
+            for (RunRepositoryWorkspace repository : repositories) {
+                if (!metadataByAlias.containsKey(repository.alias())) {
+                    throw new ValidationException("Takeover metadata is missing for repository " + repository.alias());
+                }
+            }
+        }
         String firstRemoteHeadSha = null;
         boolean changed = false;
         List<TakeoverRepositoryReset> pendingResets = new ArrayList<>();
-        for (RunRepositoryWorkspace repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
+        for (RunRepositoryWorkspace repository : repositories) {
             TakeoverRepositoryMetadata repositoryMetadata = metadataByAlias.get(repository.alias());
             if (repositoryMetadata == null) {
                 repositoryMetadata = new TakeoverRepositoryMetadata(

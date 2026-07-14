@@ -218,11 +218,12 @@ export default function Benchmark() {
   const openRunModal = (bc) => {
     setRunModalCase(bc);
     const proj = projects.find((p) => p.id === bc.project_id);
+    const primaryRepository = Array.isArray(proj?.repositories) ? proj.repositories[0] : null;
     const inferredCodingAgent = inferCaseCodingAgent(bc);
     runForm.setFieldsValue({
       instruction: bc.instruction,
       project_id: bc.project_id,
-      repo_url: proj?.repo_url || '',
+      repo_url: primaryRepository?.repo_url || '',
       coding_agent: inferredCodingAgent || runtimeCodingAgent || undefined,
     });
     setRunModalOpen(true);

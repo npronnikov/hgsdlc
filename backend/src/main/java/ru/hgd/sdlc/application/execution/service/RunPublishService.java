@@ -9,10 +9,10 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
@@ -52,9 +52,9 @@ public class RunPublishService {
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final RunBranchSyncService runBranchSyncService;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+    private final RunRepositoryRepository runRepositoryRepository;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
@@ -71,9 +71,9 @@ public class RunPublishService {
             ScmProviderRegistry scmProviderRegistry,
             ScmPrService scmPrService,
             RunWorkspacePaths runWorkspacePaths,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             RunBranchSyncService runBranchSyncService,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
+            RunRepositoryRepository runRepositoryRepository,
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
             ObjectMapper objectMapper,
@@ -88,9 +88,9 @@ public class RunPublishService {
         this.scmProviderRegistry = scmProviderRegistry;
         this.scmPrService = scmPrService;
         this.runWorkspacePaths = runWorkspacePaths;
-        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.runBranchSyncService = runBranchSyncService;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+        this.runRepositoryRepository = runRepositoryRepository;
         this.projectPublicationTemplateService = projectPublicationTemplateService;
         this.stepContextResolver = stepContextResolver;
         this.objectMapper = objectMapper;
@@ -154,44 +154,51 @@ public class RunPublishService {
         publishPipelineTxService.markPublishRunning(runId);
         try {
             run = getRun(runId);
-            if (run.getPublishMode() == RunPublishMode.LOCAL && !isGitWorkspace(run)) {
-                publishPipelineTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
-                publishPipelineTxService.markPublishCompleted(runId);
-                return;
-            }
             List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+            if (run.getPublishMode() == RunPublishMode.LOCAL) {
+                GitWorkspaceCheck workspaceCheck = checkGitWorkspaces(run, repositories);
+                if (workspaceCheck.validAliases().isEmpty()) {
+                    publishPipelineTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
+                    publishPipelineTxService.markPublishCompleted(runId);
+                    return;
+                }
+                if (!workspaceCheck.invalidAliases().isEmpty()) {
+                    throw new PublishException(
+                            "commit",
+                            "WORKSPACE_REPOSITORY_MISSING",
+                            "Selected repositories are missing git worktrees: " + String.join(", ", workspaceCheck.invalidAliases())
+                    );
+                }
+            }
+            Map<String, String> publishCommitShas = new LinkedHashMap<>();
             ensureOnWorkBranch(run, repositories);
             configureLocalGitIdentity(run, repositories);
 
-            if (run.getPublishCommitSha() == null || run.getPublishCommitSha().isBlank()) {
-                String publishCommitSha = createFinalCommit(run, repositories);
-                publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitSha);
-            }
+            publishCommitShas = createFinalCommits(run, repositories);
+            publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null));
 
             if (run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
                 run = getRun(runId);
-                if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
-                    pushTargetBranchDirect(run, repositoriesForRun(run));
-                    publishPipelineTxService.markPublishPushSucceeded(runId);
-                }
+                pushTargetBranchDirect(run, repositoriesForRun(run));
+                markRepositoryPushSucceeded(run.getId(), repositories, publishCommitShas, RunPublishStatus.SKIPPED, null);
+                publishPipelineTxService.markPublishPushSucceeded(runId);
             } else if (run.getPublishMode() == RunPublishMode.PR || run.getPublishMode() == RunPublishMode.BRANCH) {
                 run = getRun(runId);
-                if (run.getPushStatus() != RunPublishStatus.SUCCEEDED) {
-                    pushWorkBranch(run, repositoriesForRun(run));
-                    publishPipelineTxService.markPublishPushSucceeded(runId);
-                }
+                pushWorkBranch(run, repositoriesForRun(run));
+                markRepositoryPushSucceeded(run.getId(), repositories, publishCommitShas, RunPublishStatus.PENDING, null);
+                publishPipelineTxService.markPublishPushSucceeded(runId);
             }
 
             if (run.getPublishMode() == RunPublishMode.PR) {
                 run = getRun(runId);
-                if (run.getPrStatus() != RunPublishStatus.SUCCEEDED) {
-                    PrResult pr = createOrFindPullRequest(run);
-                    publishPipelineTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
-                }
+                PrResult pr = createOrFindPullRequest(run, repositories.getFirst());
+                markRepositoryPushSucceeded(run.getId(), List.of(repositories.getFirst()), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
+                publishPipelineTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
             }
 
             publishPipelineTxService.markPublishCompleted(runId);
         } catch (PublishException ex) {
+            markRepositoryPublishFailed(runId, ex.step());
             publishPipelineTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
         } catch (Exception ex) {
             publishPipelineTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
@@ -215,7 +222,7 @@ public class RunPublishService {
         }
     }
 
-    private String createFinalCommit(RunEntity run, List<RunRepositoryWorkspace> repositories) {
+    private Map<String, String> createFinalCommits(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         boolean squash = run.getPublishMode() == RunPublishMode.PR;
         if (squash && repositories.size() > 1) {
             throw new PublishException("commit", "MULTIREPO_PR_UNSUPPORTED", "PR publishing is not supported for multi-repository runs");
@@ -223,31 +230,44 @@ public class RunPublishService {
         if (squash && run.getPrCommitStrategy() != null && run.getPrCommitStrategy() != PrCommitStrategy.SQUASH) {
             throw new PublishException("commit", "UNSUPPORTED_PR_COMMIT_STRATEGY", "Unsupported pr_commit_strategy");
         }
-        List<String> commitShas = new ArrayList<>();
-        boolean allowEmptyCommit = repositories.size() == 1;
+        Map<String, String> commitShas = new LinkedHashMap<>();
         for (RunRepositoryWorkspace repository : repositories) {
-            String commitSha = createFinalCommit(run, repository, squash, allowEmptyCommit);
+            Optional<RunRepositoryEntity> existingRepository = Optional
+                    .ofNullable(runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias()))
+                    .flatMap((value) -> value);
+            String existingCommitSha = existingRepository
+                    .filter((repo) -> repo.getPublishStatus() == RunPublishStatus.SUCCEEDED)
+                    .map(RunRepositoryEntity::getPublishCommitSha)
+                    .map(TextUtil::trimToNull)
+                    .orElse(null);
+            if (existingCommitSha != null) {
+                commitShas.put(repository.alias(), existingCommitSha);
+                continue;
+            }
+            String commitSha = createFinalCommit(run, repository, squash);
             if (commitSha != null) {
-                commitShas.add(commitSha);
+                commitShas.put(repository.alias(), commitSha);
+                runRepositoryRepository.updatePublishState(
+                        run.getId(),
+                        repository.alias(),
+                        RunPublishStatus.SUCCEEDED,
+                        RunPublishStatus.PENDING,
+                        RunPublishStatus.PENDING,
+                        commitSha,
+                        null,
+                        null
+                );
             }
         }
-        if (commitShas.isEmpty()) {
-            String commitSha = createFinalCommit(run, repositories.getFirst(), squash, true);
-            if (commitSha != null) {
-                commitShas.add(commitSha);
-            }
-        }
-        return commitShas.getFirst();
+        return commitShas;
     }
 
     private String createFinalCommit(
             RunEntity run,
             RunRepositoryWorkspace repository,
-            boolean squash,
-            boolean allowEmptyCommit
+            boolean squash
     ) {
         Path root = repository.root();
-        restoreQuarantinedAgentWorkspace(run, repository);
         runGitOrThrow(
                 run,
                 root,
@@ -255,9 +275,6 @@ public class RunPublishService {
                 gitAddAllCommand(run, root),
                 "commit"
         );
-        if (!allowEmptyCommit && !hasRepositoryChanges(run, repository)) {
-            return null;
-        }
         if (squash) {
             runGitOrThrow(
                     run,
@@ -268,9 +285,7 @@ public class RunPublishService {
             );
         }
         List<String> commitCommand = new ArrayList<>(List.of("git", "-C", root.toString(), "commit"));
-        if (allowEmptyCommit) {
-            commitCommand.add("--allow-empty");
-        }
+        commitCommand.add("--allow-empty");
         commitCommand.addAll(List.of("-m", renderPublishCommitMessage(run)));
         runGitOrThrow(run, root, "final_commit", commitCommand, "commit");
         CommandResult sha = runGitOrThrow(
@@ -287,29 +302,6 @@ public class RunPublishService {
         return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
-    private boolean hasRepositoryChanges(RunEntity run, RunRepositoryWorkspace repository) {
-        CommandResult result = runGitOrThrow(
-                run,
-                repository.root(),
-                "final_status",
-                List.of("git", "-C", repository.root().toString(), "status", "--porcelain"),
-                "commit"
-        );
-        return TextUtil.trimToNull(result.stdout()) != null;
-    }
-
-    private void restoreQuarantinedAgentWorkspace(RunEntity run, RunRepositoryWorkspace repository) {
-        try {
-            agentWorkspaceQuarantineService.restoreForPublish(run, repository.root());
-        } catch (ValidationException ex) {
-            throw new PublishException(
-                    "commit",
-                    "QUARANTINE_RESTORE_FAILED",
-                    "Failed to restore quarantined agent workspace: " + ex.getMessage()
-            );
-        }
-    }
-
     private void pushWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
         try {
             for (RunRepositoryWorkspace repository : repositories) {
@@ -317,6 +309,69 @@ public class RunPublishService {
             }
         } catch (RunBranchSyncService.BranchSyncException ex) {
             throw new PublishException("push", ex.errorCode(), ex.getMessage());
+        }
+    }
+
+    private void markRepositoryPushSucceeded(
+            UUID runId,
+            List<RunRepositoryWorkspace> repositories,
+            Map<String, String> commitShas,
+            RunPublishStatus prStatus,
+            PrResult pr
+    ) {
+        for (RunRepositoryWorkspace repository : repositories) {
+            Optional<RunRepositoryEntity> existing = Optional
+                    .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
+                    .flatMap((value) -> value);
+            runRepositoryRepository.updatePublishState(
+                    runId,
+                    repository.alias(),
+                    RunPublishStatus.SUCCEEDED,
+                    RunPublishStatus.SUCCEEDED,
+                    prStatus,
+                    commitShas.getOrDefault(
+                            repository.alias(),
+                            existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null)
+                    ),
+                    pr == null ? existing.map(RunRepositoryEntity::getPrUrl).orElse(null) : pr.url(),
+                    pr == null ? existing.map(RunRepositoryEntity::getPrNumber).orElse(null) : pr.number()
+            );
+        }
+    }
+
+    private void markRepositoryPublishFailed(UUID runId, String step) {
+        RunEntity run = getRun(runId);
+        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        for (RunRepositoryWorkspace repository : repositories) {
+            Optional<RunRepositoryEntity> existing = Optional
+                    .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
+                    .flatMap((value) -> value);
+            RunPublishStatus publishStatus = existing
+                    .map(RunRepositoryEntity::getPublishStatus)
+                    .orElse(RunPublishStatus.PENDING);
+            RunPublishStatus pushStatus = existing
+                    .map(RunRepositoryEntity::getPushStatus)
+                    .orElse(RunPublishStatus.PENDING);
+            RunPublishStatus prStatus = existing
+                    .map(RunRepositoryEntity::getPrStatus)
+                    .orElse(RunPublishStatus.PENDING);
+            if ("commit".equals(step)) {
+                publishStatus = RunPublishStatus.FAILED;
+            } else if ("push".equals(step)) {
+                pushStatus = RunPublishStatus.FAILED;
+            } else if ("create_pr".equals(step)) {
+                prStatus = RunPublishStatus.FAILED;
+            }
+            runRepositoryRepository.updatePublishState(
+                    runId,
+                    repository.alias(),
+                    publishStatus,
+                    pushStatus,
+                    prStatus,
+                    existing.map(RunRepositoryEntity::getPublishCommitSha).orElse(null),
+                    existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
+                    existing.map(RunRepositoryEntity::getPrNumber).orElse(null)
+            );
         }
     }
 
@@ -385,14 +440,21 @@ public class RunPublishService {
         }
     }
 
-    private PrResult createOrFindPullRequest(RunEntity run) {
-        if (TextUtil.trimToNull(run.getPrUrl()) != null && run.getPrNumber() != null) {
-            return new PrResult(run.getPrUrl(), run.getPrNumber());
-        }
-        Project project = resolveProject(run.getProjectId());
-        String repoUrl = TextUtil.trimToNull(project.getRepoUrl());
+    private PrResult createOrFindPullRequest(RunEntity run, RunRepositoryWorkspace repository) {
+        String repoUrl = TextUtil.trimToNull(repository.repoUrl());
         if (repoUrl == null) {
-            throw new PublishException("create_pr", "REPO_URL_MISSING", "Project repo_url is required for PR publishing");
+            throw new PublishException("create_pr", "REPO_URL_MISSING", "Repository repo_url is required for PR publishing");
+        }
+
+        Optional<RunRepositoryEntity> existingRepository = Optional
+                .ofNullable(runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias()))
+                .flatMap((value) -> value);
+        String existingPrUrl = existingRepository
+                .map(RunRepositoryEntity::getPrUrl)
+                .map(TextUtil::trimToNull)
+                .orElse(null);
+        if (existingPrUrl != null) {
+            return new PrResult(existingPrUrl, existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null));
         }
 
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
@@ -417,12 +479,12 @@ public class RunPublishService {
         try {
             return scmPrService.createOrFindPullRequest(
                     repoUrl,
-                    run.getTargetBranch(),
+                    repository.targetBranch(),
                     provider,
                     apiBaseUrl,
                     token,
                     settings.gitUsername(),
-                    run.getWorkBranch(),
+                    repository.workBranch(),
                     renderPublishPrTitle(run),
                     renderPublishPrBody(run)
             );
@@ -507,13 +569,9 @@ public class RunPublishService {
     }
 
     private List<String> buildPushCommand(RunEntity run, RunRepositoryWorkspace repository, List<String> pushArgs) {
-        Project project = resolveProject(run.getProjectId());
         String repoUrl = TextUtil.trimToNull(repository.repoUrl());
         if (repoUrl == null) {
-            repoUrl = TextUtil.trimToNull(project.getRepoUrl());
-        }
-        if (repoUrl == null) {
-            throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Project repo_url is empty");
+            throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Repository repo_url is empty");
         }
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
         Path root = repository.root();
@@ -622,11 +680,14 @@ public class RunPublishService {
                 .normalize();
     }
 
-    private boolean isGitWorkspace(RunEntity run) {
-        return repositoriesForRun(run).stream().anyMatch(repository -> {
+    private GitWorkspaceCheck checkGitWorkspaces(RunEntity run, List<RunRepositoryWorkspace> repositories) {
+        List<String> validAliases = new ArrayList<>();
+        List<String> invalidAliases = new ArrayList<>();
+        for (RunRepositoryWorkspace repository : repositories) {
             Path root = repository.root();
             if (root == null || !root.toFile().isDirectory()) {
-                return false;
+                invalidAliases.add(repository.alias());
+                continue;
             }
             CommandResult result = runGit(
                     run,
@@ -634,8 +695,13 @@ public class RunPublishService {
                     "workspace_probe",
                     List.of("git", "-C", root.toString(), "rev-parse", "--is-inside-work-tree")
             );
-            return result.exitCode() == 0;
-        });
+            if (result.exitCode() == 0) {
+                validAliases.add(repository.alias());
+            } else {
+                invalidAliases.add(repository.alias());
+            }
+        }
+        return new GitWorkspaceCheck(validAliases, invalidAliases);
     }
 
     private String renderPublishCommitMessage(RunEntity run) {
@@ -711,6 +777,8 @@ public class RunPublishService {
         }
         return Map.of();
     }
+
+    private record GitWorkspaceCheck(List<String> validAliases, List<String> invalidAliases) {}
 
     private static class PublishException extends RuntimeException {
         private final String step;

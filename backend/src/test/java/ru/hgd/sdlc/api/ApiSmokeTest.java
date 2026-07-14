@@ -60,7 +60,7 @@ class ApiSmokeTest {
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.version").value("1.1.0"))
                 .andExpect(jsonPath("$.data.nightly").value(true))
-                .andExpect(jsonPath("$.data.release_notes").value(org.hamcrest.Matchers.containsString("role model")))
+                .andExpect(jsonPath("$.data.release_notes").value(org.hamcrest.Matchers.containsString("мультирепозиториев")))
                 .andExpect(jsonPath("$.data.commit_sha").exists())
                 .andExpect(jsonPath("$.data.commit_sha_short").exists());
     }

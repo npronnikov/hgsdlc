@@ -41,10 +41,6 @@ public class ProjectRepositoryImpl implements ProjectRepository {
         return repository.findByIdAndTeamId(projectId, teamId);
     }
     @Override
-    public Optional<Project> findFirstByRepoUrl(String repoUrl) {
-        return repository.findFirstByRepoUrl(repoUrl);
-    }
-    @Override
     public Project save(Project project) {
         return repository.save(project);
     }

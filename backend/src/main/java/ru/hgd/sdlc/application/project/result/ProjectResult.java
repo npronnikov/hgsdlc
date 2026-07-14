@@ -10,8 +10,6 @@ public record ProjectResult(
         UUID id,
         String name,
         String description,
-        String repoUrl,
-        String defaultBranch,
         UUID teamId,
         String rulesBootstrapMarkdown,
         ProjectStatus status,

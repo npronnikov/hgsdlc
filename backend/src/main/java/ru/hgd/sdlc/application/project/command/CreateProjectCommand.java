@@ -6,8 +6,6 @@ import java.util.UUID;
 public record CreateProjectCommand(
         String name,
         String description,
-        String repoUrl,
-        String defaultBranch,
         UUID teamId,
         List<ProjectRepositoryCommand> repositories
 ) {
@@ -18,10 +16,8 @@ public record CreateProjectCommand(
     public CreateProjectCommand(
             String name,
             String description,
-            String repoUrl,
-            String defaultBranch,
             UUID teamId
     ) {
-        this(name, description, repoUrl, defaultBranch, teamId, List.of());
+        this(name, description, teamId, List.of());
     }
 }

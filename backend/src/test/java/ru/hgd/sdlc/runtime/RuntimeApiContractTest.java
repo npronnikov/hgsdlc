@@ -407,9 +407,9 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     void listDebugRunsReturnsOnlyDebugRunsAndRespectsLimit() throws Exception {
         var flow = createPublishedFlow("debug-contract-flow", terminalOnlyFlowYaml("debug-contract-flow"), "complete");
         UUID firstDebugRun = createDebugRunViaApi(token, project.getId(), flow.getCanonicalName(), "Debug run #1");
-        Project secondProject = createProject(project.getRepoUrl());
+        Project secondProject = createProject(projectRepoUrl(project));
         UUID secondDebugRun = createDebugRunViaApi(token, secondProject.getId(), flow.getCanonicalName(), "Debug run #2");
-        Project thirdProject = createProject(project.getRepoUrl());
+        Project thirdProject = createProject(projectRepoUrl(project));
         createRunViaApi(token, thirdProject.getId(), flow.getCanonicalName(), "Regular run");
 
         MvcResult listResult = mockMvc.perform(get("/api/runs/debug")

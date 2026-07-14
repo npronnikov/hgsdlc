@@ -10,7 +10,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -59,8 +58,6 @@ public class RunStateTxService {
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
     private final ClockPort clockPort;
-    private final RunWorkspacePaths runWorkspacePaths;
-    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final HookDispatchService hookDispatchService;
 
     public RunStateTxService(
@@ -71,8 +68,6 @@ public class RunStateTxService {
             ExecutionAuditEventRepository auditEventRepository,
             JsonPayloads jsonPayloads,
             ClockPort clockPort,
-            RunWorkspacePaths runWorkspacePaths,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             HookDispatchService hookDispatchService
     ) {
         this.runRepository = runRepository;
@@ -82,8 +77,6 @@ public class RunStateTxService {
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
         this.clockPort = clockPort;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.hookDispatchService = hookDispatchService;
     }
 
@@ -129,8 +122,6 @@ public class RunStateTxService {
                 .workBranch(workBranch)
                 .prCommitStrategy(prCommitStrategy)
                 .publishStatus(publishStatus)
-                .pushStatus(pushStatus)
-                .prStatus(prStatus)
                 .status(RunStatus.CREATED)
                 .currentNodeId(currentNodeId)
                 .featureRequest(featureRequest)
@@ -323,12 +314,8 @@ public class RunStateTxService {
         Instant now = clockPort.now();
         run.setFinishedAt(now);
         run.setPublishStatus(RunPublishStatus.SKIPPED);
-        run.setPushStatus(RunPublishStatus.SKIPPED);
-        run.setPrStatus(RunPublishStatus.SKIPPED);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        restoreQuarantineBestEffort(run);
-
         gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
                 .ifPresent(gate -> {
                     gate.setStatus(GateStatus.CANCELLED);
@@ -568,13 +555,8 @@ public class RunStateTxService {
         run.setPublishErrorStep(null);
         if (terminalStatus == RunStatus.FAILED || terminalStatus == RunStatus.CANCELLED) {
             run.setPublishStatus(RunPublishStatus.SKIPPED);
-            run.setPushStatus(RunPublishStatus.SKIPPED);
-            run.setPrStatus(RunPublishStatus.SKIPPED);
-            restoreQuarantineBestEffort(run);
         } else if (run.getPublishMode() == RunPublishMode.LOCAL) {
             run.setPublishStatus(RunPublishStatus.SUCCEEDED);
-            run.setPushStatus(RunPublishStatus.SKIPPED);
-            run.setPrStatus(RunPublishStatus.SKIPPED);
         }
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
@@ -724,14 +706,11 @@ public class RunStateTxService {
         }
         run.setStatus(RunStatus.FAILED);
         run.setPublishStatus(RunPublishStatus.SKIPPED);
-        run.setPushStatus(RunPublishStatus.SKIPPED);
-        run.setPrStatus(RunPublishStatus.SKIPPED);
         run.setErrorCode(errorCode);
         run.setErrorMessage(message);
         run.setFinishedAt(clockPort.now());
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        restoreQuarantineBestEffort(run);
         appendAuditInternal(
                 runId,
                 null,
@@ -834,14 +813,6 @@ public class RunStateTxService {
             return null;
         }
         return String.valueOf(value);
-    }
-
-    private void restoreQuarantineBestEffort(RunEntity run) {
-        try {
-            agentWorkspaceQuarantineService.restoreBestEffort(run, runWorkspacePaths.resolveProjectRoot(run));
-        } catch (RuntimeException ex) {
-            log.warn("Failed to run quarantine restoreBestEffort for run_id={}", run.getId(), ex);
-        }
     }
 
     public record GateReworkTransitionCommand(

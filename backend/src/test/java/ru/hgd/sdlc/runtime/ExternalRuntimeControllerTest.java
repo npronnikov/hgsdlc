@@ -83,7 +83,7 @@ class ExternalRuntimeControllerTest extends RuntimeIntegrationTestBase {
                 """,
                 UUID.randomUUID(),
                 project.getId(),
-                project.getRepoUrl(),
+                projectRepoUrl(project),
                 Instant.now(),
                 Instant.now()
         );

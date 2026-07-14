@@ -596,7 +596,6 @@ export default function ProductPipeline() {
 
     try {
       const project = projects.find((item) => item.id === selectedProject);
-      const targetBranch = String(project?.default_branch || 'main').trim() || 'main';
       const publishMode = getFirstEnabledPublishMode(publishModeOptions);
       if (!publishMode) {
         throw new Error('Publish mode options are not available yet');
@@ -607,7 +606,6 @@ export default function ProductPipeline() {
         method: 'POST',
         headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify({
-          target_branch: targetBranch,
           flow_canonical_name: flowRecord.canonical_name,
           feature_request: task.trim(),
           ai_session_mode: 'isolated_attempt_sessions',

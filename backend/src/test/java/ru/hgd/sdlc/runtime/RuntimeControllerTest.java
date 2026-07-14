@@ -100,7 +100,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     void overviewReturnsOnlyOwnTeamRunsAndAuditCountsForTeamUser() throws Exception {
         var team = createTeam("overview-team");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
-        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
 
         RunEntity ownActiveRun = persistRun(ownProject, "overview-own-active@1.0", Instant.now().minusSeconds(300), RunStatus.RUNNING, false);
         RunEntity ownFailedRun = persistRun(ownProject, "overview-own-failed@1.0", Instant.now().minusSeconds(600), RunStatus.FAILED, false);
@@ -138,7 +138,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void getRunReturnsOwningTeamMetadata() throws Exception {
         var team = createTeam("run-team");
-        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
         RunEntity run = persistRun(ownProject, "run-team-flow@1.0", Instant.now().minusSeconds(90), RunStatus.COMPLETED, false);
 
         mockMvc.perform(get("/api/runs/{runId}", run.getId())
@@ -276,7 +276,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     void productOwnerCannotLaunchRunConsoleEndpointEvenWhenPayloadClaimsProductUi() throws Exception {
         var team = createTeam("po-run-console");
         String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
-        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
         var flow = createPublishedFlow("ctrl-po-run-console-flow", terminalOnlyFlowYaml("ctrl-po-run-console-flow"), "complete");
 
         String body = objectMapper.writeValueAsString(Map.of(
@@ -301,7 +301,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     void productOwnerCanLaunchFromProductUiEndpointEvenWhenPayloadClaimsRunConsole() throws Exception {
         var team = createTeam("po-product-ui");
         String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
-        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
         var flow = createPublishedFlow("ctrl-po-product-ui-flow", terminalOnlyFlowYaml("ctrl-po-product-ui-flow"), "complete");
 
         String body = objectMapper.writeValueAsString(Map.of(
@@ -395,7 +395,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     void productOwnerCannotOperateOwnTeamRun() throws Exception {
         var team = createTeam("po-operate-run");
         String productOwnerToken = teamUserToken(team.getId(), TeamRole.PRODUCT_OWNER);
-        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
         RunEntity run = persistRun(ownProject, "po-operate-run@1.0", Instant.now().minusSeconds(120), RunStatus.RUNNING, false);
 
         mockMvc.perform(post("/api/runs/{runId}/cancel", run.getId())
@@ -981,7 +981,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     void listDebugRunsReturnsOnlyOwnTeamRunsForTeamUser() throws Exception {
         var team = createTeam("debug-team");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
-        Project ownProject = createProject(project.getRepoUrl(), team.getId());
+        Project ownProject = createProject(projectRepoUrl(project), team.getId());
 
         RunEntity ownDebugRun = persistRun(ownProject, "debug-scope-flow@1.0", Instant.now().minusSeconds(180), RunStatus.COMPLETED, true);
         persistRun(project, "debug-scope-flow@1.0", Instant.now().minusSeconds(60), RunStatus.COMPLETED, true);
@@ -1025,8 +1025,6 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .publishMode(RunPublishMode.LOCAL)
                 .workBranch("main")
                 .publishStatus(RunPublishStatus.SKIPPED)
-                .pushStatus(RunPublishStatus.SKIPPED)
-                .prStatus(RunPublishStatus.SKIPPED)
                 .status(status)
                 .currentNodeId("done")
                 .featureRequest("Bulk delete test")
@@ -1062,7 +1060,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     private String pushHumanTakeoverCommit(String workBranch, String marker) throws Exception {
         Path cloneDir = tempDir.resolve("takeover-" + UUID.randomUUID());
-        runCommand(tempDir, "git", "clone", project.getRepoUrl(), cloneDir.toString());
+        runCommand(tempDir, "git", "clone", projectRepoUrl(project), cloneDir.toString());
         runCommand(cloneDir, "git", "checkout", "--track", "origin/" + workBranch);
         runCommand(cloneDir, "git", "config", "user.email", "human-takeover@example.com");
         runCommand(cloneDir, "git", "config", "user.name", "Human Takeover");

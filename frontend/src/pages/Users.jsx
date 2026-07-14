@@ -668,16 +668,19 @@ export default function Users() {
                         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No linked projects" />
                       ) : (
                         <div className="users-project-list">
-                          {selectedTeamProjects.map((project) => (
-                            <div key={project.id} className="users-project-item">
-                              <div className="users-project-name">{project.name}</div>
-                              <div className="users-project-meta mono">{project.repo_url}</div>
-                              <div className="users-project-meta">
-                                <span>branch: {project.default_branch}</span>
-                                <span>status: {project.status}</span>
+                          {selectedTeamProjects.map((project) => {
+                            const primaryRepository = Array.isArray(project?.repositories) ? project.repositories[0] : null;
+                            return (
+                              <div key={project.id} className="users-project-item">
+                                <div className="users-project-name">{project.name}</div>
+                                <div className="users-project-meta mono">{primaryRepository?.repo_url || '—'}</div>
+                                <div className="users-project-meta">
+                                  <span>branch: {primaryRepository?.default_branch || '—'}</span>
+                                  <span>status: {project.status}</span>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </Card>

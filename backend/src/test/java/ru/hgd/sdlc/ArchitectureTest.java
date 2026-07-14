@@ -6,6 +6,10 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+
+import java.util.Arrays;
 
 class ArchitectureTest {
     private static final JavaClasses CLASSES = new ClassFileImporter()
@@ -77,5 +81,28 @@ class ArchitectureTest {
                         "ru.hgd.sdlc.platform..",
                         "ru.hgd.sdlc.api..")
                 .check(CLASSES);
+    }
+
+    @Test
+    void projectDomainMustNotContainLegacyRepositoryMirrorFields() {
+        var fieldNames = Arrays.stream(Project.class.getDeclaredFields())
+                .map(java.lang.reflect.Field::getName)
+                .toList();
+
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("repoUrl"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("defaultBranch"));
+    }
+
+    @Test
+    void runDomainMustNotContainPerRepositoryPublishDetailFields() {
+        var fieldNames = Arrays.stream(RunEntity.class.getDeclaredFields())
+                .map(java.lang.reflect.Field::getName)
+                .toList();
+
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("publishCommitSha"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("pushStatus"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("prStatus"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("prUrl"));
+        org.junit.jupiter.api.Assertions.assertFalse(fieldNames.contains("prNumber"));
     }
 }

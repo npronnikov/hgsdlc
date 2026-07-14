@@ -565,8 +565,14 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertEquals(RunStatus.PUBLISH_FAILED, failed.getStatus());
         Assertions.assertEquals(RunPublishStatus.FAILED, failed.getPublishStatus());
-        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, failed.getPushStatus());
-        Assertions.assertEquals(RunPublishStatus.FAILED, failed.getPrStatus());
+        Assertions.assertEquals(
+                RunPublishStatus.SUCCEEDED.name(),
+                runRepositoryValue(runId, "main", "push_status")
+        );
+        Assertions.assertEquals(
+                RunPublishStatus.FAILED.name(),
+                runRepositoryValue(runId, "main", "pr_status")
+        );
         Assertions.assertEquals("create_pr", failed.getPublishErrorStep());
 
         MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
@@ -592,10 +598,17 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.PUBLISH_FAILED);
         Assertions.assertEquals(RunStatus.PUBLISH_FAILED, failed.getStatus());
 
-        failed.setPrUrl("https://github.com/example/repo/pull/1");
-        failed.setPrNumber(1);
-        failed.setPrStatus(RunPublishStatus.FAILED);
-        runRepository.save(failed);
+        jdbcTemplate.update(
+                """
+                UPDATE run_repositories
+                SET pr_url = ?, pr_number = ?, pr_status = ?
+                WHERE run_id = ? AND alias = 'main'
+                """,
+                "https://github.com/example/repo/pull/1",
+                1,
+                RunPublishStatus.FAILED.name(),
+                runId
+        );
 
         mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
                         .header("Authorization", "Bearer " + token))
@@ -604,9 +617,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
         Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
         Assertions.assertEquals(RunPublishStatus.SUCCEEDED, completed.getPublishStatus());
-        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, completed.getPrStatus());
-        Assertions.assertNotNull(completed.getPrUrl());
-        Assertions.assertEquals(1, completed.getPrNumber());
+        Assertions.assertEquals(
+                RunPublishStatus.SUCCEEDED.name(),
+                runRepositoryValue(runId, "main", "pr_status")
+        );
+        Assertions.assertNotNull(runRepositoryValue(runId, "main", "pr_url"));
+        Assertions.assertEquals(1, runRepositoryValue(runId, "main", "pr_number", Integer.class));
     }
 
     @Test
@@ -1560,7 +1576,6 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         String idempotencyKey = UUID.randomUUID().toString();
         String body = objectMapper.writeValueAsString(Map.of(
                 "project_id", projectId,
-                "target_branch", "main",
                 "flow_canonical_name", flowCanonicalName,
                 "feature_request", featureRequest,
                 "launch_source", "run_console",
@@ -1576,5 +1591,18 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isCreated())
                 .andReturn();
         return UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).path("data").path("run_id").asText());
+    }
+
+    private String runRepositoryValue(UUID runId, String alias, String column) {
+        return runRepositoryValue(runId, alias, column, String.class);
+    }
+
+    private <T> T runRepositoryValue(UUID runId, String alias, String column, Class<T> type) {
+        return jdbcTemplate.queryForObject(
+                "SELECT " + column + " FROM run_repositories WHERE run_id = ? AND alias = ?",
+                type,
+                runId,
+                alias
+        );
     }
 }

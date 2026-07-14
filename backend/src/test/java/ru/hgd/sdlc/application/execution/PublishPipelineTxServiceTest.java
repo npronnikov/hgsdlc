@@ -44,8 +44,7 @@ class PublishPipelineTxServiceTest {
         RunEntity updated = service.markRunWaitingPublish(run.getId(), executionId, "terminal_node");
 
         Assertions.assertEquals(RunPublishStatus.PENDING, updated.getPublishStatus());
-        Assertions.assertEquals(RunPublishStatus.PENDING, updated.getPushStatus());
-        Assertions.assertEquals(RunPublishStatus.SKIPPED, updated.getPrStatus());
+        Assertions.assertEquals(RunStatus.WAITING_PUBLISH, updated.getStatus());
     }
 
     @Test
@@ -56,8 +55,8 @@ class PublishPipelineTxServiceTest {
         PublishPipelineTxService service = newService(run, null);
         RunEntity updated = service.markPublishCompleted(run.getId());
 
-        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, updated.getPushStatus());
-        Assertions.assertEquals(RunPublishStatus.SKIPPED, updated.getPrStatus());
+        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, updated.getPublishStatus());
+        Assertions.assertEquals(RunStatus.COMPLETED, updated.getStatus());
     }
 
     private PublishPipelineTxService newService(RunEntity run, NodeExecutionEntity nodeExecution) {
@@ -105,8 +104,6 @@ class PublishPipelineTxServiceTest {
                 .createdBy("tester")
                 .createdAt(Instant.now())
                 .publishStatus(RunPublishStatus.PENDING)
-                .pushStatus(RunPublishStatus.PENDING)
-                .prStatus(RunPublishStatus.PENDING)
                 .build();
     }
 }

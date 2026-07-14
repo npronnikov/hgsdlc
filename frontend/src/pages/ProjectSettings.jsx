@@ -66,13 +66,13 @@ function repositoriesForForm(project) {
     ? project.repositories
     : [{
         alias: MAIN_REPOSITORY_ALIAS,
-        repo_url: project?.repo_url || '',
-        default_branch: project?.default_branch || 'main',
+        repo_url: '',
+        default_branch: 'main',
       }];
   return repositories.map((repository, index) => ({
     alias: repository.alias || (index === 0 ? MAIN_REPOSITORY_ALIAS : ''),
     repo_url: repository.repo_url || '',
-    default_branch: repository.default_branch || project?.default_branch || 'main',
+    default_branch: repository.default_branch || 'main',
   }));
 }
 
@@ -293,15 +293,12 @@ export default function ProjectSettings() {
     try {
       const values = await repositoryForm.validateFields();
       const repositories = normalizeRepositories(values);
-      const legacyMirrorRepository = repositories[0];
       setSaving(true);
       const saved = await apiRequest(`/projects/${projectId}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: project?.name,
           description: project?.description || '',
-          repo_url: legacyMirrorRepository?.repo_url,
-          default_branch: legacyMirrorRepository?.default_branch || 'main',
           team_id: project?.team_id || undefined,
           resource_version: project?.resource_version,
           repositories,

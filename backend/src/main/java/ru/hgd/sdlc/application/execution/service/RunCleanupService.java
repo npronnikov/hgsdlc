@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -42,6 +43,7 @@ public class RunCleanupService {
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final ExecutionRunScheduleRepository runScheduleRepository;
+    private final RunRepositoryRepository runRepositoryRepository;
     private final ProjectRepository projectRepository;
     private final BenchmarkRepository benchmarkRepository;
     private final WebhookRepository webhookRepository;
@@ -57,6 +59,7 @@ public class RunCleanupService {
             ExecutionArtifactVersionRepository artifactVersionRepository,
             ExecutionAuditEventRepository auditEventRepository,
             ExecutionRunScheduleRepository runScheduleRepository,
+            RunRepositoryRepository runRepositoryRepository,
             ProjectRepository projectRepository,
             BenchmarkRepository benchmarkRepository,
             WebhookRepository webhookRepository,
@@ -71,6 +74,7 @@ public class RunCleanupService {
         this.artifactVersionRepository = artifactVersionRepository;
         this.auditEventRepository = auditEventRepository;
         this.runScheduleRepository = runScheduleRepository;
+        this.runRepositoryRepository = runRepositoryRepository;
         this.projectRepository = projectRepository;
         this.benchmarkRepository = benchmarkRepository;
         this.webhookRepository = webhookRepository;
@@ -121,6 +125,7 @@ public class RunCleanupService {
         artifactVersionRepository.deleteByRunIdIn(runIds);
         gateInstanceRepository.deleteByRunIdIn(runIds);
         nodeExecutionRepository.deleteByRunIdIn(runIds);
+        runRepositoryRepository.deleteByRunIdIn(runIds);
         if (!benchmarkRuns.isEmpty()) {
             benchmarkRepository.deleteRuns(benchmarkRuns);
         }

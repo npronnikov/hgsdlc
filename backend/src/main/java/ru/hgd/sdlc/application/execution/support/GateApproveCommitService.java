@@ -133,7 +133,6 @@ public class GateApproveCommitService {
                 .resolve("gate-approve")
                 .resolve(gate.getId().toString());
         List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
-        boolean committed = false;
         for (RunRepositoryWorkspace repository : repositories) {
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             Path workingDirectory = repository.root();
@@ -145,21 +144,7 @@ public class GateApproveCommitService {
                     repositoryOperationRoot,
                     "approve_status"
             ).stdout());
-            if (status == null) {
-                results.add(new RepositoryCommitResult(repository.alias(), "skipped_clean", null));
-                continue;
-            }
-            results.add(commitRepository(run, repository, repositoryOperationRoot, message, false));
-            committed = true;
-        }
-        if (!committed && !repositories.isEmpty()) {
-            RunRepositoryWorkspace repository = repositories.getFirst();
-            Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
-            RepositoryCommitResult emptyCommit = commitRepository(run, repository, repositoryOperationRoot, message, true);
-            results = new java.util.ArrayList<>(results.stream()
-                    .filter(result -> !result.alias().equals(repository.alias()))
-                    .toList());
-            results.add(0, emptyCommit);
+            results.add(commitRepository(run, repository, repositoryOperationRoot, message, status == null));
         }
         return results;
     }

@@ -3,13 +3,10 @@ package ru.hgd.sdlc.application.execution.support;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -26,7 +23,6 @@ public class WorkBranchService {
     private final SettingsService settingsService;
     private final WorkspacePort workspacePort;
     private final WorkspaceFs workspaceFs;
-    private final ProjectRepository projectRepository;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
 
@@ -36,7 +32,6 @@ public class WorkBranchService {
             SettingsService settingsService,
             WorkspacePort workspacePort,
             WorkspaceFs workspaceFs,
-            ProjectRepository projectRepository,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads
     ) {
@@ -45,14 +40,20 @@ public class WorkBranchService {
         this.settingsService = settingsService;
         this.workspacePort = workspacePort;
         this.workspaceFs = workspaceFs;
-        this.projectRepository = projectRepository;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
     }
 
     public CommandResult runGitCheckout(RunEntity run, Path projectRoot) {
-        Project project = resolveProject(run.getProjectId());
-        return runGitCheckout(run, projectRoot, project.getRepoUrl(), run.getTargetBranch(), run.getWorkBranch());
+        throw new NodeFailureException(
+                "CHECKOUT_FAILED",
+                "Run repository metadata is required for checkout",
+                jsonPayloads.mapOf(
+                        "target_branch", run.getTargetBranch(),
+                        "work_branch", run.getWorkBranch(),
+                        "project_root", projectRoot.toString()
+                )
+        );
     }
 
     public CommandResult runGitCheckout(RunEntity run, RunRepositoryWorkspace repository) {
@@ -319,11 +320,6 @@ public class WorkBranchService {
         } catch (IOException ex) {
             throw new NodeFailureException("CHECKOUT_FAILED", "Failed to clean directory: " + directory);
         }
-    }
-
-    private Project resolveProject(UUID projectId) {
-        return projectRepository.findById(projectId)
-                .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
     }
 
     private String redactRepoUrl(String repoUrl) {

@@ -1,11 +1,16 @@
-## Version 1.1.0
+## Версия 2.0
 
-- The Rules catalog section has been removed. Project rules are now managed from project settings, so teams can configure repository-specific instructions in the same place where other project-level behavior is controlled. Existing rule templates are no longer presented as a separate catalog area.
-- Added a Subagents section to the catalog. It provides a dedicated place to browse and manage reusable subagent definitions separately from skills and flows, making it easier to keep specialized reviewer, auditor, and helper agents available for project workflows.
+- Добавлена поддержка мультирепозиториев: проекты и запуски теперь могут работать с несколькими репозиториями в рамках одного процесса.
+- Добавлена поддержка мультирепозиторных флоу, которые позволяют описывать и выполнять сценарии доставки, затрагивающие несколько репозиториев одновременно.
 
-## Version 1.0.0
+## Версия 1.1.0
 
-- Added a new role model. Platform roles, such as `ADMIN` and `FLOW_CONFIGURATOR`, grant cross-project capabilities for operating the catalog, users, and system settings. Team roles, such as `PRODUCT_OWNER` and `TEAM_MEMBER`, are scoped to delivery work: they determine who can launch product flows, answer assigned gates, and participate in team-specific workflows.
-- Added the code editor and redesigned human takeover. A human can now take over a gate, edit files directly in the run workspace through the browser editor, review the resulting diff, and return control to the runtime without a separate local checkout. Remote takeover is still supported for cases where changes are made in an external repository branch.
-- Added editable commit message templates. Project settings now allow teams to customize publication and human approval commit messages, while the runtime renders those templates from run, environment, step, and gate context.
-- Fixed pull request handling in Source Control integrations. Pull request creation and publication now work correctly for both GitHub and Bitbucket-backed projects.
+- Раздел правил удален из каталога. Правила проекта теперь управляются из настроек проекта, поэтому команды могут настраивать инструкции для отдельных репозиториев там же, где управляется другое поведение уровня проекта. Существующие шаблоны правил больше не отображаются как отдельный раздел каталога.
+- В каталог добавлен раздел Subagents. Он дает отдельное место для просмотра и управления переиспользуемыми определениями сабагентов независимо от скиллов и флоу, чтобы специализированные ревьюеры, аудиторы и вспомогательные агенты были удобнее доступны для проектных процессов.
+
+## Версия 1.0.0
+
+- Добавлена новая ролевая модель. Платформенные роли, такие как `ADMIN` и `FLOW_CONFIGURATOR`, дают сквозные права для работы с каталогом, пользователями и системными настройками. Командные роли, такие как `PRODUCT_OWNER` и `TEAM_MEMBER`, ограничены задачами доставки: они определяют, кто может запускать продуктовые флоу, отвечать на назначенные гейты и участвовать в командных процессах.
+- Добавлен редактор кода и переработан human takeover. Пользователь теперь может взять гейт на себя, редактировать файлы прямо в рабочей области запуска через браузерный редактор, просмотреть получившийся diff и вернуть управление runtime без отдельного локального checkout. Удаленный takeover по-прежнему поддерживается для случаев, когда изменения вносятся во внешней ветке репозитория.
+- Добавлены редактируемые шаблоны сообщений коммитов. Настройки проекта теперь позволяют командам настраивать сообщения коммитов для публикации и пользовательского подтверждения, а runtime подставляет в шаблоны контекст запуска, окружения, шага и гейта.
+- Исправлена обработка pull request в интеграциях Source Control. Создание и публикация pull request теперь корректно работают для проектов на GitHub и Bitbucket.

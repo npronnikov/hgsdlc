@@ -13,6 +13,7 @@ import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
@@ -27,13 +28,16 @@ import java.util.UUID;
 public class ExternalRuntimeController {
     private final ExecutionCommandUseCase executionCommandUseCase;
     private final ProjectRepository projectRepository;
+    private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
     private final RuntimeRestMapper mapper;
 
     public ExternalRuntimeController(ExecutionCommandUseCase executionCommandUseCase,
                                      ProjectRepository projectRepository,
+                                     ProjectRepositoryRefRepository projectRepositoryRefRepository,
                                      RuntimeRestMapper mapper) {
         this.executionCommandUseCase = executionCommandUseCase;
         this.projectRepository = projectRepository;
+        this.projectRepositoryRefRepository = projectRepositoryRefRepository;
         this.mapper = mapper;
     }
 
@@ -58,9 +62,10 @@ public class ExternalRuntimeController {
         Project project = projectRepository.findById(request.projectId())
                 .orElseThrow(() -> new NotFoundException("Project not found: " + request.projectId()));
 
-        String targetBranch = (request.targetBranch() != null && !request.targetBranch().isBlank())
-                ? request.targetBranch()
-                : project.getDefaultBranch();
+        String targetBranch = projectRepositoryRefRepository.findByProjectIdOrderByAliasAsc(project.getId()).stream()
+                .findFirst()
+                .map(repository -> repository.getDefaultBranch())
+                .orElse("main");
 
         String publishMode = request.publishMode() != null ? request.publishMode() : "branch";
         String aiSessionMode = request.aiSessionMode() != null ? request.aiSessionMode() : "isolated_attempt_sessions";
@@ -109,7 +114,6 @@ public class ExternalRuntimeController {
             @JsonProperty("project_id") UUID projectId,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("feature_request") String featureRequest,
-            @JsonProperty("target_branch") String targetBranch,
             @JsonProperty("publish_mode") String publishMode,
             @JsonProperty("gate_mode") String gateMode,
             @JsonProperty("ai_session_mode") String aiSessionMode,

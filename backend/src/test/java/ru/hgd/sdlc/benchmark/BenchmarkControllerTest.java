@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -89,7 +90,11 @@ class BenchmarkControllerTest {
     private UUID createProject(String token) throws Exception {
         String body = objectMapper.writeValueAsString(Map.of(
                 "name", "Benchmark Test Project",
-                "repo_url", "https://example.com/bench-test.git"
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://example.com/bench-test.git",
+                        "default_branch", "main"
+                ))
         ));
         MvcResult result = mockMvc.perform(post("/api/projects")
                         .header("Authorization", "Bearer " + token)

@@ -37,7 +37,11 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Test Project",
                 "description", "Test project description",
-                "repo_url", "https://example.com/test.git"
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://example.com/test.git",
+                        "default_branch", "main"
+                ))
         ));
 
         String createBody = mockMvc.perform(post("/api/projects")
@@ -47,7 +51,8 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ok"))
                 .andExpect(jsonPath("$.data.id").exists())
-                .andExpect(jsonPath("$.data.default_branch").value("main"))
+                .andExpect(jsonPath("$.data.repo_url").doesNotExist())
+                .andExpect(jsonPath("$.data.default_branch").doesNotExist())
                 .andExpect(jsonPath("$.data.description").value("Test project description"))
                 .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
                 .andExpect(jsonPath("$.data.repositories[0].repo_url").value("https://example.com/test.git"))
@@ -89,7 +94,6 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Multi Repo Project",
                 "description", "Uses multiple repositories",
-                "repo_url", "https://example.com/main.git",
                 "repositories", List.of(
                         Map.of(
                                 "alias", "main",
@@ -146,7 +150,11 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Team Member Project",
                 "description", "Created by team member",
-                "repo_url", "https://example.com/team-member.git"
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://example.com/team-member.git",
+                        "default_branch", "main"
+                ))
         ));
 
         mockMvc.perform(post("/api/projects")
@@ -169,7 +177,11 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Wrong Team Project",
                 "description", "Should be rejected",
-                "repo_url", "https://example.com/wrong-team.git",
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://example.com/wrong-team.git",
+                        "default_branch", "main"
+                )),
                 "team_id", anotherTeam.getId().toString()
         ));
 

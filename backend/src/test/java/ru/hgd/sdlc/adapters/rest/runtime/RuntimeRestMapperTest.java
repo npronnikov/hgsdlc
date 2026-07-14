@@ -19,7 +19,6 @@ class RuntimeRestMapperTest {
         UUID projectId = UUID.randomUUID();
         RuntimeController.RunCreateRequest request = new RuntimeController.RunCreateRequest(
                 projectId,
-                "main",
                 "flow@1.0",
                 "Do work",
                 "isolated_attempt_sessions",

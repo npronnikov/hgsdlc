@@ -10,8 +10,6 @@ public record ProjectSummaryResult(
         UUID id,
         String name,
         String description,
-        String repoUrl,
-        String defaultBranch,
         UUID teamId,
         ProjectStatus status,
         UUID lastRunId,

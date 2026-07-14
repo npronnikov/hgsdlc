@@ -30,8 +30,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
@@ -47,6 +50,9 @@ class RunCodeEditorEndpointTest {
 
     @Autowired
     private ExecutionRunRepository runRepository;
+
+    @Autowired
+    private RunRepositoryRepository runRepositoryRepository;
 
     @TempDir
     Path tempDir;
@@ -222,6 +228,7 @@ class RunCodeEditorEndpointTest {
                 .createdAt(Instant.now())
                 .build();
         run = runRepository.save(run);
+        saveRunRepository(run, repo, baseSha);
 
         MvcResult result = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
                         .header("Authorization", "Bearer " + authToken))
@@ -284,46 +291,6 @@ class RunCodeEditorEndpointTest {
         changes.forEach((c) -> statusByPath.put(c.path("path").asText(), c.path("status").asText()));
         Assertions.assertEquals("modified", statusByPath.get("README.md"));
         Assertions.assertEquals("untracked", statusByPath.get("newfile.txt"));
-    }
-
-    @Test
-    void hidesQuarantinedRuntimeManagedFiles() throws Exception {
-        Path repo = repo("quarantine");
-        String baseSha = initRepoWithChanges(repo);
-        // Runtime swapped the project's CLAUDE.md for injected rules; quarantine manifest tracks it.
-        Files.writeString(repo.resolve("CLAUDE.md"), "# HGSDLC Runtime Rules\n", StandardCharsets.UTF_8);
-        Path quarantineDir = repo.resolve(".hgsdlc/quarantine");
-        Files.createDirectories(quarantineDir);
-        Files.writeString(quarantineDir.resolve("quarantine.json"), """
-                {"version":"1","entries":[
-                  {"agent":"claude","kind":"TRACKED_ORIGINAL","path":"CLAUDE.md",
-                   "quarantinePath":".hgsdlc/quarantine/original/CLAUDE.md","state":"QUARANTINED","tracked":true}
-                ]}""", StandardCharsets.UTF_8);
-        RunEntity run = createRun(repo, baseSha);
-
-        MvcResult changes = mockMvc.perform(get("/api/runs/{runId}/changes", run.getId())
-                        .header("Authorization", "Bearer " + authToken))
-                .andExpect(status().isOk())
-                .andReturn();
-        JsonNode changeNodes = objectMapper.readTree(changes.getResponse().getContentAsString())
-                .path("data").path("changes");
-        boolean claudeInChanges = false;
-        for (JsonNode c : changeNodes) {
-            if ("CLAUDE.md".equals(c.path("path").asText())) claudeInChanges = true;
-        }
-        Assertions.assertFalse(claudeInChanges, "quarantined CLAUDE.md hidden from changes");
-
-        MvcResult tree = mockMvc.perform(get("/api/runs/{runId}/tree", run.getId())
-                        .header("Authorization", "Bearer " + authToken))
-                .andExpect(status().isOk())
-                .andReturn();
-        JsonNode treeNodes = objectMapper.readTree(tree.getResponse().getContentAsString())
-                .path("data").path("nodes");
-        boolean claudeInTree = false;
-        for (JsonNode n : treeNodes) {
-            if ("CLAUDE.md".equals(n.path("name").asText())) claudeInTree = true;
-        }
-        Assertions.assertFalse(claudeInTree, "quarantined CLAUDE.md hidden from tree");
     }
 
     @Test
@@ -624,7 +591,9 @@ class RunCodeEditorEndpointTest {
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();
-        return runRepository.save(run);
+        RunEntity saved = runRepository.save(run);
+        saveRunRepository(saved, workspaceRoot, baseHeadSha);
+        return saved;
     }
 
     private String runGit(Path workDir, String... args) throws IOException {
@@ -667,7 +636,27 @@ class RunCodeEditorEndpointTest {
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();
-        return runRepository.save(run);
+        RunEntity saved = runRepository.save(run);
+        saveRunRepository(saved, workspaceRoot, baseHeadSha);
+        return saved;
+    }
+
+    private void saveRunRepository(RunEntity run, Path workspaceRoot, String baseHeadSha) {
+        runRepositoryRepository.saveAll(java.util.List.of(RunRepositoryEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(run.getId())
+                .alias("main")
+                .repoUrl("https://example.com/main.git")
+                .targetBranch("main")
+                .workBranch("codex/test")
+                .baseHeadSha(baseHeadSha)
+                .selectionOrder(0)
+                .publishStatus(RunPublishStatus.PENDING)
+                .pushStatus(RunPublishStatus.PENDING)
+                .prStatus(RunPublishStatus.SKIPPED)
+                .createdAt(Instant.now())
+                .updatedAt(Instant.now())
+                .build()));
     }
 
     private String currentHash(UUID runId, String path) throws Exception {

@@ -13,7 +13,6 @@ import ru.hgd.sdlc.application.execution.AgentSessionCommandMode;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
-import ru.hgd.sdlc.application.execution.support.AgentWorkspaceQuarantineService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
@@ -68,7 +67,6 @@ public class AiNodeExecutionService {
     private final ObjectMapper objectMapper;
     private final RevisitOrchestrationService revisitOrchestrationService;
     private final TokenUsageCaptureService tokenUsageCaptureService;
-    private final AgentWorkspaceQuarantineService agentWorkspaceQuarantineService;
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
 
@@ -88,7 +86,6 @@ public class AiNodeExecutionService {
             ObjectMapper objectMapper,
             RevisitOrchestrationService revisitOrchestrationService,
             TokenUsageCaptureService tokenUsageCaptureService,
-            AgentWorkspaceQuarantineService agentWorkspaceQuarantineService,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             List<CodingAgentPort> codingAgentStrategies
     ) {
@@ -107,7 +104,6 @@ public class AiNodeExecutionService {
         this.objectMapper = objectMapper;
         this.revisitOrchestrationService = revisitOrchestrationService;
         this.tokenUsageCaptureService = tokenUsageCaptureService;
-        this.agentWorkspaceQuarantineService = agentWorkspaceQuarantineService;
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
         this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
                 : codingAgentStrategies)
@@ -139,28 +135,24 @@ public class AiNodeExecutionService {
         AgentInvocationContext agentInvocationContext;
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
-        boolean runtimeWorkspacePrepared = false;
+        materializeWorkspaceSettings(run, workingRoot);
         try {
-            quarantineWorkspace(run, projectRoot);
-            runtimeWorkspacePrepared = true;
-            materializeWorkspaceSettings(run, workingRoot);
-            try {
-                agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
-                        run,
-                        flowModel,
-                        node,
-                        execution,
-                        resolvedContext,
-                        projectRoot,
-                        workingRoot,
-                        runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
-                        workflowProgress,
-                        agentSessionSelection.commandMode(),
-                        agentSessionSelection.sessionId(),
-                        node.getModel()));
-            } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
-                throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
-            }
+            agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
+                    run,
+                    flowModel,
+                    node,
+                    execution,
+                    resolvedContext,
+                    projectRoot,
+                    workingRoot,
+                    runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
+                    workflowProgress,
+                    agentSessionSelection.commandMode(),
+                    agentSessionSelection.sessionId(),
+                    node.getModel()));
+        } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
+            throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
+        }
         auditTxService.appendAudit(
                 run.getId(),
                 execution.getId(),
@@ -464,21 +456,6 @@ public class AiNodeExecutionService {
         }
         stepService.applyTransition(run, execution, null, handler.getTransition(), handlerName);
         return true;
-        } finally {
-            if (runtimeWorkspacePrepared) {
-                restoreProjectView(run, projectRoot);
-            }
-        }
-    }
-
-    private void quarantineWorkspace(RunEntity run, Path projectRoot) {
-        try {
-            agentWorkspaceQuarantineService.quarantineCurrentAgentWorkspace(run, projectRoot);
-        } catch (ValidationException ex) {
-            throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
-        } catch (RuntimeException ex) {
-            throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
-        }
     }
 
     private void materializeWorkspaceSettings(RunEntity run, Path projectRoot) {
@@ -488,14 +465,6 @@ public class AiNodeExecutionService {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         } catch (RuntimeException ex) {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
-        }
-    }
-
-    private void restoreProjectView(RunEntity run, Path projectRoot) {
-        try {
-            agentWorkspaceQuarantineService.restoreForPublish(run, projectRoot);
-        } catch (Exception ex) {
-            log.error("Quarantine restore failed for run {}, workspace may be dirty: {}", run.getId(), ex.getMessage(), ex);
         }
     }
 

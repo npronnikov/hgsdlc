@@ -20,8 +20,6 @@ public interface ProjectRepository {
 
     Optional<Project> findByIdAndTeamId(UUID projectId, UUID teamId);
 
-    Optional<Project> findFirstByRepoUrl(String repoUrl);
-
     Project save(Project project);
 
     Project saveAndFlush(Project project);

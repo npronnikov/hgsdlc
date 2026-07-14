@@ -186,8 +186,6 @@ public abstract class RuntimeIntegrationTestBase {
         Project project = Project.builder()
                 .id(UUID.randomUUID())
                 .name("Runtime Test Project")
-                .repoUrl(repoUrl)
-                .defaultBranch("main")
                 .teamId(teamId)
                 .status(ProjectStatus.ACTIVE)
                 .createdAt(now)
@@ -203,12 +201,20 @@ public abstract class RuntimeIntegrationTestBase {
                 """,
                 UUID.randomUUID(),
                 saved.getId(),
-                saved.getRepoUrl(),
-                saved.getDefaultBranch(),
+                repoUrl,
+                "main",
                 saved.getCreatedAt(),
                 saved.getUpdatedAt()
         );
         return saved;
+    }
+
+    protected String projectRepoUrl(Project project) {
+        return jdbcTemplate.queryForObject(
+                "SELECT repo_url FROM project_repositories WHERE project_id = ? ORDER BY alias LIMIT 1",
+                String.class,
+                project.getId()
+        );
     }
 
     protected Team createTeam(String name) {
@@ -446,7 +452,6 @@ public abstract class RuntimeIntegrationTestBase {
         String idempotencyKey = UUID.randomUUID().toString();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("project_id", projectId);
-        payload.put("target_branch", "main");
         payload.put("flow_canonical_name", flowCanonicalName);
         payload.put("feature_request", featureRequest);
         payload.put("ai_session_mode", aiSessionMode);

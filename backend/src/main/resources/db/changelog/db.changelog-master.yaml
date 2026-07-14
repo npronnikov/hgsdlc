@@ -145,3 +145,7 @@ databaseChangeLog:
       file: db/changelog/077-project-rules-bootstrap.sql
   - include:
       file: db/changelog/078-run-schedule-repositories-json.sql
+  - include:
+      file: db/changelog/079-drop-project-repo-mirror.sql
+  - include:
+      file: db/changelog/080-drop-run-publish-detail-mirror.sql

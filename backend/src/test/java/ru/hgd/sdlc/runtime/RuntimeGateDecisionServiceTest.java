@@ -996,7 +996,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         ApproveGateCommand command = new ApproveGateCommand(gate.getResourceVersion(), "Approve", List.of());
         Assertions.assertDoesNotThrow(() -> gateDecisionService.approveGate(gate.getId(), command, flowConfigurator));
 
-        Project secondProject = createProject(project.getRepoUrl());
+        Project secondProject = createProject(projectRepoUrl(project));
         UUID secondRunId = createRunViaApi(token, secondProject.getId(), flow.getCanonicalName(), "Implement and review again");
         waitForRunStatus(secondRunId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity secondGate = waitForGateStatus(secondRunId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
@@ -1040,7 +1040,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertDoesNotThrow(() -> gateDecisionService.submitInput(gate.getId(), command, flowConfigurator));
 
-        Project secondProject = createProject(project.getRepoUrl());
+        Project secondProject = createProject(projectRepoUrl(project));
         UUID secondRunId = createRunViaApi(token, secondProject.getId(), flow.getCanonicalName(), "Collect details again");
         RunEntity secondRun = waitForRunStatus(secondRunId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity secondGate = waitForGateStatus(secondRunId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);

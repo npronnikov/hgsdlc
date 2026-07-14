@@ -17,5 +17,4 @@ public interface ProjectJpaRepository extends JpaRepository<Project, UUID> {
 
     Optional<Project> findByIdAndTeamId(UUID projectId, UUID teamId);
 
-    Optional<Project> findFirstByRepoUrl(String repoUrl);
 }

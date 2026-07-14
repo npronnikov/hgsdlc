@@ -62,7 +62,7 @@ public class SettingsController {
 
     @GetMapping("/runtime")
     public RuntimeSettingsResponse getRuntimeSettings(@AuthenticationPrincipal User user) {
-        authorizationService.requireSettingsEdit(user);
+        authorizationService.requireSettingsView(user);
         SettingsService.RuntimeSettings settings = settingsQueryUseCase.getRuntimeSettings(new GetRuntimeSettingsQuery());
         return mapper.toRuntimeSettingsResponse(settings);
     }
