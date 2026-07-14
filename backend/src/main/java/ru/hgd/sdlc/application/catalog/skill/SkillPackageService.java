@@ -37,9 +37,6 @@ public class SkillPackageService {
             }
 
             boolean executable = Boolean.TRUE.equals(requestFile.executable());
-            if (executable && role != SkillFileRole.SCRIPT) {
-                throw new ValidationException("is_executable is allowed only for scripts/*");
-            }
 
             String textContent = normalizeText(requestFile.textContent());
             long sizeBytes = textContent.getBytes(StandardCharsets.UTF_8).length;
@@ -133,7 +130,7 @@ public class SkillPackageService {
         if (path.startsWith("assets/")) {
             return SkillFileRole.ASSET;
         }
-        throw new ValidationException("unsupported package path: " + path);
+        return SkillFileRole.ASSET;
     }
 
     public String inferMediaType(String path) {

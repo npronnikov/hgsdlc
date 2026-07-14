@@ -107,7 +107,6 @@ const getDraftForMajor = (versions, major) => (
 );
 const requiredLabel = (label) => `${label} *`;
 const DEFAULT_SKILL_FILE = { path: 'SKILL.md', text_content: '', is_executable: false };
-const ROOT_DIRS = ['scripts', 'templates', 'assets'];
 const normalizePath = (raw = '') => raw.trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '');
 const getParentPath = (path) => {
   const index = path.lastIndexOf('/');
@@ -124,11 +123,8 @@ const hasForbiddenSegment = (path) => {
 };
 const isAllowedFilePath = (path) => (
   path === 'SKILL.md'
-  || path.startsWith('scripts/')
-  || path.startsWith('templates/')
-  || path.startsWith('assets/')
+  || path.includes('/')
 );
-const isAllowedFolderPath = (path) => ROOT_DIRS.some((root) => path === root || path.startsWith(`${root}/`));
 const isValidPath = (path) => (
   !!path
   && !path.startsWith('/')
@@ -429,13 +425,13 @@ export default function SkillEditor() {
   const openCreateFolderDialog = () => {
     if (!isEditing) return;
     const baseFolder = resolveSelectedBaseFolder();
-    setNewFolderPath(baseFolder || 'scripts');
+    setNewFolderPath(baseFolder ? `${baseFolder}/new-folder` : 'new-folder');
     setCreateFolderModalOpen(true);
   };
 
   const confirmCreateFolder = () => {
     const folderPath = normalizePath(newFolderPath);
-    if (!isValidPath(folderPath) || !isAllowedFolderPath(folderPath)) {
+    if (!isValidPath(folderPath) || folderPath === 'SKILL.md') {
       message.error('Invalid folder path');
       return;
     }
@@ -458,7 +454,7 @@ export default function SkillEditor() {
   const openCreateFileDialog = () => {
     if (!isEditing) return;
     const baseFolder = resolveSelectedBaseFolder();
-    const suggestion = baseFolder ? `${baseFolder}/new-file.md` : 'scripts/new-file.md';
+    const suggestion = baseFolder ? `${baseFolder}/new-file.md` : 'new-folder/new-file.md';
     setNewFilePath(suggestion);
     setCreateFileModalOpen(true);
   };
@@ -491,7 +487,7 @@ export default function SkillEditor() {
       }
       setFolderPaths(Array.from(nextFolders).sort((a, b) => a.localeCompare(b)));
     }
-    const nextFile = { path, text_content: '', is_executable: path.startsWith('scripts/') };
+    const nextFile = { path, text_content: '', is_executable: false };
     syncEditorWithSelectedFile([...packageFiles, nextFile], path);
     setCreateFileModalOpen(false);
     setNewFilePath('');
@@ -1195,12 +1191,12 @@ export default function SkillEditor() {
         okText="Create"
         cancelText="Cancel"
       >
-        <Text className="muted">Folder path (only `scripts/*`, `templates/*`, `assets/*`)</Text>
+        <Text className="muted">Folder path (any valid folder name or nested path)</Text>
         <Input
           className="dialog-input"
           value={newFolderPath}
           onChange={(event) => setNewFolderPath(event.target.value)}
-          placeholder="scripts/helpers"
+          placeholder="references"
           autoFocus
         />
       </Modal>
@@ -1215,12 +1211,12 @@ export default function SkillEditor() {
         okText="Create"
         cancelText="Cancel"
       >
-        <Text className="muted">File path (`SKILL.md` already exists at root)</Text>
+        <Text className="muted">File path (must be inside a folder, `SKILL.md` stays at root)</Text>
         <Input
           className="dialog-input"
           value={newFilePath}
           onChange={(event) => setNewFilePath(event.target.value)}
-          placeholder="scripts/my-script.sh"
+          placeholder="references/my-note.md"
           autoFocus
         />
       </Modal>

@@ -139,3 +139,5 @@ databaseChangeLog:
       file: db/changelog/074-subagents-catalog.sql
   - include:
       file: db/changelog/075-skill-description-1024.sql
+  - include:
+      file: db/changelog/076-skill-executable-any-folder.sql

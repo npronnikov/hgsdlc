@@ -2,10 +2,12 @@ package ru.hgd.sdlc.application.catalog.skill;
 
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
+import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SkillPackageServiceTest {
     private final SkillPackageService service = new SkillPackageService();
@@ -41,5 +43,55 @@ class SkillPackageServiceTest {
         ));
 
         assertEquals(8, preparedPackage.files().size());
+    }
+
+    @Test
+    void prepareForSavePreservesLegacyFolderRolesAndAllowsCustomFolders() {
+        SkillPackageService.PreparedPackage preparedPackage = service.prepareForSave(List.of(
+                new SkillFilePayload("SKILL.md", "# Skill\n", false),
+                new SkillFilePayload("scripts/run.sh", "echo run\n", true),
+                new SkillFilePayload("templates/prompt.md", "prompt\n", false),
+                new SkillFilePayload("assets/data.json", "{}\n", false),
+                new SkillFilePayload("references/context.md", "context\n", false)
+        ));
+
+        assertEquals(SkillFileRole.SCRIPT, roleOf(preparedPackage, "scripts/run.sh"));
+        assertEquals(SkillFileRole.TEMPLATE, roleOf(preparedPackage, "templates/prompt.md"));
+        assertEquals(SkillFileRole.ASSET, roleOf(preparedPackage, "assets/data.json"));
+        assertEquals(SkillFileRole.ASSET, roleOf(preparedPackage, "references/context.md"));
+    }
+
+    @Test
+    void prepareForSaveAllowsCustomFolderNames() {
+        SkillPackageService.PreparedPackage preparedPackage = service.prepareForSave(List.of(
+                new SkillFilePayload("SKILL.md", "# Skill\n", false),
+                new SkillFilePayload("references/run.sh", "echo run\n", true),
+                new SkillFilePayload("docs/faq.txt", "faq\n", false)
+        ));
+
+        assertEquals(3, preparedPackage.files().size());
+        assertEquals(
+                SkillFileRole.ASSET,
+                preparedPackage.files().stream()
+                        .filter((file) -> file.path().equals("references/run.sh"))
+                        .findFirst()
+                        .orElseThrow()
+                        .role()
+        );
+        assertTrue(
+                preparedPackage.files().stream()
+                        .filter((file) -> file.path().equals("references/run.sh"))
+                        .findFirst()
+                        .orElseThrow()
+                        .executable()
+        );
+    }
+
+    private SkillFileRole roleOf(SkillPackageService.PreparedPackage preparedPackage, String path) {
+        return preparedPackage.files().stream()
+                .filter((file) -> file.path().equals(path))
+                .findFirst()
+                .orElseThrow()
+                .role();
     }
 }
