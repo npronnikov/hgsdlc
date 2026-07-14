@@ -303,4 +303,75 @@ describe('Schedule page', () => {
     expect(schedulePayload.repository_aliases).toEqual(['main', 'api']);
     expect(schedulePayload.flow_repository_alias).toEqual('api');
   });
+
+  it('hides target branch for single-repository projects in the create dialog', async () => {
+    const user = userEvent.setup();
+    let schedulePayload = null;
+    apiRequest.mockImplementation(async (path, options) => {
+      if (path === '/projects') {
+        return [{
+          id: 'project-1',
+          name: 'Roadmap',
+          status: 'active',
+          default_branch: 'develop',
+          repo_url: 'git@example.com:roadmap.git',
+        }];
+      }
+      if (path === '/flows') {
+        return [{
+          flow_id: 'flow-1',
+          canonical_name: 'nightly-sync@1.0',
+          status: 'published',
+          lifecycle_status: 'active',
+          coding_agent: 'qwen',
+          multirepository: false,
+        }];
+      }
+      if (path === '/flows/flow-1') {
+        return {
+          flow_id: 'flow-1',
+          canonical_name: 'nightly-sync@1.0',
+          flow_yaml: 'id: nightly-sync\nversion: "1.0"\ncanonical_name: nightly-sync@1.0\nstart_node_id: done\nnodes:\n  - id: done\n    type: terminal\n',
+          multirepository: false,
+        };
+      }
+      if (path === '/run-schedules' && options?.method === 'POST') {
+        schedulePayload = JSON.parse(options.body);
+        return { id: 'schedule-1' };
+      }
+      if (path === '/run-schedules') {
+        return [];
+      }
+      if (path === '/settings/runtime') {
+        return { coding_agent: 'qwen' };
+      }
+      if (path === '/settings/publish-modes?context=schedule') {
+        return { options: [{ code: 'local', label: 'Local', enabled: true }] };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    renderPage();
+
+    await screen.findByText('New schedule');
+    await user.click(screen.getByText('New schedule'));
+
+    expect(screen.queryByLabelText('Target branch')).not.toBeInTheDocument();
+
+    const flowLabel = screen.getAllByText('Flow')
+      .find((node) => node.tagName.toLowerCase() === 'label');
+    const flowField = within(flowLabel.closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('nightly-sync@1.0'));
+
+    expect(screen.queryByLabelText('Target branch')).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Feature request'), 'Run nightly sync');
+    await user.type(screen.getByLabelText('Cron expression'), '0 */30 * * * *');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    expect(schedulePayload.repository_aliases).toEqual(['main']);
+    expect(schedulePayload.flow_repository_alias).toEqual('main');
+    expect(schedulePayload.target_branch).toEqual('develop');
+  });
 });

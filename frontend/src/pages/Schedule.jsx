@@ -473,6 +473,7 @@ export default function Schedule() {
     const defaultAliases = defaultRepositoryAliasesForFlow(project, null);
     form.setFieldsValue({
       project_id: selectedProjectId || undefined,
+      target_branch: project?.default_branch || 'main',
       repository_aliases: defaultAliases,
       flow_repository_alias: defaultAliases[0],
       repository_branch_overrides: {},
@@ -917,19 +918,9 @@ export default function Schedule() {
               </Form.Item>
             )}
 
-            {selectedProjectIsMultirepository ? (
-              <Form.Item name="target_branch" hidden>
-                <Input />
-              </Form.Item>
-            ) : (
-              <Form.Item
-                name="target_branch"
-                label="Target branch"
-                rules={[{ required: true, message: 'Specify target branch' }]}
-              >
-                <Input />
-              </Form.Item>
-            )}
+            <Form.Item name="target_branch" hidden>
+              <Input />
+            </Form.Item>
 
             <div className="schedule-flow-select-row">
               <Form.Item
