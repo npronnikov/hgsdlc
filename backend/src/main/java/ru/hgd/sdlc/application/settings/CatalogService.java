@@ -292,7 +292,7 @@ public class CatalogService implements CatalogRepairUseCase {
                 }
                 paths.add(path);
                 var role = skillPackageService.inferRole(path);
-                boolean executable = path.startsWith("scripts/") && Files.isExecutable(filePath);
+                boolean executable = Files.isExecutable(filePath);
                 String mediaType = skillPackageService.inferMediaType(path);
                 String content = readText(filePath);
                 long sizeBytes;

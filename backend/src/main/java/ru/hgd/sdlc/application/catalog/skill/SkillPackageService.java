@@ -11,23 +11,16 @@ import java.util.*;
 
 @Service
 public class SkillPackageService {
-    public static final String CONTENT_FORMAT_PACKAGE = "package";
-    private static final int DEFAULT_MAX_FILES = 6;
     private static final long DEFAULT_MAX_FILE_BYTES = 300L * 1024L;
-    private static final long DEFAULT_MAX_PACKAGE_BYTES = DEFAULT_MAX_FILES * DEFAULT_MAX_FILE_BYTES;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
 
     public PreparedPackage prepareForSave(List<SkillFilePayload> requestFiles) {
         if (requestFiles == null || requestFiles.isEmpty()) {
             throw new ValidationException("files are required");
         }
-        if (requestFiles.size() > DEFAULT_MAX_FILES) {
-            throw new ValidationException("files limit exceeded: " + DEFAULT_MAX_FILES);
-        }
 
         List<PreparedSkillFile> files = new ArrayList<>();
         Set<String> paths = new HashSet<>();
-        long totalBytes = 0L;
         int skillMdCount = 0;
 
         for (SkillFilePayload requestFile : requestFiles) {
@@ -44,18 +37,11 @@ public class SkillPackageService {
             }
 
             boolean executable = Boolean.TRUE.equals(requestFile.executable());
-            if (executable && role != SkillFileRole.SCRIPT) {
-                throw new ValidationException("is_executable is allowed only for scripts/*");
-            }
 
             String textContent = normalizeText(requestFile.textContent());
             long sizeBytes = textContent.getBytes(StandardCharsets.UTF_8).length;
             if (sizeBytes > DEFAULT_MAX_FILE_BYTES) {
                 throw new ValidationException("file too large: " + path);
-            }
-            totalBytes += sizeBytes;
-            if (totalBytes > DEFAULT_MAX_PACKAGE_BYTES) {
-                throw new ValidationException("package size limit exceeded");
             }
             files.add(new PreparedSkillFile(
                     path,
@@ -144,7 +130,7 @@ public class SkillPackageService {
         if (path.startsWith("assets/")) {
             return SkillFileRole.ASSET;
         }
-        throw new ValidationException("unsupported package path: " + path);
+        return SkillFileRole.ASSET;
     }
 
     public String inferMediaType(String path) {

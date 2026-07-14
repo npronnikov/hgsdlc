@@ -36,7 +36,7 @@ public class SkillVersion {
     @Column(nullable = false, length = 255)
     private String name;
 
-    @Column(nullable = false, length = 512)
+    @Column(nullable = false, length = 1024)
     private String description;
 
     @Enumerated(EnumType.STRING)

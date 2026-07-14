@@ -1,6 +1,6 @@
 -- liquibase formatted sql
 
--- changeset multirepo:075-01
+-- changeset multirepo:077-01
 CREATE TABLE project_repositories (
     id UUID PRIMARY KEY,
     project_id UUID NOT NULL,
@@ -16,7 +16,7 @@ CREATE TABLE project_repositories (
 
 CREATE INDEX idx_project_repositories_project ON project_repositories(project_id);
 
--- changeset multirepo:075-02
+-- changeset multirepo:077-02
 INSERT INTO project_repositories (
     id, project_id, alias, repo_url, default_branch, primary_repo, created_at, updated_at, resource_version
 )
@@ -26,7 +26,7 @@ WHERE NOT EXISTS (
     SELECT 1 FROM project_repositories pr WHERE pr.project_id = projects.id AND pr.alias = 'main'
 );
 
--- changeset multirepo:075-03
+-- changeset multirepo:077-03
 CREATE TABLE run_repositories (
     id UUID PRIMARY KEY,
     run_id UUID NOT NULL,

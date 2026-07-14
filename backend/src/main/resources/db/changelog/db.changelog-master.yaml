@@ -138,14 +138,18 @@ databaseChangeLog:
   - include:
       file: db/changelog/074-subagents-catalog.sql
   - include:
-      file: db/changelog/075-multirepo-repositories.sql
+      file: db/changelog/075-skill-description-1024.sql
   - include:
-      file: db/changelog/076-remove-primary-repo.sql
+      file: db/changelog/076-skill-executable-any-folder.sql
   - include:
-      file: db/changelog/077-project-rules-bootstrap.sql
+      file: db/changelog/077-multirepo-repositories.sql
   - include:
-      file: db/changelog/078-run-schedule-repositories-json.sql
+      file: db/changelog/078-remove-primary-repo.sql
   - include:
-      file: db/changelog/079-drop-project-repo-mirror.sql
+      file: db/changelog/079-project-rules-bootstrap.sql
   - include:
-      file: db/changelog/080-drop-run-publish-detail-mirror.sql
+      file: db/changelog/080-run-schedule-repositories-json.sql
+  - include:
+      file: db/changelog/081-drop-project-repo-mirror.sql
+  - include:
+      file: db/changelog/082-drop-run-publish-detail-mirror.sql
