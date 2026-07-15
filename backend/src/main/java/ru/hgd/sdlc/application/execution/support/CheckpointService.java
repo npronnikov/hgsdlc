@@ -218,7 +218,8 @@ public class CheckpointService {
                             run,
                             execution,
                             "checkpoint_read_tree_empty",
-                            withTempIndex(tempIndexPath, List.of("git", "read-tree", "--empty")),
+                            List.of("git", "read-tree", "--empty"),
+                            tempIndexEnvironment(tempIndexPath),
                             workingDirectory,
                             operationRoot
                     )
@@ -229,10 +230,8 @@ public class CheckpointService {
                             run,
                             execution,
                             "checkpoint_add",
-                            withTempIndex(
-                                    tempIndexPath,
-                                    List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**")
-                            ),
+                            List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**"),
+                            tempIndexEnvironment(tempIndexPath),
                             workingDirectory,
                             operationRoot
                     )
@@ -242,7 +241,8 @@ public class CheckpointService {
                     run,
                     execution,
                     "checkpoint_write_tree",
-                    withTempIndex(tempIndexPath, List.of("git", "write-tree")),
+                    List.of("git", "write-tree"),
+                    tempIndexEnvironment(tempIndexPath),
                     workingDirectory,
                     operationRoot
             );
@@ -270,7 +270,8 @@ public class CheckpointService {
                     run,
                     execution,
                     "checkpoint_commit_tree",
-                    withTempIndex(tempIndexPath, commitCommand),
+                    commitCommand,
+                    tempIndexEnvironment(tempIndexPath),
                     workingDirectory,
                     operationRoot
             );
@@ -337,12 +338,8 @@ public class CheckpointService {
                 + "Ref: " + checkpointRef;
     }
 
-    private List<String> withTempIndex(Path tempIndexPath, List<String> gitCommand) {
-        List<String> command = new ArrayList<>(2 + gitCommand.size());
-        command.add("env");
-        command.add("GIT_INDEX_FILE=" + tempIndexPath.toAbsolutePath().normalize());
-        command.addAll(gitCommand);
-        return command;
+    private Map<String, String> tempIndexEnvironment(Path tempIndexPath) {
+        return Map.of("GIT_INDEX_FILE", tempIndexPath.toAbsolutePath().normalize().toString());
     }
 
     private void ensureGitRepository(
@@ -419,10 +416,29 @@ public class CheckpointService {
             Path workingDirectory,
             Path operationRoot
     ) {
+        return runGitCommand(run, execution, operationName, command, Map.of(), workingDirectory, operationRoot);
+    }
+
+    private CommandResult runGitCommand(
+            RunEntity run,
+            NodeExecutionEntity execution,
+            String operationName,
+            List<String> command,
+            Map<String, String> environment,
+            Path workingDirectory,
+            Path operationRoot
+    ) {
         Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
         Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
         try {
-            return gitCommandRunner.runGitCommand(run.getId(), command, workingDirectory, stdoutPath, stderrPath);
+            return gitCommandRunner.runGitCommand(
+                    run.getId(),
+                    command,
+                    workingDirectory,
+                    environment,
+                    settingsService.getAiTimeoutSeconds(),
+                    stdoutPath,
+                    stderrPath);
         } catch (IOException ex) {
             auditTxService.appendAudit(
                     run.getId(),

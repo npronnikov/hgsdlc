@@ -2,7 +2,9 @@ package ru.hgd.sdlc.adapters.plugin.shared;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -26,7 +28,7 @@ class DefaultProcessExecutionAdapterTest {
         ProcessExecutionPort.ProcessExecutionResult result = adapter.execute(
                 new ProcessExecutionPort.ProcessExecutionRequest(
                         null,
-                        List.of("bash", "-lc", "printf 'ok'; printf 'err' 1>&2"),
+                        javaCommand("stdout-stderr"),
                         tempDir,
                         5,
                         stdout,
@@ -52,7 +54,7 @@ class DefaultProcessExecutionAdapterTest {
         ProcessExecutionPort.ProcessExecutionResult result = adapter.execute(
                 new ProcessExecutionPort.ProcessExecutionRequest(
                         null,
-                        List.of("bash", "-lc", "if read line; then printf 'unexpected'; exit 2; else printf 'eof'; fi"),
+                        javaCommand("stdin-eof"),
                         tempDir,
                         2,
                         stdout,
@@ -63,6 +65,30 @@ class DefaultProcessExecutionAdapterTest {
 
         Assertions.assertEquals(0, result.exitCode());
         Assertions.assertEquals("eof", result.stdout());
+    }
+
+    @Test
+    void appliesRequestEnvironmentToProcess() throws Exception {
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        Path stdout = tempDir.resolve("env/stdout.log");
+        Path stderr = tempDir.resolve("env/stderr.log");
+
+        ProcessExecutionPort.ProcessExecutionResult result = adapter.execute(
+                new ProcessExecutionPort.ProcessExecutionRequest(
+                        null,
+                        javaCommand("env"),
+                        tempDir,
+                        Map.of("HGSDLC_ENV_TEST", "enabled"),
+                        5,
+                        stdout,
+                        stderr,
+                        true
+                )
+        );
+
+        Assertions.assertEquals(0, result.exitCode());
+        Assertions.assertEquals("enabled", result.stdout());
     }
 
     @Test
@@ -77,7 +103,7 @@ class DefaultProcessExecutionAdapterTest {
                 () -> adapter.execute(
                         new ProcessExecutionPort.ProcessExecutionRequest(
                                 UUID.randomUUID(),
-                                List.of("bash", "-lc", "sleep 2"),
+                                javaCommand("sleep"),
                                 tempDir,
                                 1,
                                 stdout,
@@ -87,5 +113,43 @@ class DefaultProcessExecutionAdapterTest {
                 )
         );
         Assertions.assertTrue(ex.getMessage().contains("Process timeout"));
+    }
+
+    private List<String> javaCommand(String mode) {
+        List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home")).resolve("bin").resolve("java").toString());
+        command.add("-cp");
+        command.add(System.getProperty("java.class.path"));
+        command.add(ProcessProbe.class.getName());
+        command.add(mode);
+        return command;
+    }
+
+    public static class ProcessProbe {
+        public static void main(String[] args) throws Exception {
+            String mode = args.length == 0 ? "" : args[0];
+            if ("stdout-stderr".equals(mode)) {
+                System.out.print("ok");
+                System.err.print("err");
+                return;
+            }
+            if ("stdin-eof".equals(mode)) {
+                int value = System.in.read();
+                System.out.print(value < 0 ? "eof" : "unexpected");
+                if (value >= 0) {
+                    System.exit(2);
+                }
+                return;
+            }
+            if ("env".equals(mode)) {
+                System.out.print(System.getenv("HGSDLC_ENV_TEST"));
+                return;
+            }
+            if ("sleep".equals(mode)) {
+                Thread.sleep(5_000L);
+                return;
+            }
+            System.exit(3);
+        }
     }
 }

@@ -31,6 +31,9 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
             Files.createDirectories(request.stderrPath().getParent());
         }
         ProcessBuilder pb = new ProcessBuilder(request.command());
+        if (!request.environment().isEmpty()) {
+            pb.environment().putAll(request.environment());
+        }
         if (request.workingDirectory() != null) {
             pb.directory(request.workingDirectory().toFile());
         }

@@ -70,7 +70,13 @@ class CheckpointServiceMultirepoTest {
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/run/.hgsdlc/nodes/draft/attempt-1"));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(main, frontend));
         Mockito.when(gitCommandRunner.runGitCommand(
-                        Mockito.eq(run.getId()), Mockito.anyList(), Mockito.any(), Mockito.any(), Mockito.any()))
+                        Mockito.eq(run.getId()),
+                        Mockito.anyList(),
+                        Mockito.any(),
+                        Mockito.anyMap(),
+                        Mockito.anyInt(),
+                        Mockito.any(),
+                        Mockito.any()))
                 .thenAnswer(invocation -> resultFor(invocation.getArgument(1)));
 
         service.takePreAttemptCheckpoint(run, execution);

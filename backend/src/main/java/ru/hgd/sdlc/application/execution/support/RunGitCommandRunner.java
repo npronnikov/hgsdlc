@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
@@ -25,6 +26,7 @@ public class RunGitCommandRunner {
             UUID runId,
             List<String> command,
             Path workingDirectory,
+            Map<String, String> environment,
             int timeoutSeconds,
             Path stdoutPath,
             Path stderrPath
@@ -34,6 +36,7 @@ public class RunGitCommandRunner {
                         runId,
                         command,
                         workingDirectory,
+                        environment,
                         timeoutSeconds,
                         stdoutPath,
                         stderrPath,
@@ -44,6 +47,17 @@ public class RunGitCommandRunner {
                 result.stderr(),
                 result.stdoutPath(),
                 result.stderrPath());
+    }
+
+    public CommandResult runGitCommand(
+            UUID runId,
+            List<String> command,
+            Path workingDirectory,
+            int timeoutSeconds,
+            Path stdoutPath,
+            Path stderrPath
+    ) throws IOException {
+        return runGitCommand(runId, command, workingDirectory, Map.of(), timeoutSeconds, stdoutPath, stderrPath);
     }
 
     public CommandResult runGitCommand(
