@@ -109,6 +109,7 @@ export default function Projects() {
   const canAssignTeam = isAdmin(user) || isFlowConfigurator(user);
   const [projects, setProjects] = useState([]);
   const [teams, setTeams] = useState([]);
+  const [scmProviders, setScmProviders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -124,6 +125,8 @@ export default function Projects() {
       setProjects(data || []);
       const teamsData = await apiRequest('/teams').catch(() => []);
       setTeams(Array.isArray(teamsData) ? teamsData : []);
+      const providersData = await apiRequest('/settings/scm-providers').catch(() => []);
+      setScmProviders(Array.isArray(providersData) ? providersData : []);
     } catch (err) {
       message.errorFrom(err, 'Failed to load projects');
     } finally {
@@ -140,6 +143,7 @@ export default function Projects() {
     form.resetFields();
     form.setFieldsValue({
       repositories: repositoriesForForm({ repo_url: '', default_branch: 'main' }),
+      scm_provider_id: scmProviders.length === 1 ? scmProviders[0].id : undefined,
     });
     if (!canAssignTeam && lockedTeamId) {
       form.setFieldsValue({ team_id: lockedTeamId });
@@ -156,11 +160,19 @@ export default function Projects() {
     }
   }, [canAssignTeam, editingProject, form, isModalOpen, lockedTeamId]);
 
+  useEffect(() => {
+    if (!isModalOpen || editingProject || form.getFieldValue('scm_provider_id') || scmProviders.length !== 1) {
+      return;
+    }
+    form.setFieldValue('scm_provider_id', scmProviders[0].id);
+  }, [editingProject, form, isModalOpen, scmProviders]);
+
   const openEdit = (project) => {
     setEditingProject(project);
     form.setFieldsValue({
       name: project.name,
       description: project.description || '',
+      scm_provider_id: project.scm_provider_id || undefined,
       repositories: repositoriesForForm(project),
       team_id: project.team_id || undefined,
     });
@@ -172,10 +184,14 @@ export default function Projects() {
       const values = await form.validateFields();
       setSubmitting(true);
       const repositories = normalizeRepositories(values);
+      const primaryRepository = repositories[0] || {};
       const payload = {
         name: values.name?.trim(),
         description: values.description?.trim() || '',
+        repo_url: primaryRepository.repo_url || '',
+        default_branch: primaryRepository.default_branch || 'main',
         team_id: values.team_id || undefined,
+        scm_provider_id: values.scm_provider_id || undefined,
         repositories,
       };
 
@@ -272,6 +288,10 @@ export default function Projects() {
   const teamOptions = useMemo(
     () => teams.map((team) => ({ value: team.id, label: team.name })),
     [teams]
+  );
+  const scmProviderOptions = useMemo(
+    () => scmProviders.map((provider) => ({ value: provider.id, label: provider.name })),
+    [scmProviders]
   );
 
 
@@ -424,6 +444,16 @@ export default function Projects() {
             rules={[{ required: true, message: 'Enter project name' }]}
           >
             <Input />
+          </Form.Item>
+          <Form.Item
+            label="SCM provider"
+            name="scm_provider_id"
+            rules={[{ required: true, message: 'Select SCM provider' }]}
+          >
+            <Select
+              options={scmProviderOptions}
+              placeholder="Select provider"
+            />
           </Form.Item>
           <Form.Item
             label="Repositories"

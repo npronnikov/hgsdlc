@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Form, Input, Space, Spin, Tag } from 'antd';
+import { Button, Form, Input, Select, Space, Spin, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
@@ -206,6 +206,7 @@ export default function ProjectSettings() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [project, setProject] = useState(null);
+  const [scmProviders, setScmProviders] = useState([]);
   const [defaultFlags, setDefaultFlags] = useState({
     publish_commit_message_template: true,
     publish_pr_title_template: true,
@@ -221,15 +222,18 @@ export default function ProjectSettings() {
     const loadSettings = async () => {
       setLoading(true);
       try {
-        const [projectData, data] = await Promise.all([
+        const [projectData, data, providersData] = await Promise.all([
           apiRequest(`/projects/${projectId}`),
           apiRequest(`/projects/${projectId}/publication-templates`),
+          apiRequest('/settings/scm-providers').catch(() => []),
         ]);
         if (!active) {
           return;
         }
         setProject(projectData);
+        setScmProviders(Array.isArray(providersData) ? providersData : []);
         repositoryForm.setFieldsValue({
+          scm_provider_id: projectData?.scm_provider_id || undefined,
           repositories: repositoriesForForm(projectData),
         });
         form.setFieldsValue({
@@ -293,19 +297,24 @@ export default function ProjectSettings() {
     try {
       const values = await repositoryForm.validateFields();
       const repositories = normalizeRepositories(values);
+      const primaryRepository = repositories[0] || {};
       setSaving(true);
       const saved = await apiRequest(`/projects/${projectId}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: project?.name,
           description: project?.description || '',
+          repo_url: primaryRepository.repo_url || '',
+          default_branch: primaryRepository.default_branch || 'main',
           team_id: project?.team_id || undefined,
+          scm_provider_id: values.scm_provider_id || undefined,
           resource_version: project?.resource_version,
           repositories,
         }),
       });
       setProject(saved);
       repositoryForm.setFieldsValue({
+        scm_provider_id: saved?.scm_provider_id || undefined,
         repositories: repositoriesForForm(saved),
       });
       message.success('Project repositories saved');
@@ -363,6 +372,16 @@ export default function ProjectSettings() {
             ) : (
               <Form form={repositoryForm} layout="vertical">
                 <SettingSection title="Runtime repositories" desc="Source repositories available to flows and runtime workspaces." last>
+                  <Form.Item
+                    label="SCM provider"
+                    name="scm_provider_id"
+                    rules={[{ required: true, message: 'Select SCM provider' }]}
+                  >
+                    <Select
+                      options={scmProviders.map((provider) => ({ value: provider.id, label: provider.name }))}
+                      placeholder="Select provider"
+                    />
+                  </Form.Item>
                   <Form.Item
                     label="Repositories"
                     required

@@ -348,6 +348,7 @@ export default function RunLaunch() {
     () => projects.find((item) => item.id === projectIdValue) || null,
     [projectIdValue, projects]
   );
+  const selectedProjectMissingProvider = Boolean(selectedProject && !selectedProject.scm_provider_id);
   const selectedProjectIsMultirepo = projectRepositories(selectedProject).length > 1;
   const selectedFlowSummary = useMemo(
     () => flows.find((item) => item.flow_id === selectedFlowId) || null,
@@ -448,6 +449,7 @@ export default function RunLaunch() {
     && featureRequestValue?.trim()
     && aiSessionModeValue
     && publishModeValue
+    && !selectedProjectMissingProvider
     && !selectedFlowRequiresMultirepoProject
     && !selectedFlowHasTooManyAliases
     && selectedRepositoryAliasList.length > 0
@@ -540,6 +542,14 @@ export default function RunLaunch() {
                           }}
                         />
                       </Form.Item>
+                      {selectedProjectMissingProvider && (
+                        <Alert
+                          className="run-launch-repository-incompatible"
+                          type="warning"
+                          showIcon
+                          message="Select SCM provider for this project before launching a run."
+                        />
+                      )}
                       {selectedProjectRepositories.length > 0 && (
                         <Button
                           type="text"
