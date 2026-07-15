@@ -185,6 +185,62 @@ class SettingsControllerTest {
                         .value(org.hamcrest.Matchers.hasItem(projectName)));
     }
 
+    @Test
+    void scmProvidersCrudMasksTokenAndReturnsConfiguredProvider() throws Exception {
+        String token = loginAsAdmin();
+        String providerName = "GitHub Enterprise " + Instant.now().toEpochMilli();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", providerName,
+                "scm_provider", "github",
+                "api_base_url", "https://github.example.com/api/v3",
+                "username", "git-bot",
+                "api_token", "secret-token"
+        ));
+
+        String createBody = mockMvc.perform(post("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data.name").value(providerName))
+                .andExpect(jsonPath("$.data.scm_provider").value("github"))
+                .andExpect(jsonPath("$.data.api_base_url").value("https://github.example.com/api/v3"))
+                .andExpect(jsonPath("$.data.username").value("git-bot"))
+                .andExpect(jsonPath("$.data.token_masked").value(true))
+                .andExpect(jsonPath("$.data.api_token").doesNotExist())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String providerId = objectMapper.readTree(createBody).path("data").path("id").asText();
+        String updatePayload = objectMapper.writeValueAsString(Map.of(
+                "name", providerName + " Updated",
+                "scm_provider", "github",
+                "api_base_url", "https://github.example.com/api/v3",
+                "username", "git-ci",
+                "api_token", ""
+        ));
+
+        mockMvc.perform(patch("/api/settings/scm-providers/{providerId}", providerId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(updatePayload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value(providerName + " Updated"))
+                .andExpect(jsonPath("$.data.username").value("git-ci"))
+                .andExpect(jsonPath("$.data.token_masked").value(false))
+                .andExpect(jsonPath("$.data.api_token").doesNotExist());
+
+        mockMvc.perform(get("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ok"))
+                .andExpect(jsonPath("$.data[*].id").value(org.hamcrest.Matchers.hasItem(providerId)))
+                .andExpect(jsonPath("$.data[*].name").value(org.hamcrest.Matchers.hasItem(providerName + " Updated")))
+                .andExpect(jsonPath("$.data[*].api_token").doesNotExist());
+    }
+
     private String loginAsTestUser() throws Exception {
         String payload = objectMapper.writeValueAsString(Map.of(
                 "username", "test",

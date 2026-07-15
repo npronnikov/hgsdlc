@@ -1,0 +1,17 @@
+package ru.hgd.sdlc.application.settings.port.out;
+
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ScmProviderConfigRepository {
+    List<ScmProviderConfig> findAllByOrderByNameAsc();
+
+    Optional<ScmProviderConfig> findById(UUID id);
+
+    Optional<ScmProviderConfig> findByNameIgnoreCase(String name);
+
+    ScmProviderConfig saveAndFlush(ScmProviderConfig provider);
+}

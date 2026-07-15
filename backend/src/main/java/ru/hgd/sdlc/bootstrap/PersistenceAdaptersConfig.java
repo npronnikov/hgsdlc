@@ -30,6 +30,8 @@ import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.team.TeamRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
@@ -48,6 +50,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
@@ -65,6 +68,13 @@ public class PersistenceAdaptersConfig {
     @Bean
     public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {
         return new SettingsRepositoryImpl(settingsRepository);
+    }
+
+    @Bean
+    public ScmProviderConfigRepository scmProviderConfigRepository(
+            ScmProviderConfigJpaRepository scmProviderConfigRepository
+    ) {
+        return new ScmProviderConfigRepositoryImpl(scmProviderConfigRepository);
     }
 
     @Bean
