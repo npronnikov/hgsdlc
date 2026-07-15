@@ -33,10 +33,12 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void createGetAndUpdatePreserveEnvelopeContract() throws Exception {
         String token = loginAsTestUser();
+        String providerId = createScmProvider(token, "Project Provider " + Instant.now().toEpochMilli());
 
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Test Project",
                 "description", "Test project description",
+                "scm_provider_id", providerId,
                 "repositories", List.of(Map.of(
                         "alias", "main",
                         "repo_url", "https://example.com/test.git",
@@ -54,6 +56,7 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.repo_url").doesNotExist())
                 .andExpect(jsonPath("$.data.default_branch").doesNotExist())
                 .andExpect(jsonPath("$.data.description").value("Test project description"))
+                .andExpect(jsonPath("$.data.scm_provider_id").value(providerId))
                 .andExpect(jsonPath("$.data.repositories[0].alias").value("main"))
                 .andExpect(jsonPath("$.data.repositories[0].repo_url").value("https://example.com/test.git"))
                 .andReturn()
@@ -88,12 +91,35 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void createRequiresScmProvider() throws Exception {
+        String token = loginAsTestUser();
+        String createPayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Project Without Provider",
+                "description", "Should be rejected",
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://example.com/no-provider.git",
+                        "default_branch", "main"
+                ))
+        ));
+
+        mockMvc.perform(post("/api/projects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value("scm_provider_id is required"));
+    }
+
+    @Test
     void listAndGetReturnSavedProjectRepositories() throws Exception {
         String token = loginAsTestUser();
+        String providerId = createScmProvider(token, "Multi Repo Provider " + Instant.now().toEpochMilli());
 
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Multi Repo Project",
                 "description", "Uses multiple repositories",
+                "scm_provider_id", providerId,
                 "repositories", List.of(
                         Map.of(
                                 "alias", "main",
@@ -134,6 +160,7 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].id").value(projectId.toString()))
+                .andExpect(jsonPath("$.data[0].scm_provider_id").value(providerId))
                 .andExpect(jsonPath("$.data[0].repositories[0].alias").value("docs"))
                 .andExpect(jsonPath("$.data[0].repositories[1].alias").value("main"))
                 .andExpect(jsonPath("$.data[0].repositories[0].repo_url").value("https://example.com/docs.git"))
@@ -146,10 +173,12 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String username = "team_member_create_" + Instant.now().toEpochMilli();
         createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
         String token = login(username, "admin");
+        String providerId = createScmProvider(loginAsAdmin(), "Team Provider " + Instant.now().toEpochMilli());
 
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Team Member Project",
                 "description", "Created by team member",
+                "scm_provider_id", providerId,
                 "repositories", List.of(Map.of(
                         "alias", "main",
                         "repo_url", "https://example.com/team-member.git",
@@ -173,10 +202,12 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String username = "team_member_blocked_" + Instant.now().toEpochMilli();
         createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
         String token = login(username, "admin");
+        String providerId = createScmProvider(loginAsAdmin(), "Other Team Provider " + Instant.now().toEpochMilli());
 
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", "Wrong Team Project",
                 "description", "Should be rejected",
+                "scm_provider_id", providerId,
                 "repositories", List.of(Map.of(
                         "alias", "main",
                         "repo_url", "https://example.com/wrong-team.git",
@@ -386,5 +417,26 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
                         .content(payload))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.message").value("PRODUCT_OWNER cannot edit project rules"));
+    }
+
+    private String createScmProvider(String token, String name) throws Exception {
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", name,
+                "scm_provider", "github",
+                "api_base_url", "https://api.github.com",
+                "username", "git-bot",
+                "api_token", "secret-token"
+        ));
+
+        String response = mockMvc.perform(post("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response).path("data").path("id").asText();
     }
 }

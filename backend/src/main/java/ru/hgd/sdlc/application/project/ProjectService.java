@@ -84,6 +84,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         project.setName(name);
         project.setDescription(description);
         project.setTeamId(command.teamId());
+        project.setScmProviderId(command.scmProviderId());
         project.setRulesBootstrapMarkdown(null);
         project.setStatus(ProjectStatus.ACTIVE);
         project.setCreatedAt(now);
@@ -128,6 +129,10 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         }
         if (command.teamId() != null && !command.teamId().equals(project.getTeamId())) {
             project.setTeamId(command.teamId());
+            updated = true;
+        }
+        if (command.scmProviderId() != null && !command.scmProviderId().equals(project.getScmProviderId())) {
+            project.setScmProviderId(command.scmProviderId());
             updated = true;
         }
         List<ProjectRepositoryEntity> savedRepositories = null;
@@ -211,6 +216,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getName(),
                 project.getDescription(),
                 project.getTeamId(),
+                project.getScmProviderId(),
                 project.getStatus(),
                 project.getLastRunId(),
                 project.getUpdatedAt(),
@@ -229,6 +235,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getName(),
                 project.getDescription(),
                 project.getTeamId(),
+                project.getScmProviderId(),
                 project.getRulesBootstrapMarkdown(),
                 project.getStatus(),
                 project.getLastRunId(),

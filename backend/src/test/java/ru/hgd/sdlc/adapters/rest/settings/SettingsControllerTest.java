@@ -241,6 +241,32 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data[*].api_token").doesNotExist());
     }
 
+    @Test
+    void catalogSettingsPersistSelectedScmProviderId() throws Exception {
+        String token = loginAsAdmin();
+        String providerId = createScmProvider(token, "Catalog Provider " + Instant.now().toEpochMilli());
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "catalog_repo_url", "git@example.com:org/catalog.git",
+                "catalog_default_branch", "main",
+                "catalog_verify_checksum", true,
+                "catalog_scm_provider_id", providerId,
+                "local_git_username", "Local User",
+                "local_git_email", "local@example.com"
+        ));
+
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.catalog_scm_provider_id").value(providerId));
+
+        mockMvc.perform(get("/api/settings/runtime")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.catalog_scm_provider_id").value(providerId));
+    }
+
     private String loginAsTestUser() throws Exception {
         String payload = objectMapper.writeValueAsString(Map.of(
                 "username", "test",
@@ -324,9 +350,11 @@ class SettingsControllerTest {
     }
 
     private UUID createProject(String token, String projectName) throws Exception {
+        String providerId = createScmProvider(token, "Project Helper Provider " + Instant.now().toEpochMilli());
         String createPayload = objectMapper.writeValueAsString(Map.of(
                 "name", projectName,
                 "description", "Project for API key name resolution",
+                "scm_provider_id", providerId,
                 "repositories", List.of(Map.of(
                         "alias", "main",
                         "repo_url", "https://example.com/" + projectName.replace(' ', '-').toLowerCase() + ".git",
@@ -344,5 +372,26 @@ class SettingsControllerTest {
                 .getContentAsString();
 
         return UUID.fromString(objectMapper.readTree(createBody).path("data").path("id").asText());
+    }
+
+    private String createScmProvider(String token, String name) throws Exception {
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "name", name,
+                "scm_provider", "github",
+                "api_base_url", "https://api.github.com",
+                "username", "git-bot",
+                "api_token", "secret-token"
+        ));
+
+        String response = mockMvc.perform(post("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        return objectMapper.readTree(response).path("data").path("id").asText();
     }
 }

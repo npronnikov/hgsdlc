@@ -9,6 +9,7 @@ public record ProjectCreateRequest(
         @JsonProperty("name") String name,
         @JsonProperty("description") String description,
         @JsonProperty("team_id") UUID teamId,
+        @JsonProperty("scm_provider_id") UUID scmProviderId,
         @JsonProperty("repositories") List<ProjectRepositoryRequest> repositories
 ) {
 }

@@ -71,6 +71,7 @@ public class ProjectController {
                         request.name(),
                         request.description(),
                         resolvedTeamId,
+                        request.scmProviderId(),
                         request.repositories()
                 );
         return mapper.toProjectResponse(projectCommandUseCase.create(mapper.toCreateProjectCommand(effectiveRequest)));

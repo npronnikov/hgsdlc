@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 @Component
 public class RuntimeSettingsAssembler {
@@ -17,15 +19,27 @@ public class RuntimeSettingsAssembler {
     private final SystemSettingStore systemSettingStore;
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
+    private final ScmProviderConfigService scmProviderConfigService;
+
+    @Autowired
+    public RuntimeSettingsAssembler(
+            SystemSettingStore systemSettingStore,
+            SettingsNormalizer normalizer,
+            AgentTemplateLoader agentTemplateLoader,
+            ScmProviderConfigService scmProviderConfigService
+    ) {
+        this.systemSettingStore = systemSettingStore;
+        this.normalizer = normalizer;
+        this.agentTemplateLoader = agentTemplateLoader;
+        this.scmProviderConfigService = scmProviderConfigService;
+    }
 
     public RuntimeSettingsAssembler(
             SystemSettingStore systemSettingStore,
             SettingsNormalizer normalizer,
             AgentTemplateLoader agentTemplateLoader
     ) {
-        this.systemSettingStore = systemSettingStore;
-        this.normalizer = normalizer;
-        this.agentTemplateLoader = agentTemplateLoader;
+        this(systemSettingStore, normalizer, agentTemplateLoader, null);
     }
 
     @Transactional(readOnly = true)
@@ -74,6 +88,7 @@ public class RuntimeSettingsAssembler {
                 strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE_KEY, ""),
                 strOr(all, SettingsService.CATALOG_GIT_USERNAME_KEY, ""),
                 "",
+                uuidOrNull(str(all, SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, null)),
                 scmProvider,
                 scmApiBaseUrl,
                 normalizer.trimToEmpty(str(all, SettingsService.CATALOG_SCM_API_TOKEN_KEY, "")),
@@ -181,6 +196,7 @@ public class RuntimeSettingsAssembler {
             String gitCertificateKey,
             String gitUsername,
             String gitPasswordOrPat,
+            UUID catalogScmProviderId,
             String scmProvider,
             String scmApiBaseUrl,
             String scmApiToken,
@@ -215,6 +231,12 @@ public class RuntimeSettingsAssembler {
         String resolvedGitUsername = gitUsername == null
                 ? currentSettingValue(SettingsService.CATALOG_GIT_USERNAME_KEY)
                 : gitUsername.trim();
+        UUID resolvedCatalogScmProviderId = catalogScmProviderId == null
+                ? uuidOrNull(currentSettingValue(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY))
+                : catalogScmProviderId;
+        if (resolvedCatalogScmProviderId != null && scmProviderConfigService != null) {
+            scmProviderConfigService.getRequired(resolvedCatalogScmProviderId);
+        }
 
         String resolvedScmProvider = scmProvider == null
                 ? systemSettingStore.getCatalogScmProvider()
@@ -259,6 +281,11 @@ public class RuntimeSettingsAssembler {
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_USERNAME_KEY,
                 resolvedGitUsername, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_PASSWORD_KEY, "", actorId);
+        systemSettingStore.upsert(
+                SettingsService.CATALOG_SCM_PROVIDER_ID_KEY,
+                resolvedCatalogScmProviderId == null ? "" : resolvedCatalogScmProviderId.toString(),
+                actorId
+        );
         systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_KEY, resolvedScmProvider, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_SCM_API_BASE_URL_KEY,
                 resolvedScmApiBaseUrl, actorId);
@@ -283,6 +310,18 @@ public class RuntimeSettingsAssembler {
 
     private SettingsService.PublishModeOption option(RunPublishMode mode, boolean enabled) {
         return new SettingsService.PublishModeOption(mode.apiValue(), mode.label(), enabled);
+    }
+
+    private UUID uuidOrNull(String value) {
+        String normalized = normalizer.trimToEmpty(value);
+        if (normalized.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(normalized);
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException("Invalid catalog_scm_provider_id: " + normalized);
+        }
     }
 
     // ── Map extraction helpers ────────────────────────────────────────────────

@@ -2,7 +2,12 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -15,13 +20,22 @@ import java.util.UUID;
 public class RunGitRepositoryOperations {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
+    private final ProjectRepository projectRepository;
+    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmGitAuthService scmGitAuthService;
 
     public RunGitRepositoryOperations(
             RunGitCommandRunner gitCommandRunner,
-            RunWorkspacePaths runWorkspacePaths
+            RunWorkspacePaths runWorkspacePaths,
+            ProjectRepository projectRepository,
+            ScmProviderConfigService scmProviderConfigService,
+            ScmGitAuthService scmGitAuthService
     ) {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
+        this.projectRepository = projectRepository;
+        this.scmProviderConfigService = scmProviderConfigService;
+        this.scmGitAuthService = scmGitAuthService;
     }
 
     public boolean hasChanges(RunEntity run, RunRepositoryWorkspace repository) {
@@ -61,11 +75,16 @@ public class RunGitRepositoryOperations {
     }
 
     public void pushWorkBranch(RunEntity run, RunRepositoryWorkspace repository, String remoteName) {
+        List<String> command = List.of("git", "push", "--set-upstream", remoteName, repository.workBranch());
+        ScmProviderConfig provider = resolveRunScmProvider(run);
+        if (provider != null) {
+            command = scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider);
+        }
         runGitOrThrow(
                 run,
                 repository,
                 "repo_push_work_branch",
-                List.of("git", "push", "--set-upstream", remoteName, repository.workBranch())
+                command
         );
     }
 
@@ -129,5 +148,15 @@ public class RunGitRepositoryOperations {
             return List.of("git", "clean", "-fd", "-e", ".hgsdlc/");
         }
         return List.of("git", "clean", "-fd");
+    }
+
+    private ScmProviderConfig resolveRunScmProvider(RunEntity run) {
+        if (run == null || run.getProjectId() == null) {
+            return null;
+        }
+        return projectRepository.findById(run.getProjectId())
+                .map(Project::getScmProviderId)
+                .map(scmProviderConfigService::getRequired)
+                .orElse(null);
     }
 }

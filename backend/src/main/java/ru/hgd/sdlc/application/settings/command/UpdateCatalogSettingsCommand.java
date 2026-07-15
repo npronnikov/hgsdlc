@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.settings.command;
 
+import java.util.UUID;
+
 public record UpdateCatalogSettingsCommand(
         String catalogRepoUrl,
         String catalogDefaultBranch,
@@ -12,6 +14,7 @@ public record UpdateCatalogSettingsCommand(
         String gitCertificateKey,
         String gitUsername,
         String gitPasswordOrPat,
+        UUID catalogScmProviderId,
         String scmProvider,
         String scmApiBaseUrl,
         String scmApiToken,

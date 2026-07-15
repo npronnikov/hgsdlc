@@ -2,40 +2,45 @@ package ru.hgd.sdlc.application.execution.support;
 
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
 @Service
 public class RunBranchSyncService {
-    private static final String DEFAULT_PUSH_USER = "x-access-token";
-
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
     private final ProjectRepository projectRepository;
+    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmGitAuthService scmGitAuthService;
 
     public RunBranchSyncService(
             RunGitCommandRunner gitCommandRunner,
             RunWorkspacePaths runWorkspacePaths,
             SettingsService settingsService,
-            ProjectRepository projectRepository
+            ProjectRepository projectRepository,
+            ScmProviderConfigService scmProviderConfigService,
+            ScmGitAuthService scmGitAuthService
     ) {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
         this.settingsService = settingsService;
         this.projectRepository = projectRepository;
+        this.scmProviderConfigService = scmProviderConfigService;
+        this.scmGitAuthService = scmGitAuthService;
     }
 
     public void ensureOnWorkBranch(RunEntity run) {
@@ -313,35 +318,23 @@ public class RunBranchSyncService {
     }
 
     private List<String> buildRemoteCommand(RunEntity run, RunRepositoryWorkspace repository, List<String> gitArgs) {
-        String repoUrl = TextUtil.trimToNull(repository.repoUrl());
         List<String> command = new ArrayList<>(List.of("git", "-C", repository.root().toString()));
-        if (repoUrl != null && isHttpRepoUrl(repoUrl)) {
-            String token = TextUtil.trimToNull(settingsService.getRuntimeSettings().scmApiToken());
-            if (token != null) {
-                String username = TextUtil.trimToNull(settingsService.getRuntimeSettings().gitUsername());
-                if (username == null) {
-                    username = DEFAULT_PUSH_USER;
-                }
-                command.add("-c");
-                command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(username, token));
-            }
-        }
         command.addAll(gitArgs);
-        return command;
-    }
-
-    private boolean isHttpRepoUrl(String repoUrl) {
-        try {
-            String scheme = URI.create(repoUrl).getScheme();
-            return "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
-        } catch (IllegalArgumentException ex) {
-            return false;
+        ScmProviderConfig provider = resolveRunScmProvider(run);
+        if (provider == null) {
+            return command;
         }
+        return new ArrayList<>(scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider));
     }
 
-    private String encodeBasicAuth(String username, String token) {
-        return Base64.getEncoder()
-                .encodeToString((username + ":" + token).getBytes(StandardCharsets.UTF_8));
+    private ScmProviderConfig resolveRunScmProvider(RunEntity run) {
+        if (run == null || run.getProjectId() == null) {
+            return null;
+        }
+        return projectRepository.findById(run.getProjectId())
+                .map(Project::getScmProviderId)
+                .map(scmProviderConfigService::getRequired)
+                .orElse(null);
     }
 
     private Path projectRoot(RunEntity run) {

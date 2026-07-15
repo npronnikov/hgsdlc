@@ -12,6 +12,7 @@ public record ProjectResponse(
         @JsonProperty("description") String description,
         @JsonProperty("team_id") UUID teamId,
         @JsonProperty("team_name") String teamName,
+        @JsonProperty("scm_provider_id") UUID scmProviderId,
         @JsonProperty("status") String status,
         @JsonProperty("last_run_id") UUID lastRunId,
         @JsonProperty("created_at") Instant createdAt,

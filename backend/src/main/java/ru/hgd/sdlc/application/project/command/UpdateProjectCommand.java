@@ -8,6 +8,7 @@ public record UpdateProjectCommand(
         String name,
         String description,
         UUID teamId,
+        UUID scmProviderId,
         Long resourceVersion,
         List<ProjectRepositoryCommand> repositories
 ) {
@@ -22,6 +23,17 @@ public record UpdateProjectCommand(
             UUID teamId,
             Long resourceVersion
     ) {
-        this(projectId, name, description, teamId, resourceVersion, null);
+        this(projectId, name, description, teamId, null, resourceVersion, null);
+    }
+
+    public UpdateProjectCommand(
+            UUID projectId,
+            String name,
+            String description,
+            UUID teamId,
+            Long resourceVersion,
+            List<ProjectRepositoryCommand> repositories
+    ) {
+        this(projectId, name, description, teamId, null, resourceVersion, repositories);
     }
 }

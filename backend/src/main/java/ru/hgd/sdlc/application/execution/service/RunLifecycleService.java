@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -77,6 +78,7 @@ public class RunLifecycleService {
     private final RunRepositorySelectionService runRepositorySelectionService;
     private final MultirepoFlowPathService multirepoFlowPathService;
     private final RunRepositoryRepository runRepositoryRepository;
+    private final ScmProviderUsageService scmProviderUsageService;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -104,7 +106,8 @@ public class RunLifecycleService {
             AuthorizationService authorizationService,
             RunRepositorySelectionService runRepositorySelectionService,
             MultirepoFlowPathService multirepoFlowPathService,
-            RunRepositoryRepository runRepositoryRepository
+            RunRepositoryRepository runRepositoryRepository,
+            ScmProviderUsageService scmProviderUsageService
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -132,6 +135,7 @@ public class RunLifecycleService {
         this.runRepositorySelectionService = runRepositorySelectionService;
         this.multirepoFlowPathService = multirepoFlowPathService;
         this.runRepositoryRepository = runRepositoryRepository;
+        this.scmProviderUsageService = scmProviderUsageService;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -177,6 +181,8 @@ public class RunLifecycleService {
         }
         List<ProjectRepositoryEntity> selectedRepositories =
                 runRepositorySelectionService.resolveSelectedRepositories(project.getId(), command.repositoryAliases());
+        RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
+        scmProviderUsageService.validateProjectRun(project, selectedRepositories, publishMode);
         Set<String> selectedAliases = selectedRepositories.stream()
                 .map(ProjectRepositoryEntity::getAlias)
                 .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
@@ -216,8 +222,6 @@ public class RunLifecycleService {
             throw new ValidationException("shared_run_session is not supported for codex; use isolated_attempt_sessions");
         }
         String runSessionId = aiSessionMode == AiSessionMode.SHARED_RUN_SESSION ? UUID.randomUUID().toString() : null;
-        RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
-        createRunValidator.validatePublishModeAvailability(publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(publishMode, command.prCommitStrategy());
         String workBranch = createRunValidator.resolveWorkBranch(runId, command.workBranch(), normalizedBranch);
