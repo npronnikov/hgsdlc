@@ -2,7 +2,9 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 import ru.hgd.sdlc.adapters.plugin.agent.ClaudeCodingAgentStrategy;
+import ru.hgd.sdlc.adapters.plugin.agent.StubClaudeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.CodexCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.GigacodeCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
@@ -69,6 +71,7 @@ public class PluginAdaptersConfig {
     }
 
     @Bean
+    @Profile("!e2e")
     public CodingAgentPort claudeCodingAgentPort(
             SkillRepository skillRepository,
             SubagentRepository subagentRepository,
@@ -79,6 +82,28 @@ public class PluginAdaptersConfig {
             SettingsService settingsService
     ) {
         return new ClaudeCodingAgentStrategy(
+                skillRepository,
+                subagentRepository,
+                auditTxService,
+                agentPromptBuilder,
+                catalogContentResolver,
+                workspacePort,
+                settingsService
+        );
+    }
+
+    @Bean
+    @Profile("e2e")
+    public CodingAgentPort stubClaudeCodingAgentPort(
+            SkillRepository skillRepository,
+            SubagentRepository subagentRepository,
+            AuditTxService auditTxService,
+            AgentPromptBuilder agentPromptBuilder,
+            CatalogContentResolver catalogContentResolver,
+            WorkspacePort workspacePort,
+            SettingsService settingsService
+    ) {
+        return new StubClaudeCodingAgentStrategy(
                 skillRepository,
                 subagentRepository,
                 auditTxService,

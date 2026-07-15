@@ -1,0 +1,426 @@
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import type { APIRequestContext } from '@playwright/test';
+import type {
+  Artifact,
+  GateInboxItem,
+  GatePredicate,
+  ProjectSummary,
+  SubagentCatalogItem,
+  Run,
+  TeamSummary,
+  UserSummary,
+} from './types';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+const FLOWS_DIR = resolve(__dirname, 'flows');
+const MAKE_REPO_SCRIPT = resolve(__dirname, '../scripts/make-fixture-repo.sh');
+const SMOKE_FLOW_PATH = resolve(__dirname, '../../docs/aidlc/flows/gate-workbench-smoke-test/1.0/FLOW.yaml');
+const STORAGE_STATE_PATH = process.env.E2E_STORAGE_STATE
+  ? resolve(process.env.E2E_STORAGE_STATE)
+  : resolve(__dirname, '../storageState.json');
+const DEFAULT_TEAM_ID = '00000000-0000-0000-0000-000000000001';
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const runTag = (): string => `${Date.now().toString(36)}-${randomUUID().slice(0, 6)}`;
+
+type Headers = Record<string, string>;
+
+async function unwrap(res: { json: () => Promise<unknown> }): Promise<unknown> {
+  const json = (await res.json().catch(() => ({}))) as { data?: unknown } | unknown;
+  if (json && typeof json === 'object' && 'data' in json) return (json as { data: unknown }).data;
+  return json;
+}
+
+function readAdminToken(): string {
+  const state = JSON.parse(readFileSync(STORAGE_STATE_PATH, 'utf8')) as {
+    origins?: { localStorage?: { name: string; value: string }[] }[];
+  };
+  const token = state.origins?.[0]?.localStorage?.find((e) => e.name === 'authToken')?.value;
+  if (!token) throw new Error('authToken not found — run e2e_v2 global-setup first (npm test)');
+  return token;
+}
+
+function flowMeta(yaml: string): { id: string | null; canonical: string | null } {
+  const id = /^id:\s*(.+)$/m.exec(yaml)?.[1]?.trim() ?? null;
+  const canonical = /^canonical_name:\s*(.+)$/m.exec(yaml)?.[1]?.trim() ?? (id ? `${id}@0.1` : null);
+  return { id, canonical };
+}
+
+interface WorldUser {
+  password: string;
+  globalRole: string | null;
+  teamRole: string | null;
+}
+
+export class World {
+  request: APIRequestContext;
+  adminToken: string;
+  teamId: string = DEFAULT_TEAM_ID;
+  projectId: string | null = null;
+  flowCanonicalName: string | null = null;
+  runId: string | null = null;
+  users: Record<string, WorldUser> = {};
+
+  constructor(request: APIRequestContext) {
+    this.request = request;
+    this.adminToken = readAdminToken();
+  }
+
+  authHeaders(token: string = this.adminToken, extra: Headers = {}): Headers {
+    return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...extra };
+  }
+  idempotent(): Headers {
+    return { 'Idempotency-Key': randomUUID() };
+  }
+
+  withTeam(): this {
+    this.teamId = DEFAULT_TEAM_ID;
+    return this;
+  }
+
+  async withUser({
+    username,
+    password,
+    globalRole = null,
+    teamRole = null,
+    teamId,
+  }: {
+    username: string;
+    password: string;
+    globalRole?: string | null;
+    teamRole?: string | null;
+    teamId?: string;
+  }): Promise<this> {
+    const res = await this.request.post('/api/admin/users', {
+      headers: this.authHeaders(),
+      data: {
+        username,
+        display_name: username,
+        password,
+        roles: null,
+        global_role: globalRole,
+        team_role: teamRole,
+        team_id: teamId ?? (teamRole ? this.teamId : null),
+      },
+    });
+    if (!res.ok() && res.status() !== 409) {
+      throw new Error(`withUser(${username}) failed: HTTP ${res.status()} ${await res.text()}`);
+    }
+    this.users[username] = { password, globalRole, teamRole };
+    return this;
+  }
+
+  async userToken(username: string): Promise<string> {
+    const u = this.users[username];
+    if (!u) throw new Error(`userToken: unknown user ${username}`);
+    const res = await this.request.post('/api/auth/login', {
+      headers: { 'Content-Type': 'application/json' },
+      data: { username, password: u.password },
+    });
+    if (!res.ok()) throw new Error(`login ${username}: HTTP ${res.status()} ${await res.text()}`);
+    const json = (await res.json()) as { data?: { token?: string }; token?: string };
+    return json?.data?.token ?? json?.token ?? '';
+  }
+
+  async withProject({ repo, branch = 'main', name }: { repo?: string; branch?: string; name?: string } = {}): Promise<this> {
+    const repoUrl = repo ?? execFileSync('bash', [MAKE_REPO_SCRIPT], { encoding: 'utf8' }).trim();
+    const res = await this.request.post('/api/projects', {
+      headers: this.authHeaders(),
+      data: {
+        name: name ?? `e2e-v2-${runTag()}`,
+        description: 'e2e_v2 fixture project',
+        repo_url: repoUrl,
+        default_branch: branch,
+      },
+    });
+    if (!res.ok()) throw new Error(`withProject failed: HTTP ${res.status()} ${await res.text()}`);
+    const p = (await unwrap(res)) as ProjectSummary;
+    this.projectId = p.id;
+    this.teamId = p.team_id ?? this.teamId;
+    return this;
+  }
+
+  async withSubagent(
+    subagentId?: string,
+    { scope = 'team', publish = false, agent = 'claude', teamCode = 'default' }: { scope?: string; publish?: boolean; agent?: string; teamCode?: string } = {},
+  ): Promise<this> {
+    const id = subagentId ?? `e2e-v2-subagent-${runTag()}`;
+    const res = await this.request.post(`/api/subagents/${id}/save`, {
+      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      data: {
+        name: 'e2e_v2 Subagent',
+        description: 'e2e_v2 fixture subagent',
+        subagent_id: id,
+        coding_agent: agent,
+        team_code: teamCode,
+        platform_code: 'BACK',
+        tags: [],
+        scope,
+        lifecycle_status: 'active',
+        forked_from: null,
+        forked_by: null,
+        source_ref: null,
+        source_path: null,
+        definition_content: '---\n{}\n---\ne2e_v2 subagent body.',
+        publish,
+        release: false,
+        base_version: null,
+        resource_version: 0,
+      },
+    });
+    if (!res.ok()) throw new Error(`withSubagent(${id}) failed: HTTP ${res.status()} ${await res.text()}`);
+    return this;
+  }
+
+  async querySubagents({
+    codingAgent,
+    search,
+    status,
+    lifecycleStatus = 'active',
+  }: { codingAgent?: string; search?: string; status?: string; lifecycleStatus?: string } = {}): Promise<SubagentCatalogItem[]> {
+    const params = new URLSearchParams({ limit: '50', lifecycleStatus });
+    if (codingAgent) params.set('codingAgent', codingAgent);
+    if (search) params.set('search', search);
+    if (status) params.set('status', status);
+    const res = await this.request.get(`/api/subagents/query?${params.toString()}`, { headers: this.authHeaders() });
+    if (!res.ok()) throw new Error(`querySubagents failed: HTTP ${res.status()} ${await res.text()}`);
+    const data = await unwrap(res);
+    if (Array.isArray(data)) return data as SubagentCatalogItem[];
+    return ((data as { items?: SubagentCatalogItem[] } | null)?.items) ?? [];
+  }
+
+  async importFlow(name: 'smoke' | string = 'smoke'): Promise<this> {
+    const path = name === 'smoke' ? SMOKE_FLOW_PATH : resolve(FLOWS_DIR, `${name}.yaml`);
+    const yaml = readFileSync(path, 'utf8');
+    const { id, canonical } = flowMeta(yaml);
+    if (!id) throw new Error(`importFlow(${name}): no 'id:' in ${path}`);
+    const res = await this.request.post(`/api/flows/${id}/save`, {
+      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      data: {
+        flow_id: id,
+        coding_agent: 'claude',
+        team_code: null,
+        platform_code: 'BACK',
+        tags: [],
+        flow_kind: null,
+        risk_level: null,
+        scope: 'team',
+        lifecycle_status: 'active',
+        forked_from: null,
+        forked_by: null,
+        source_ref: null,
+        source_path: null,
+        flow_yaml: yaml,
+        publish: false,
+        release: false,
+        base_version: null,
+        resource_version: 0,
+      },
+    });
+    if (!res.ok() && res.status() !== 409) {
+      throw new Error(`importFlow(${name}) failed: HTTP ${res.status()} ${await res.text()}`);
+    }
+    this.flowCanonicalName = canonical;
+    return this;
+  }
+
+  async launchRun({
+    flow = this.flowCanonicalName ?? undefined,
+    featureRequest = 'e2e_v2 run',
+  }: { flow?: string; featureRequest?: string } = {}): Promise<this> {
+    if (!this.projectId) throw new Error('launchRun: call withProject() first');
+    if (!flow) throw new Error('launchRun: no flow (call importFlow() or pass flow=)');
+    const res = await this.request.post(`/api/projects/${this.projectId}/runs`, {
+      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      data: {
+        target_branch: 'main',
+        flow_canonical_name: flow,
+        feature_request: featureRequest,
+        publish_mode: 'local',
+        ai_session_mode: 'isolated_attempt_sessions',
+        debug_mode: true,
+      },
+    });
+    if (!res.ok()) throw new Error(`launchRun failed: HTTP ${res.status()} ${await res.text()}`);
+    this.runId = ((await unwrap(res)) as { run_id: string }).run_id;
+    return this;
+  }
+
+  async getRun(): Promise<Run> {
+    return (await unwrap(await this.request.get(`/api/runs/${this.runId}`, { headers: this.authHeaders() }))) as Run;
+  }
+  async currentGateId(): Promise<string> {
+    const run = await this.getRun();
+    const gateId = run?.current_gate?.gate_id;
+    if (!gateId) throw new Error(`no current_gate on run ${this.runId} (status=${run?.status})`);
+    return gateId;
+  }
+
+  async waitForGate(kind: string | GatePredicate, timeoutMs = 30000): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    const predicate: GatePredicate =
+      typeof kind === 'function' ? (kind as GatePredicate) : (g) => g?.gate_kind === kind;
+    for (;;) {
+      const run = await this.getRun();
+      if (run?.status === 'failed' || run?.status === 'error') {
+        throw new Error(`run ${this.runId} reached ${run.status}: ${JSON.stringify(run?.error_message)}`);
+      }
+      if (predicate(run?.current_gate)) return run?.current_gate?.gate_id ?? '';
+      if (Date.now() > deadline) {
+        throw new Error(`waitForGate(${String(kind)}) timed out; last status=${run?.status}`);
+      }
+      await sleep(500);
+    }
+  }
+  waitForFirstGate(timeoutMs = 30000): Promise<string> {
+    return this.waitForGate((g) => !!g, timeoutMs);
+  }
+
+  async launchSmokeRun(): Promise<string> {
+    await this.withProject();
+    await this.importFlow('smoke');
+    await this.launchRun();
+    return this.waitForFirstGate();
+  }
+  async waitForStatus(status: string, timeoutMs = 30000): Promise<Run> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const run = await this.getRun();
+      if (run?.status === status) return run;
+      if (Date.now() > deadline) {
+        throw new Error(`waitForStatus(${status}) timed out; last status=${run?.status}`);
+      }
+      await sleep(500);
+    }
+  }
+
+  async submitHumanInput({ summary = 'e2e_v2 summary', risk = 'low' }: { summary?: string; risk?: string } = {}): Promise<this> {
+    const gateId = await this.currentGateId();
+    const questionnaire = {
+      kind: 'human-form',
+      title: 'Release readiness questionnaire',
+      fields: [
+        { id: 'summary', type: 'textarea', label: 'Change summary', required: true, value: summary },
+        { id: 'risk', type: 'radio', label: 'Risk level', required: true, options: ['low', 'medium', 'high'], value: risk },
+        { id: 'areas', type: 'checkbox', label: 'Affected areas', options: ['backend', 'frontend', 'docs'], value: [] },
+        { id: 'reviewer', type: 'text', label: 'Reviewer', value: '' },
+      ],
+    };
+    const contentBase64 = Buffer.from(JSON.stringify(questionnaire), 'utf8').toString('base64');
+    const res = await this.request.post(`/api/gates/${gateId}/submit-input`, {
+      headers: this.authHeaders(),
+      data: {
+        expected_gate_version: 0,
+        artifacts: [
+          { artifact_key: 'questionnaire', path: 'input/questionnaire.json', scope: 'run', content_base64: contentBase64 },
+        ],
+        comment: 'e2e_v2 submit-input',
+      },
+    });
+    if (!res.ok()) throw new Error(`submitHumanInput failed: HTTP ${res.status()} ${await res.text()}`);
+    return this;
+  }
+
+  async advanceToApprovalGate({ summary, risk }: { summary?: string; risk?: string } = {}): Promise<this> {
+    await this.submitHumanInput({ summary, risk });
+    await this.waitForGate('human_approval');
+    return this;
+  }
+
+  async requestRework({
+    instruction,
+    comment = '',
+    keepChanges = true,
+    sessionPolicy = 'new_session',
+  }: {
+    instruction: string;
+    comment?: string;
+    keepChanges?: boolean;
+    sessionPolicy?: string;
+  }): Promise<this> {
+    const gate = (await this.getRun()).current_gate;
+    if (!gate) throw new Error('requestRework: no current_gate');
+    const res = await this.request.post(`/api/gates/${gate.gate_id}/request-rework`, {
+      headers: this.authHeaders(),
+      data: {
+        expected_gate_version: gate.resource_version ?? 0,
+        comment,
+        instruction,
+        keep_changes: keepChanges,
+        session_policy: sessionPolicy,
+        reviewed_artifact_version_ids: [],
+      },
+    });
+    if (!res.ok()) throw new Error(`requestRework failed: HTTP ${res.status()} ${await res.text()}`);
+    return this;
+  }
+
+  async approve(comment = 'LGTM'): Promise<this> {
+    const gate = (await this.getRun()).current_gate;
+    if (!gate) throw new Error('approve: no current_gate');
+    const res = await this.request.post(`/api/gates/${gate.gate_id}/approve`, {
+      headers: this.authHeaders(),
+      data: {
+        expected_gate_version: gate.resource_version ?? 0,
+        comment,
+        reviewed_artifact_version_ids: [],
+      },
+    });
+    if (!res.ok()) throw new Error(`approve failed: HTTP ${res.status()} ${await res.text()}`);
+    return this;
+  }
+
+  async gatesInbox(token: string = this.adminToken): Promise<GateInboxItem[]> {
+    const res = await this.request.get('/api/gates/inbox', { headers: this.authHeaders(token) });
+    if (!res.ok()) throw new Error(`gatesInbox failed: HTTP ${res.status()} ${await res.text()}`);
+    const data = (await unwrap(res)) as GateInboxItem[] | { items?: GateInboxItem[] };
+    return Array.isArray(data) ? data : (data?.items ?? []);
+  }
+
+  async listUsers(): Promise<UserSummary[]> {
+    const res = await this.request.get('/api/admin/users', { headers: this.authHeaders() });
+    if (!res.ok()) throw new Error(`listUsers failed: HTTP ${res.status()} ${await res.text()}`);
+    return ((await unwrap(res)) as UserSummary[]) ?? [];
+  }
+  async listTeams(): Promise<TeamSummary[]> {
+    const res = await this.request.get('/api/admin/teams', { headers: this.authHeaders() });
+    if (!res.ok()) throw new Error(`listTeams failed: HTTP ${res.status()} ${await res.text()}`);
+    return ((await unwrap(res)) as TeamSummary[]) ?? [];
+  }
+  async listProjects(): Promise<ProjectSummary[]> {
+    const res = await this.request.get('/api/projects', { headers: this.authHeaders() });
+    if (!res.ok()) throw new Error(`listProjects failed: HTTP ${res.status()} ${await res.text()}`);
+    return ((await unwrap(res)) as ProjectSummary[]) ?? [];
+  }
+
+  async listArtifacts(): Promise<Artifact[]> {
+    const res = await this.request.get(`/api/runs/${this.runId}/artifacts`, { headers: this.authHeaders() });
+    if (!res.ok()) throw new Error(`listArtifacts failed: HTTP ${res.status()} ${await res.text()}`);
+    return ((await unwrap(res)) as Artifact[]) ?? [];
+  }
+
+  makeRepo(): string {
+    return execFileSync('bash', [MAKE_REPO_SCRIPT], { encoding: 'utf8' }).trim();
+  }
+
+  async userStorageStatePath(username: string): Promise<string> {
+    const token = await this.userToken(username);
+    const dir = resolve(__dirname, '../.auth');
+    mkdirSync(dir, { recursive: true });
+    const path = resolve(dir, `${username}.json`);
+    const baseURL = process.env.E2E_BASE_URL || 'http://localhost:4173';
+    writeFileSync(
+      path,
+      JSON.stringify({
+        cookies: [],
+        origins: [{ origin: baseURL, localStorage: [{ name: 'authToken', value: token }] }],
+      }),
+    );
+    return path;
+  }
+}
