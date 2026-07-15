@@ -134,10 +134,4 @@ _bmad/*
 .claude/skills/bmad-*
 .cursor/skills/bmad-*
 .superpowers/*
-sdd-spec-kit/*
-sdd-bmad
-sdd-open-spec
-sdd-superpowers/*
-bmad/*
-mAIster
-sdd-superpowers
+acp/*
