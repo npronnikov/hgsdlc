@@ -14,6 +14,10 @@ import {
 } from '../auth/roleModel.js';
 import { apiRequest } from '../api/request.js';
 import { buildProjectAutonomyPath } from '../utils/projectAutonomy.js';
+import {
+  hasRepositoryProviderMismatch,
+  validateRepositoryMatchesProvider,
+} from '../utils/scmProviderRepositoryMatch.js';
 
 const { TextArea } = Input;
 
@@ -117,6 +121,8 @@ export default function Projects() {
   const [statusFilter, setStatusFilter] = useState('active');
   const [form] = Form.useForm();
   const lockedTeamId = user?.team_id || (!canAssignTeam && teams.length === 1 ? teams[0]?.id : undefined);
+  const selectedScmProviderId = Form.useWatch('scm_provider_id', form);
+  const watchedRepositories = Form.useWatch('repositories', form);
 
   const loadProjects = async () => {
     setLoading(true);
@@ -293,7 +299,44 @@ export default function Projects() {
     () => scmProviders.map((provider) => ({ value: provider.id, label: provider.name })),
     [scmProviders]
   );
+  const selectedScmProvider = useMemo(
+    () => scmProviders.find((provider) => provider.id === selectedScmProviderId),
+    [scmProviders, selectedScmProviderId]
+  );
+  const hasScmRepositoryMismatch = useMemo(
+    () => hasRepositoryProviderMismatch(watchedRepositories, selectedScmProvider),
+    [selectedScmProvider, watchedRepositories]
+  );
 
+  const repositoryUrlFieldPathsWithValues = () => {
+    const rows = form.getFieldValue('repositories') || [];
+    return rows
+      .map((repository, index) => (String(repository?.repo_url || '').trim() ? ['repositories', index, 'repo_url'] : null))
+      .filter(Boolean);
+  };
+
+  const revalidateRepositoryUrls = () => {
+    const paths = repositoryUrlFieldPathsWithValues();
+    if (paths.length === 0) {
+      return;
+    }
+    setTimeout(() => {
+      form.validateFields(paths).catch(() => {});
+    }, 0);
+  };
+
+  useEffect(() => {
+    if (!isModalOpen) {
+      return;
+    }
+    revalidateRepositoryUrls();
+  }, [isModalOpen, selectedScmProviderId]);
+
+  const validateRepositoryUrlForProvider = (_, value) => {
+    const provider = scmProviders.find((item) => item.id === form.getFieldValue('scm_provider_id'));
+    const validation = validateRepositoryMatchesProvider(value, provider);
+    return validation.valid ? Promise.resolve() : Promise.reject(new Error(validation.message));
+  };
 
   return (
     <div className="cards-page">
@@ -436,6 +479,7 @@ export default function Projects() {
         }}
         okText={editingProject ? 'Save' : 'Create'}
         cancelText="Cancel"
+        okButtonProps={{ disabled: hasScmRepositoryMismatch }}
       >
         <Form form={form} layout="vertical">
           <Form.Item
@@ -453,6 +497,7 @@ export default function Projects() {
             <Select
               options={scmProviderOptions}
               placeholder="Select provider"
+              onChange={revalidateRepositoryUrls}
             />
           </Form.Item>
           <Form.Item
@@ -486,7 +531,10 @@ export default function Projects() {
                         <Form.Item
                           {...fieldProps}
                           name={[field.name, 'repo_url']}
-                          rules={[{ required: true, message: 'Enter repository URL' }]}
+                          rules={[
+                            { required: true, message: 'Enter repository URL' },
+                            { validator: validateRepositoryUrlForProvider },
+                          ]}
                           style={{ marginBottom: 0 }}
                         >
                           <Input

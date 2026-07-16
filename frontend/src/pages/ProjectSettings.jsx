@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Form, Input, Select, Space, Spin, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
@@ -9,6 +9,10 @@ import { message } from '../ui/notifications.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 import ProjectRules from './ProjectRules.jsx';
+import {
+  hasRepositoryProviderMismatch,
+  validateRepositoryMatchesProvider,
+} from '../utils/scmProviderRepositoryMatch.js';
 
 const PROJECT_SETTINGS_SECTIONS = [
   {
@@ -91,7 +95,13 @@ function normalizeRepositories(values) {
     .filter((repository) => repository.repo_url);
 }
 
-function RepositoryFormList({ form }) {
+function RepositoryFormList({ form, scmProviders }) {
+  const validateRepositoryUrlForProvider = (_, value) => {
+    const provider = scmProviders.find((item) => item.id === form.getFieldValue('scm_provider_id'));
+    const validation = validateRepositoryMatchesProvider(value, provider);
+    return validation.valid ? Promise.resolve() : Promise.reject(new Error(validation.message));
+  };
+
   return (
     <Form.List name="repositories">
       {(fields, { add, remove }) => (
@@ -119,7 +129,10 @@ function RepositoryFormList({ form }) {
                 <Form.Item
                   {...fieldProps}
                   name={[field.name, 'repo_url']}
-                  rules={[{ required: true, message: 'Enter repository URL' }]}
+                  rules={[
+                    { required: true, message: 'Enter repository URL' },
+                    { validator: validateRepositoryUrlForProvider },
+                  ]}
                   style={{ marginBottom: 0 }}
                 >
                   <Input
@@ -216,6 +229,40 @@ export default function ProjectSettings() {
   const sectionMeta = PROJECT_SETTINGS_SECTIONS.find((section) => section.key === activeSection);
   const isCommitTemplatesSection = activeSection === COMMIT_TEMPLATES_SECTION;
   const isRepositoriesSection = activeSection === REPOSITORIES_SECTION;
+  const selectedRepositoryProviderId = Form.useWatch('scm_provider_id', repositoryForm);
+  const watchedRepositories = Form.useWatch('repositories', repositoryForm);
+  const selectedRepositoryProvider = useMemo(
+    () => scmProviders.find((provider) => provider.id === selectedRepositoryProviderId),
+    [scmProviders, selectedRepositoryProviderId]
+  );
+  const hasRepositoryMismatch = useMemo(
+    () => hasRepositoryProviderMismatch(watchedRepositories, selectedRepositoryProvider),
+    [selectedRepositoryProvider, watchedRepositories]
+  );
+
+  const repositoryUrlFieldPathsWithValues = () => {
+    const rows = repositoryForm.getFieldValue('repositories') || [];
+    return rows
+      .map((repository, index) => (String(repository?.repo_url || '').trim() ? ['repositories', index, 'repo_url'] : null))
+      .filter(Boolean);
+  };
+
+  const revalidateRepositoryUrls = () => {
+    const paths = repositoryUrlFieldPathsWithValues();
+    if (paths.length === 0) {
+      return;
+    }
+    setTimeout(() => {
+      repositoryForm.validateFields(paths).catch(() => {});
+    }, 0);
+  };
+
+  useEffect(() => {
+    if (!isRepositoriesSection) {
+      return;
+    }
+    revalidateRepositoryUrls();
+  }, [isRepositoriesSection, selectedRepositoryProviderId]);
 
   useEffect(() => {
     let active = true;
@@ -337,6 +384,7 @@ export default function ProjectSettings() {
                 type="primary"
                 onClick={isRepositoriesSection ? saveRepositories : saveTemplates}
                 loading={saving}
+                disabled={isRepositoriesSection && hasRepositoryMismatch}
               >
                 Save
               </Button>
@@ -380,6 +428,7 @@ export default function ProjectSettings() {
                     <Select
                       options={scmProviders.map((provider) => ({ value: provider.id, label: provider.name }))}
                       placeholder="Select provider"
+                      onChange={revalidateRepositoryUrls}
                     />
                   </Form.Item>
                   <Form.Item
@@ -387,7 +436,7 @@ export default function ProjectSettings() {
                     required
                     extra="The first row is used for legacy project defaults. Aliases are derived from URL when left blank."
                   >
-                    <RepositoryFormList form={repositoryForm} />
+                    <RepositoryFormList form={repositoryForm} scmProviders={scmProviders} />
                   </Form.Item>
                 </SettingSection>
               </Form>
