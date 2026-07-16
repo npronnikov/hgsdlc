@@ -26,11 +26,11 @@ class AgentTemplateLoaderTest {
     }
 
     @Test
-    void gigacodeLaunchCommandUsesQwenAcpDialect() {
+    void gigacodeLaunchCommandStartsNativeAcpServer() {
         AgentTemplateLoader loader = new AgentTemplateLoader();
 
         Assertions.assertEquals(
-                "qwen --acp",
+                "gigacode --acp",
                 loader.defaultAgentLaunchCommand("gigacode")
         );
     }

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import Settings from './Settings.jsx';
+import Settings, { defaultAgentLaunchCommand } from './Settings.jsx';
 import { apiRequest } from '../api/request.js';
 
 const authState = {
@@ -105,5 +105,9 @@ describe('Settings Git provider selection', () => {
       scm_provider: 'bitbucket',
       scm_api_base_url: '',
     });
+  });
+
+  it('loads the native GigaCode ACP launch command by default', async () => {
+    expect(defaultAgentLaunchCommand('gigacode')).toBe('gigacode --acp');
   });
 });

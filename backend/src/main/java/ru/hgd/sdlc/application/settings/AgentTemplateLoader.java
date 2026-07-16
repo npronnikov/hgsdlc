@@ -41,7 +41,7 @@ public class AgentTemplateLoader {
             return "npx -y @agentclientprotocol/claude-agent-acp";
         }
         if ("gigacode".equals(normalized)) {
-            return "qwen --acp";
+            return "gigacode --acp";
         }
         if ("codex".equals(normalized)) {
             return "npx -y @agentclientprotocol/codex-acp";

@@ -39,10 +39,10 @@ const HOOK_NAME_RULES = [
   },
 ];
 
-function defaultAgentLaunchCommand(agent) {
+export function defaultAgentLaunchCommand(agent) {
   const n = String(agent || '').trim().toLowerCase();
   if (n === 'claude') return 'npx -y @agentclientprotocol/claude-agent-acp';
-  if (n === 'gigacode') return 'qwen --acp';
+  if (n === 'gigacode') return 'gigacode --acp';
   if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
   return 'qwen --acp';
 }

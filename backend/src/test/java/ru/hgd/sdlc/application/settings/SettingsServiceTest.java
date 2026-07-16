@@ -42,7 +42,7 @@ class SettingsServiceTest {
                 service.getRuntimeAgentLaunchCommand("codex")
         );
         Assertions.assertEquals(
-                "qwen --acp",
+                "gigacode --acp",
                 service.getRuntimeAgentLaunchCommand("gigacode")
         );
     }
