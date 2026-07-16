@@ -72,8 +72,47 @@ class AcpClientSideConnectionTest {
         process.assertNoFailure();
     }
 
+    @Test
+    void promptNotifiesListenerForQwenAgentMessageChunkUsageMetadata() throws Exception {
+        FakeAcpProcess process = new FakeAcpProcess(objectMapper, List.of("""
+                {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":""},"_meta":{"usage":{"inputTokens":321,"outputTokens":54,"totalTokens":375,"thoughtTokens":13,"cachedReadTokens":8},"durationMs":1200}}}}
+                """));
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            List<TokenUsage> usages = new CopyOnWriteArrayList<>();
+            AcpTurnListener listener = new AcpTurnListener() {
+                @Override
+                public AcpTurnPolicy turnPolicy() {
+                    return AcpTurnPolicy.AI_NODE;
+                }
+
+                @Override
+                public void onUsage(TokenUsage usage, String source) {
+                    usages.add(usage);
+                    assertEquals("acp:session/update.agent_message_chunk._meta.usage", source);
+                }
+            };
+
+            connection.prompt(
+                    "session-1",
+                    "hello",
+                    AcpTurnPolicy.AI_NODE,
+                    listener,
+                    Duration.ofSeconds(2)
+            );
+
+            assertEquals(1, usages.size());
+            assertEquals(321, usages.get(0).inputTokens());
+            assertEquals(54, usages.get(0).outputTokens());
+            assertEquals(375, usages.get(0).totalTokens());
+            assertEquals(13, usages.get(0).reasoningOutputTokens());
+            assertEquals(8, usages.get(0).cacheReadInputTokens());
+        }
+        process.assertNoFailure();
+    }
+
     private static final class FakeAcpProcess extends Process {
         private final ObjectMapper objectMapper;
+        private final List<String> updates;
         private final PipedOutputStream agentToClient = new PipedOutputStream();
         private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
         private final PipedOutputStream clientToAgent = new PipedOutputStream();
@@ -84,7 +123,19 @@ class AcpClientSideConnectionTest {
         private volatile boolean alive = true;
 
         FakeAcpProcess(ObjectMapper objectMapper) throws IOException {
+            this(objectMapper, List.of(
+                    """
+                    {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"token_usage","usage":{"input_tokens":120,"output_tokens":45,"total_tokens":165}}}}
+                    """,
+                    """
+                    {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"turn_usage","data":{"usage":{"input_tokens":121,"output_tokens":46,"total_tokens":167}}}}}
+                    """
+            ));
+        }
+
+        FakeAcpProcess(ObjectMapper objectMapper, List<String> updates) throws IOException {
             this.objectMapper = objectMapper;
+            this.updates = updates;
             this.agentThread = new Thread(this::servePrompt, "fake-acp-agent");
             this.agentThread.setDaemon(true);
             this.agentThread.start();
@@ -96,12 +147,9 @@ class AcpClientSideConnectionTest {
                 String line = reader.readLine();
                 JsonNode request = objectMapper.readTree(line);
                 long id = request.path("id").asLong();
-                writeLine(writer, """
-                        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"token_usage","usage":{"input_tokens":120,"output_tokens":45,"total_tokens":165}}}}
-                        """);
-                writeLine(writer, """
-                        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"turn_usage","data":{"usage":{"input_tokens":121,"output_tokens":46,"total_tokens":167}}}}}
-                        """);
+                for (String update : updates) {
+                    writeLine(writer, update);
+                }
                 writeLine(writer, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"stopReason\":\"end_turn\"}}");
             } catch (Throwable ex) {
                 failure.set(ex);
