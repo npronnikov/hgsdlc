@@ -100,6 +100,9 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
     chatModel,
     setChatModel,
     chatModelOptions,
+    chatSession,
+    chatSessionOptions,
+    changeChatSession,
     chatLoading,
     openChat,
     sendChatMessage,
@@ -291,6 +294,9 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
         model={chatModel}
         modelOptions={chatModelOptions}
         onModelChange={setChatModel}
+        session={chatSession}
+        sessionOptions={chatSessionOptions}
+        onSessionChange={changeChatSession}
         loading={chatLoading}
         onSend={sendChatMessage}
         bottomRef={chatBottomRef}

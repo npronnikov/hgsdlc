@@ -277,7 +277,22 @@ public class RuntimeRestMapper {
                 result.availableModels().stream()
                         .map(this::toModelResponse)
                         .toList(),
-                result.currentModelId()
+                result.currentModelId(),
+                result.availableSessions().stream()
+                        .map(this::toGateChatSessionResponse)
+                        .toList(),
+                result.currentSessionId()
+        );
+    }
+
+    private RuntimeController.GateChatSessionResponse toGateChatSessionResponse(GateChatSessionInfoResult session) {
+        return new RuntimeController.GateChatSessionResponse(
+                session.sessionId(),
+                session.nodeExecutionId(),
+                session.nodeId(),
+                session.attemptNo(),
+                session.startedAt(),
+                session.label()
         );
     }
 

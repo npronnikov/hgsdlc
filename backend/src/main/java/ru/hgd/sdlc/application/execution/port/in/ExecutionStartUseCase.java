@@ -27,6 +27,8 @@ public interface ExecutionStartUseCase {
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model);
 
+    GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model, String sessionId);
+
     void streamGateAsk(
             UUID gateId,
             String question,
@@ -35,7 +37,18 @@ public interface ExecutionStartUseCase {
             Consumer<GateAskStreamEvent> eventConsumer
     );
 
+    void streamGateAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            String sessionId,
+            Consumer<GateAskStreamEvent> eventConsumer
+    );
+
     List<GateChatMessageEntity> getGateChatHistory(UUID gateId);
 
     GateChatModelStateResult getGateChatModelState(UUID gateId);
+
+    GateChatModelStateResult getGateChatModelState(UUID gateId, String sessionId);
 }

@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -90,11 +91,15 @@ public class GateAskService {
     }
 
     public GateAskResult ask(UUID gateId, String question, String selectedDiff) {
-        return ask(gateId, question, selectedDiff, null);
+        return ask(gateId, question, selectedDiff, null, null);
     }
 
     public GateAskResult ask(UUID gateId, String question, String selectedDiff, String model) {
-        return executeAsk(gateId, question, selectedDiff, model, event -> {
+        return ask(gateId, question, selectedDiff, model, null);
+    }
+
+    public GateAskResult ask(UUID gateId, String question, String selectedDiff, String model, String sessionId) {
+        return executeAsk(gateId, question, selectedDiff, model, sessionId, event -> {
         }, true);
     }
 
@@ -105,7 +110,18 @@ public class GateAskService {
             String model,
             Consumer<GateAskStreamEvent> eventConsumer
     ) {
-        executeAsk(gateId, question, selectedDiff, model, eventConsumer, false);
+        streamAsk(gateId, question, selectedDiff, model, null, eventConsumer);
+    }
+
+    public void streamAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            String sessionId,
+            Consumer<GateAskStreamEvent> eventConsumer
+    ) {
+        executeAsk(gateId, question, selectedDiff, model, sessionId, eventConsumer, false);
     }
 
     private GateAskResult executeAsk(
@@ -113,10 +129,11 @@ public class GateAskService {
             String question,
             String selectedDiff,
             String model,
+            String selectedSessionId,
             Consumer<GateAskStreamEvent> eventConsumer,
             boolean throwOnError
     ) {
-        AskSessionContext context = resolveAskSessionContext(gateId);
+        AskSessionContext context = resolveAskSessionContext(gateId, selectedSessionId);
         NodeExecutionEntity gateExecution = context.gateExecution();
         RunEntity run = context.run();
         String sessionId = context.sessionId();
@@ -182,7 +199,12 @@ public class GateAskService {
     }
 
     public GateChatModelStateResult getChatModelState(UUID gateId) {
-        AskSessionContext context = resolveAskSessionContext(gateId);
+        return getChatModelState(gateId, null);
+    }
+
+    public GateChatModelStateResult getChatModelState(UUID gateId, String selectedSessionId) {
+        AskSessionContext context = resolveAskSessionContext(gateId, selectedSessionId);
+        List<NodeExecutionEntity> availableExecutions = findAvailableAiSessionExecutions(context.run());
         var models = acpRuntimePort.loadSessionModels(new AcpRuntimePort.SessionModelsRequest(
                 context.run(),
                 gateId,
@@ -198,7 +220,9 @@ public class GateAskService {
                                 model.description()
                         ))
                         .toList(),
-                models.currentModelId()
+                models.currentModelId(),
+                toSessionInfo(availableExecutions),
+                context.sessionId()
         );
     }
 
@@ -314,19 +338,65 @@ public class GateAskService {
         }
     }
 
-    private NodeExecutionEntity resolveUpstreamAgentExecution(RunEntity run, NodeExecutionEntity gateExecution) {
-        if (TextUtil.trimToNull(gateExecution.getAgentSessionId()) != null) {
-            return gateExecution;
-        }
+    private List<NodeExecutionEntity> findAvailableAiSessionExecutions(RunEntity run) {
         return nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId()).stream()
                 .filter(execution -> NodeExecutionStatus.SUCCEEDED == execution.getStatus())
                 .filter(execution -> NodeKind.AI.equals(execution.getNodeKind()))
                 .filter(execution -> TextUtil.trimToNull(execution.getAgentSessionId()) != null)
-                .reduce((ignored, latest) -> latest)
-                .orElseThrow(() -> new UnprocessableEntityException("Gate ask requires an upstream agent session"));
+                .toList();
     }
 
-    private AskSessionContext resolveAskSessionContext(UUID gateId) {
+    private List<GateChatSessionInfoResult> toSessionInfo(List<NodeExecutionEntity> executions) {
+        return executions.stream()
+                .map(execution -> {
+                    String sessionId = TextUtil.trimToNull(execution.getAgentSessionId());
+                    String shortSessionId = sessionId == null || sessionId.length() <= 8
+                            ? sessionId
+                            : sessionId.substring(0, 8);
+                    String label = execution.getNodeId()
+                            + " · attempt " + execution.getAttemptNo()
+                            + (shortSessionId == null ? "" : " · " + shortSessionId);
+                    return new GateChatSessionInfoResult(
+                            sessionId,
+                            execution.getId(),
+                            execution.getNodeId(),
+                            execution.getAttemptNo(),
+                            execution.getStartedAt(),
+                            label
+                    );
+                })
+                .toList();
+    }
+
+    private NodeExecutionEntity selectAvailableAiSessionExecution(
+            List<NodeExecutionEntity> availableExecutions,
+            String selectedSessionId
+    ) {
+        String requested = TextUtil.trimToNull(selectedSessionId);
+        if (requested == null) {
+            return availableExecutions.stream()
+                    .reduce((ignored, latest) -> latest)
+                    .orElseThrow(() -> new UnprocessableEntityException("Gate ask requires an upstream agent session"));
+        }
+        return availableExecutions.stream()
+                .filter(execution -> requested.equals(TextUtil.trimToNull(execution.getAgentSessionId())))
+                .findFirst()
+                .orElseThrow(() -> new UnprocessableEntityException("Gate ask session is not available for this gate"));
+    }
+
+    private NodeExecutionEntity resolveUpstreamAgentExecution(
+            RunEntity run,
+            NodeExecutionEntity gateExecution,
+            String selectedSessionId
+    ) {
+        String requested = TextUtil.trimToNull(selectedSessionId);
+        if (requested == null && TextUtil.trimToNull(gateExecution.getAgentSessionId()) != null) {
+            return gateExecution;
+        }
+        return selectAvailableAiSessionExecution(findAvailableAiSessionExecutions(run), selectedSessionId);
+    }
+
+    private AskSessionContext resolveAskSessionContext(UUID gateId, String selectedSessionId) {
         GateInstanceEntity gate = gateInstanceRepository.findById(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
 
@@ -336,7 +406,7 @@ public class GateAskService {
         RunEntity run = runRepository.findById(gate.getRunId())
                 .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
 
-        NodeExecutionEntity upstreamExecution = resolveUpstreamAgentExecution(run, gateExecution);
+        NodeExecutionEntity upstreamExecution = resolveUpstreamAgentExecution(run, gateExecution, selectedSessionId);
         String sessionId = TextUtil.trimToNull(upstreamExecution.getAgentSessionId());
         if (sessionId == null) {
             throw new UnprocessableEntityException("Gate ask requires an upstream agent session");

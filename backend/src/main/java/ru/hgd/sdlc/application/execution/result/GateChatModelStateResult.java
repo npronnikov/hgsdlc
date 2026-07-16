@@ -4,9 +4,12 @@ import java.util.List;
 
 public record GateChatModelStateResult(
         List<GateChatModelInfoResult> availableModels,
-        String currentModelId
+        String currentModelId,
+        List<GateChatSessionInfoResult> availableSessions,
+        String currentSessionId
 ) {
     public GateChatModelStateResult {
         availableModels = availableModels == null ? List.of() : List.copyOf(availableModels);
+        availableSessions = availableSessions == null ? List.of() : List.copyOf(availableSessions);
     }
 }

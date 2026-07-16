@@ -14,6 +14,9 @@ export default function GateChat({
   model = '',
   modelOptions = [],
   onModelChange,
+  session = '',
+  sessionOptions = [],
+  onSessionChange,
   loading = false,
   onSend,
   bottomRef,
@@ -35,6 +38,22 @@ export default function GateChat({
   const selectOptions = model && !normalizedModelOptions.some((option) => option.value === model)
     ? [{ value: model, label: model, title: model }, ...normalizedModelOptions]
     : normalizedModelOptions;
+  const normalizedSessionOptions = (Array.isArray(sessionOptions) ? sessionOptions : [])
+    .map((option) => {
+      const value = option?.session_id || option?.sessionId || option?.value || '';
+      if (!value) {
+        return null;
+      }
+      return {
+        value,
+        label: option?.label || `${option?.node_id || option?.nodeId || 'ai'} · attempt ${option?.attempt_no || option?.attemptNo || 1}`,
+        title: value,
+      };
+    })
+    .filter(Boolean);
+  const sessionSelectOptions = session && !normalizedSessionOptions.some((option) => option.value === session)
+    ? [{ value: session, label: session, title: session }, ...normalizedSessionOptions]
+    : normalizedSessionOptions;
 
   return (
     <Drawer
@@ -89,18 +108,31 @@ export default function GateChat({
         <div ref={bottomRef} />
       </div>
       <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
-        <Select
-          allowClear
-          showSearch
-          value={model || undefined}
-          onChange={(value) => onModelChange?.(value || '')}
-          placeholder="Default model"
-          disabled={loading}
-          optionFilterProp="label"
-          notFoundContent="ACP runtime did not report models"
-          style={{ width: '100%', marginBottom: 8 }}
-          options={selectOptions}
-        />
+        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          <Select
+            showSearch
+            value={session || undefined}
+            onChange={(value) => onSessionChange?.(value || '')}
+            placeholder="Session"
+            disabled={loading}
+            optionFilterProp="label"
+            notFoundContent="No upstream AI sessions"
+            style={{ flex: 1, minWidth: 0 }}
+            options={sessionSelectOptions}
+          />
+          <Select
+            allowClear
+            showSearch
+            value={model || undefined}
+            onChange={(value) => onModelChange?.(value || '')}
+            placeholder="Default model"
+            disabled={loading}
+            optionFilterProp="label"
+            notFoundContent="ACP runtime did not report models"
+            style={{ flex: 1, minWidth: 0 }}
+            options={selectOptions}
+          />
+        </div>
         <Input.TextArea
           rows={3}
           value={input}

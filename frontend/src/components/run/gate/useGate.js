@@ -57,6 +57,8 @@ export function useGate({ runId, gateId, onResolved }) {
   const [chatInput, setChatInput] = useState('');
   const [chatModel, setChatModel] = useState('');
   const [chatModelOptions, setChatModelOptions] = useState([]);
+  const [chatSession, setChatSession] = useState('');
+  const [chatSessionOptions, setChatSessionOptions] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
   const chatBottomRef = useRef(null);
   const [reworkRequests, setReworkRequests] = useState([]);
@@ -307,6 +309,24 @@ export function useGate({ runId, gateId, onResolved }) {
     setKeepChanges(checked);
   };
 
+  const loadChatModels = async (sessionId = '') => {
+    const suffix = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    const data = await apiRequest(`/gates/${gateId}/chat/models${suffix}`);
+    const modelOptions = Array.isArray(data?.available_models) ? data.available_models : [];
+    const sessionOptions = Array.isArray(data?.available_sessions) ? data.available_sessions : [];
+    const currentModelId = data?.current_model_id || '';
+    const currentSessionId = data?.current_session_id || sessionId || '';
+
+    setChatModelOptions(modelOptions);
+    setChatSessionOptions(sessionOptions);
+    if (currentSessionId) {
+      setChatSession(currentSessionId);
+    }
+    if (currentModelId) {
+      setChatModel((prev) => prev || currentModelId);
+    }
+  };
+
   const openChat = async () => {
     setChatOpen(true);
     if (!gateId) {
@@ -321,13 +341,22 @@ export function useGate({ runId, gateId, onResolved }) {
       }
     }
     try {
-      const data = await apiRequest(`/gates/${gateId}/chat/models`);
-      const options = Array.isArray(data?.available_models) ? data.available_models : [];
-      const currentModelId = data?.current_model_id || '';
-      setChatModelOptions(options);
-      if (currentModelId) {
-        setChatModel((prev) => prev || currentModelId);
-      }
+      await loadChatModels();
+    } catch {
+      setChatModelOptions([]);
+      setChatSessionOptions([]);
+    }
+  };
+
+  const changeChatSession = async (sessionId) => {
+    const nextSessionId = sessionId || '';
+    setChatSession(nextSessionId);
+    setChatModel('');
+    if (!gateId || !nextSessionId) {
+      return;
+    }
+    try {
+      await loadChatModels(nextSessionId);
     } catch {
       setChatModelOptions([]);
     }
@@ -351,6 +380,7 @@ export function useGate({ runId, gateId, onResolved }) {
         body: JSON.stringify({
           question,
           ...(chatModel ? { model: chatModel } : {}),
+          ...(chatSession ? { session_id: chatSession } : {}),
         }),
       });
       setChatHistory((prev) => [...prev, { id: `tmp-agent-${Date.now()}`, role: 'agent', content: data.answer }]);
@@ -727,6 +757,10 @@ export function useGate({ runId, gateId, onResolved }) {
     chatModel,
     setChatModel,
     chatModelOptions,
+    chatSession,
+    setChatSession,
+    changeChatSession,
+    chatSessionOptions,
     chatLoading,
     openChat,
     sendChatMessage,

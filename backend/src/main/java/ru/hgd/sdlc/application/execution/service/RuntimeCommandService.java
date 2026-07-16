@@ -82,6 +82,10 @@ public class RuntimeCommandService implements
         return gateAskService.ask(gateId, question, selectedDiff, model);
     }
 
+    public GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model, String sessionId) {
+        return gateAskService.ask(gateId, question, selectedDiff, model, sessionId);
+    }
+
     public void streamGateAsk(
             UUID gateId,
             String question,
@@ -92,12 +96,27 @@ public class RuntimeCommandService implements
         gateAskService.streamAsk(gateId, question, selectedDiff, model, eventConsumer);
     }
 
+    public void streamGateAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            String sessionId,
+            Consumer<GateAskStreamEvent> eventConsumer
+    ) {
+        gateAskService.streamAsk(gateId, question, selectedDiff, model, sessionId, eventConsumer);
+    }
+
     public List<GateChatMessageEntity> getGateChatHistory(UUID gateId) {
         return gateAskService.getChatHistory(gateId);
     }
 
     public GateChatModelStateResult getGateChatModelState(UUID gateId) {
         return gateAskService.getChatModelState(gateId);
+    }
+
+    public GateChatModelStateResult getGateChatModelState(UUID gateId, String sessionId) {
+        return gateAskService.getChatModelState(gateId, sessionId);
     }
 
     public RunEntity createRun(CreateRunCommand command, User user) {

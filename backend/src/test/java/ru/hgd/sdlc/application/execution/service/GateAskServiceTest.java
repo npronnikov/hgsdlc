@@ -25,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -200,5 +201,220 @@ class GateAskServiceTest {
         Mockito.verify(acpRuntimePort).loadSessionModels(requestCaptor.capture());
         Assertions.assertEquals("session-1", requestCaptor.getValue().sessionId());
         Assertions.assertEquals("codex", requestCaptor.getValue().codingAgent());
+    }
+
+    @Test
+    void getChatModelStateReturnsSuccessfulAiSessionsAndDefaultsToLatest() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID gateExecutionId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+
+        NodeExecutionEntity firstAi = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-propose")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("a5f73570-a5a2-4374-97d9-c45c9437f53b")
+                .startedAt(Instant.parse("2026-07-16T10:00:00Z"))
+                .build();
+        NodeExecutionEntity latestAi = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-review")
+                .nodeKind("ai")
+                .attemptNo(2)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("dd88262d-7e6a-43d1-8f48-2ef706c654c4")
+                .startedAt(Instant.parse("2026-07-16T10:05:00Z"))
+                .build();
+        NodeExecutionEntity failedAi = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-failed")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.FAILED)
+                .agentSessionId("failed-session")
+                .startedAt(Instant.parse("2026-07-16T10:10:00Z"))
+                .build();
+
+        Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(firstAi, latestAi, failedAi, fixture.gateExecution()));
+        Mockito.when(fixture.acpRuntimePort.loadSessionModels(Mockito.any())).thenReturn(new AcpSessionModels(
+                List.of(new AcpModelInfo("acp-gpt", "ACP GPT", "reported by runtime")),
+                "acp-gpt"
+        ));
+
+        GateChatModelStateResult result = fixture.service().getChatModelState(gateId, null);
+
+        Assertions.assertEquals("dd88262d-7e6a-43d1-8f48-2ef706c654c4", result.currentSessionId());
+        Assertions.assertEquals(2, result.availableSessions().size());
+        Assertions.assertEquals("ai-propose", result.availableSessions().get(0).nodeId());
+        Assertions.assertEquals(1, result.availableSessions().get(0).attemptNo());
+        Assertions.assertEquals("ai-review", result.availableSessions().get(1).nodeId());
+        Assertions.assertEquals(2, result.availableSessions().get(1).attemptNo());
+        Assertions.assertTrue(result.availableSessions().get(1).label().contains("ai-review"));
+        Assertions.assertTrue(result.availableSessions().get(1).label().contains("attempt 2"));
+
+        ArgumentCaptor<AcpRuntimePort.SessionModelsRequest> requestCaptor =
+                ArgumentCaptor.forClass(AcpRuntimePort.SessionModelsRequest.class);
+        Mockito.verify(fixture.acpRuntimePort).loadSessionModels(requestCaptor.capture());
+        Assertions.assertEquals("dd88262d-7e6a-43d1-8f48-2ef706c654c4", requestCaptor.getValue().sessionId());
+    }
+
+    @Test
+    void askUsesExplicitSuccessfulAiSessionWhenProvided() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID gateExecutionId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+
+        NodeExecutionEntity firstAi = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-propose")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("a5f73570-a5a2-4374-97d9-c45c9437f53b")
+                .startedAt(Instant.parse("2026-07-16T10:00:00Z"))
+                .build();
+        NodeExecutionEntity latestAi = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-review")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("dd88262d-7e6a-43d1-8f48-2ef706c654c4")
+                .startedAt(Instant.parse("2026-07-16T10:05:00Z"))
+                .build();
+
+        Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(firstAi, latestAi, fixture.gateExecution()));
+        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
+        Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+            ru.hgd.sdlc.application.execution.acp.AcpTurnListener listener = invocation.getArgument(1);
+            listener.onMessage("answer from selected session");
+            return new AcpTurnResult(
+                    "a5f73570-a5a2-4374-97d9-c45c9437f53b",
+                    new AcpModelSelection("o4-mini", "o4-mini", "requested"),
+                    "end_turn",
+                    "answer from selected session"
+            );
+        });
+
+        GateAskResult result = fixture.service().ask(
+                gateId,
+                "Which session?",
+                null,
+                "o4-mini",
+                "a5f73570-a5a2-4374-97d9-c45c9437f53b"
+        );
+
+        Assertions.assertEquals("answer from selected session", result.answer());
+        ArgumentCaptor<AcpRuntimePort.AskTurnRequest> requestCaptor =
+                ArgumentCaptor.forClass(AcpRuntimePort.AskTurnRequest.class);
+        Mockito.verify(fixture.acpRuntimePort).executeAskTurn(requestCaptor.capture(), Mockito.any());
+        Assertions.assertEquals("a5f73570-a5a2-4374-97d9-c45c9437f53b", requestCaptor.getValue().sessionId());
+    }
+
+    @Test
+    void askRejectsExplicitSessionOutsideSuccessfulAiExecutions() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID gateExecutionId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+
+        NodeExecutionEntity validAi = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-propose")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("valid-session")
+                .startedAt(Instant.parse("2026-07-16T10:00:00Z"))
+                .build();
+
+        Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(validAi, fixture.gateExecution()));
+
+        UnprocessableEntityException ex = Assertions.assertThrows(
+                UnprocessableEntityException.class,
+                () -> fixture.service().ask(gateId, "Question", null, null, "foreign-session")
+        );
+
+        Assertions.assertTrue(ex.getMessage().contains("Gate ask session is not available for this gate"));
+        Mockito.verify(fixture.acpRuntimePort, Mockito.never()).executeAskTurn(Mockito.any(), Mockito.any());
+    }
+
+    private TestFixture fixture(UUID gateId, UUID runId, UUID gateExecutionId) {
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateChatMessageRepository chatRepository = Mockito.mock(ExecutionGateChatMessageRepository.class);
+        AcpRuntimePort acpRuntimePort = Mockito.mock(AcpRuntimePort.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        GateAskService service = new GateAskService(
+                gateRepository,
+                nodeExecutionRepository,
+                runRepository,
+                chatRepository,
+                acpRuntimePort,
+                workspacePort,
+                settingsService,
+                new ObjectMapper(),
+                runWorkspacePaths,
+                new ByteArrayResource("Instruction: {NODE_INSTRUCTION}\nQuestion: {QUESTION}".getBytes()),
+                new ByteArrayResource("Вопрос: {QUESTION}".getBytes())
+        );
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeExecutionId(gateExecutionId)
+                .build();
+        NodeExecutionEntity gateExecution = NodeExecutionEntity.builder()
+                .id(gateExecutionId)
+                .runId(runId)
+                .nodeId("review")
+                .nodeKind("human_approval")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .startedAt(Instant.parse("2026-07-16T10:06:00Z"))
+                .build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowSnapshotJson("""
+                        {"coding_agent":"codex","nodes":[{"id":"review","node_kind":"human_approval","instruction":"Review it"}]}
+                        """)
+                .workspaceRoot("/tmp/run-" + runId)
+                .build();
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(nodeExecutionRepository.findById(gateExecutionId)).thenReturn(Optional.of(gateExecution));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-" + runId));
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
+        return new TestFixture(
+                service,
+                gateExecution,
+                nodeExecutionRepository,
+                chatRepository,
+                acpRuntimePort
+        );
+    }
+
+    private record TestFixture(
+            GateAskService service,
+            NodeExecutionEntity gateExecution,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            ExecutionGateChatMessageRepository chatRepository,
+            AcpRuntimePort acpRuntimePort
+    ) {
     }
 }

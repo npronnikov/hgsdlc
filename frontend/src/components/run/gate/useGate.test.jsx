@@ -51,10 +51,30 @@ function mockApi(gate = APPROVAL_GATE, runOverrides = {}) {
     if (path === '/gates/gate-1/takeover/start') return {};
     if (path === '/gates/gate-1/takeover/continue') return {};
     if (path === '/gates/gate-1/chat') return [];
-    if (path === '/gates/gate-1/chat/models') return {
+    if (path.startsWith('/gates/gate-1/chat/models')) return {
       current_model_id: 'acp-gpt',
+      current_session_id: path.includes('session_id=session-first') ? 'session-first' : 'session-latest',
       available_models: [
         { model_id: 'acp-gpt', name: 'ACP GPT', description: 'reported by runtime' },
+        { model_id: 'acp-fast', name: 'ACP Fast', description: 'fast model' },
+      ],
+      available_sessions: [
+        {
+          session_id: 'session-first',
+          node_execution_id: 'exec-1',
+          node_id: 'ai-propose',
+          attempt_no: 1,
+          started_at: '2026-07-16T10:00:00Z',
+          label: 'ai-propose · attempt 1 · session-',
+        },
+        {
+          session_id: 'session-latest',
+          node_execution_id: 'exec-2',
+          node_id: 'ai-review',
+          attempt_no: 2,
+          started_at: '2026-07-16T10:05:00Z',
+          label: 'ai-review · attempt 2 · session-',
+        },
       ],
     };
     if (path === '/gates/gate-1/ask') return { answer: 'A' };
@@ -306,7 +326,57 @@ describe('useGate', () => {
     expect(apiRequest).toHaveBeenCalledWith('/gates/gate-1/chat/models');
     expect(result.current.chatModelOptions).toEqual([
       { model_id: 'acp-gpt', name: 'ACP GPT', description: 'reported by runtime' },
+      { model_id: 'acp-fast', name: 'ACP Fast', description: 'fast model' },
     ]);
     expect(result.current.chatModel).toBe('acp-gpt');
+  });
+
+  it('openChat загружает доступные agent sessions и выбирает current_session_id', async () => {
+    mockApi();
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate).toBeTruthy());
+
+    await act(async () => { await result.current.openChat(); });
+
+    expect(apiRequest).toHaveBeenCalledWith('/gates/gate-1/chat/models');
+    expect(result.current.chatSession).toBe('session-latest');
+    expect(result.current.chatSessionOptions).toEqual([
+      expect.objectContaining({ session_id: 'session-first', node_id: 'ai-propose', attempt_no: 1 }),
+      expect.objectContaining({ session_id: 'session-latest', node_id: 'ai-review', attempt_no: 2 }),
+    ]);
+  });
+
+  it('sendChatMessage отправляет выбранный session_id вместе с вопросом', async () => {
+    mockApi();
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate).toBeTruthy());
+
+    await act(async () => { await result.current.openChat(); });
+    act(() => {
+      result.current.setChatSession('session-first');
+      result.current.setChatInput('why this node?');
+    });
+    await act(async () => { await result.current.sendChatMessage(); });
+
+    expect(apiRequest).toHaveBeenCalledWith('/gates/gate-1/ask', {
+      method: 'POST',
+      body: JSON.stringify({
+        question: 'why this node?',
+        model: 'acp-gpt',
+        session_id: 'session-first',
+      }),
+    });
+  });
+
+  it('changeChatSession перечитывает models для выбранной session', async () => {
+    mockApi();
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate).toBeTruthy());
+
+    await act(async () => { await result.current.openChat(); });
+    await act(async () => { await result.current.changeChatSession('session-first'); });
+
+    expect(apiRequest).toHaveBeenCalledWith('/gates/gate-1/chat/models?session_id=session-first');
+    expect(result.current.chatSession).toBe('session-first');
   });
 });

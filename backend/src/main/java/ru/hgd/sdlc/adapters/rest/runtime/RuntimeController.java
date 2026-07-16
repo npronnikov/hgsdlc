@@ -330,10 +330,11 @@ public class RuntimeController {
     @GetMapping("/gates/{gateId}/chat/models")
     public GateChatModelsResponse getGateChatModels(
             @PathVariable UUID gateId,
+            @RequestParam(name = "session_id", required = false) String sessionId,
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireGateRespond(gateId, user);
-        GateChatModelStateResult result = executionCommandUseCase.getGateChatModelState(gateId);
+        GateChatModelStateResult result = executionCommandUseCase.getGateChatModelState(gateId, sessionId);
         return mapper.toGateChatModelsResponse(result);
     }
 
@@ -344,7 +345,12 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireGateRespond(gateId, user);
-        GateAskResult result = executionCommandUseCase.askGate(gateId, request.question(), request.selectedDiff(), request.model());
+        GateAskResult result = executionCommandUseCase.askGate(
+                gateId,
+                request.question(),
+                request.selectedDiff(),
+                request.model(),
+                request.sessionId());
         return mapper.toAskResponse(result);
     }
 
@@ -360,6 +366,7 @@ public class RuntimeController {
                 request.question(),
                 request.selectedDiff(),
                 request.model(),
+                request.sessionId(),
                 event -> {
                     try {
                         outputStream.write(objectMapper.writeValueAsBytes(event));
@@ -1121,7 +1128,18 @@ public class RuntimeController {
 
     public record GateChatModelsResponse(
             @JsonProperty("available_models") List<ModelResponse> availableModels,
-            @JsonProperty("current_model_id") String currentModelId
+            @JsonProperty("current_model_id") String currentModelId,
+            @JsonProperty("available_sessions") List<GateChatSessionResponse> availableSessions,
+            @JsonProperty("current_session_id") String currentSessionId
+    ) {}
+
+    public record GateChatSessionResponse(
+            @JsonProperty("session_id") String sessionId,
+            @JsonProperty("node_execution_id") UUID nodeExecutionId,
+            @JsonProperty("node_id") String nodeId,
+            @JsonProperty("attempt_no") int attemptNo,
+            @JsonProperty("started_at") Instant startedAt,
+            @JsonProperty("label") String label
     ) {}
 
     public record ModelResponse(
@@ -1133,7 +1151,8 @@ public class RuntimeController {
     public record GateAskRequest(
             @JsonProperty("question") String question,
             @JsonProperty("selected_diff") String selectedDiff,
-            @JsonProperty("model") String model
+            @JsonProperty("model") String model,
+            @JsonProperty("session_id") String sessionId
     ) {}
 
     public record AskResponse(
