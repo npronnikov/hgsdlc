@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -77,16 +78,20 @@ class AcpProcessManagerTest {
         );
         UUID runId = UUID.randomUUID();
         Process process = Mockito.mock(Process.class);
+        ProcessHandle parent = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
         Mockito.when(process.isAlive()).thenReturn(true);
         Mockito.when(process.pid()).thenReturn(1001L);
-        Mockito.when(process.descendants()).thenReturn(Stream.empty());
-        Mockito.when(process.waitFor(Mockito.anyLong(), Mockito.eq(TimeUnit.SECONDS))).thenReturn(true);
+        Mockito.when(process.toHandle()).thenReturn(parent);
+        Mockito.when(parent.pid()).thenReturn(1001L);
+        Mockito.when(parent.descendants()).thenReturn(Stream.empty());
+        Mockito.when(parent.isAlive()).thenReturn(true, false);
         putProcess(manager, new AcpRunProcess(
                 runId,
                 "qwen",
                 "qwen --acp",
                 process,
-                Mockito.mock(AcpClientSideConnection.class),
+                connection,
                 Path.of("/tmp/run-a"),
                 Instant.EPOCH,
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.EPOCH)
@@ -106,8 +111,194 @@ class AcpProcessManagerTest {
         Assertions.assertEquals(RunStatus.WAITING_GATE, run.getStatus());
         Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
         Assertions.assertNull(run.getAcpProcessPid());
-        Mockito.verify(process).destroy();
+        Mockito.verify(connection).close();
+        Mockito.verify(parent).destroy();
         Mockito.verify(runRepository).save(run);
+    }
+
+    @Test
+    void stopForceKillsDescendantThatSurvivesGracefulTermination() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        UUID runId = UUID.randomUUID();
+        Process process = Mockito.mock(Process.class);
+        ProcessHandle parent = Mockito.mock(ProcessHandle.class);
+        ProcessHandle child = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(process.isAlive()).thenReturn(true);
+        Mockito.when(process.pid()).thenReturn(2000L);
+        Mockito.when(process.toHandle()).thenReturn(parent);
+        Mockito.when(process.descendants()).thenReturn(Stream.of(child));
+        Mockito.when(process.waitFor(Mockito.anyLong(), Mockito.eq(TimeUnit.SECONDS))).thenReturn(true);
+        Mockito.when(parent.pid()).thenReturn(2000L);
+        Mockito.when(parent.descendants()).thenReturn(Stream.of(child));
+        Mockito.when(parent.isAlive()).thenReturn(false);
+        Mockito.when(child.pid()).thenReturn(2001L);
+        Mockito.when(child.isAlive()).thenReturn(true);
+        putProcess(manager, new AcpRunProcess(
+                runId,
+                "qwen",
+                "qwen --acp",
+                process,
+                connection,
+                Path.of("/tmp/run-a"),
+                Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.ACTIVE, Instant.EPOCH)
+        ));
+
+        manager.stop(runId, "test stop");
+
+        Mockito.verify(connection).close();
+        Mockito.verify(child).destroy();
+        Mockito.verify(child).destroyForcibly();
+    }
+
+    @Test
+    void shutdownStopsIdleAndActiveTrackedProcesses() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        UUID idleRunId = UUID.randomUUID();
+        UUID activeRunId = UUID.randomUUID();
+        Process idleProcess = Mockito.mock(Process.class);
+        Process activeProcess = Mockito.mock(Process.class);
+        ProcessHandle idleParent = Mockito.mock(ProcessHandle.class);
+        ProcessHandle activeParent = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection idleConnection = Mockito.mock(AcpClientSideConnection.class);
+        AcpClientSideConnection activeConnection = Mockito.mock(AcpClientSideConnection.class);
+        stubTrackedProcess(idleProcess, idleParent, 3001L);
+        stubTrackedProcess(activeProcess, activeParent, 3002L);
+        putProcess(manager, new AcpRunProcess(
+                idleRunId,
+                "qwen",
+                "qwen --acp",
+                idleProcess,
+                idleConnection,
+                Path.of("/tmp/run-idle"),
+                Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.EPOCH)
+        ));
+        putProcess(manager, new AcpRunProcess(
+                activeRunId,
+                "codex",
+                "codex --acp",
+                activeProcess,
+                activeConnection,
+                Path.of("/tmp/run-active"),
+                Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.ACTIVE, Instant.EPOCH)
+        ));
+        RunEntity idleRun = RunEntity.builder()
+                .id(idleRunId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(3001L)
+                .acpProcessStatus(AcpProcessStatus.IDLE)
+                .build();
+        RunEntity activeRun = RunEntity.builder()
+                .id(activeRunId)
+                .status(RunStatus.RUNNING)
+                .acpProcessPid(3002L)
+                .acpProcessStatus(AcpProcessStatus.ACTIVE)
+                .build();
+        Mockito.when(runRepository.findById(idleRunId)).thenReturn(java.util.Optional.of(idleRun));
+        Mockito.when(runRepository.findById(activeRunId)).thenReturn(java.util.Optional.of(activeRun));
+
+        manager.shutdown();
+
+        Mockito.verify(idleConnection).close();
+        Mockito.verify(activeConnection).close();
+        Mockito.verify(idleParent).destroy();
+        Mockito.verify(activeParent).destroy();
+        Assertions.assertEquals(AcpProcessStatus.STOPPED, idleRun.getAcpProcessStatus());
+        Assertions.assertEquals(AcpProcessStatus.STOPPED, activeRun.getAcpProcessStatus());
+        Assertions.assertNull(idleRun.getAcpProcessPid());
+        Assertions.assertNull(activeRun.getAcpProcessPid());
+        Mockito.verify(runRepository).save(idleRun);
+        Mockito.verify(runRepository).save(activeRun);
+    }
+
+    @Test
+    void cleanupOrphanForceKillsRecordedProcessTree() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper()
+        );
+        Process orphan = new ProcessBuilder(
+                "bash",
+                "-lc",
+                "trap '' TERM; bash -lc \"trap '' TERM; sleep 30\" & wait"
+        ).start();
+        List<Long> descendantPids = List.of();
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(orphan.pid())
+                .acpProcessStatus(AcpProcessStatus.ACTIVE)
+                .build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
+        try {
+            descendantPids = waitForDescendantPids(orphan);
+
+            manager.cleanupOrphan(runId, orphan.pid(), Instant.EPOCH, "qwen --acp");
+
+            Assertions.assertTrue(orphan.waitFor(2, TimeUnit.SECONDS));
+            Assertions.assertFalse(ProcessHandle.of(orphan.pid()).map(ProcessHandle::isAlive).orElse(false));
+            for (Long descendantPid : descendantPids) {
+                Assertions.assertFalse(ProcessHandle.of(descendantPid).map(ProcessHandle::isAlive).orElse(false));
+            }
+            Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
+            Assertions.assertNull(run.getAcpProcessPid());
+            Mockito.verify(runRepository).save(run);
+        } finally {
+            for (Long descendantPid : descendantPids) {
+                ProcessHandle.of(descendantPid).ifPresent(ProcessHandle::destroyForcibly);
+            }
+            orphan.descendants().forEach(ProcessHandle::destroyForcibly);
+            orphan.destroyForcibly();
+        }
+    }
+
+    private List<Long> waitForDescendantPids(Process process) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            List<Long> descendants = process.descendants()
+                    .map(ProcessHandle::pid)
+                    .toList();
+            if (!descendants.isEmpty()) {
+                return descendants;
+            }
+            Thread.sleep(25);
+        }
+        Assertions.fail("Timed out waiting for orphan descendant process");
+        return List.of();
+    }
+
+    private void stubTrackedProcess(Process process, ProcessHandle parent, long pid) {
+        Mockito.when(process.isAlive()).thenReturn(true);
+        Mockito.when(process.pid()).thenReturn(pid);
+        Mockito.when(process.toHandle()).thenReturn(parent);
+        Mockito.when(parent.pid()).thenReturn(pid);
+        Mockito.when(parent.descendants()).thenReturn(Stream.empty());
+        Mockito.when(parent.isAlive()).thenReturn(true, false);
     }
 
     @SuppressWarnings("unchecked")

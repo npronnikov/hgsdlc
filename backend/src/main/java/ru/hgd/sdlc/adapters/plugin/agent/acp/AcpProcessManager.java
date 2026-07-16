@@ -18,16 +18,21 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
+    private static final Duration PROCESS_TERMINATION_WAIT = Duration.ofSeconds(2);
+
     private final SettingsService settingsService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ExecutionRunRepository runRepository;
@@ -134,12 +139,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             persistStopped(runId, AcpProcessStatus.SUSPENDED);
             return;
         }
-        ProcessHandle.of(pid).ifPresent(handle -> {
-            handle.descendants()
-                    .sorted(Comparator.comparing(ProcessHandle::pid).reversed())
-                    .forEach(ProcessHandle::destroy);
-            handle.destroy();
-        });
+        ProcessHandle.of(pid).ifPresent(this::terminateProcessTree);
         persistStopped(runId, AcpProcessStatus.SUSPENDED);
     }
 
@@ -233,20 +233,55 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private void destroy(AcpRunProcess process) {
+        ProcessHandle handle = process.process().toHandle();
+        List<ProcessHandle> processTree = captureProcessTree(handle);
         process.connection().close();
-        process.process().descendants()
+        terminateCapturedProcessTree(processTree);
+    }
+
+    private void terminateProcessTree(ProcessHandle handle) {
+        terminateCapturedProcessTree(captureProcessTree(handle));
+    }
+
+    private List<ProcessHandle> captureProcessTree(ProcessHandle handle) {
+        List<ProcessHandle> processTree = new ArrayList<>(handle.descendants()
                 .sorted(Comparator.comparing(ProcessHandle::pid).reversed())
-                .forEach(ProcessHandle::destroy);
-        process.process().destroy();
-        try {
-            if (!process.process().waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
-                process.process().descendants().forEach(ProcessHandle::destroyForcibly);
-                process.process().destroyForcibly();
+                .toList());
+        processTree.add(handle);
+        return processTree;
+    }
+
+    private void terminateCapturedProcessTree(List<ProcessHandle> processTree) {
+        for (ProcessHandle handle : processTree) {
+            if (handle.isAlive()) {
+                handle.destroy();
             }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            process.process().destroyForcibly();
         }
+        if (waitForExit(processTree, PROCESS_TERMINATION_WAIT)) {
+            return;
+        }
+        for (ProcessHandle handle : processTree) {
+            if (handle.isAlive()) {
+                handle.destroyForcibly();
+            }
+        }
+    }
+
+    private boolean waitForExit(List<ProcessHandle> processTree, Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (processTree.stream().anyMatch(ProcessHandle::isAlive)) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                return false;
+            }
+            try {
+                TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(50)));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
     }
 
     @PreDestroy
