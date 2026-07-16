@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -59,8 +60,8 @@ public class GitReviewService {
     private final WorkspacePort workspacePort;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private final ProjectWorkspacePathResolver projectWorkspacePathResolver;
+    private final RunScopeSnapshotService runScopeSnapshotService;
 
-    @Autowired
     public GitReviewService(
             ExecutionRunRepository runRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
@@ -72,6 +73,33 @@ public class GitReviewService {
             WorkspacePort workspacePort,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService
     ) {
+        this(
+                runRepository,
+                gateInstanceRepository,
+                objectMapper,
+                runWorkspacePaths,
+                runBranchSyncService,
+                artifactVersionRepository,
+                gitReviewCore,
+                workspacePort,
+                runRepositoryWorkspaceService,
+                null
+        );
+    }
+
+    @Autowired
+    public GitReviewService(
+            ExecutionRunRepository runRepository,
+            ExecutionGateInstanceRepository gateInstanceRepository,
+            ObjectMapper objectMapper,
+            RunWorkspacePaths runWorkspacePaths,
+            RunBranchSyncService runBranchSyncService,
+            ExecutionArtifactVersionRepository artifactVersionRepository,
+            RunGitReviewCore gitReviewCore,
+            WorkspacePort workspacePort,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
+            RunScopeSnapshotService runScopeSnapshotService
+    ) {
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
         this.objectMapper = objectMapper;
@@ -82,6 +110,7 @@ public class GitReviewService {
         this.workspacePort = workspacePort;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.projectWorkspacePathResolver = new ProjectWorkspacePathResolver(runWorkspacePaths, runRepositoryWorkspaceService);
+        this.runScopeSnapshotService = runScopeSnapshotService;
     }
 
     public GitReviewService(
@@ -103,6 +132,7 @@ public class GitReviewService {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort,
+                null,
                 null
         );
     }
@@ -455,7 +485,8 @@ public class GitReviewService {
                             takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias(run)))
             );
             return buildTakeoverChangesResult(
-                    gate, run, repositories, metadata.baseHeadSha(), null, "Review local takeover changes");
+                    gate, run, repositories, currentRunScopeChanges(run),
+                    metadata.baseHeadSha(), null, "Review local takeover changes");
         }
         Map<String, TakeoverReviewState> reviewStates = fetchTakeoverReviewStates(run, metadata);
         TakeoverReviewState primaryReviewState = primaryReviewState(run, metadata, reviewStates);
@@ -473,13 +504,15 @@ public class GitReviewService {
                 }
         );
         return buildTakeoverChangesResult(
-                gate, run, repositories, primaryReviewState.baseHeadSha(), primaryReviewState.reviewHeadSha(), "Review human changes");
+                gate, run, repositories, currentRunScopeChanges(run),
+                primaryReviewState.baseHeadSha(), primaryReviewState.reviewHeadSha(), "Review human changes");
     }
 
     private GateChangesResult buildTakeoverChangesResult(
             GateInstanceEntity gate,
             RunEntity run,
             List<RepositoryChangesResult> repositories,
+            List<RunScopeChangeEntry> runScopeChanges,
             String baseHeadSha,
             String reviewHeadSha,
             String nonEmptyStatusLabel
@@ -501,7 +534,7 @@ public class GitReviewService {
                 statusLabel,
                 changes,
                 repositories,
-                List.of(),
+                runScopeChanges,
                 changes.size(),
                 added,
                 removed,
@@ -509,6 +542,13 @@ public class GitReviewService {
                 baseHeadSha,
                 reviewHeadSha
         );
+    }
+
+    private List<RunScopeChangeEntry> currentRunScopeChanges(RunEntity run) {
+        if (runScopeSnapshotService == null) {
+            return List.of();
+        }
+        return runScopeSnapshotService.listRunScopeChanges(run);
     }
 
     private GateDiffResult buildTakeoverGateDiff(GateInstanceEntity gate, RunEntity run, String path, String reviewHeadSha) {

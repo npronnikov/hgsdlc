@@ -424,6 +424,7 @@ class RunCodeViewServiceTest {
         RunEntity run = readyRun("base-sha");
         Path hgsdlc = projectRoot.resolve(".hgsdlc");
         Path runtime = hgsdlc.resolve(".runtime");
+        Path acp = hgsdlc.resolve("acp");
         Path context = hgsdlc.resolve("context");
         Path logs = hgsdlc.resolve("logs");
         Path nodes = hgsdlc.resolve("nodes");
@@ -431,12 +432,13 @@ class RunCodeViewServiceTest {
         when(workspacePort.exists(hgsdlc)).thenReturn(true);
         when(workspacePort.isDirectory(hgsdlc)).thenReturn(true);
         when(workspacePort.isDirectory(runtime)).thenReturn(true);
+        when(workspacePort.isDirectory(acp)).thenReturn(true);
         when(workspacePort.isDirectory(context)).thenReturn(true);
         when(workspacePort.isDirectory(logs)).thenReturn(true);
         when(workspacePort.isDirectory(nodes)).thenReturn(true);
         when(workspacePort.isDirectory(report)).thenReturn(false);
         try {
-            when(workspacePort.listDirectChildren(hgsdlc)).thenReturn(List.of(runtime, context, logs, nodes, report));
+            when(workspacePort.listDirectChildren(hgsdlc)).thenReturn(List.of(runtime, acp, context, logs, nodes, report));
             when(workspacePort.listDirectChildren(nodes)).thenReturn(List.of());
         } catch (java.io.IOException ex) {
             throw new RuntimeException(ex);
@@ -447,6 +449,7 @@ class RunCodeViewServiceTest {
         Map<String, RunCodeTreeResult.RunCodeTreeNode> byName = result.nodes().stream()
                 .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
         assertFalse(byName.containsKey(".runtime"), ".hgsdlc/.runtime must be hidden");
+        assertFalse(byName.containsKey("acp"), ".hgsdlc/acp must be hidden");
         assertFalse(byName.containsKey("context"), ".hgsdlc/context must be hidden");
         assertFalse(byName.containsKey("logs"), ".hgsdlc/logs must be hidden");
         assertTrue(byName.containsKey("nodes"), ".hgsdlc/nodes remains browsable");
