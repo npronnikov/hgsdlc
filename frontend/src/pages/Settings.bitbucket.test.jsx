@@ -57,7 +57,7 @@ describe('Settings Git provider selection', () => {
           ai_timeout_seconds: 900,
           allow_parallel_runs: true,
           prompt_language: 'en',
-          agent_launch_command: 'qwen --model {{MODEL}} {{PROMPT}}',
+          agent_launch_command: 'qwen --acp',
           agent_init_command: 'qwen -p "/init"',
           agent_settings_json: '',
           agent_settings_json_enabled: false,

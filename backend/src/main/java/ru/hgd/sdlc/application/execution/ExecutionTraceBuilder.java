@@ -46,7 +46,6 @@ public class ExecutionTraceBuilder {
             NodeModel node,
             String promptChecksum,
             String workingDirectory,
-            List<String> command,
             String sessionMode,
             String sessionId,
             String resumeStrategy,
@@ -56,7 +55,6 @@ public class ExecutionTraceBuilder {
         payload.put("node_id", node.getId());
         payload.put("prompt_checksum", promptChecksum);
         payload.put("working_directory", workingDirectory);
-        payload.put("command", command);
         payload.put("session_mode", sessionMode);
         payload.put("session_id", sessionId);
         payload.put("resume_strategy", resumeStrategy);

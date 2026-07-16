@@ -429,7 +429,7 @@ export function NodeEditPanel({ editor }) {
                 <Input
                   value={selectedNode.data.model || ''}
                   disabled={isReadOnly}
-                  placeholder="e.g. claude-opus-4-8 - substituted as {{MODEL}} in launch command"
+                  placeholder="e.g. claude-opus-4-8 - sent through ACP"
                   onChange={(event) => updateSelectedNode({ model: event.target.value || null })}
                 />
               </div>

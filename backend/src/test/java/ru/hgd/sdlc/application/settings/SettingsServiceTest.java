@@ -381,7 +381,7 @@ class SettingsServiceTest {
                 1200,
                 true,
                 "ru",
-                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json -p {{PROMPT}}",
+                "npx -y @agentclientprotocol/claude-agent-acp",
                 "{\"agent\":\"claude\"}",
                 true,
                 "tester2"

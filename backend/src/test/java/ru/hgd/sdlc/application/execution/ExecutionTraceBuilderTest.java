@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 
-import java.util.List;
 import java.util.Map;
 
 class ExecutionTraceBuilderTest {
@@ -22,7 +21,6 @@ class ExecutionTraceBuilderTest {
                 node,
                 "checksum",
                 "/tmp/workdir",
-                List.of("bash", "-lc", "echo test"),
                 "new_session",
                 null,
                 null,
@@ -43,7 +41,6 @@ class ExecutionTraceBuilderTest {
                 node,
                 "checksum",
                 "/tmp/workdir",
-                List.of("bash", "-lc", "echo test"),
                 "new_session",
                 null,
                 null,
@@ -51,5 +48,25 @@ class ExecutionTraceBuilderTest {
         );
 
         Assertions.assertEquals("default", payload.get("node_model"));
+    }
+
+    @Test
+    void agentInvocationStartedPayloadOmitsLegacyShellCommand() {
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .model("o4-mini")
+                .build();
+
+        Map<String, Object> payload = builder.agentInvocationStartedPayload(
+                node,
+                "checksum",
+                "/tmp/workdir",
+                "new_session",
+                null,
+                null,
+                null
+        );
+
+        Assertions.assertFalse(payload.containsKey("command"));
     }
 }

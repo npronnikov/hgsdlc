@@ -4,7 +4,6 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
 public class ClaudeCodingAgentStrategy extends CodingAgentPort {
@@ -14,8 +13,7 @@ public class ClaudeCodingAgentStrategy extends CodingAgentPort {
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort,
-            SettingsService settingsService
+            WorkspacePort workspacePort
     ) {
         super(
                 skillRepository,
@@ -23,8 +21,7 @@ public class ClaudeCodingAgentStrategy extends CodingAgentPort {
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
-                workspacePort,
-                settingsService
+                workspacePort
         );
     }
     @Override

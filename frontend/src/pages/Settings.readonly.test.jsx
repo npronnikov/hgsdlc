@@ -60,7 +60,7 @@ describe('Settings read-only mode for non-admin users', () => {
           ai_timeout_seconds: 900,
           allow_parallel_runs: true,
           prompt_language: 'en',
-          agent_launch_command: 'qwen --model {{MODEL}} {{PROMPT}}',
+          agent_launch_command: 'qwen --acp',
           agent_settings_json: '{\n  "agent": "qwen"\n}',
           agent_settings_json_enabled: true,
           agent_login_shell_enabled: true,

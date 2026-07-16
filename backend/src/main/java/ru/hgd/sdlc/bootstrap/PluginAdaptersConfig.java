@@ -15,7 +15,6 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -75,8 +74,7 @@ public class PluginAdaptersConfig {
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort,
-            SettingsService settingsService
+            WorkspacePort workspacePort
     ) {
         return new ClaudeCodingAgentStrategy(
                 skillRepository,
@@ -84,8 +82,7 @@ public class PluginAdaptersConfig {
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
-                workspacePort,
-                settingsService
+                workspacePort
         );
     }
 
@@ -96,8 +93,7 @@ public class PluginAdaptersConfig {
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort,
-            SettingsService settingsService
+            WorkspacePort workspacePort
     ) {
         return new QwenCodingAgentStrategy(
                 skillRepository,
@@ -105,8 +101,7 @@ public class PluginAdaptersConfig {
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
-                workspacePort,
-                settingsService
+                workspacePort
         );
     }
 
@@ -117,8 +112,7 @@ public class PluginAdaptersConfig {
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort,
-            SettingsService settingsService
+            WorkspacePort workspacePort
     ) {
         return new CodexCodingAgentStrategy(
                 skillRepository,
@@ -126,8 +120,7 @@ public class PluginAdaptersConfig {
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
-                workspacePort,
-                settingsService
+                workspacePort
         );
     }
 
@@ -138,8 +131,7 @@ public class PluginAdaptersConfig {
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort,
-            SettingsService settingsService
+            WorkspacePort workspacePort
     ) {
         return new GigacodeCodingAgentStrategy(
                 skillRepository,
@@ -147,8 +139,7 @@ public class PluginAdaptersConfig {
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
-                workspacePort,
-                settingsService
+                workspacePort
         );
     }
 }

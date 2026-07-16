@@ -7,7 +7,6 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.support.AgentRulesFile;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -33,7 +32,6 @@ public abstract class CodingAgentPort {
     private final AgentPromptBuilder agentPromptBuilder;
     private final CatalogContentResolver catalogContentResolver;
     private final WorkspacePort workspacePort;
-    private final SettingsService settingsService;
 
     public abstract String codingAgent();
 
@@ -64,7 +62,6 @@ public abstract class CodingAgentPort {
         RunEntity run = request.run();
         FlowModel flowModel = request.flowModel();
         NodeModel node = request.node();
-        Path projectRoot = request.projectRoot();
         Path workingRoot = request.workingRoot();
         Path nodeExecutionRoot = request.nodeExecutionRoot();
 
@@ -154,17 +151,8 @@ public abstract class CodingAgentPort {
         );
         writeFileOrThrow(promptPath, promptPackage.prompt().getBytes(StandardCharsets.UTF_8));
 
-        String launchCommand = resolveLaunchCommand(
-            promptPackage.prompt(),
-            promptPath,
-            projectRoot,
-            request.model()
-        );
-        List<String> command = toShellCommand(launchCommand);
-
         return new AgentInvocationContext(
             workingRoot,
-            command,
             promptPath,
             skillsRoot,
             stdoutPath,
@@ -251,54 +239,6 @@ public abstract class CodingAgentPort {
         } catch (RuntimeException ex) {
             throw new CodingAgentException("AGENT_WORKSPACE_FAILED", "Failed to set executable bit: " + path);
         }
-    }
-
-    private String resolveLaunchCommand(
-        String prompt,
-        Path promptPath,
-        Path projectRoot,
-        String model
-    ) {
-        String template = settingsService.getRuntimeAgentLaunchCommand(codingAgent());
-        return applyCommandTemplate(template, prompt, promptPath, projectRoot, model);
-    }
-
-    private String applyCommandTemplate(String template, String prompt, Path promptPath, Path projectRoot, String model) {
-        String resolved = template
-            .replace("{{PROMPT_FILE}}", shellQuote(promptPath == null ? "" : promptPath.toString()))
-            .replace("{{PROMPT}}", shellQuote(prompt))
-            .replace("{{PROJECT_ROOT}}", shellQuote(projectRoot == null ? "" : projectRoot.toString()));
-        return applyModelPlaceholder(resolved, model);
-    }
-
-    /**
-     * Substitutes the {@code {{MODEL}}} placeholder. When no model is configured the entire
-     * {@code --model {{MODEL}}} flag is dropped so the agent CLI falls back to its default model;
-     * leaving a bare {@code --model} would make the CLI swallow the next flag as the model value.
-     */
-    static String applyModelPlaceholder(String template, String model) {
-        String trimmedModel = model == null ? "" : model.trim();
-        if (!trimmedModel.isEmpty()) {
-            return template.replace("{{MODEL}}", trimmedModel);
-        }
-        return template
-            .replace("--model {{MODEL}} ", "")
-            .replace("--model={{MODEL}} ", "")
-            .replace("--model {{MODEL}}", "")
-            .replace("--model={{MODEL}}", "")
-            .replace("{{MODEL}}", "");
-    }
-
-    private List<String> toShellCommand(String script) {
-        String bashMode = settingsService.isAgentLoginShellEnabled() ? "-lc" : "-c";
-        return List.of("bash", bashMode, script);
-    }
-
-    protected String shellQuote(String value) {
-        if (value == null) {
-            return "''";
-        }
-        return "'" + value.replace("'", "'\"'\"'") + "'";
     }
 
     private void deleteDirectoryContents(Path directory) throws CodingAgentException {

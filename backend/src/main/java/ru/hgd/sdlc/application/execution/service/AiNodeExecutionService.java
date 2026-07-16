@@ -173,7 +173,6 @@ public class AiNodeExecutionService {
                         node,
                         agentInvocationContext.promptPackage().promptChecksum(),
                         agentInvocationContext.workingDirectory().toString(),
-                        agentInvocationContext.command(),
                         agentSessionSelection.sessionMode().apiValue(),
                         agentSessionSelection.sessionId(),
                         agentSessionSelection.resumeStrategy(),

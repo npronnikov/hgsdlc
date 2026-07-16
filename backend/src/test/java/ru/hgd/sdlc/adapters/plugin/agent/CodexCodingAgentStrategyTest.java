@@ -13,7 +13,6 @@ class CodexCodingAgentStrategyTest {
                 null,
                 null,
                 null,
-                null,
                 null
         );
 
@@ -23,7 +22,6 @@ class CodexCodingAgentStrategyTest {
     @Test
     void codingAgentIdIsCodex() {
         CodexCodingAgentStrategy strategy = new CodexCodingAgentStrategy(
-                null,
                 null,
                 null,
                 null,

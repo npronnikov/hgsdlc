@@ -28,7 +28,6 @@ import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.application.settings.SettingsService;
 
 @TestConfiguration
 public class RuntimeIntegrationTestConfig {
@@ -104,8 +103,7 @@ public class RuntimeIntegrationTestConfig {
             AuditTxService auditTxService,
             AgentPromptBuilder agentPromptBuilder,
             CatalogContentResolver catalogContentResolver,
-            WorkspacePort workspacePort,
-            SettingsService settingsService
+            WorkspacePort workspacePort
     ) {
         return new StubCodingAgentStrategy(
                 skillRepository,
@@ -113,17 +111,14 @@ public class RuntimeIntegrationTestConfig {
                 auditTxService,
                 agentPromptBuilder,
                 catalogContentResolver,
-                workspacePort,
-                settingsService
+                workspacePort
         );
 
     }
 
     private static final class StubCodingAgentStrategy extends CodingAgentPort {
-        private static final String FAIL_MARKER = "[[FAIL]]";
         private static final String REWORK_ONCE_MARKER = "[[CRITIC_REWORK_ONCE]]";
         private static final String ALWAYS_REWORK_MARKER = "[[CRITIC_ALWAYS_REWORK]]";
-        private static final String TOKEN_USAGE_CODEX_MARKER = "[[TOKEN_USAGE_CODEX]]";
 
         public StubCodingAgentStrategy(
                 SkillRepository skillRepository,
@@ -131,8 +126,7 @@ public class RuntimeIntegrationTestConfig {
                 AuditTxService auditTxService,
                 AgentPromptBuilder agentPromptBuilder,
                 CatalogContentResolver catalogContentResolver,
-                WorkspacePort workspacePort,
-                SettingsService settingsService
+                WorkspacePort workspacePort
         ) {
             super(
                     skillRepository,
@@ -140,8 +134,7 @@ public class RuntimeIntegrationTestConfig {
                     auditTxService,
                     agentPromptBuilder,
                     catalogContentResolver,
-                    workspacePort,
-                    settingsService
+                    workspacePort
             );
         }
 
@@ -153,7 +146,6 @@ public class RuntimeIntegrationTestConfig {
         @Override
         public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
             try {
-                Path projectRoot = request.projectRoot();
                 Path workingRoot = request.workingRoot();
                 Path nodeExecutionRoot = request.nodeExecutionRoot();
                 NodeExecutionEntity execution = request.execution();
@@ -197,25 +189,9 @@ public class RuntimeIntegrationTestConfig {
                 materializeDeclaredArtifacts(request);
                 writeStepSummaryIfNeeded(request, nodeExecutionRoot);
 
-                boolean shouldFail = shouldFail(request.node().getInstruction());
-                String tokenUsageScript = shouldEmitCodexTokenUsage(request.node().getInstruction())
-                        ? "echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":120,\"output_tokens\":45,"
-                                + "\"cached_input_tokens\":8,\"cache_creation_input_tokens\":2,"
-                                + "\"cache_read_input_tokens\":6,\"reasoning_output_tokens\":9,\"total_tokens\":165}}'; "
-                        : "";
-                String script = shouldFail
-                        ? "echo '{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"stub ai output\"}}}'; "
-                                + tokenUsageScript
-                                + "echo '{\"type\":\"error\",\"message\":\"stub failure\"}'; exit 1"
-                        : "echo '{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"stub ai output\"}}}'; "
-                                + tokenUsageScript
-                                + "echo '{\"type\":\"result\",\"result\":\" done\"}'; exit 0";
-
                 return new AgentInvocationContext(
                         workingRoot,
-                        List.of("bash", "-lc", script),
                         promptPath,
-                        rulesPath,
                         skillsRoot,
                         stdoutPath,
                         stderrPath,
@@ -313,14 +289,6 @@ public class RuntimeIntegrationTestConfig {
                 return new StepSummaryDirective("on_done");
             }
             return null;
-        }
-
-        private boolean shouldFail(String instruction) {
-            return instruction != null && instruction.contains(FAIL_MARKER);
-        }
-
-        private boolean shouldEmitCodexTokenUsage(String instruction) {
-            return instruction != null && instruction.contains(TOKEN_USAGE_CODEX_MARKER);
         }
 
         private void writeFile(Path path, String content) throws IOException {
