@@ -44,6 +44,22 @@ public class RunEntity {
     private String runSessionId;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "acp_process_status", length = 32)
+    private AcpProcessStatus acpProcessStatus;
+
+    @Column(name = "acp_process_started_at")
+    private Instant acpProcessStartedAt;
+
+    @Column(name = "acp_process_last_seen_at")
+    private Instant acpProcessLastSeenAt;
+
+    @Column(name = "acp_process_command", columnDefinition = "TEXT")
+    private String acpProcessCommand;
+
+    @Column(name = "acp_process_pid")
+    private Long acpProcessPid;
+
+    @Enumerated(EnumType.STRING)
     @Column(name = "publish_mode", nullable = false, length = 16)
     @Builder.Default
     private RunPublishMode publishMode = RunPublishMode.LOCAL;

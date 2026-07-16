@@ -838,30 +838,40 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void requestReworkSharedModeRejectsInvalidSessionPolicy() throws Exception {
+    void requestReworkSharedModeRejectsNewSessionPolicy() throws Exception {
         var flow = createPublishedFlow(
                 "gate-rework-shared-ignore-policy",
                 humanApprovalFlowYaml("gate-rework-shared-ignore-policy", "MARKER"),
                 "implement-change"
         );
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("project_id", project.getId());
-        payload.put("target_branch", "main");
-        payload.put("flow_canonical_name", flow.getCanonicalName());
-        payload.put("feature_request", "Shared mode should ignore policy");
-        payload.put("launch_source", "run_console");
-        payload.put("ai_session_mode", "shared_run_session");
-        payload.put("publish_mode", "local");
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Shared mode should reject new session policy",
+                "shared_run_session"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
 
-        mockMvc.perform(post("/api/runs")
-                        .header("Authorization", "Bearer " + token)
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(payload)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.message").value(
-                        containsString("shared_run_session is not supported for codex")));
+        ReworkGateCommand command = new ReworkGateCommand(
+                gate.getResourceVersion(),
+                "Needs rework",
+                "Rework required",
+                true,
+                "new_session",
+                List.of()
+        );
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator)
+        );
+
+        Assertions.assertTrue(ex.getMessage().contains(
+                "session_policy must be resume_previous_session when ai_session_mode=shared_run_session"
+        ));
     }
 
     @Test
@@ -872,23 +882,30 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "implement-change"
         );
 
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("project_id", project.getId());
-        payload.put("target_branch", "main");
-        payload.put("flow_canonical_name", flow.getCanonicalName());
-        payload.put("feature_request", "Shared mode allows missing policy");
-        payload.put("launch_source", "run_console");
-        payload.put("ai_session_mode", "shared_run_session");
-        payload.put("publish_mode", "local");
+        UUID runId = createRunViaApi(
+                token,
+                project.getId(),
+                flow.getCanonicalName(),
+                "Shared mode allows missing policy",
+                "shared_run_session"
+        );
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_DECISION);
 
-        mockMvc.perform(post("/api/runs")
-                        .header("Authorization", "Bearer " + token)
-                        .header("Idempotency-Key", UUID.randomUUID().toString())
-                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(payload)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.message").value(
-                        containsString("shared_run_session is not supported for codex")));
+        ReworkGateCommand command = new ReworkGateCommand(
+                gate.getResourceVersion(),
+                "Needs rework",
+                "Rework required",
+                true,
+                null,
+                List.of()
+        );
+
+        gateDecisionService.requestRework(gate.getId(), command, flowConfigurator);
+
+        GateInstanceEntity updatedGate = gateInstanceRepository.findById(gate.getId())
+                .orElseThrow(() -> new IllegalStateException("Gate not found after shared rework"));
+        Assertions.assertEquals(GateStatus.REWORK_REQUESTED, updatedGate.getStatus());
     }
 
     @Test

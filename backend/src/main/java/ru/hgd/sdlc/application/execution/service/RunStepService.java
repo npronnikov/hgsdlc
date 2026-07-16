@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
@@ -56,6 +57,7 @@ public class RunStepService {
     private final RunGateOrchestrationService runGateOrchestrationService;
     private final AiNodeExecutionService aiNodeExecutionService;
     private final CommandNodeExecutionService commandNodeExecutionService;
+    private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final int maxTickIterations;
 
     public RunStepService(
@@ -72,6 +74,7 @@ public class RunStepService {
             RunGateOrchestrationService runGateOrchestrationService,
             AiNodeExecutionService aiNodeExecutionService,
             CommandNodeExecutionService commandNodeExecutionService,
+            AcpProcessLifecyclePort acpProcessLifecyclePort,
             @Value("${runtime.max-tick-iterations:128}") Integer maxTickIterations
     ) {
         this.runRepository = runRepository;
@@ -87,6 +90,7 @@ public class RunStepService {
         this.runGateOrchestrationService = runGateOrchestrationService;
         this.aiNodeExecutionService = aiNodeExecutionService;
         this.commandNodeExecutionService = commandNodeExecutionService;
+        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
         this.maxTickIterations = maxTickIterations == null ? DEFAULT_MAX_TICK_ITERATIONS : maxTickIterations;
     }
 
@@ -355,6 +359,7 @@ public class RunStepService {
 
     private void failRun(RunEntity run, String errorCode, String message) {
         runStateTxService.failRun(run.getId(), errorCode, message);
+        acpProcessLifecyclePort.stop(run.getId(), "run failed: " + errorCode);
     }
 
     private NodeExecutionEntity createNodeExecution(RunEntity run, NodeModel node, String nodeKind) {

@@ -1,5 +1,10 @@
 {
   "data" : [ {
+    "acp_process_command" : null,
+    "acp_process_last_seen_at" : null,
+    "acp_process_pid" : null,
+    "acp_process_started_at" : null,
+    "acp_process_status" : null,
     "ai_session_mode" : "isolated_attempt_sessions",
     "created_at" : "<instant>",
     "created_by" : "test",

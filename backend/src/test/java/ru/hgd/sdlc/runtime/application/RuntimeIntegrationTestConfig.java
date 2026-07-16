@@ -14,7 +14,12 @@ import java.util.Locale;
 import java.util.Map;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
@@ -28,6 +33,58 @@ public class RuntimeIntegrationTestConfig {
     @Bean
     public TaskExecutor taskExecutor() {
         return Runnable::run;
+    }
+
+    @Bean
+    @Primary
+    public AcpRuntimePort stubAcpRuntimePort() {
+        return new AcpRuntimePort() {
+            @Override
+            public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
+                try {
+                    Files.createDirectories(request.stdoutPath().getParent());
+                    String instruction = request.node().getInstruction();
+                    StringBuilder stdout = new StringBuilder();
+                    stdout.append("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"stub ai output\"}}}\n");
+                    if (instruction != null && instruction.contains("[[TOKEN_USAGE_CODEX]]")) {
+                        stdout.append("{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":120,\"output_tokens\":45,")
+                                .append("\"cached_input_tokens\":8,\"cache_creation_input_tokens\":2,")
+                                .append("\"cache_read_input_tokens\":6,\"reasoning_output_tokens\":9,\"total_tokens\":165}}\n");
+                    }
+                    if (instruction != null && instruction.contains("[[FAIL]]")) {
+                        stdout.append("{\"type\":\"error\",\"message\":\"stub failure\"}\n");
+                        Files.writeString(request.stdoutPath(), stdout.toString(), StandardCharsets.UTF_8);
+                        throw new AcpRuntimeException("AGENT_EXECUTION_FAILED", "stub failure");
+                    }
+                    stdout.append("{\"type\":\"result\",\"result\":\" done\"}\n");
+                    Files.writeString(request.stdoutPath(), stdout.toString(), StandardCharsets.UTF_8);
+                    return new AcpTurnResult(
+                            request.sessionOperation() == ru.hgd.sdlc.application.execution.acp.AcpSessionOperation.LOAD_SESSION
+                                    ? request.sessionId()
+                                    : "stub-acp-session-" + request.execution().getId(),
+                            new AcpModelSelection(request.requestedModel(), request.requestedModel(), "requested"),
+                            "end_turn",
+                            "stub ai output done"
+                    );
+                } catch (IOException ex) {
+                    throw new AcpRuntimeException("ACP_TEST_RUNTIME_FAILED", ex.getMessage());
+                }
+            }
+
+            @Override
+            public AcpTurnResult executeAskTurn(
+                    AskTurnRequest request,
+                    ru.hgd.sdlc.application.execution.acp.AcpTurnListener listener
+            ) {
+                listener.onMessage("stub ask answer");
+                return new AcpTurnResult(
+                        request.sessionId(),
+                        new AcpModelSelection(request.requestedModel(), request.requestedModel(), "requested"),
+                        "end_turn",
+                        "stub ask answer"
+                );
+            }
+        };
     }
 
     @Bean
@@ -81,17 +138,6 @@ public class RuntimeIntegrationTestConfig {
         @Override
         public String codingAgent() {
             return "codex";
-        }
-
-        @Override
-        public String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId) {
-            if (mode == null || sessionId == null || sessionId.isBlank()) {
-                return baseCommand;
-            }
-            if (mode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
-                return baseCommand + " --resume " + shellQuote(sessionId);
-            }
-            return baseCommand + " --session-id " + shellQuote(sessionId);
         }
 
         @Override

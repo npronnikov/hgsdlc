@@ -874,6 +874,15 @@ function NodeDetailPanel({
             <Descriptions.Item label="Publish Mode">
               {run?.publish_mode ? <StatusTag value={run.publish_mode} /> : '—'}
             </Descriptions.Item>
+            <Descriptions.Item label="ACP Process">
+              {run?.acp_process_status ? <StatusTag value={run.acp_process_status} /> : '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="ACP Command">
+              <span className="mono">{run?.acp_process_command || '—'}</span>
+            </Descriptions.Item>
+            <Descriptions.Item label="ACP PID">
+              <span className="mono">{run?.acp_process_pid || '—'}</span>
+            </Descriptions.Item>
             {run?.status === 'crashed' && (
               <Descriptions.Item label="Recovery">
                 <Button type="primary" onClick={recoverRun} loading={recoverRunLoading}>
@@ -1275,8 +1284,13 @@ function NodeDetailPanel({
   );
 
   const nodeModelValue = isAiNode
-    ? (nodeModel?.data?.model || nodeModel?.model || 'default')
+    ? (nodeExecution?.effective_model || nodeExecution?.requested_model || nodeModel?.data?.model || nodeModel?.model || 'default')
     : null;
+  const requestedNodeModel = nodeExecution?.requested_model || nodeModel?.data?.model || nodeModel?.model || null;
+  const showModelFallback = isAiNode
+    && nodeExecution?.effective_model
+    && requestedNodeModel
+    && nodeExecution.effective_model !== requestedNodeModel;
 
   const infoTab = nodeExecution ? (
     <div className="node-detail-info-tab">
@@ -1293,7 +1307,10 @@ function NodeDetailPanel({
         </Descriptions.Item>
         {isAiNode && (
           <Descriptions.Item label="Node Model">
-            <span className="mono">{nodeModelValue}</span>
+            <Space size={6} wrap>
+              <span className="mono">{nodeModelValue}</span>
+              {showModelFallback && <Tag color="warning">fallback from {requestedNodeModel}</Tag>}
+            </Space>
           </Descriptions.Item>
         )}
         {isAiNode && (

@@ -25,6 +25,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";
     public static final String AGENT_LOGIN_SHELL_ENABLED_KEY = "runtime.agent_login_shell_enabled";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
+    public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";
+    public static final String ACP_MAX_LIVE_PROCESSES_KEY = "runtime.acp_max_live_processes";
     public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
@@ -83,6 +85,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.workspaceRoot(),
                 command.codingAgent(),
                 command.aiTimeoutSeconds(),
+                command.acpIdleTimeoutSeconds(),
+                command.acpMaxLiveProcesses(),
                 command.allowParallelRuns(),
                 command.promptLanguage(),
                 command.agentLaunchCommand(),
@@ -183,6 +187,22 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getAiTimeoutSecondsSetting();
     }
 
+    public int getAcpIdleTimeoutSeconds() {
+        return systemSettingStore.getAcpIdleTimeoutSeconds();
+    }
+
+    public Optional<SystemSetting> getAcpIdleTimeoutSecondsSetting() {
+        return systemSettingStore.getAcpIdleTimeoutSecondsSetting();
+    }
+
+    public int getAcpMaxLiveProcesses() {
+        return systemSettingStore.getAcpMaxLiveProcesses();
+    }
+
+    public Optional<SystemSetting> getAcpMaxLiveProcessesSetting() {
+        return systemSettingStore.getAcpMaxLiveProcessesSetting();
+    }
+
     public boolean isAllowParallelRuns() {
         return systemSettingStore.isAllowParallelRuns();
     }
@@ -262,6 +282,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 workspaceRoot,
                 codingAgent,
                 aiTimeoutSeconds,
+                null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -288,6 +310,38 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 workspaceRoot,
                 codingAgent,
                 aiTimeoutSeconds,
+                null,
+                null,
+                allowParallelRuns,
+                promptLanguage,
+                agentLaunchCommand,
+                agentSettingsJson,
+                agentSettingsJsonEnabled,
+                agentLoginShellEnabled,
+                actorId
+        );
+    }
+
+    public RuntimeSettings updateRuntimeSettings(
+            String workspaceRoot,
+            String codingAgent,
+            int aiTimeoutSeconds,
+            Integer acpIdleTimeoutSeconds,
+            Integer acpMaxLiveProcesses,
+            Boolean allowParallelRuns,
+            String promptLanguage,
+            String agentLaunchCommand,
+            String agentSettingsJson,
+            Boolean agentSettingsJsonEnabled,
+            Boolean agentLoginShellEnabled,
+            String actorId
+    ) {
+        return runtimeSettingsAssembler.updateRuntimeSettings(
+                workspaceRoot,
+                codingAgent,
+                aiTimeoutSeconds,
+                acpIdleTimeoutSeconds,
+                acpMaxLiveProcesses,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -342,6 +396,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String workspaceRoot,
             String codingAgent,
             int aiTimeoutSeconds,
+            int acpIdleTimeoutSeconds,
+            int acpMaxLiveProcesses,
             boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,

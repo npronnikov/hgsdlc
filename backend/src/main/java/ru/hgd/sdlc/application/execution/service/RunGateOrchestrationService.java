@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -44,6 +45,7 @@ public class RunGateOrchestrationService {
     private final GatePayloadBuilder gatePayloadBuilder;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final ObjectMapper objectMapper;
+    private final AcpProcessLifecyclePort acpProcessLifecyclePort;
 
     public RunGateOrchestrationService(
             GateTxService gateTxService,
@@ -55,7 +57,8 @@ public class RunGateOrchestrationService {
             JsonPayloads jsonPayloads,
             GatePayloadBuilder gatePayloadBuilder,
             ExecutionAuditEventRepository auditEventRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            AcpProcessLifecyclePort acpProcessLifecyclePort
     ) {
         this.gateTxService = gateTxService;
         this.nodeExecutionTxService = nodeExecutionTxService;
@@ -67,6 +70,7 @@ public class RunGateOrchestrationService {
         this.gatePayloadBuilder = gatePayloadBuilder;
         this.auditEventRepository = auditEventRepository;
         this.objectMapper = objectMapper;
+        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
     }
 
     public boolean skipOrOpenGate(
@@ -120,6 +124,7 @@ public class RunGateOrchestrationService {
         RunStatus terminalStatus = resolveTerminalStatus(run.getId());
         if (terminalStatus == RunStatus.FAILED) {
             runStateTxService.completeRun(run.getId(), execution.getId(), node.getId(), RunStatus.FAILED);
+            acpProcessLifecyclePort.stop(run.getId(), "run failed at terminal node");
             return false;
         }
         publishPipelineTxService.markRunWaitingPublish(run.getId(), execution.getId(), node.getId());

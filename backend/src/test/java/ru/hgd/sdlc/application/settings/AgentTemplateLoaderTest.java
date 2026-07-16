@@ -6,32 +6,42 @@ import org.junit.jupiter.api.Test;
 class AgentTemplateLoaderTest {
 
     @Test
-    void claudeStreamJsonLaunchCommandEnablesVerboseOutput() {
+    void claudeLaunchCommandStartsAcpServer() {
         AgentTemplateLoader loader = new AgentTemplateLoader();
 
         Assertions.assertEquals(
-                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}",
+                "npx -y @agentclientprotocol/claude-agent-acp",
                 loader.defaultAgentLaunchCommand("claude")
         );
     }
 
     @Test
-    void codexLaunchCommandUsesModelPlaceholderViaEnvVar() {
+    void codexLaunchCommandStartsAcpServer() {
         AgentTemplateLoader loader = new AgentTemplateLoader();
 
         Assertions.assertEquals(
-                "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}",
+                "npx -y @agentclientprotocol/codex-acp",
                 loader.defaultAgentLaunchCommand("codex")
         );
     }
 
     @Test
-    void gigacodeLaunchCommandUsesModelPlaceholder() {
+    void gigacodeLaunchCommandUsesQwenAcpDialect() {
         AgentTemplateLoader loader = new AgentTemplateLoader();
 
         Assertions.assertEquals(
-                "gigacode --model {{MODEL}} -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages",
+                "qwen --acp",
                 loader.defaultAgentLaunchCommand("gigacode")
+        );
+    }
+
+    @Test
+    void qwenLaunchCommandStartsNativeAcpServer() {
+        AgentTemplateLoader loader = new AgentTemplateLoader();
+
+        Assertions.assertEquals(
+                "qwen --acp",
+                loader.defaultAgentLaunchCommand("qwen")
         );
     }
 }

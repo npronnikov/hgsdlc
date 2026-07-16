@@ -1,0 +1,206 @@
+package ru.hgd.sdlc.adapters.plugin.agent.acp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+public class AcpJsonRpcClient implements AutoCloseable {
+    public interface RequestHandler {
+        Object handle(JsonNode params);
+    }
+
+    public interface NotificationHandler {
+        void handle(JsonNode params);
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(AcpJsonRpcClient.class);
+
+    private final Process process;
+    private final ObjectMapper objectMapper;
+    private final BufferedWriter stdin;
+    private final Object writeLock = new Object();
+    private final AtomicLong idSequence = new AtomicLong(1);
+    private final ConcurrentHashMap<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
+    private final Map<String, RequestHandler> requestHandlers;
+    private final Map<String, NotificationHandler> notificationHandlers;
+    private final Thread stdoutThread;
+    private final Thread stderrThread;
+
+    public AcpJsonRpcClient(
+            Process process,
+            ObjectMapper objectMapper,
+            Map<String, RequestHandler> requestHandlers,
+            Map<String, NotificationHandler> notificationHandlers
+    ) {
+        this.process = process;
+        this.objectMapper = objectMapper;
+        this.requestHandlers = requestHandlers == null ? Map.of() : requestHandlers;
+        this.notificationHandlers = notificationHandlers == null ? Map.of() : notificationHandlers;
+        this.stdin = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+        this.stdoutThread = new Thread(this::readStdout, "hgsdlc-acp-stdout-" + process.pid());
+        this.stdoutThread.setDaemon(true);
+        this.stdoutThread.start();
+        this.stderrThread = new Thread(this::drainStderr, "hgsdlc-acp-stderr-" + process.pid());
+        this.stderrThread.setDaemon(true);
+        this.stderrThread.start();
+    }
+
+    public <T> CompletableFuture<T> call(String method, Object params, Class<T> resultType) {
+        long id = idSequence.getAndIncrement();
+        CompletableFuture<JsonNode> future = new CompletableFuture<>();
+        pending.put(id, future);
+        ObjectNode envelope = objectMapper.createObjectNode();
+        envelope.put("jsonrpc", "2.0");
+        envelope.put("id", id);
+        envelope.put("method", method);
+        envelope.set("params", objectMapper.valueToTree(params == null ? Map.of() : params));
+        writeLine(envelope);
+        return future.thenApply(node -> objectMapper.convertValue(node, resultType));
+    }
+
+    public void notify(String method, Object params) {
+        ObjectNode envelope = objectMapper.createObjectNode();
+        envelope.put("jsonrpc", "2.0");
+        envelope.put("method", method);
+        envelope.set("params", objectMapper.valueToTree(params == null ? Map.of() : params));
+        writeLine(envelope);
+    }
+
+    public boolean isAlive() {
+        return process.isAlive();
+    }
+
+    private void writeLine(ObjectNode envelope) {
+        synchronized (writeLock) {
+            try {
+                stdin.write(objectMapper.writeValueAsString(envelope));
+                stdin.write('\n');
+                stdin.flush();
+            } catch (IOException ex) {
+                throw new AcpRuntimeException("ACP_IO_FAILED", "Failed to write ACP request: " + ex.getMessage());
+            }
+        }
+    }
+
+    private void readStdout() {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isBlank()) {
+                    continue;
+                }
+                try {
+                    dispatch(objectMapper.readTree(line));
+                } catch (Exception ex) {
+                    log.warn("Failed to dispatch ACP JSON-RPC line: {}", line, ex);
+                }
+            }
+        } catch (IOException ex) {
+            log.warn("ACP stdout closed: {}", ex.getMessage());
+        } finally {
+            AcpRuntimeException closed = new AcpRuntimeException(
+                    "ACP_PROCESS_TERMINATED",
+                    "ACP process terminated before responding"
+            );
+            pending.values().forEach(future -> future.completeExceptionally(closed));
+            pending.clear();
+        }
+    }
+
+    private void drainStderr() {
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                log.debug("[acp stderr] {}", line);
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void dispatch(JsonNode node) {
+        JsonNode id = node.get("id");
+        String method = node.path("method").isMissingNode() || node.path("method").isNull()
+                ? null
+                : node.path("method").asText();
+        if (method != null && id != null) {
+            handleIncomingRequest(id, method, node.get("params"));
+            return;
+        }
+        if (method != null) {
+            NotificationHandler handler = notificationHandlers.get(method);
+            if (handler != null) {
+                handler.handle(node.get("params"));
+            }
+            return;
+        }
+        if (id != null) {
+            handleResponse(id, node);
+        }
+    }
+
+    private void handleIncomingRequest(JsonNode id, String method, JsonNode params) {
+        ObjectNode response = objectMapper.createObjectNode();
+        response.put("jsonrpc", "2.0");
+        response.set("id", id);
+        RequestHandler handler = requestHandlers.get(method);
+        if (handler == null) {
+            ObjectNode error = objectMapper.createObjectNode();
+            error.put("code", -32601);
+            error.put("message", "Method not found: " + method);
+            response.set("error", error);
+        } else {
+            try {
+                response.set("result", objectMapper.valueToTree(handler.handle(params)));
+            } catch (Exception ex) {
+                ObjectNode error = objectMapper.createObjectNode();
+                error.put("code", -32603);
+                error.put("message", ex.getMessage());
+                response.set("error", error);
+            }
+        }
+        writeLine(response);
+    }
+
+    private void handleResponse(JsonNode id, JsonNode node) {
+        CompletableFuture<JsonNode> future = pending.remove(id.asLong());
+        if (future == null) {
+            return;
+        }
+        if (node.has("error")) {
+            JsonNode error = node.path("error");
+            future.completeExceptionally(new AcpRuntimeException(
+                    "ACP_REQUEST_FAILED",
+                    "ACP agent error " + error.path("code").asInt() + ": " + error.path("message").asText()
+            ));
+        } else {
+            future.complete(node.get("result"));
+        }
+    }
+
+    @Override
+    public void close() {
+        try {
+            stdin.close();
+        } catch (IOException ignored) {
+        }
+        process.destroy();
+        stdoutThread.interrupt();
+        stderrThread.interrupt();
+    }
+}

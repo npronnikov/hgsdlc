@@ -56,6 +56,8 @@ public class RuntimeSettingsAssembler {
                 strOr(all, SettingsService.WORKSPACE_ROOT_KEY, "/tmp/workspace"),
                 codingAgent,
                 intOr(all, SettingsService.AI_TIMEOUT_SECONDS_KEY, 900),
+                intOr(all, SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, 1800),
+                intOr(all, SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, 4),
                 boolOr(all, SettingsService.ALLOW_PARALLEL_RUNS_KEY, false),
                 promptLanguage(all),
                 launchCommand,
@@ -120,6 +122,8 @@ public class RuntimeSettingsAssembler {
             String workspaceRoot,
             String codingAgent,
             int aiTimeoutSeconds,
+            Integer acpIdleTimeoutSeconds,
+            Integer acpMaxLiveProcesses,
             Boolean allowParallelRuns,
             String promptLanguage,
             String agentLaunchCommand,
@@ -131,6 +135,16 @@ public class RuntimeSettingsAssembler {
         SystemSetting workspaceSetting = systemSettingStore.updateWorkspaceRoot(workspaceRoot, actorId);
         SystemSetting codingAgentSetting = systemSettingStore.updateRuntimeCodingAgent(codingAgent, actorId);
         SystemSetting aiTimeoutSetting = systemSettingStore.updateAiTimeoutSeconds(aiTimeoutSeconds, actorId);
+        int normalizedAcpIdleTimeoutSeconds = acpIdleTimeoutSeconds != null
+                ? acpIdleTimeoutSeconds
+                : systemSettingStore.getAcpIdleTimeoutSeconds();
+        SystemSetting acpIdleTimeoutSetting = systemSettingStore.updateAcpIdleTimeoutSeconds(
+                normalizedAcpIdleTimeoutSeconds, actorId);
+        int normalizedAcpMaxLiveProcesses = acpMaxLiveProcesses != null
+                ? acpMaxLiveProcesses
+                : systemSettingStore.getAcpMaxLiveProcesses();
+        SystemSetting acpMaxLiveProcessesSetting = systemSettingStore.updateAcpMaxLiveProcesses(
+                normalizedAcpMaxLiveProcesses, actorId);
         boolean normalizedAllowParallelRuns = allowParallelRuns != null
                 ? allowParallelRuns
                 : systemSettingStore.isAllowParallelRuns();
@@ -160,6 +174,7 @@ public class RuntimeSettingsAssembler {
 
         systemSettingStore.latestOf(
                 workspaceSetting, codingAgentSetting, aiTimeoutSetting,
+                acpIdleTimeoutSetting, acpMaxLiveProcessesSetting,
                 allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
                 settingsJsonSetting, settingsJsonEnabledSetting,
                 loginShellEnabledSetting

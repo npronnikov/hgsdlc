@@ -43,6 +43,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final WorkspacePort workspacePort;
     private final RunCodeViewService runCodeViewService;
     private final AuthorizationService authorizationService;
+    private final AcpRuntimeStatusPort acpRuntimeStatusPort;
 
     public RuntimeQueryService(
             ExecutionRunRepository runRepository,
@@ -55,7 +56,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             NodeLogService nodeLogService,
             WorkspacePort workspacePort,
             RunCodeViewService runCodeViewService,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            AcpRuntimeStatusPort acpRuntimeStatusPort
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -68,6 +70,13 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         this.workspacePort = workspacePort;
         this.runCodeViewService = runCodeViewService;
         this.authorizationService = authorizationService;
+        this.acpRuntimeStatusPort = acpRuntimeStatusPort;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AcpRuntimeStatusSnapshot getAcpProcessesStatus() {
+        return acpRuntimeStatusPort.snapshot();
     }
 
     @Transactional(readOnly = true)

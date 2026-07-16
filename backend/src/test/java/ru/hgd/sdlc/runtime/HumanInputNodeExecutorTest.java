@@ -144,7 +144,8 @@ class HumanInputNodeExecutorTest {
                 jsonPayloads,
                 gatePayloadBuilder,
                 auditEventRepository,
-                objectMapper
+                objectMapper,
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class)
         );
     }
 }

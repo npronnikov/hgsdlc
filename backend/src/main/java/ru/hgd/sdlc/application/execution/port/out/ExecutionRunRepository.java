@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
 import org.springframework.data.domain.Pageable;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
@@ -52,6 +53,8 @@ public interface ExecutionRunRepository {
     );
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
+
+    List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);
 
     List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
 

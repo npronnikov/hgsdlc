@@ -4,6 +4,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
@@ -117,6 +118,8 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     );
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
+
+    List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);
 
     List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt);
 

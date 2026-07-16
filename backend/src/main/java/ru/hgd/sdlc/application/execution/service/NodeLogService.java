@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.log.AgentLogParser;
+import ru.hgd.sdlc.application.execution.log.AcpAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.ClaudeAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.CodexAgentLogParser;
 import ru.hgd.sdlc.application.execution.log.GigacodeAgentLogParser;
@@ -39,6 +40,7 @@ public class NodeLogService {
     private final RunWorkspacePaths runWorkspacePaths;
     private final ObjectMapper objectMapper;
     private final WorkspacePort workspacePort;
+    private final AcpAgentLogParser acpAgentLogParser;
     private final List<AgentLogParser> agentLogParsers;
     private final AgentLogParser qwenAgentLogParser;
 
@@ -54,6 +56,7 @@ public class NodeLogService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.objectMapper = objectMapper;
         this.workspacePort = workspacePort;
+        this.acpAgentLogParser = new AcpAgentLogParser(objectMapper);
         this.qwenAgentLogParser = new QwenAgentLogParser(objectMapper);
         this.agentLogParsers = List.of(
                 new ClaudeAgentLogParser(objectMapper),
@@ -120,7 +123,10 @@ public class NodeLogService {
                 return new NodeLogResult("", chunk.normalizedOffset(), running);
             }
             String rawChunk = new String(chunk.data(), 0, consumedBytes, StandardCharsets.UTF_8);
-            String content = resolveParser(resolveCodingAgent(run)).parseChunk(rawChunk);
+            AgentLogParser parser = acpAgentLogParser.looksLikeAcp(rawChunk)
+                    ? acpAgentLogParser
+                    : resolveParser(resolveCodingAgent(run));
+            String content = parser.parseChunk(rawChunk);
             return new NodeLogResult(content, chunk.normalizedOffset() + consumedBytes, running);
         } catch (IOException ex) {
             log.warn("Failed to read AI node log at {}: {}", logPath, ex.getMessage());

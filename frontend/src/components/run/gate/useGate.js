@@ -55,6 +55,7 @@ export function useGate({ runId, gateId, onResolved }) {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatHistory, setChatHistory] = useState([]);
   const [chatInput, setChatInput] = useState('');
+  const [chatModel, setChatModel] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const chatBottomRef = useRef(null);
   const [reworkRequests, setReworkRequests] = useState([]);
@@ -332,7 +333,10 @@ export function useGate({ runId, gateId, onResolved }) {
     try {
       const data = await apiRequest(`/gates/${gateId}/ask`, {
         method: 'POST',
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({
+          question,
+          ...(chatModel ? { model: chatModel } : {}),
+        }),
       });
       setChatHistory((prev) => [...prev, { id: `tmp-agent-${Date.now()}`, role: 'agent', content: data.answer }]);
     } catch (err) {
@@ -705,6 +709,8 @@ export function useGate({ runId, gateId, onResolved }) {
     chatHistory,
     chatInput,
     setChatInput,
+    chatModel,
+    setChatModel,
     chatLoading,
     openChat,
     sendChatMessage,

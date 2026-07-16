@@ -121,6 +121,73 @@ class NodeLogServicePortTest {
     }
 
     @Test
+    void parsesAcpNdjsonBeforeLegacyAgentParser() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID nodeExecutionId = UUID.randomUUID();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        NodeLogService service = new NodeLogService(
+                runRepository,
+                nodeExecutionRepository,
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                new ObjectMapper(),
+                workspacePort
+        );
+
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot("/tmp/runtime-" + runId)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\"}")
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(nodeExecutionId)
+                .runId(runId)
+                .nodeId("ai-node")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .startedAt(Instant.now())
+                .finishedAt(Instant.now())
+                .build();
+        Path logPath = Path.of(run.getWorkspaceRoot())
+                .resolve(".hgsdlc")
+                .resolve("nodes")
+                .resolve("ai-node")
+                .resolve("attempt-1")
+                .resolve("agent.stdout.log");
+
+        String jsonLines = """
+                {"type":"agent_thought_chunk","data":"checking files"}
+                {"type":"agent_message_chunk","data":"Hello "}
+                {"type":"agent_message_chunk","data":"world"}
+                {"type":"tool_call","data":{"tool_call_id":"tool-1","title":"rg","kind":"search","status":"started"}}
+                {"type":"tool_call_update","data":{"tool_call_id":"tool-1","status":"completed"}}
+                {"type":"done","data":"end_turn"}
+                """;
+        byte[] bytes = jsonLines.getBytes(StandardCharsets.UTF_8);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(execution));
+        Mockito.when(workspacePort.exists(logPath)).thenReturn(true);
+        Mockito.when(workspacePort.readChunk(logPath, 0L, 256 * 1024))
+                .thenReturn(new WorkspacePort.ReadChunkResult(0L, bytes.length, bytes, bytes.length));
+
+        NodeLogResult result = service.readNodeLog(runId, nodeExecutionId, 0L);
+
+        Assertions.assertEquals("""
+                [thought] checking files
+                Hello world
+                [tool] rg - started
+                [tool] tool-1 - completed
+                [done] end_turn
+                """, result.content());
+        Assertions.assertEquals(bytes.length, result.offset());
+        Assertions.assertFalse(result.running());
+    }
+
+    @Test
     void parsesCodexAiChunkWithoutToolUseViaWorkspacePort() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID nodeExecutionId = UUID.randomUUID();

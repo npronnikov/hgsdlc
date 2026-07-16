@@ -1,0 +1,259 @@
+package ru.hgd.sdlc.adapters.plugin.agent.acp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.annotation.PreDestroy;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Component
+public class AcpProcessManager implements AcpProcessLifecyclePort {
+    private final SettingsService settingsService;
+    private final RunWorkspacePaths runWorkspacePaths;
+    private final ExecutionRunRepository runRepository;
+    private final ObjectMapper objectMapper;
+    private final ConcurrentHashMap<UUID, AcpRunProcess> processes = new ConcurrentHashMap<>();
+
+    public AcpProcessManager(
+            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
+            ExecutionRunRepository runRepository,
+            ObjectMapper objectMapper
+    ) {
+        this.settingsService = settingsService;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.runRepository = runRepository;
+        this.objectMapper = objectMapper;
+    }
+
+    public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
+        AcpRunProcess existing = processes.get(run.getId());
+        if (existing != null && existing.process().isAlive()) {
+            existing.mark(AcpProcessStatus.IDLE, Instant.now());
+            persistProcessState(run.getId(), existing, AcpProcessStatus.IDLE, existing.process().pid());
+            return existing;
+        }
+        processes.remove(run.getId());
+        int maxLive = settingsService.getAcpMaxLiveProcesses();
+        int live = liveCount();
+        if (live >= maxLive) {
+            throw new AcpProcessLimitReachedException(
+                    "ACP process limit reached",
+                    Map.of(
+                            "max_live_processes", maxLive,
+                            "live_processes", live,
+                            "run_id", run.getId().toString(),
+                            "coding_agent", codingAgent
+                    )
+            );
+        }
+
+        String command = settingsService.getRuntimeAgentLaunchCommand(codingAgent);
+        Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(workspaceRoot);
+            ProcessBuilder builder = new ProcessBuilder("bash", "-lc", command);
+            builder.directory(workspaceRoot.toFile());
+            builder.environment().put("HGSDLC_ACP_RUN_ID", run.getId().toString());
+            builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
+            Process process = builder.start();
+            AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
+            connection.initialize();
+            Instant now = Instant.now();
+            AcpRunProcess runProcess = new AcpRunProcess(
+                    run.getId(),
+                    TextUtil.normalize(codingAgent),
+                    command,
+                    process,
+                    connection,
+                    workspaceRoot,
+                    now,
+                    new AcpRunProcess.State(AcpProcessStatus.IDLE, now)
+            );
+            processes.put(run.getId(), runProcess);
+            writeProcessMarker(runProcess);
+            persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, process.pid());
+            return runProcess;
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());
+        } catch (RuntimeException ex) {
+            throw ex instanceof AcpRuntimeException
+                    ? ex
+                    : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
+        }
+    }
+
+    @Override
+    public void ensureProcess(RunEntity run, String codingAgent) {
+        ensureRunProcess(run, codingAgent);
+    }
+
+    @Override
+    public synchronized void stop(UUID runId, String reason) {
+        AcpRunProcess process = processes.remove(runId);
+        if (process != null) {
+            destroy(process);
+            persistStopped(runId, AcpProcessStatus.STOPPED);
+            markProcessMarkerStopped(process, AcpProcessStatus.STOPPED, reason);
+        }
+    }
+
+    @Override
+    public synchronized void suspendIdle(UUID runId) {
+        AcpRunProcess process = processes.remove(runId);
+        if (process != null) {
+            destroy(process);
+            persistStopped(runId, AcpProcessStatus.SUSPENDED);
+            markProcessMarkerStopped(process, AcpProcessStatus.SUSPENDED, "idle timeout");
+        }
+    }
+
+    @Override
+    public void cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command) {
+        if (pid == null) {
+            persistStopped(runId, AcpProcessStatus.SUSPENDED);
+            return;
+        }
+        ProcessHandle.of(pid).ifPresent(handle -> {
+            handle.descendants()
+                    .sorted(Comparator.comparing(ProcessHandle::pid).reversed())
+                    .forEach(ProcessHandle::destroy);
+            handle.destroy();
+        });
+        persistStopped(runId, AcpProcessStatus.SUSPENDED);
+    }
+
+    public AcpRuntimeStatusSnapshot snapshot() {
+        List<AcpRuntimeStatusSnapshot.ProcessSnapshot> processSnapshots = processes.values().stream()
+                .filter(process -> process.process().isAlive())
+                .map(process -> new AcpRuntimeStatusSnapshot.ProcessSnapshot(
+                        process.runId(),
+                        process.codingAgent(),
+                        process.command(),
+                        process.status().name().toLowerCase()
+                ))
+                .toList();
+        Map<String, Integer> byAgent = new LinkedHashMap<>();
+        for (AcpRuntimeStatusSnapshot.ProcessSnapshot process : processSnapshots) {
+            byAgent.merge(process.codingAgent(), 1, Integer::sum);
+        }
+        return new AcpRuntimeStatusSnapshot(
+                settingsService.getAcpMaxLiveProcesses(),
+                processSnapshots.size(),
+                byAgent,
+                processSnapshots
+        );
+    }
+
+    synchronized List<AcpRunProcess> liveProcesses() {
+        return processes.values().stream()
+                .filter(process -> process.process().isAlive())
+                .toList();
+    }
+
+    synchronized void markStatus(UUID runId, AcpProcessStatus status) {
+        AcpRunProcess process = processes.get(runId);
+        if (process == null || !process.process().isAlive()) {
+            return;
+        }
+        process.mark(status, Instant.now());
+        persistProcessState(runId, process, status, process.process().pid());
+    }
+
+    private int liveCount() {
+        return (int) processes.values().stream()
+                .filter(process -> process.process().isAlive())
+                .count();
+    }
+
+    private void persistProcessState(UUID runId, AcpRunProcess process, AcpProcessStatus status, Long pid) {
+        runRepository.findById(runId).ifPresent(run -> {
+            run.setAcpProcessStatus(status);
+            run.setAcpProcessStartedAt(process.startedAt());
+            run.setAcpProcessLastSeenAt(process.lastSeenAt());
+            run.setAcpProcessCommand(process.command());
+            run.setAcpProcessPid(pid);
+            runRepository.save(run);
+        });
+    }
+
+    private void persistStopped(UUID runId, AcpProcessStatus status) {
+        runRepository.findById(runId).ifPresent(run -> {
+            run.setAcpProcessStatus(status);
+            run.setAcpProcessLastSeenAt(Instant.now());
+            run.setAcpProcessPid(null);
+            runRepository.save(run);
+        });
+    }
+
+    private void writeProcessMarker(AcpRunProcess process) throws IOException {
+        Path marker = process.workspaceRoot().resolve(".hgsdlc").resolve("acp").resolve("process.json");
+        Files.createDirectories(marker.getParent());
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("run_id", process.runId().toString());
+        node.put("pid", process.process().pid());
+        node.put("command", process.command());
+        node.put("started_at", process.startedAt().toString());
+        node.put("backend_pid", ProcessHandle.current().pid());
+        Files.writeString(marker, objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(node));
+    }
+
+    private void markProcessMarkerStopped(AcpRunProcess process, AcpProcessStatus status, String reason) {
+        Path marker = process.workspaceRoot().resolve(".hgsdlc").resolve("acp").resolve("process.json");
+        try {
+            ObjectNode node = Files.exists(marker)
+                    ? (ObjectNode) objectMapper.readTree(marker.toFile())
+                    : objectMapper.createObjectNode();
+            node.put("status", status.name().toLowerCase());
+            node.put("stopped_at", Instant.now().toString());
+            node.put("stop_reason", reason);
+            Files.writeString(marker, objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(node));
+        } catch (IOException | ClassCastException ignored) {
+        }
+    }
+
+    private void destroy(AcpRunProcess process) {
+        process.connection().close();
+        process.process().descendants()
+                .sorted(Comparator.comparing(ProcessHandle::pid).reversed())
+                .forEach(ProcessHandle::destroy);
+        process.process().destroy();
+        try {
+            if (!process.process().waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.process().descendants().forEach(ProcessHandle::destroyForcibly);
+                process.process().destroyForcibly();
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            process.process().destroyForcibly();
+        }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        List<UUID> runIds = List.copyOf(processes.keySet());
+        for (UUID runId : runIds) {
+            stop(runId, "backend shutdown");
+        }
+    }
+}

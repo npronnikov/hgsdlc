@@ -1,11 +1,14 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
@@ -31,17 +34,20 @@ public class RuntimeController {
     private final ExecutionQueryUseCase executionQueryUseCase;
     private final RuntimeRestMapper mapper;
     private final AuthorizationService authorizationService;
+    private final ObjectMapper objectMapper;
 
     public RuntimeController(
             ExecutionCommandUseCase executionCommandUseCase,
             ExecutionQueryUseCase executionQueryUseCase,
             RuntimeRestMapper mapper,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ObjectMapper objectMapper
     ) {
         this.executionCommandUseCase = executionCommandUseCase;
         this.executionQueryUseCase = executionQueryUseCase;
         this.mapper = mapper;
         this.authorizationService = authorizationService;
+        this.objectMapper = objectMapper;
     }
 
     @PostMapping("/runs")
@@ -100,6 +106,15 @@ public class RuntimeController {
                         mapper.toPurgeRunsBeforeCommand(request, user == null ? "system" : user.getUsername())
                 )
         );
+    }
+
+    @GetMapping("/runtime/acp/processes")
+    public AcpRuntimeStatusResponse getAcpProcessesStatus(@AuthenticationPrincipal User user) {
+        authorizationService.requirePlatformOperator(
+                user,
+                "ACP runtime status is available only to platform operators"
+        );
+        return mapper.toAcpRuntimeStatusResponse(executionQueryUseCase.getAcpProcessesStatus());
     }
 
     @GetMapping("/runs/debug")
@@ -319,8 +334,32 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireGateRespond(gateId, user);
-        GateAskResult result = executionCommandUseCase.askGate(gateId, request.question(), request.selectedDiff());
+        GateAskResult result = executionCommandUseCase.askGate(gateId, request.question(), request.selectedDiff(), request.model());
         return mapper.toAskResponse(result);
+    }
+
+    @PostMapping(value = "/gates/{gateId}/ask/stream", produces = "application/x-ndjson")
+    public StreamingResponseBody askGateStream(
+            @PathVariable UUID gateId,
+            @RequestBody GateAskRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireGateRespond(gateId, user);
+        return outputStream -> executionCommandUseCase.streamGateAsk(
+                gateId,
+                request.question(),
+                request.selectedDiff(),
+                request.model(),
+                event -> {
+                    try {
+                        outputStream.write(objectMapper.writeValueAsBytes(event));
+                        outputStream.write('\n');
+                        outputStream.flush();
+                    } catch (java.io.IOException ex) {
+                        throw new RuntimeException(ex);
+                    }
+                }
+        );
     }
 
     @GetMapping("/runs/{runId}/audit")
@@ -611,6 +650,20 @@ public class RuntimeController {
             @JsonProperty("workspace_directory_count") int workspaceDirectoryCount
     ) {}
 
+    public record AcpRuntimeStatusResponse(
+            @JsonProperty("max_live_processes") int maxLiveProcesses,
+            @JsonProperty("live_processes") int liveProcesses,
+            @JsonProperty("by_agent") Map<String, Integer> byAgent,
+            @JsonProperty("processes") List<AcpRuntimeProcessResponse> processes
+    ) {}
+
+    public record AcpRuntimeProcessResponse(
+            @JsonProperty("run_id") UUID runId,
+            @JsonProperty("coding_agent") String codingAgent,
+            @JsonProperty("command") String command,
+            @JsonProperty("status") String status
+    ) {}
+
     public record RunResponse(
             @JsonProperty("run_id") UUID runId,
             @JsonProperty("project_id") UUID projectId,
@@ -625,6 +678,11 @@ public class RuntimeController {
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("run_session_id") String runSessionId,
+            @JsonProperty("acp_process_status") String acpProcessStatus,
+            @JsonProperty("acp_process_started_at") Instant acpProcessStartedAt,
+            @JsonProperty("acp_process_last_seen_at") Instant acpProcessLastSeenAt,
+            @JsonProperty("acp_process_command") String acpProcessCommand,
+            @JsonProperty("acp_process_pid") Long acpProcessPid,
             @JsonProperty("status") String status,
             @JsonProperty("current_node_id") String currentNodeId,
             @JsonProperty("feature_request") String featureRequest,
@@ -684,6 +742,11 @@ public class RuntimeController {
                     run.getFlowCanonicalName(),
                     run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
                     run.getRunSessionId(),
+                    run.getAcpProcessStatus() == null ? null : run.getAcpProcessStatus().name().toLowerCase(),
+                    run.getAcpProcessStartedAt(),
+                    run.getAcpProcessLastSeenAt(),
+                    run.getAcpProcessCommand(),
+                    run.getAcpProcessPid(),
                     run.getStatus().name().toLowerCase(),
                     run.getCurrentNodeId(),
                     run.getFeatureRequest(),
@@ -749,6 +812,8 @@ public class RuntimeController {
             @JsonProperty("checkpoint_ref") String checkpointRef,
             @JsonProperty("pre_attempt_created_at") Instant preAttemptCreatedAt,
             @JsonProperty("agent_session_id") String agentSessionId,
+            @JsonProperty("requested_model") String requestedModel,
+            @JsonProperty("effective_model") String effectiveModel,
             @JsonProperty("step_summary_json") String stepSummaryJson,
             @JsonProperty("token_usage") Object tokenUsage,
             @JsonProperty("resource_version") long resourceVersion
@@ -769,6 +834,8 @@ public class RuntimeController {
                     execution.getCheckpointRef(),
                     execution.getPreAttemptCreatedAt(),
                     execution.getAgentSessionId(),
+                    execution.getRequestedModel(),
+                    execution.getEffectiveModel(),
                     execution.getStepSummaryJson(),
                     tokenUsage,
                     execution.getResourceVersion()
@@ -1044,7 +1111,8 @@ public class RuntimeController {
 
     public record GateAskRequest(
             @JsonProperty("question") String question,
-            @JsonProperty("selected_diff") String selectedDiff
+            @JsonProperty("selected_diff") String selectedDiff,
+            @JsonProperty("model") String model
     ) {}
 
     public record AskResponse(

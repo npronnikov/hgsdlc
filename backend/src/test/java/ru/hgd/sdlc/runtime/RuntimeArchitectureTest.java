@@ -75,6 +75,17 @@ class RuntimeArchitectureTest {
     }
 
     @Test
+    void runtimeControllerMustNotDependOnAcpAdapterImplementations() {
+        noClasses()
+                .that()
+                .haveSimpleName("RuntimeController")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("..adapters.plugin.agent.acp..")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
     void querySideMustNotDependOnCommandPackage() {
         noClasses()
                 .that()

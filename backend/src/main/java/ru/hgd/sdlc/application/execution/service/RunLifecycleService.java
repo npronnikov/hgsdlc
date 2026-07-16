@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -77,6 +78,7 @@ public class RunLifecycleService {
     private final RunRepositorySelectionService runRepositorySelectionService;
     private final MultirepoFlowPathService multirepoFlowPathService;
     private final RunRepositoryRepository runRepositoryRepository;
+    private final AcpProcessLifecyclePort acpProcessLifecyclePort;
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -104,7 +106,8 @@ public class RunLifecycleService {
             AuthorizationService authorizationService,
             RunRepositorySelectionService runRepositorySelectionService,
             MultirepoFlowPathService multirepoFlowPathService,
-            RunRepositoryRepository runRepositoryRepository
+            RunRepositoryRepository runRepositoryRepository,
+            AcpProcessLifecyclePort acpProcessLifecyclePort
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -132,6 +135,7 @@ public class RunLifecycleService {
         this.runRepositorySelectionService = runRepositorySelectionService;
         this.multirepoFlowPathService = multirepoFlowPathService;
         this.runRepositoryRepository = runRepositoryRepository;
+        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -211,11 +215,7 @@ public class RunLifecycleService {
 
         UUID runId = UUID.randomUUID();
         AiSessionMode aiSessionMode = createRunValidator.resolveAiSessionMode(command.aiSessionMode());
-        if (aiSessionMode == AiSessionMode.SHARED_RUN_SESSION
-                && "codex".equals(TextUtil.normalize(flowVersion.getCodingAgent()))) {
-            throw new ValidationException("shared_run_session is not supported for codex; use isolated_attempt_sessions");
-        }
-        String runSessionId = aiSessionMode == AiSessionMode.SHARED_RUN_SESSION ? UUID.randomUUID().toString() : null;
+        String runSessionId = null;
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         createRunValidator.validatePublishModeAvailability(publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
@@ -366,7 +366,11 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity cancelRun(UUID runId, User user) {
-        return runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
+        RunEntity run = runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
+        if (run.getStatus() == RunStatus.CANCELLED) {
+            acpProcessLifecyclePort.stop(runId, "run cancelled");
+        }
+        return run;
     }
 
     private static final Set<String> RETRYABLE_NODE_ERROR_CODES = Set.of(
@@ -424,6 +428,7 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void recoverActiveRuns() {
+        cleanupRecordedAcpProcesses();
         List<RunEntity> activeRuns = runRepository.findByStatusInOrderByCreatedAtAsc(
                 List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
         );
@@ -434,6 +439,32 @@ public class RunLifecycleService {
                 runPublishService.markInterruptedPublishFailed(run.getId());
             }
         }
+    }
+
+    private void cleanupRecordedAcpProcesses() {
+        List<RunEntity> runs = Optional.ofNullable(runRepository.findByAcpProcessStatusInAndAcpProcessPidIsNotNull(
+                List.of(AcpProcessStatus.ACTIVE, AcpProcessStatus.IDLE)
+        )).orElse(List.of());
+        for (RunEntity run : runs) {
+            acpProcessLifecyclePort.cleanupOrphan(
+                    run.getId(),
+                    run.getAcpProcessPid(),
+                    run.getAcpProcessStartedAt(),
+                    run.getAcpProcessCommand()
+            );
+            run.setAcpProcessPid(null);
+            run.setAcpProcessStatus(isTerminal(run.getStatus())
+                    ? AcpProcessStatus.STOPPED
+                    : AcpProcessStatus.SUSPENDED);
+            runRepository.save(run);
+        }
+    }
+
+    private boolean isTerminal(RunStatus status) {
+        return status == RunStatus.COMPLETED
+                || status == RunStatus.FAILED
+                || status == RunStatus.CANCELLED
+                || status == RunStatus.CRASHED;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

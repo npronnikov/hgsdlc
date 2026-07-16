@@ -136,6 +136,27 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void acpProcessStatusReturnsSnapshotForPlatformOperator() throws Exception {
+        mockMvc.perform(get("/api/runtime/acp/processes")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.max_live_processes").value(4))
+                .andExpect(jsonPath("$.data.live_processes").value(0))
+                .andExpect(jsonPath("$.data.by_agent").isMap())
+                .andExpect(jsonPath("$.data.processes").isArray());
+    }
+
+    @Test
+    void acpProcessStatusRejectsNonPlatformUser() throws Exception {
+        var team = createTeam("acp-status");
+        String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
+
+        mockMvc.perform(get("/api/runtime/acp/processes")
+                        .header("Authorization", "Bearer " + teamToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void getRunReturnsOwningTeamMetadata() throws Exception {
         var team = createTeam("run-team");
         Project ownProject = createProject(projectRepoUrl(project), team.getId());

@@ -41,10 +41,10 @@ const HOOK_NAME_RULES = [
 
 function defaultAgentLaunchCommand(agent) {
   const n = String(agent || '').trim().toLowerCase();
-  if (n === 'claude') return 'claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}';
-  if (n === 'gigacode') return 'gigacode --model {{MODEL}} -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages';
-  if (n === 'codex') return 'CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}';
-  return 'qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}';
+  if (n === 'claude') return 'npx -y @agentclientprotocol/claude-agent-acp';
+  if (n === 'gigacode') return 'qwen --acp';
+  if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
+  return 'qwen --acp';
 }
 
 function defaultAgentSettingsJsonTemplate(agent) {
@@ -867,6 +867,7 @@ export default function Settings() {
   const [commandAgent, setCommandAgent] = useState(null);
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState(defaultAgentSettingsJsonTemplate('qwen'));
   const [codingAgentValue, setCodingAgentValue] = useState('qwen');
+  const [acpStatus, setAcpStatus] = useState(null);
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
   const selectedScmProvider = Form.useWatch('scm_provider', form);
@@ -876,6 +877,7 @@ export default function Settings() {
     setLoading(true);
     try {
       const data = await apiRequest('/settings/runtime');
+      apiRequest('/runtime/acp/processes').then(setAcpStatus).catch(() => setAcpStatus(null));
       const providers = Array.isArray(data?.scm_providers) ? data.scm_providers : [];
       const selectedProvider = providers.find((provider) => provider.value === data?.scm_provider)
         || providers.find((provider) => provider.default_provider)
@@ -885,6 +887,8 @@ export default function Settings() {
         workspace_root: data?.workspace_root || '/tmp/workspace',
         coding_agent: data?.coding_agent || 'qwen',
         ai_timeout_seconds: data?.ai_timeout_seconds ?? 900,
+        acp_idle_timeout_seconds: data?.acp_idle_timeout_seconds ?? 1800,
+        acp_max_live_processes: data?.acp_max_live_processes ?? 4,
         allow_parallel_runs: Boolean(data?.allow_parallel_runs),
         prompt_language: data?.prompt_language || 'en',
         agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(data?.coding_agent || 'qwen'),
@@ -913,6 +917,8 @@ export default function Settings() {
         workspace_root: '/tmp/workspace',
         coding_agent: 'qwen',
         ai_timeout_seconds: 900,
+        acp_idle_timeout_seconds: 1800,
+        acp_max_live_processes: 4,
         allow_parallel_runs: false,
         prompt_language: 'en',
         agent_launch_command: defaultAgentLaunchCommand('qwen'),
@@ -984,6 +990,8 @@ export default function Settings() {
             workspace_root: values.workspace_root,
             coding_agent: agent,
             ai_timeout_seconds: values.ai_timeout_seconds,
+            acp_idle_timeout_seconds: values.acp_idle_timeout_seconds,
+            acp_max_live_processes: values.acp_max_live_processes,
             allow_parallel_runs: values.allow_parallel_runs ?? false,
             prompt_language: values.prompt_language,
             agent_launch_command: values.agent_launch_command ?? defaultAgentLaunchCommand(agent),
@@ -1147,6 +1155,21 @@ export default function Settings() {
                         <InputNumber min={10} max={14400} style={{ width: 120 }} placeholder="900" />
                       </Form.Item>
                     </SettingRow>
+                    <SettingRow label="ACP idle timeout" hint="Seconds to keep an idle ACP process alive while a run waits at a human gate">
+                      <Form.Item name="acp_idle_timeout_seconds" noStyle>
+                        <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="1800" />
+                      </Form.Item>
+                    </SettingRow>
+                    <SettingRow label="ACP live process limit" hint="Maximum live ACP server processes in this backend JVM">
+                      <Space size={10}>
+                        <Form.Item name="acp_max_live_processes" noStyle>
+                          <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
+                        </Form.Item>
+                        <Tag color={acpStatus ? 'processing' : 'default'}>
+                          {acpStatus ? `${acpStatus.live_processes}/${acpStatus.max_live_processes} live` : 'status unavailable'}
+                        </Tag>
+                      </Space>
+                    </SettingRow>
                     <SettingRow label="Allow parallel runs" hint="If enabled, multiple runs can execute simultaneously (may cause merge conflicts)">
                       <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
                         <Switch checkedChildren="On" unCheckedChildren="Off" />
@@ -1185,7 +1208,7 @@ export default function Settings() {
                           </SettingRow>
                           <SettingRowExpanded
                             label="Launch command"
-                            hint="Placeholders: {{PROMPT}}, {{PROMPT_FILE}}"
+                            hint="ACP server command; prompt and model are sent through ACP, not shell placeholders"
                           >
                             <Form.Item name="agent_launch_command" noStyle trigger="onChange" getValueFromEvent={(v) => v ?? ''} getValueProps={(v) => ({ value: v ?? '' })}>
                               <Editor height="90px" language="shell" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly: isReadOnlySettings }} />

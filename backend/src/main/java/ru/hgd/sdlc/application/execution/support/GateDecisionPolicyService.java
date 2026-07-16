@@ -107,16 +107,10 @@ public class GateDecisionPolicyService {
 
         boolean keepChanges = Boolean.TRUE.equals(command.keepChanges());
         String effectiveMode = keepChanges ? "keep" : "discard";
-        String codingAgent = TextUtil.normalize(flowModel.getCodingAgent());
-        boolean codexAgent = "codex".equals(codingAgent);
-
         String sessionPolicyRaw = TextUtil.trimToNull(command.sessionPolicy());
         ReworkSessionPolicy sessionPolicyEffective;
         boolean sharedSessionMode = run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION;
         if (sharedSessionMode) {
-            if (codexAgent) {
-                throw new ValidationException("shared_run_session is not supported for codex; use isolated_attempt_sessions");
-            }
             if (sessionPolicyRaw != null) {
                 ReworkSessionPolicy requested = parseSessionPolicy(sessionPolicyRaw);
                 if (requested != ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
@@ -132,7 +126,7 @@ public class GateDecisionPolicyService {
             }
             sessionPolicyEffective = parseSessionPolicy(sessionPolicyRaw);
             if (sessionPolicyEffective == ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
-                ensureResumeSessionExists(run, flowModel, transitionTarget, codexAgent);
+                ensureResumeSessionExists(run, flowModel, transitionTarget);
             }
         }
 
@@ -255,15 +249,12 @@ public class GateDecisionPolicyService {
         }
     }
 
-    private void ensureResumeSessionExists(RunEntity run, FlowModel flowModel, String transitionTargetNodeId, boolean codexAgent) {
+    private void ensureResumeSessionExists(RunEntity run, FlowModel flowModel, String transitionTargetNodeId) {
         NodeModel transitionTarget = requireNode(flowModel, transitionTargetNodeId);
         if (!NodeKind.AI.equals(normalizeNodeKind(transitionTarget))) {
             throw new ValidationException(
                     "session_policy=resume_previous_session is only available for AI rework targets"
             );
-        }
-        if (codexAgent) {
-            return;
         }
         boolean sessionExists = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(

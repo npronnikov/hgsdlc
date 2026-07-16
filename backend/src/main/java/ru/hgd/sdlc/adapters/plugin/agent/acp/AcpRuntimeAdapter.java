@@ -1,0 +1,198 @@
+package ru.hgd.sdlc.adapters.plugin.agent.acp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeoutException;
+
+@Component
+public class AcpRuntimeAdapter implements AcpRuntimePort {
+    private final AcpProcessManager processManager;
+    private final SettingsService settingsService;
+    private final ObjectMapper objectMapper;
+
+    public AcpRuntimeAdapter(
+            AcpProcessManager processManager,
+            SettingsService settingsService,
+            ObjectMapper objectMapper
+    ) {
+        this.processManager = processManager;
+        this.settingsService = settingsService;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
+        AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
+        AcpClientSideConnection connection = process.connection();
+        AcpClientSideConnection.SessionResult session = request.sessionOperation() == AcpSessionOperation.LOAD_SESSION
+                ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId())
+                : connection.newSession(request.runWorkspaceRoot());
+
+        AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
+        String prompt = readPrompt(request);
+        try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
+                AcpTurnPolicy.AI_NODE,
+                request.stdoutPath(),
+                objectMapper
+        )) {
+            processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+            AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
+                    session.sessionId(),
+                    prompt,
+                    AcpTurnPolicy.AI_NODE,
+                    listener,
+                    Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
+            );
+            listener.done(promptResult.stopReason());
+            return new AcpTurnResult(
+                    session.sessionId(),
+                    modelSelection,
+                    promptResult.stopReason(),
+                    promptResult.text()
+            );
+        } catch (RuntimeException ex) {
+            if (isTimeout(ex)) {
+                processManager.stop(request.run().getId(), "ACP prompt timeout");
+            }
+            throw ex;
+        } finally {
+            processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
+        }
+    }
+
+    @Override
+    public AcpTurnResult executeAskTurn(AskTurnRequest request, AcpTurnListener listener) {
+        String sessionId = TextUtil.trimToNull(request.sessionId());
+        if (sessionId == null) {
+            throw new AcpRuntimeException("ACP_ASK_SESSION_MISSING", "Gate ask requires an upstream ACP session");
+        }
+        AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
+        AcpClientSideConnection connection = process.connection();
+        AcpClientSideConnection.SessionResult session = connection.loadSession(request.runWorkspaceRoot(), sessionId);
+        AcpModelSelection modelSelection = selectModel(connection, session, request.requestedModel());
+        try (AcpFileLogTurnListener fileListener = new AcpFileLogTurnListener(
+                AcpTurnPolicy.ASK_AGENT,
+                request.stdoutPath(),
+                objectMapper
+        )) {
+            AcpTurnListener turnListener = fanOut(fileListener, listener);
+            processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+            AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
+                    session.sessionId(),
+                    request.prompt(),
+                    AcpTurnPolicy.ASK_AGENT,
+                    turnListener,
+                    Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
+            );
+            fileListener.done(promptResult.stopReason());
+            return new AcpTurnResult(
+                    session.sessionId(),
+                    modelSelection,
+                    promptResult.stopReason(),
+                    promptResult.text()
+            );
+        } catch (RuntimeException ex) {
+            if (isTimeout(ex)) {
+                processManager.stop(request.run().getId(), "ACP ask timeout");
+            }
+            throw ex;
+        } finally {
+            processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
+        }
+    }
+
+    private AcpTurnListener fanOut(AcpTurnListener first, AcpTurnListener second) {
+        if (second == null) {
+            return first;
+        }
+        return new AcpTurnListener() {
+            @Override
+            public AcpTurnPolicy turnPolicy() {
+                return AcpTurnPolicy.ASK_AGENT;
+            }
+
+            @Override
+            public void onThought(String chunk) {
+                first.onThought(chunk);
+                second.onThought(chunk);
+            }
+
+            @Override
+            public void onMessage(String chunk) {
+                first.onMessage(chunk);
+                second.onMessage(chunk);
+            }
+
+            @Override
+            public void onToolCall(String toolCallId, String title, String kind, String status) {
+                first.onToolCall(toolCallId, title, kind, status);
+                second.onToolCall(toolCallId, title, kind, status);
+            }
+
+            @Override
+            public void onToolCallUpdate(String toolCallId, String status) {
+                first.onToolCallUpdate(toolCallId, status);
+                second.onToolCallUpdate(toolCallId, status);
+            }
+        };
+    }
+
+    private boolean isTimeout(Throwable ex) {
+        Throwable current = ex;
+        while (current != null) {
+            if (current instanceof TimeoutException) {
+                return true;
+            }
+            if (current instanceof CompletionException && current.getCause() != null) {
+                current = current.getCause();
+            } else {
+                current = current.getCause();
+            }
+        }
+        return false;
+    }
+
+    private AcpModelSelection selectModel(
+            AcpClientSideConnection connection,
+            AcpClientSideConnection.SessionResult session,
+            String requestedModel
+    ) {
+        String requested = TextUtil.trimToNull(requestedModel);
+        String current = session.models() == null ? null : TextUtil.trimToNull(session.models().currentModelId());
+        if (requested == null) {
+            return new AcpModelSelection(null, current, current == null ? "agent_default" : "current_model");
+        }
+        boolean supported = session.models() == null
+                || session.models().availableModels() == null
+                || session.models().availableModels().isEmpty()
+                || session.models().availableModels().stream().anyMatch(model -> requested.equals(model.modelId()));
+        if (supported) {
+            connection.setModel(session.sessionId(), requested);
+            return new AcpModelSelection(requested, requested, "requested");
+        }
+        return new AcpModelSelection(requested, current, "fallback_current_model");
+    }
+
+    private String readPrompt(NodeTurnRequest request) {
+        try {
+            return Files.readString(request.promptPath());
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_PROMPT_READ_FAILED", "Failed to read prompt: " + ex.getMessage());
+        }
+    }
+}

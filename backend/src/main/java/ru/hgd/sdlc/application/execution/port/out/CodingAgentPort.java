@@ -36,7 +36,6 @@ public abstract class CodingAgentPort {
     private final SettingsService settingsService;
 
     public abstract String codingAgent();
-    public abstract String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId);
 
     /**
      * Markdown file the agent CLI actually reads its rules from. Defaults to
@@ -57,8 +56,6 @@ public abstract class CodingAgentPort {
         Path workingRoot,
         Path nodeExecutionRoot,
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
-        AgentSessionCommandMode sessionCommandMode,
-        String sessionId,
         String model
     ) {
     }
@@ -161,8 +158,6 @@ public abstract class CodingAgentPort {
             promptPackage.prompt(),
             promptPath,
             projectRoot,
-            request.sessionCommandMode(),
-            request.sessionId(),
             request.model()
         );
         List<String> command = toShellCommand(launchCommand);
@@ -262,13 +257,10 @@ public abstract class CodingAgentPort {
         String prompt,
         Path promptPath,
         Path projectRoot,
-        AgentSessionCommandMode sessionCommandMode,
-        String sessionId,
         String model
     ) {
         String template = settingsService.getRuntimeAgentLaunchCommand(codingAgent());
-        String baseCommand = applyCommandTemplate(template, prompt, promptPath, projectRoot, model);
-        return appendSessionCommand(baseCommand, sessionCommandMode, sessionId);
+        return applyCommandTemplate(template, prompt, promptPath, projectRoot, model);
     }
 
     private String applyCommandTemplate(String template, String prompt, Path promptPath, Path projectRoot, String model) {

@@ -1,4 +1,4 @@
-import { Button, Drawer, Input, Typography } from 'antd';
+import { Button, Drawer, Input, Select, Typography } from 'antd';
 import { SendOutlined } from '@ant-design/icons';
 
 const { Text } = Typography;
@@ -9,6 +9,8 @@ export default function GateChat({
   history = [],
   input = '',
   onInputChange,
+  model = '',
+  onModelChange,
   loading = false,
   onSend,
   bottomRef,
@@ -62,6 +64,20 @@ export default function GateChat({
         <div ref={bottomRef} />
       </div>
       <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+        <Select
+          allowClear
+          value={model || undefined}
+          onChange={(value) => onModelChange?.(value || '')}
+          placeholder="Default model"
+          disabled={loading}
+          style={{ width: '100%', marginBottom: 8 }}
+          options={[
+            { value: 'qwen3-coder', label: 'qwen3-coder' },
+            { value: 'claude-sonnet-4', label: 'claude-sonnet-4' },
+            { value: 'o4-mini', label: 'o4-mini' },
+            { value: 'gpt-5-codex', label: 'gpt-5-codex' },
+          ]}
+        />
         <Input.TextArea
           rows={3}
           value={input}

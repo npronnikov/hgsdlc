@@ -8,6 +8,7 @@ import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
@@ -42,6 +43,7 @@ class RunStepServiceTest {
     private RunGateOrchestrationService runGateOrchestrationService;
     private AiNodeExecutionService aiNodeExecutionService;
     private CommandNodeExecutionService commandNodeExecutionService;
+    private AcpProcessLifecyclePort acpProcessLifecyclePort;
     private RunStepService service;
 
     @BeforeEach
@@ -58,6 +60,7 @@ class RunStepServiceTest {
         runGateOrchestrationService = Mockito.mock(RunGateOrchestrationService.class);
         aiNodeExecutionService = Mockito.mock(AiNodeExecutionService.class);
         commandNodeExecutionService = Mockito.mock(CommandNodeExecutionService.class);
+        acpProcessLifecyclePort = Mockito.mock(AcpProcessLifecyclePort.class);
         service = new RunStepService(
                 runRepository,
                 nodeExecutionRepository,
@@ -72,6 +75,7 @@ class RunStepServiceTest {
                 runGateOrchestrationService,
                 aiNodeExecutionService,
                 commandNodeExecutionService,
+                acpProcessLifecyclePort,
                 128
         );
     }
@@ -175,6 +179,7 @@ class RunStepServiceTest {
                 runGateOrchestrationService,
                 aiNodeExecutionService,
                 commandNodeExecutionService,
+                acpProcessLifecyclePort,
                 3
         );
 

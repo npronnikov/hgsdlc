@@ -307,6 +307,22 @@ public class RuntimeRestMapper {
         );
     }
 
+    public RuntimeController.AcpRuntimeStatusResponse toAcpRuntimeStatusResponse(AcpRuntimeStatusSnapshot snapshot) {
+        return new RuntimeController.AcpRuntimeStatusResponse(
+                snapshot.maxLiveProcesses(),
+                snapshot.liveProcesses(),
+                snapshot.byAgent(),
+                snapshot.processes().stream()
+                        .map(process -> new RuntimeController.AcpRuntimeProcessResponse(
+                                process.runId(),
+                                process.codingAgent(),
+                                process.command(),
+                                process.status()
+                        ))
+                        .toList()
+        );
+    }
+
     private Object parseJson(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) {
             return null;

@@ -30,7 +30,7 @@ class GateDecisionPolicyServiceTest {
     }
 
     @Test
-    void resolveReworkPlanAllowsCodexResumeWithoutStoredSessionId() {
+    void resolveReworkPlanRejectsCodexResumeWithoutStoredSessionId() {
         FlowModel flowModel = FlowModel.builder()
                 .codingAgent("codex")
                 .nodes(List.of(NodeModel.builder().id("ai-node").nodeKind("ai").build()))
@@ -41,15 +41,12 @@ class GateDecisionPolicyServiceTest {
                 .build();
         ReworkGateCommand command = new ReworkGateCommand(1L, "comment", "instruction", true, "resume_previous_session", List.of());
 
-        GateDecisionPolicyService.ReworkPlan plan = service.resolveReworkPlan(run, flowModel, "ai-node", command);
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> service.resolveReworkPlan(run, flowModel, "ai-node", command)
+        );
 
-        Assertions.assertEquals("resume_previous_session", plan.sessionPolicyEffective().apiValue());
-        Mockito.verify(nodeExecutionRepository, Mockito.never())
-                .findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
-                        Mockito.any(),
-                        Mockito.anyString(),
-                        Mockito.any()
-                );
+        Assertions.assertTrue(ex.getMessage().contains("no previous AI session exists"));
     }
 
     @Test

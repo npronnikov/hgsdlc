@@ -38,19 +38,4 @@ public class CodexCodingAgentStrategy extends CodingAgentPort {
         // Codex CLI reads AGENTS.md; it never looks at CODEX.md.
         return "AGENTS.md";
     }
-
-    @Override
-    public String appendSessionCommand(String baseCommand, AgentSessionCommandMode mode, String sessionId) {
-        if (mode == null || mode == AgentSessionCommandMode.NEW_SESSION) {
-            return baseCommand;
-        }
-        if (mode == AgentSessionCommandMode.RESUME_PREVIOUS_SESSION) {
-            String resumeTarget = sessionId == null || sessionId.isBlank()
-                    // Temporary fallback until runtime persists the real Codex thread_id.
-                    ? "--last"
-                    : shellQuote(sessionId);
-            return baseCommand.replaceFirst(" exec ", " exec resume " + resumeTarget + " ");
-        }
-        return baseCommand;
-    }
 }

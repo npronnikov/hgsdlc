@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
@@ -95,6 +96,12 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     public List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses) {
         return repository.findByStatusInOrderByCreatedAtAsc(statuses);
     }
+
+    @Override
+    public List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses) {
+        return repository.findByAcpProcessStatusInAndAcpProcessPidIsNotNull(statuses);
+    }
+
     @Override
     public List<RunEntity> findByCreatedAtBeforeOrderByCreatedAtAsc(Instant createdAt) {
         return repository.findByCreatedAtBeforeOrderByCreatedAtAsc(createdAt);

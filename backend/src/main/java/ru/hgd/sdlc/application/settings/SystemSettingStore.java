@@ -17,6 +17,8 @@ public class SystemSettingStore {
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
+    private static final int DEFAULT_ACP_IDLE_TIMEOUT_SECONDS = 1800;
+    private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
     private static final boolean DEFAULT_AGENT_LOGIN_SHELL_ENABLED = true;
@@ -117,6 +119,30 @@ public class SystemSettingStore {
 
     public Optional<SystemSetting> getAiTimeoutSecondsSetting() {
         return repository.findById(SettingsService.AI_TIMEOUT_SECONDS_KEY);
+    }
+
+    public int getAcpIdleTimeoutSeconds() {
+        return repository.findById(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_ACP_IDLE_TIMEOUT_SECONDS);
+    }
+
+    public Optional<SystemSetting> getAcpIdleTimeoutSecondsSetting() {
+        return repository.findById(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY);
+    }
+
+    public int getAcpMaxLiveProcesses() {
+        return repository.findById(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_ACP_MAX_LIVE_PROCESSES);
+    }
+
+    public Optional<SystemSetting> getAcpMaxLiveProcessesSetting() {
+        return repository.findById(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY);
     }
 
     public boolean isAllowParallelRuns() {
@@ -263,6 +289,16 @@ public class SystemSettingStore {
         return upsert(SettingsService.AI_TIMEOUT_SECONDS_KEY, String.valueOf(aiTimeoutSeconds), actorId);
     }
 
+    public SystemSetting updateAcpIdleTimeoutSeconds(int idleTimeoutSeconds, String actorId) {
+        validateAcpIdleTimeoutSeconds(idleTimeoutSeconds);
+        return upsert(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(idleTimeoutSeconds), actorId);
+    }
+
+    public SystemSetting updateAcpMaxLiveProcesses(int maxLiveProcesses, String actorId) {
+        validateAcpMaxLiveProcesses(maxLiveProcesses);
+        return upsert(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, String.valueOf(maxLiveProcesses), actorId);
+    }
+
     public SystemSetting updateAllowParallelRuns(boolean allowParallelRuns, String actorId) {
         return upsert(SettingsService.ALLOW_PARALLEL_RUNS_KEY, Boolean.toString(allowParallelRuns), actorId);
     }
@@ -346,6 +382,24 @@ public class SystemSettingStore {
         }
         if (aiTimeoutSeconds > 14400) {
             throw new ValidationException("ai_timeout_seconds must not exceed 14400");
+        }
+    }
+
+    public void validateAcpIdleTimeoutSeconds(int idleTimeoutSeconds) {
+        if (idleTimeoutSeconds < 30) {
+            throw new ValidationException("acp_idle_timeout_seconds must be at least 30");
+        }
+        if (idleTimeoutSeconds > 86400) {
+            throw new ValidationException("acp_idle_timeout_seconds must not exceed 86400");
+        }
+    }
+
+    public void validateAcpMaxLiveProcesses(int maxLiveProcesses) {
+        if (maxLiveProcesses < 1) {
+            throw new ValidationException("acp_max_live_processes must be at least 1");
+        }
+        if (maxLiveProcesses > 64) {
+            throw new ValidationException("acp_max_live_processes must not exceed 64");
         }
     }
 }

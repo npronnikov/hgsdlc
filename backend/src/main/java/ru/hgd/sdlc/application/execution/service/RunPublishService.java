@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
@@ -59,6 +60,7 @@ public class RunPublishService {
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
     private final InstructionTemplateRenderer templateRenderer;
+    private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
 
     public RunPublishService(
@@ -77,7 +79,8 @@ public class RunPublishService {
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
             ObjectMapper objectMapper,
-            InstructionTemplateRenderer templateRenderer
+            InstructionTemplateRenderer templateRenderer,
+            AcpProcessLifecyclePort acpProcessLifecyclePort
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
@@ -95,6 +98,7 @@ public class RunPublishService {
         this.stepContextResolver = stepContextResolver;
         this.objectMapper = objectMapper;
         this.templateRenderer = templateRenderer;
+        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
     }
 
     public void dispatchPublish(UUID runId) {
@@ -159,7 +163,7 @@ public class RunPublishService {
                 GitWorkspaceCheck workspaceCheck = checkGitWorkspaces(run, repositories);
                 if (workspaceCheck.validAliases().isEmpty()) {
                     publishPipelineTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
-                    publishPipelineTxService.markPublishCompleted(runId);
+                    markPublishCompletedAndStop(runId);
                     return;
                 }
                 if (!workspaceCheck.invalidAliases().isEmpty()) {
@@ -196,7 +200,7 @@ public class RunPublishService {
                 publishPipelineTxService.markPublishPrSucceeded(runId, pr.url(), pr.number());
             }
 
-            publishPipelineTxService.markPublishCompleted(runId);
+            markPublishCompletedAndStop(runId);
         } catch (PublishException ex) {
             markRepositoryPublishFailed(runId, ex.step());
             publishPipelineTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
@@ -204,6 +208,11 @@ public class RunPublishService {
             publishPipelineTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
             log.error("Publish failed for run {}", runId, ex);
         }
+    }
+
+    private void markPublishCompletedAndStop(UUID runId) {
+        publishPipelineTxService.markPublishCompleted(runId);
+        acpProcessLifecyclePort.stop(runId, "run completed");
     }
 
     private void ensureOnWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {

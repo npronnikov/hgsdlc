@@ -9,30 +9,40 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.GateChatMessageEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 public class GateAskService {
@@ -43,7 +53,7 @@ public class GateAskService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateChatMessageRepository chatMessageRepository;
-    private final ProcessExecutionPort processExecutionPort;
+    private final AcpRuntimePort acpRuntimePort;
     private final WorkspacePort workspacePort;
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
@@ -56,7 +66,7 @@ public class GateAskService {
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionRunRepository runRepository,
             ExecutionGateChatMessageRepository chatMessageRepository,
-            ProcessExecutionPort processExecutionPort,
+            AcpRuntimePort acpRuntimePort,
             WorkspacePort workspacePort,
             @Lazy SettingsService settingsService,
             ObjectMapper objectMapper,
@@ -68,7 +78,7 @@ public class GateAskService {
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.runRepository = runRepository;
         this.chatMessageRepository = chatMessageRepository;
-        this.processExecutionPort = processExecutionPort;
+        this.acpRuntimePort = acpRuntimePort;
         this.workspacePort = workspacePort;
         this.settingsService = settingsService;
         this.objectMapper = objectMapper;
@@ -78,20 +88,50 @@ public class GateAskService {
     }
 
     public GateAskResult ask(UUID gateId, String question, String selectedDiff) {
+        return ask(gateId, question, selectedDiff, null);
+    }
+
+    public GateAskResult ask(UUID gateId, String question, String selectedDiff, String model) {
+        return executeAsk(gateId, question, selectedDiff, model, event -> {
+        }, true);
+    }
+
+    public void streamAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            Consumer<GateAskStreamEvent> eventConsumer
+    ) {
+        executeAsk(gateId, question, selectedDiff, model, eventConsumer, false);
+    }
+
+    private GateAskResult executeAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            Consumer<GateAskStreamEvent> eventConsumer,
+            boolean throwOnError
+    ) {
         GateInstanceEntity gate = gateInstanceRepository.findById(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
 
-        NodeExecutionEntity nodeExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
+        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new NotFoundException("NodeExecution not found: " + gate.getNodeExecutionId()));
 
         RunEntity run = runRepository.findById(gate.getRunId())
                 .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
 
-        String sessionId = nodeExecution.getAgentSessionId();
+        NodeExecutionEntity upstreamExecution = resolveUpstreamAgentExecution(run, gateExecution);
+        String sessionId = TextUtil.trimToNull(upstreamExecution.getAgentSessionId());
+        if (sessionId == null) {
+            throw new UnprocessableEntityException("Gate ask requires an upstream agent session");
+        }
 
         List<GateChatMessageEntity> history = chatMessageRepository.findByGateIdOrderByCreatedAtAsc(gateId);
 
-        String nodeInstruction = resolveNodeInstruction(run, nodeExecution.getNodeId());
+        String nodeInstruction = resolveNodeInstruction(run, gateExecution.getNodeId());
         String prompt = buildPrompt(nodeInstruction, history, question, selectedDiff);
 
         Path askRoot = resolveAskRoot(run, gateId);
@@ -107,31 +147,41 @@ public class GateAskService {
             throw new UnprocessableEntityException("Failed to write ask prompt: " + ex.getMessage());
         }
 
+        saveUserMessage(gateId, question);
         String codingAgent = resolveCodingAgent(run);
-        String command = buildCommand(codingAgent, promptPath, sessionId);
-        ProcessExecutionPort.ProcessExecutionResult result;
+        StringBuilder answer = new StringBuilder();
+        AcpTurnListener listener = new StreamingAskTurnListener(eventConsumer, answer);
         try {
-            result = processExecutionPort.execute(new ProcessExecutionPort.ProcessExecutionRequest(
-                    run.getId(),
-                    toShellCommand(command),
-                    resolveProjectRoot(run),
-                    settingsService.getAiTimeoutSeconds(),
+            AcpTurnResult result = acpRuntimePort.executeAskTurn(new AcpRuntimePort.AskTurnRequest(
+                    run,
+                    gateId,
+                    codingAgent,
+                    runWorkspacePaths.resolveRunWorkspaceRoot(run),
+                    prompt,
                     stdoutPath,
-                    stderrPath,
-                    false
-            ));
-        } catch (IOException ex) {
-            throw new UnprocessableEntityException("Ask agent execution failed: " + ex.getMessage());
+                    model,
+                    sessionId
+            ), listener);
+            String finalAnswer = TextUtil.trimToNull(answer.toString());
+            if (finalAnswer == null) {
+                finalAnswer = result.text() == null ? "" : result.text().trim();
+            }
+            saveAgentMessage(gateId, finalAnswer);
+            emit(eventConsumer, new GateAskStreamEvent("done", Map.of("stop_reason", result.stopReason())));
+            return new GateAskResult(finalAnswer);
+        } catch (RuntimeException ex) {
+            String message = ex instanceof AcpRuntimeException
+                    ? ex.getMessage()
+                    : "Ask agent execution failed: " + ex.getMessage();
+            String partial = TextUtil.trimToNull(answer.toString());
+            String persisted = partial == null ? message : partial + "\n\n" + message;
+            saveAgentMessage(gateId, persisted);
+            emit(eventConsumer, new GateAskStreamEvent("error", Map.of("message", message)));
+            if (throwOnError) {
+                throw new UnprocessableEntityException(message);
+            }
+            return new GateAskResult(persisted);
         }
-
-        if (result.exitCode() != 0) {
-            log.warn("Ask agent exited with code {} for gate {}", result.exitCode(), gateId);
-            throw new UnprocessableEntityException("Ask agent failed with exit code " + result.exitCode());
-        }
-
-        String answer = result.stdout() == null ? "" : result.stdout().trim();
-        saveMessages(gateId, question, answer);
-        return new GateAskResult(answer);
     }
 
     @Transactional
@@ -140,7 +190,7 @@ public class GateAskService {
     }
 
     @Transactional
-    protected void saveMessages(UUID gateId, String question, String answer) {
+    protected void saveUserMessage(UUID gateId, String question) {
         Instant now = Instant.now();
         chatMessageRepository.save(GateChatMessageEntity.builder()
                 .id(UUID.randomUUID())
@@ -149,12 +199,17 @@ public class GateAskService {
                 .content(question)
                 .createdAt(now)
                 .build());
+    }
+
+    @Transactional
+    protected void saveAgentMessage(UUID gateId, String answer) {
+        Instant now = Instant.now();
         chatMessageRepository.save(GateChatMessageEntity.builder()
                 .id(UUID.randomUUID())
                 .gateId(gateId)
                 .role("agent")
                 .content(answer)
-                .createdAt(now.plusMillis(1))
+                .createdAt(now)
                 .build());
     }
 
@@ -216,20 +271,6 @@ public class GateAskService {
         return settingsService.getRuntimeCodingAgent();
     }
 
-    private String buildCommand(String codingAgent, Path promptPath, String sessionId) {
-        String cmd;
-        if ("gigacode".equals(codingAgent)) {
-            cmd = "gigacode --output-format text -p " + shellQuote(promptPath.toString());
-        } else {
-            cmd = "claude --dangerously-skip-permissions --output-format text -p "
-                    + shellQuote(promptPath.toString());
-        }
-        if (sessionId != null && !sessionId.isBlank()) {
-            cmd += " --resume " + shellQuote(sessionId);
-        }
-        return cmd;
-    }
-
     private String resolveNodeInstruction(RunEntity run, String nodeId) {
         try {
             FlowModel flowModel = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
@@ -252,27 +293,74 @@ public class GateAskService {
         return runWorkspaceRoot.resolve(".hgsdlc").resolve("ask").resolve(gateId.toString());
     }
 
-    private Path resolveProjectRoot(RunEntity run) {
-        return runWorkspacePaths.resolveRunWorkspaceRoot(run);
-    }
-
-    private String shellQuote(String value) {
-        if (value == null) {
-            return "''";
-        }
-        return "'" + value.replace("'", "'\"'\"'") + "'";
-    }
-
-    private List<String> toShellCommand(String commandScript) {
-        String bashMode = settingsService.isAgentLoginShellEnabled() ? "-lc" : "-c";
-        return List.of("bash", bashMode, commandScript);
-    }
-
     private String readResource(Resource resource) {
         try (var stream = resource.getInputStream()) {
             return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to load ask prompt template: " + resource.getFilename(), ex);
+        }
+    }
+
+    private NodeExecutionEntity resolveUpstreamAgentExecution(RunEntity run, NodeExecutionEntity gateExecution) {
+        if (TextUtil.trimToNull(gateExecution.getAgentSessionId()) != null) {
+            return gateExecution;
+        }
+        return nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId()).stream()
+                .filter(execution -> NodeExecutionStatus.SUCCEEDED == execution.getStatus())
+                .filter(execution -> NodeKind.AI.equals(execution.getNodeKind()))
+                .filter(execution -> TextUtil.trimToNull(execution.getAgentSessionId()) != null)
+                .reduce((ignored, latest) -> latest)
+                .orElseThrow(() -> new UnprocessableEntityException("Gate ask requires an upstream agent session"));
+    }
+
+    private void emit(Consumer<GateAskStreamEvent> consumer, GateAskStreamEvent event) {
+        if (consumer != null) {
+            consumer.accept(event);
+        }
+    }
+
+    private final class StreamingAskTurnListener implements AcpTurnListener {
+        private final Consumer<GateAskStreamEvent> eventConsumer;
+        private final StringBuilder answer;
+
+        private StreamingAskTurnListener(Consumer<GateAskStreamEvent> eventConsumer, StringBuilder answer) {
+            this.eventConsumer = eventConsumer;
+            this.answer = answer;
+        }
+
+        @Override
+        public AcpTurnPolicy turnPolicy() {
+            return AcpTurnPolicy.ASK_AGENT;
+        }
+
+        @Override
+        public void onThought(String chunk) {
+            emit(eventConsumer, new GateAskStreamEvent("thought", chunk == null ? "" : chunk));
+        }
+
+        @Override
+        public void onMessage(String chunk) {
+            String safeChunk = chunk == null ? "" : chunk;
+            answer.append(safeChunk);
+            emit(eventConsumer, new GateAskStreamEvent("message", safeChunk));
+        }
+
+        @Override
+        public void onToolCall(String toolCallId, String title, String kind, String status) {
+            emit(eventConsumer, new GateAskStreamEvent("tool_call", Map.of(
+                    "tool_call_id", toolCallId == null ? "" : toolCallId,
+                    "title", title == null ? "" : title,
+                    "kind", kind == null ? "" : kind,
+                    "status", status == null ? "" : status
+            )));
+        }
+
+        @Override
+        public void onToolCallUpdate(String toolCallId, String status) {
+            emit(eventConsumer, new GateAskStreamEvent("tool_call_update", Map.of(
+                    "tool_call_id", toolCallId == null ? "" : toolCallId,
+                    "status", status == null ? "" : status
+            )));
         }
     }
 }

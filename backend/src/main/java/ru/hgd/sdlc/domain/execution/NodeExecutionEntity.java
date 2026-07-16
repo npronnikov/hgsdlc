@@ -58,6 +58,12 @@ public class NodeExecutionEntity {
     @Column(name = "agent_session_id", length = 255)
     private String agentSessionId;
 
+    @Column(name = "effective_model", length = 255)
+    private String effectiveModel;
+
+    @Column(name = "requested_model", length = 255)
+    private String requestedModel;
+
     @Column(name = "step_summary_json", columnDefinition = "TEXT")
     private String stepSummaryJson;
 

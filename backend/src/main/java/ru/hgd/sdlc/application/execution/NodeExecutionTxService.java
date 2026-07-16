@@ -187,8 +187,30 @@ public class NodeExecutionTxService {
             AiSessionMode sessionMode,
             String sessionId
     ) {
+        return assignAgentSessionAndModel(runId, nodeExecutionId, sessionMode, sessionId, null, null, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public NodeExecutionEntity assignAgentSessionAndModel(
+            UUID runId,
+            UUID nodeExecutionId,
+            AiSessionMode sessionMode,
+            String sessionId,
+            String requestedModel,
+            String effectiveModel,
+            String selectionReason
+    ) {
+        RunEntity run = getRun(runId);
+        if (sessionMode == AiSessionMode.SHARED_RUN_SESSION
+                && TextUtil.trimToNull(sessionId) != null
+                && TextUtil.trimToNull(run.getRunSessionId()) == null) {
+            run.setRunSessionId(sessionId);
+            runRepository.save(run);
+        }
         NodeExecutionEntity execution = getNodeExecution(runId, nodeExecutionId);
         execution.setAgentSessionId(sessionId);
+        execution.setRequestedModel(requestedModel);
+        execution.setEffectiveModel(effectiveModel);
         nodeExecutionRepository.save(execution);
         appendAuditInternal(
                 runId,
@@ -200,7 +222,10 @@ public class NodeExecutionTxService {
                 jsonPayloads.mapOf(
                         "node_execution_id", nodeExecutionId,
                         "session_mode", sessionMode == null ? null : sessionMode.apiValue(),
-                        "session_id", sessionId
+                        "session_id", sessionId,
+                        "requested_model", requestedModel,
+                        "effective_model", effectiveModel,
+                        "model_selection_reason", selectionReason
                 )
         );
         return execution;

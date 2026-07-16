@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
@@ -28,6 +29,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 public class RuntimeCommandService implements
@@ -72,7 +74,21 @@ public class RuntimeCommandService implements
     }
 
     public GateAskResult askGate(UUID gateId, String question, String selectedDiff) {
-        return gateAskService.ask(gateId, question, selectedDiff);
+        return gateAskService.ask(gateId, question, selectedDiff, null);
+    }
+
+    public GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model) {
+        return gateAskService.ask(gateId, question, selectedDiff, model);
+    }
+
+    public void streamGateAsk(
+            UUID gateId,
+            String question,
+            String selectedDiff,
+            String model,
+            Consumer<GateAskStreamEvent> eventConsumer
+    ) {
+        gateAskService.streamAsk(gateId, question, selectedDiff, model, eventConsumer);
     }
 
     public List<GateChatMessageEntity> getGateChatHistory(UUID gateId) {

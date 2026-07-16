@@ -695,7 +695,8 @@ class RunPublishServiceTest {
                 projectPublicationTemplateService,
                 stepContextResolver,
                 new ObjectMapper(),
-                new InstructionTemplateRenderer()
+                new InstructionTemplateRenderer(),
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class)
         );
     }
 

@@ -524,6 +524,8 @@ class PublicationServiceTest {
                 "/tmp/workspace",
                 "codex",
                 60,
+                1800,
+                4,
                 true,
                 "en",
                 null,

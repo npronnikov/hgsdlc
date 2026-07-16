@@ -1,0 +1,342 @@
+package ru.hgd.sdlc.adapters.plugin.agent.acp;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+public class AcpClientSideConnection implements AutoCloseable {
+    private static final int PROTOCOL_VERSION = 1;
+
+    private final ObjectMapper objectMapper;
+    private final Path workspaceRoot;
+    private final AcpJsonRpcClient client;
+    private final AtomicReference<TurnScope> activeTurn = new AtomicReference<>();
+
+    public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+        this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
+        this.client = new AcpJsonRpcClient(
+                process,
+                objectMapper,
+                Map.of(
+                        "session/request_permission", this::handlePermission,
+                        "fs/read_text_file", this::handleReadTextFile,
+                        "fs/write_text_file", this::handleWriteTextFile
+                ),
+                Map.of("session/update", this::handleSessionUpdate)
+        );
+    }
+
+    public void initialize() {
+        client.call("initialize", new InitializeParams(
+                PROTOCOL_VERSION,
+                new ClientCapabilities(new FsCapability(true, true), false),
+                new ClientInfo("hgsdlc-backend", "0.1.0")
+        ), InitializeResult.class).join();
+    }
+
+    public SessionResult newSession(Path cwd) {
+        NewSessionResult result = client.call(
+                "session/new",
+                new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of()),
+                NewSessionResult.class
+        ).join();
+        return new SessionResult(result.sessionId(), result.models());
+    }
+
+    public SessionResult loadSession(Path cwd, String sessionId) {
+        LoadSessionResult result = client.call(
+                "session/load",
+                new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId),
+                LoadSessionResult.class
+        ).join();
+        return new SessionResult(sessionId, result.models());
+    }
+
+    public void setModel(String sessionId, String modelId) {
+        client.call("session/set_model", new SetSessionModelParams(sessionId, modelId), SetSessionModelResult.class).join();
+    }
+
+    public PromptTurnResult prompt(
+            String sessionId,
+            String text,
+            AcpTurnPolicy turnPolicy,
+            AcpTurnListener listener,
+            Duration timeout
+    ) {
+        TurnScope scope = new TurnScope(sessionId, turnPolicy, listener);
+        if (!activeTurn.compareAndSet(null, scope)) {
+            throw new AcpRuntimeException("ACP_TURN_ALREADY_ACTIVE", "Another ACP turn is already active");
+        }
+        try {
+            PromptResult result = client.call(
+                    "session/prompt",
+                    new PromptParams(sessionId, List.of(ContentBlock.text(text))),
+                    PromptResult.class
+            ).orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS).join();
+            return new PromptTurnResult(result.stopReason(), scope.message().toString());
+        } catch (RuntimeException ex) {
+            client.notify("session/cancel", Map.of("sessionId", sessionId));
+            throw ex;
+        } finally {
+            activeTurn.compareAndSet(scope, null);
+        }
+    }
+
+    public void cancel(String sessionId) {
+        client.notify("session/cancel", Map.of("sessionId", sessionId));
+    }
+
+    public boolean isAlive() {
+        return client.isAlive();
+    }
+
+    private Object handlePermission(JsonNode params) {
+        TurnScope scope = requireActiveTurn();
+        RequestPermissionParams request = objectMapper.convertValue(params, RequestPermissionParams.class);
+        boolean askAgent = scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT;
+        if (askAgent) {
+            return RequestPermissionResult.cancelled();
+        }
+        return request.options().stream()
+                .filter(option -> option.kind() != null && option.kind().startsWith("allow"))
+                .findFirst()
+                .map(option -> RequestPermissionResult.selected(option.optionId()))
+                .orElseGet(RequestPermissionResult::cancelled);
+    }
+
+    private Object handleReadTextFile(JsonNode params) {
+        ReadTextFileParams request = objectMapper.convertValue(params, ReadTextFileParams.class);
+        Path path = guardedPath(request.path());
+        try {
+            List<String> lines = Files.readAllLines(path);
+            int start = request.line() == null ? 0 : Math.max(request.line() - 1, 0);
+            if (start >= lines.size()) {
+                return new ReadTextFileResult("");
+            }
+            int end = request.limit() == null ? lines.size() : Math.min(start + request.limit(), lines.size());
+            return new ReadTextFileResult(String.join("\n", lines.subList(start, end)));
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_FILE_READ_FAILED", "Failed to read file: " + request.path());
+        }
+    }
+
+    private Object handleWriteTextFile(JsonNode params) {
+        TurnScope scope = requireActiveTurn();
+        if (scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT) {
+            throw new AcpRuntimeException("ACP_WRITE_DENIED", "Ask-agent turns cannot write files");
+        }
+        WriteTextFileParams request = objectMapper.convertValue(params, WriteTextFileParams.class);
+        Path path = guardedPath(request.path());
+        try {
+            if (path.getParent() != null) {
+                Files.createDirectories(path.getParent());
+            }
+            Files.writeString(path, request.content() == null ? "" : request.content());
+            return new WriteTextFileResult();
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_FILE_WRITE_FAILED", "Failed to write file: " + request.path());
+        }
+    }
+
+    private Path guardedPath(String rawPath) {
+        Path path = Path.of(rawPath == null ? "" : rawPath).toAbsolutePath().normalize();
+        if (!path.startsWith(workspaceRoot)) {
+            throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes run workspace");
+        }
+        return path;
+    }
+
+    private TurnScope requireActiveTurn() {
+        TurnScope scope = activeTurn.get();
+        if (scope == null) {
+            throw new AcpRuntimeException("ACP_CALLBACK_WITHOUT_TURN", "ACP callback received without an active turn");
+        }
+        return scope;
+    }
+
+    private void handleSessionUpdate(JsonNode params) {
+        SessionUpdateNotification notification = objectMapper.convertValue(params, SessionUpdateNotification.class);
+        TurnScope scope = activeTurn.get();
+        if (scope == null || !scope.sessionId().equals(notification.sessionId())) {
+            return;
+        }
+        SessionUpdate update = notification.update();
+        if (update instanceof SessionUpdate.AgentMessageChunk chunk && chunk.content() != null) {
+            String text = chunk.content().text();
+            scope.message().append(text == null ? "" : text);
+            scope.listener().onMessage(text);
+        } else if (update instanceof SessionUpdate.AgentThoughtChunk chunk && chunk.content() != null) {
+            scope.listener().onThought(chunk.content().text());
+        } else if (update instanceof SessionUpdate.ToolCall toolCall) {
+            scope.listener().onToolCall(toolCall.toolCallId(), toolCall.title(), toolCall.kind(), toolCall.status());
+        } else if (update instanceof SessionUpdate.ToolCallUpdate toolCallUpdate) {
+            scope.listener().onToolCallUpdate(toolCallUpdate.toolCallId(), toolCallUpdate.status());
+        }
+    }
+
+    @Override
+    public void close() {
+        client.close();
+    }
+
+    private record TurnScope(
+            String sessionId,
+            AcpTurnPolicy turnPolicy,
+            AcpTurnListener listener,
+            StringBuilder message
+    ) {
+        TurnScope(String sessionId, AcpTurnPolicy turnPolicy, AcpTurnListener listener) {
+            this(sessionId, turnPolicy, listener == null ? new AcpTurnListener() {
+                @Override
+                public AcpTurnPolicy turnPolicy() {
+                    return turnPolicy;
+                }
+            } : listener, new StringBuilder());
+        }
+    }
+
+    public record SessionResult(String sessionId, SessionModelState models) {
+    }
+
+    public record PromptTurnResult(String stopReason, String text) {
+    }
+
+    record InitializeParams(int protocolVersion, ClientCapabilities clientCapabilities, ClientInfo clientInfo) {
+    }
+
+    record ClientInfo(String name, String version) {
+    }
+
+    record ClientCapabilities(FsCapability fs, boolean terminal) {
+    }
+
+    record FsCapability(boolean readTextFile, boolean writeTextFile) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record InitializeResult(int protocolVersion) {
+    }
+
+    record NewSessionParams(String cwd, List<Object> mcpServers) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record NewSessionResult(String sessionId, SessionModelState models) {
+    }
+
+    record LoadSessionParams(String cwd, List<Object> mcpServers, String sessionId) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record LoadSessionResult(SessionModelState models) {
+    }
+
+    record SetSessionModelParams(String sessionId, String modelId) {
+    }
+
+    record SetSessionModelResult() {
+    }
+
+    record PromptParams(String sessionId, List<ContentBlock> prompt) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PromptResult(String stopReason) {
+    }
+
+    record ContentBlock(String type, String text) {
+        static ContentBlock text(String text) {
+            return new ContentBlock("text", text);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record SessionModelState(List<ModelInfo> availableModels, String currentModelId) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ModelInfo(String modelId, String name, String description) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record SessionUpdateNotification(String sessionId, SessionUpdate update) {
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "sessionUpdate", defaultImpl = SessionUpdate.Unknown.class)
+    @JsonSubTypes({
+            @JsonSubTypes.Type(value = SessionUpdate.AgentMessageChunk.class, name = "agent_message_chunk"),
+            @JsonSubTypes.Type(value = SessionUpdate.AgentThoughtChunk.class, name = "agent_thought_chunk"),
+            @JsonSubTypes.Type(value = SessionUpdate.ToolCall.class, name = "tool_call"),
+            @JsonSubTypes.Type(value = SessionUpdate.ToolCallUpdate.class, name = "tool_call_update")
+    })
+    sealed interface SessionUpdate {
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record AgentMessageChunk(ContentBlock content) implements SessionUpdate {
+        }
+
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record AgentThoughtChunk(ContentBlock content) implements SessionUpdate {
+        }
+
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record ToolCall(String toolCallId, String title, String kind, String status) implements SessionUpdate {
+        }
+
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record ToolCallUpdate(String toolCallId, String status) implements SessionUpdate {
+        }
+
+        record Unknown() implements SessionUpdate {
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record RequestPermissionParams(String sessionId, JsonNode toolCall, List<PermissionOption> options) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PermissionOption(String optionId, String name, String kind) {
+    }
+
+    record RequestPermissionResult(Outcome outcome) {
+        record Outcome(String outcome, String optionId) {
+        }
+
+        static RequestPermissionResult selected(String optionId) {
+            return new RequestPermissionResult(new Outcome("selected", optionId));
+        }
+
+        static RequestPermissionResult cancelled() {
+            return new RequestPermissionResult(new Outcome("cancelled", null));
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ReadTextFileParams(String sessionId, String path, Integer line, Integer limit) {
+    }
+
+    record ReadTextFileResult(String content) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record WriteTextFileParams(String sessionId, String path, String content) {
+    }
+
+    record WriteTextFileResult() {
+    }
+}

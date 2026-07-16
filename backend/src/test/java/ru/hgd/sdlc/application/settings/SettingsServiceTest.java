@@ -23,26 +23,26 @@ class SettingsServiceTest {
     }
 
     @Test
-    void defaultAgentLaunchCommandsIncludeModelPlaceholder() {
+    void defaultAgentLaunchCommandsStartAcpServers() {
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString())).thenReturn(Optional.empty());
 
         SettingsService service = newService(repository);
 
         Assertions.assertEquals(
-                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --acp",
                 service.getRuntimeAgentLaunchCommand("qwen")
         );
         Assertions.assertEquals(
-                "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}",
+                "npx -y @agentclientprotocol/claude-agent-acp",
                 service.getRuntimeAgentLaunchCommand("claude")
         );
         Assertions.assertEquals(
-                "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}",
+                "npx -y @agentclientprotocol/codex-acp",
                 service.getRuntimeAgentLaunchCommand("codex")
         );
         Assertions.assertEquals(
-                "gigacode --model {{MODEL}} -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages",
+                "qwen --acp",
                 service.getRuntimeAgentLaunchCommand("gigacode")
         );
     }
@@ -69,7 +69,7 @@ class SettingsServiceTest {
                 900,
                 false,
                 "en",
-                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --acp",
                 "",
                 false,
                 "tester"
@@ -104,7 +104,7 @@ class SettingsServiceTest {
                 900,
                 true,
                 "en",
-                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --acp",
                 "",
                 false,
                 "tester"
@@ -113,6 +113,51 @@ class SettingsServiceTest {
         Assertions.assertEquals("true", storage.get(SettingsService.ALLOW_PARALLEL_RUNS_KEY).getSettingValue());
         Assertions.assertTrue(service.isAllowParallelRuns());
         Assertions.assertTrue(service.getRuntimeSettings().allowParallelRuns());
+    }
+
+    @Test
+    void acpRuntimeLimitsDefaultAndPersistThroughRuntimeSettings() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
+                .thenAnswer((invocation) -> {
+                    SystemSetting setting = invocation.getArgument(0);
+                    storage.put(setting.getSettingKey(), setting);
+                    return setting;
+                });
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertEquals(1800, service.getAcpIdleTimeoutSeconds());
+        Assertions.assertEquals(4, service.getAcpMaxLiveProcesses());
+        Assertions.assertEquals(1800, service.getRuntimeSettings().acpIdleTimeoutSeconds());
+        Assertions.assertEquals(4, service.getRuntimeSettings().acpMaxLiveProcesses());
+
+        service.updateRuntimeSettings(
+                "/tmp/workspace",
+                "qwen",
+                900,
+                120,
+                2,
+                false,
+                "en",
+                "qwen --acp",
+                "",
+                false,
+                true,
+                "tester"
+        );
+
+        Assertions.assertEquals("120", storage.get(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("2", storage.get(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY).getSettingValue());
+        Assertions.assertEquals(120, service.getAcpIdleTimeoutSeconds());
+        Assertions.assertEquals(2, service.getAcpMaxLiveProcesses());
+        Assertions.assertEquals(120, service.getRuntimeSettings().acpIdleTimeoutSeconds());
+        Assertions.assertEquals(2, service.getRuntimeSettings().acpMaxLiveProcesses());
     }
 
     @Test
@@ -138,7 +183,7 @@ class SettingsServiceTest {
                 14400,
                 false,
                 "en",
-                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --acp",
                 "",
                 false,
                 true,
@@ -156,7 +201,7 @@ class SettingsServiceTest {
                         14401,
                         false,
                         "en",
-                        "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                        "qwen --acp",
                         "",
                         false,
                         true,
@@ -190,7 +235,7 @@ class SettingsServiceTest {
                 900,
                 false,
                 "en",
-                "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}",
+                "qwen --acp",
                 "",
                 false,
                 false,

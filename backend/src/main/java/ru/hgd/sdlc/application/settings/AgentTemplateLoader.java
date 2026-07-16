@@ -38,15 +38,15 @@ public class AgentTemplateLoader {
     public String defaultAgentLaunchCommand(String codingAgent) {
         String normalized = normalizeCodingAgent(codingAgent);
         if ("claude".equals(normalized)) {
-            return "claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}";
+            return "npx -y @agentclientprotocol/claude-agent-acp";
         }
         if ("gigacode".equals(normalized)) {
-            return "gigacode --model {{MODEL}} -p {{PROMPT}} --approval-mode auto-edit --output-format stream-json --include-partial-messages";
+            return "qwen --acp";
         }
         if ("codex".equals(normalized)) {
-            return "CODEX_MODEL={{MODEL}} codex exec --yolo --json {{PROMPT}}";
+            return "npx -y @agentclientprotocol/codex-acp";
         }
-        return "qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}";
+        return "qwen --acp";
     }
 
     public String loadTemplate(String codingAgent) {

@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
@@ -42,6 +43,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -49,6 +51,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
@@ -92,6 +95,7 @@ class RunLifecycleServiceTest {
     private RunRepositorySelectionService runRepositorySelectionService;
     private MultirepoFlowPathService multirepoFlowPathService;
     private RunRepositoryRepository runRepositoryRepository;
+    private AcpProcessLifecyclePort acpProcessLifecyclePort;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -119,6 +123,7 @@ class RunLifecycleServiceTest {
         runRepositorySelectionService = Mockito.mock(RunRepositorySelectionService.class);
         multirepoFlowPathService = Mockito.mock(MultirepoFlowPathService.class);
         runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
+        acpProcessLifecyclePort = Mockito.mock(AcpProcessLifecyclePort.class);
         Mockito.when(runRepositoryRepository.saveAll(Mockito.anyList())).thenAnswer((invocation) -> invocation.getArgument(0));
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -150,7 +155,8 @@ class RunLifecycleServiceTest {
                 authorizationService,
                 runRepositorySelectionService,
                 multirepoFlowPathService,
-                runRepositoryRepository
+                runRepositoryRepository,
+                acpProcessLifecyclePort
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -840,7 +846,7 @@ class RunLifecycleServiceTest {
     }
 
     @Test
-    void createRunRejectsSharedRunSessionForCodex() {
+    void createRunAllowsSharedRunSessionForCodexWithoutPreGeneratedSessionId() {
         UUID projectId = UUID.randomUUID();
         CreateRunCommand command = new CreateRunCommand(
                 projectId,
@@ -889,12 +895,81 @@ class RunLifecycleServiceTest {
         Mockito.when(flowYamlParser.parse("id: codex-flow\n")).thenReturn(flowModel);
         Mockito.when(createRunValidator.resolveAiSessionMode("shared_run_session"))
                 .thenReturn(AiSessionMode.SHARED_RUN_SESSION);
+        Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(true);
+        Mockito.when(settingsService.getWorkspaceRoot()).thenReturn("/tmp/workspace");
+        Mockito.when(createRunValidator.resolveLaunchSource("run_console")).thenReturn(RunLaunchSource.RUN_CONSOLE);
+        Mockito.when(createRunValidator.normalizeBranch("main")).thenReturn("main");
+        Mockito.when(createRunValidator.resolvePublishMode("local")).thenReturn(RunPublishMode.LOCAL);
+        Mockito.when(createRunValidator.resolveGateMode(null)).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
+        Mockito.when(createRunValidator.resolveWorkBranch(Mockito.any(), Mockito.isNull(), Mockito.eq("main")))
+                .thenReturn("main");
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(Mockito.eq("/tmp/workspace"), Mockito.any()))
+                .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
+        Mockito.when(identityPort.resolveActorId(null)).thenReturn("system");
+        Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
+        Mockito.when(runStateTxService.createRun(
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.anyBoolean(),
+                Mockito.anyBoolean(),
+                Mockito.any(),
+                Mockito.any()
+        )).thenAnswer(invocation -> RunEntity.builder()
+                .id(invocation.getArgument(0))
+                .aiSessionMode(invocation.getArgument(6))
+                .runSessionId(invocation.getArgument(7))
+                .status(RunStatus.CREATED)
+                .build());
 
-        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> service.createRun(command, null));
+        service.createRun(command, null);
 
-        Assertions.assertEquals(
-                "shared_run_session is not supported for codex; use isolated_attempt_sessions",
-                ex.getMessage()
+        Mockito.verify(runStateTxService).createRun(
+                Mockito.any(),
+                Mockito.eq(projectId),
+                Mockito.eq("main"),
+                Mockito.eq("codex-flow@1.0"),
+                Mockito.any(),
+                Mockito.eq(RunLaunchSource.RUN_CONSOLE),
+                Mockito.eq(AiSessionMode.SHARED_RUN_SESSION),
+                Mockito.isNull(),
+                Mockito.eq(RunPublishMode.LOCAL),
+                Mockito.eq("main"),
+                Mockito.any(),
+                Mockito.eq(RunPublishStatus.PENDING),
+                Mockito.eq(RunPublishStatus.SKIPPED),
+                Mockito.eq(RunPublishStatus.SKIPPED),
+                Mockito.eq("start"),
+                Mockito.eq("Implement feature"),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.eq("system"),
+                Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
+                Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
+                Mockito.eq(false),
+                Mockito.eq(false),
+                Mockito.isNull(),
+                Mockito.isNull()
         );
     }
 
@@ -1280,6 +1355,35 @@ class RunLifecycleServiceTest {
         Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(waitingPublishRunId, "backend_restart_reconciliation");
         Mockito.verify(runPublishService).markInterruptedPublishFailed(waitingPublishRunId);
         Mockito.verifyNoInteractions(runStepService);
+    }
+
+    @Test
+    void recoverActiveRunsCleansRecordedAcpProcessAndMarksSuspended() {
+        UUID runId = UUID.randomUUID();
+        Instant startedAt = Instant.parse("2026-07-15T00:00:00Z");
+        RunEntity waitingGateRun = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessStatus(AcpProcessStatus.IDLE)
+                .acpProcessPid(1234L)
+                .acpProcessStartedAt(startedAt)
+                .acpProcessCommand("qwen --acp")
+                .build();
+
+        Mockito.when(runRepository.findByAcpProcessStatusInAndAcpProcessPidIsNotNull(
+                List.of(AcpProcessStatus.ACTIVE, AcpProcessStatus.IDLE)
+        )).thenReturn(List.of(waitingGateRun));
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
+                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+        )).thenReturn(List.of(waitingGateRun));
+
+        service.recoverActiveRuns();
+
+        Mockito.verify(acpProcessLifecyclePort).cleanupOrphan(runId, 1234L, startedAt, "qwen --acp");
+        Assertions.assertNull(waitingGateRun.getAcpProcessPid());
+        Assertions.assertEquals(AcpProcessStatus.SUSPENDED, waitingGateRun.getAcpProcessStatus());
+        Mockito.verify(runRepository).save(waitingGateRun);
+        Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(runId, "backend_restart_reconciliation");
     }
 
     @Test
