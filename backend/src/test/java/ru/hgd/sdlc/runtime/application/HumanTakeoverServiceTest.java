@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.HumanTakeoverService;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
@@ -26,6 +27,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -64,6 +66,7 @@ class HumanTakeoverServiceTest {
     private GateTransitionService gateTransitionService;
     private AuditTxService auditTxService;
     private RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+    private RunScopeSnapshotService runScopeSnapshotService;
     private IdentityPort identityPort;
     private ClockPort clockPort;
     private HumanTakeoverService service;
@@ -83,6 +86,7 @@ class HumanTakeoverServiceTest {
         gateTransitionService = Mockito.mock(GateTransitionService.class);
         auditTxService = Mockito.mock(AuditTxService.class);
         runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
+        runScopeSnapshotService = Mockito.mock(RunScopeSnapshotService.class);
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(Mockito.any(RunEntity.class)))
                 .thenAnswer(invocation -> {
                     RunEntity run = invocation.getArgument(0);
@@ -122,6 +126,7 @@ class HumanTakeoverServiceTest {
                 auditTxService,
                 new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()),
                 runRepositoryWorkspaceService,
+                runScopeSnapshotService,
                 identityPort,
                 clockPort
         );
@@ -194,6 +199,9 @@ class HumanTakeoverServiceTest {
                 .thenReturn("abc123");
         Mockito.when(runBranchSyncService.resolveHead(Mockito.eq(run), Mockito.any(RunRepositoryWorkspace.class)))
                 .thenReturn("def456");
+        Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(List.of(
+                new RunScopeChangeEntry("nodes/review-change/attempt-1/report.md", "present", 12L, "checksum-before")
+        ));
         GateInstanceEntity takeoverGate = GateInstanceEntity.builder()
                 .id(gateId)
                 .runId(runId)
@@ -220,6 +228,11 @@ class HumanTakeoverServiceTest {
         Assertions.assertEquals("local", payload.get("takeover_mode"));
         Assertions.assertEquals("flow-configurator", payload.get("takeover_started_by"));
         Assertions.assertEquals("abc123", payload.get("takeover_snapshot_commit_sha"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> baseline = (List<Map<String, Object>>) payload.get("takeover_run_scope_baseline");
+        Assertions.assertEquals(1, baseline.size());
+        Assertions.assertEquals("nodes/review-change/attempt-1/report.md", baseline.getFirst().get("path"));
+        Assertions.assertEquals("checksum-before", baseline.getFirst().get("checksum"));
         Mockito.verify(runBranchSyncService, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any());
     }
 

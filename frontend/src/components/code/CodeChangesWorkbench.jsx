@@ -258,7 +258,7 @@ export default function CodeChangesWorkbench({
   }, [guardedSelect, wb.openDiff, wb.openFile]);
 
   const hasFilter = Array.isArray(filterPaths) && filterPaths.length > 0;
-  const changesCount = hasFilter ? visibleChanges.length : wb.summary.filesChanged;
+  const changesCount = (hasFilter || runScopeTab) ? visibleChanges.length : wb.summary.filesChanged;
 
   // Editable-панель (human_input): подмножество visibleChanges, совпадающее с декларированными
   // editable-артефактами ноды. Считается независимо от текущего выбранного panel, т.к. нужна и

@@ -253,6 +253,40 @@ describe('HumanGatePanel — takeover (characterization)', () => {
     expect(await screen.findByText('Diff is empty for now')).toBeInTheDocument();
     expect(screen.queryByTestId('diff-editor')).not.toBeInTheDocument();
   });
+
+  it('takeover с run-scope changes без git changes показывает Run-файл вместо empty-state', async () => {
+    mockGateApi({
+      gate: baseGate({
+        status: 'takeover_in_progress',
+        payload: { user_instructions: 'Review.', takeover_mode: 'local', human_input_artifacts: [] },
+      }),
+      run: baseRun({
+        status: 'human_takeover',
+        current_node_id: 'review',
+        flow_snapshot: {
+          nodes: [
+            {
+              id: 'review',
+              produced_artifacts: [{ scope: 'run', path: 'report.md', required: true }],
+            },
+          ],
+        },
+      }),
+      changes: baseChanges({
+        git_changes: [],
+        run_scope_changes: [
+          { path: 'nodes/review/attempt-1/report.md', status: 'present', size_bytes: 6 },
+        ],
+        git_summary: { files_changed: 1, added_lines: 0, removed_lines: 0, status_label: 'Review local takeover changes' },
+        focus_file_path: '',
+      }),
+    });
+
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+
+    expect(await screen.findByText('.hgsdlc/nodes/review/attempt-1/report.md')).toBeInTheDocument();
+    expect(screen.queryByText('Diff is empty for now')).not.toBeInTheDocument();
+  });
 });
 
 describe('HumanGatePanel — rework keep-vs-discard / session_policy (characterization)', () => {

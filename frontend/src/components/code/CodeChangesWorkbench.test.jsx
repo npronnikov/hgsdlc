@@ -159,13 +159,33 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     expect(screen.getByText('Changes (0)')).toBeInTheDocument();
   });
 
+  it('human_approval: Changes counter ignores run-scope-only files', async () => {
+    const runDs = {
+      fullTree: false,
+      loadChanges: vi.fn().mockResolvedValue({
+        changes: [],
+        run_changes: [{ path: '.hgsdlc/nodes/ai/attempt-1/report.md', status: 'present', is_run_scope: true }],
+        files_changed: 1, added: 0, removed: 0, diff_base: 'HEAD', truncated: false,
+      }),
+      loadTree: vi.fn().mockResolvedValue({ nodes: [] }),
+      loadDiff: vi.fn().mockResolvedValue({ patch: '', original_content: '', modified_content: '' }),
+      loadFile: vi.fn().mockResolvedValue({ content: 'report', language: 'markdown' }),
+    };
+
+    render(<CodeChangesWorkbench dataSource={runDs} runScopeTab defaultPanel="auto" />);
+
+    expect(await screen.findByText('.hgsdlc/nodes/ai/attempt-1/report.md')).toBeInTheDocument();
+    expect(screen.getByText('Changes (0)')).toBeInTheDocument();
+    expect(screen.getByText('Run (1)')).toBeInTheDocument();
+  });
+
   it('human_approval: keeps Changes as default when both git changes and run artifacts are present', async () => {
     const runDs = {
       fullTree: false,
       loadChanges: vi.fn().mockResolvedValue({
         changes: [{ path: 'src/App.java', status: 'modified', added: 1, removed: 0, binary: false }],
         run_changes: [{ path: '.hgsdlc/nodes/ai/attempt-1/report.md', status: 'present', is_run_scope: true }],
-        files_changed: 1, added: 1, removed: 0, diff_base: 'HEAD', truncated: false,
+        files_changed: 2, added: 1, removed: 0, diff_base: 'HEAD', truncated: false,
       }),
       loadTree: vi.fn().mockResolvedValue({ nodes: [] }),
       loadDiff: vi.fn().mockResolvedValue({ patch: '', original_content: '', modified_content: '' }),
@@ -175,6 +195,8 @@ describe('CodeChangesWorkbench editableTab (human_input Editable/Changes switche
     render(<CodeChangesWorkbench dataSource={runDs} runScopeTab defaultPanel="auto" />);
 
     expect(await screen.findByText('src/App.java')).toBeInTheDocument();
+    expect(screen.getByText('Changes (1)')).toBeInTheDocument();
+    expect(screen.getByText('Run (1)')).toBeInTheDocument();
     expect(screen.queryByText('.hgsdlc/nodes/ai/attempt-1/report.md')).not.toBeInTheDocument();
   });
 

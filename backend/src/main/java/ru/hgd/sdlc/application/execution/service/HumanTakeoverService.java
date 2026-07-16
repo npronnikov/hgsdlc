@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
@@ -20,6 +21,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -60,6 +62,7 @@ public class HumanTakeoverService {
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
+    private final RunScopeSnapshotService runScopeSnapshotService;
     private final IdentityPort identityPort;
     private final ClockPort clockPort;
 
@@ -78,6 +81,7 @@ public class HumanTakeoverService {
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
+            RunScopeSnapshotService runScopeSnapshotService,
             IdentityPort identityPort,
             ClockPort clockPort
     ) {
@@ -95,6 +99,7 @@ public class HumanTakeoverService {
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
+        this.runScopeSnapshotService = runScopeSnapshotService;
         this.identityPort = identityPort;
         this.clockPort = clockPort;
     }
@@ -119,6 +124,7 @@ public class HumanTakeoverService {
             throw new ValidationException("Run has no repository workspaces");
         }
         TakeoverRepositoryState primaryState = repositoryStates.getFirst();
+        List<RunScopeChangeEntry> runScopeBaseline = runScopeSnapshotService.listRunScopeChanges(ctx.run());
 
         // Flip the run guard status (WAITING_GATE -> HUMAN_TAKEOVER) only after the gate is
         // recorded: each Tx step commits independently (REQUIRES_NEW), so keeping the guard flip
@@ -139,7 +145,8 @@ public class HumanTakeoverService {
                         primaryState.snapshotCommitSha(),
                         command.comment(),
                         takeoverMode,
-                        repositoryStates
+                        repositoryStates,
+                        runScopeBaseline
                 )
         );
         runStateTxService.startHumanTakeover(ctx.run().getId());
@@ -345,7 +352,8 @@ public class HumanTakeoverService {
             String snapshotCommitSha,
             String comment,
             String takeoverMode,
-            List<TakeoverRepositoryState> repositoryStates
+            List<TakeoverRepositoryState> repositoryStates,
+            List<RunScopeChangeEntry> runScopeBaseline
     ) {
         Map<String, Object> payload = jsonPayloads.parseMap(existingPayloadJson);
         payload.put("takeover_branch", branch);
@@ -363,7 +371,19 @@ public class HumanTakeoverService {
         payload.put("takeover_repositories", repositoryStates.stream()
                 .map(this::repositoryStatePayload)
                 .toList());
+        payload.put("takeover_run_scope_baseline", runScopeBaseline.stream()
+                .map(this::runScopeChangePayload)
+                .toList());
         return payload;
+    }
+
+    private Map<String, Object> runScopeChangePayload(RunScopeChangeEntry entry) {
+        return jsonPayloads.mapOf(
+                "path", entry.path(),
+                "status", entry.status(),
+                "size_bytes", entry.sizeBytes(),
+                "checksum", entry.checksum()
+        );
     }
 
     private List<TakeoverRepositoryState> startRepositoryTakeover(

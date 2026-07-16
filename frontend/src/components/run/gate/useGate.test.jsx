@@ -170,6 +170,52 @@ describe('useGate', () => {
     expect(result.current.defaultWorkbenchPanel).toBe('run');
   });
 
+  it('human_takeover с run-scope changes без git changes не считается empty diff', async () => {
+    const approvalGate = {
+      ...APPROVAL_GATE,
+      status: 'takeover_in_progress',
+      node_id: 'review',
+      payload: { user_instructions: 'review', takeover_mode: 'local' },
+    };
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          run_id: 'run-1',
+          status: 'human_takeover',
+          current_node_id: 'review',
+          ai_session_mode: 'shared_run_session',
+          current_gate: approvalGate,
+          flow_snapshot: {
+            nodes: [
+              {
+                id: 'review',
+                produced_artifacts: [
+                  { scope: 'run', path: 'report.md', required: true },
+                ],
+              },
+            ],
+          },
+        };
+      }
+      if (path === '/gates/gate-1/changes') {
+        return {
+          git_changes: [],
+          run_scope_changes: [
+            { path: 'nodes/review/attempt-1/report.md', status: 'present', size_bytes: 6 },
+          ],
+          git_summary: { files_changed: 1, added_lines: 0, removed_lines: 0 },
+        };
+      }
+      return {};
+    });
+
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+
+    await waitFor(() => expect(result.current.defaultFocusPath).toBe('.hgsdlc/nodes/review/attempt-1/report.md'));
+    expect(result.current.defaultWorkbenchPanel).toBe('run');
+    expect(result.current.showTakeoverEmptyDiffState).toBe(false);
+  });
+
   it('human_approval: defaultFocusPath выбирает first produced project change when present', async () => {
     const approvalGate = {
       ...APPROVAL_GATE,

@@ -9,11 +9,15 @@ import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
+import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -122,6 +126,211 @@ class GitReviewServiceRunScopeDiffTest {
     }
 
     @Test
+    void localTakeoverChangesCountRunScopeFilesWhenGitDiffIsEmpty() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ObjectMapper objectMapper = new ObjectMapper();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        RunGitReviewCore core = Mockito.mock(RunGitReviewCore.class);
+        RunScopeSnapshotService runScopeSnapshotService = Mockito.mock(RunScopeSnapshotService.class);
+        RunWorkspacePaths paths = new RunWorkspacePaths(settingsService, workspaceFs);
+        GitReviewService service = new GitReviewService(
+                runRepository,
+                gateRepository,
+                objectMapper,
+                paths,
+                Mockito.mock(RunBranchSyncService.class),
+                artifactRepository,
+                core,
+                workspacePort,
+                null,
+                runScopeSnapshotService
+        );
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(tempDir.resolve("run-" + runId).toString())
+                .flowSnapshotJson(objectMapper.writeValueAsString(Map.of(
+                        "nodes", List.of(Map.of("id", "review-node"))
+                )))
+                .build();
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeId("review-node")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                .payloadJson(objectMapper.writeValueAsString(Map.of(
+                        "takeover_branch", "run/" + runId,
+                        "takeover_base_head_sha", "base-sha",
+                        "takeover_remote_name", "origin",
+                        "takeover_mode", "local",
+                        "takeover_run_scope_baseline", List.of(Map.of(
+                                "path", "nodes/review-node/attempt-1/report.md",
+                                "status", "present",
+                                "size_bytes", 6L,
+                                "checksum", "checksum-before"
+                        ))
+                )))
+                .openedAt(Instant.now())
+                .build();
+        User admin = User.builder()
+                .id(UUID.randomUUID())
+                .username("admin")
+                .displayName("Admin")
+                .globalRole(GlobalRole.ADMIN)
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+        RunScopeChangeEntry runScopeChange = new RunScopeChangeEntry(
+                "nodes/review-node/attempt-1/report.md",
+                "present",
+                6L,
+                "checksum-after"
+        );
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(core.listChanges(
+                Mockito.eq(run),
+                Mockito.<RunRepositoryWorkspace>any(),
+                Mockito.<RunGitReviewCore.DiffBase>any()
+        )).thenReturn(List.of());
+        Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(List.of(runScopeChange));
+
+        GateChangesResult result = service.collectGateChanges(gateId, admin);
+
+        Assertions.assertEquals(1, result.filesChanged());
+        Assertions.assertEquals("Review local takeover changes", result.statusLabel());
+        Assertions.assertEquals(".hgsdlc/nodes/review-node/attempt-1/report.md", result.focusFilePath());
+    }
+
+    @Test
+    void localTakeoverChangesIgnoreUnchangedRunScopeBaselineAndGitHgsdlcEntries() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        ObjectMapper objectMapper = new ObjectMapper();
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository artifactRepository = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        WorkspaceFs workspaceFs = Mockito.mock(WorkspaceFs.class);
+        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
+        RunGitReviewCore core = Mockito.mock(RunGitReviewCore.class);
+        RunScopeSnapshotService runScopeSnapshotService = Mockito.mock(RunScopeSnapshotService.class);
+        RunWorkspacePaths paths = new RunWorkspacePaths(settingsService, workspaceFs);
+        GitReviewService service = new GitReviewService(
+                runRepository,
+                gateRepository,
+                objectMapper,
+                paths,
+                Mockito.mock(RunBranchSyncService.class),
+                artifactRepository,
+                core,
+                workspacePort,
+                null,
+                runScopeSnapshotService
+        );
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .workspaceRoot(tempDir.resolve("run-" + runId).toString())
+                .flowSnapshotJson(objectMapper.writeValueAsString(Map.of(
+                        "nodes", List.of(Map.of("id", "review-node"))
+                )))
+                .build();
+        Map<String, Object> baselineEntry = Map.of(
+                "path", "nodes/review-node/attempt-1/report.md",
+                "status", "present",
+                "size_bytes", 6L,
+                "checksum", "same-checksum"
+        );
+        GateInstanceEntity gate = GateInstanceEntity.builder()
+                .id(gateId)
+                .runId(runId)
+                .nodeId("review-node")
+                .gateKind(GateKind.HUMAN_APPROVAL)
+                .status(GateStatus.TAKEOVER_IN_PROGRESS)
+                .payloadJson(objectMapper.writeValueAsString(Map.of(
+                        "takeover_branch", "run/" + runId,
+                        "takeover_base_head_sha", "base-sha",
+                        "takeover_remote_name", "origin",
+                        "takeover_mode", "local",
+                        "takeover_run_scope_baseline", List.of(baselineEntry)
+                )))
+                .openedAt(Instant.now())
+                .build();
+        User admin = User.builder()
+                .id(UUID.randomUUID())
+                .username("admin")
+                .displayName("Admin")
+                .globalRole(GlobalRole.ADMIN)
+                .passwordHash("test")
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+        RunScopeChangeEntry unchanged = new RunScopeChangeEntry(
+                "nodes/review-node/attempt-1/report.md",
+                "present",
+                6L,
+                "same-checksum"
+        );
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(core.listChanges(
+                Mockito.eq(run),
+                Mockito.<RunRepositoryWorkspace>any(),
+                Mockito.<RunGitReviewCore.DiffBase>any()
+        )).thenReturn(List.of(new ru.hgd.sdlc.application.execution.result.GitChangeEntry(
+                ".hgsdlc/nodes/review-node/attempt-1/report.md",
+                "modified",
+                1,
+                0,
+                false,
+                false
+        )));
+        Mockito.when(runScopeSnapshotService.listRunScopeChanges(run)).thenReturn(List.of(unchanged));
+
+        GateChangesResult result = service.collectGateChanges(gateId, admin);
+
+        Assertions.assertEquals(0, result.filesChanged());
+        Assertions.assertEquals("Diff is empty for now", result.statusLabel());
+        Assertions.assertTrue(result.gitChanges().isEmpty());
+        Assertions.assertTrue(result.repositories().isEmpty());
+        Assertions.assertTrue(result.runScopeChanges().isEmpty());
+        Assertions.assertNull(result.focusFilePath());
+    }
+
+    @Test
+    void buildGateDiffReadsRunScopeArtifactDuringTakeover() throws Exception {
+        TestFixture fixture = fixture(Map.of(
+                "takeover_branch", "run/local",
+                "takeover_base_head_sha", "base-sha",
+                "takeover_remote_name", "origin",
+                "takeover_mode", "local"
+        ), GateStatus.TAKEOVER_IN_PROGRESS);
+        Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
+        Files.createDirectories(report.getParent());
+        Files.writeString(report, "edited during takeover");
+
+        GateDiffResult result = fixture.service.buildGateDiff(
+                fixture.gateId,
+                ".hgsdlc/nodes/ai/attempt-1/report.md",
+                null,
+                fixture.admin
+        );
+
+        Assertions.assertEquals(".hgsdlc/nodes/ai/attempt-1/report.md", result.path());
+        Assertions.assertEquals("edited during takeover", result.modifiedContent());
+        Assertions.assertFalse(result.binary());
+        Assertions.assertFalse(result.tooLarge());
+        Mockito.verifyNoInteractions(fixture.processExecutionPort);
+    }
+
+    @Test
     void buildGateDiffMarksLargeRunScopeArtifactWithoutReadingContent() throws Exception {
         TestFixture fixture = fixture();
         Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/large.md");
@@ -197,6 +406,10 @@ class GitReviewServiceRunScopeDiffTest {
     }
 
     private TestFixture fixture(Map<String, Object> gatePayload) throws Exception {
+        return fixture(gatePayload, GateStatus.AWAITING_DECISION);
+    }
+
+    private TestFixture fixture(Map<String, Object> gatePayload, GateStatus gateStatus) throws Exception {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         ObjectMapper objectMapper = new ObjectMapper();
@@ -241,7 +454,7 @@ class GitReviewServiceRunScopeDiffTest {
                 .runId(runId)
                 .nodeId("review-node")
                 .gateKind(GateKind.HUMAN_APPROVAL)
-                .status(GateStatus.AWAITING_DECISION)
+                .status(gateStatus)
                 .payloadJson(gatePayload.isEmpty() ? null : objectMapper.writeValueAsString(gatePayload))
                 .openedAt(Instant.now())
                 .build();

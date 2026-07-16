@@ -174,7 +174,10 @@ export function useGate({ runId, gateId, onResolved }) {
     }
     return list.filter((item) => matchesAnyEditablePath(item.path, editablePaths));
   }, [changes, editablePaths, isInput]);
-  const showTakeoverEmptyDiffState = isTakeoverInProgress && filteredChanges.length === 0;
+  const hasRunScopeChanges = (runScopeChanges || []).some((item) => item?.path);
+  const showTakeoverEmptyDiffState = isTakeoverInProgress
+    && filteredChanges.length === 0
+    && !hasRunScopeChanges;
 
   const viewedCount = viewedFiles.size;
   const totalFiles = viewedTotal;

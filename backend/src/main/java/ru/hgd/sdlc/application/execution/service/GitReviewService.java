@@ -340,11 +340,11 @@ public class GitReviewService {
         FlowModel flowModel = parseFlowSnapshot(run);
         NodeModel node = requireNode(flowModel, gate.getNodeId());
         enforceGateRole(node, user);
-        if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
-            return buildTakeoverGateDiff(gate, run, path, reviewHeadSha);
-        }
         if (isRunScopeReviewPath(path)) {
             return buildRunScopeGateFile(gate, run, path);
+        }
+        if (gate.getStatus() == GateStatus.TAKEOVER_IN_PROGRESS) {
+            return buildTakeoverGateDiff(gate, run, path, reviewHeadSha);
         }
         RepositoryPath repositoryPath = resolveRepositoryPath(run, path);
         RunGitReviewCore.FileDiff fileDiff = gitReviewCore.buildFileDiff(
@@ -485,7 +485,7 @@ public class GitReviewService {
                             takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias(run)))
             );
             return buildTakeoverChangesResult(
-                    gate, run, repositories, currentRunScopeChanges(run),
+                    gate, run, repositories, currentRunScopeChanges(gate, run),
                     metadata.baseHeadSha(), null, "Review local takeover changes");
         }
         Map<String, TakeoverReviewState> reviewStates = fetchTakeoverReviewStates(run, metadata);
@@ -504,7 +504,7 @@ public class GitReviewService {
                 }
         );
         return buildTakeoverChangesResult(
-                gate, run, repositories, currentRunScopeChanges(run),
+                gate, run, repositories, currentRunScopeChanges(gate, run),
                 primaryReviewState.baseHeadSha(), primaryReviewState.reviewHeadSha(), "Review human changes");
     }
 
@@ -517,15 +517,24 @@ public class GitReviewService {
             String reviewHeadSha,
             String nonEmptyStatusLabel
     ) {
-        List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
+        List<RepositoryChangesResult> gitRepositories = excludeRunScopeGitChanges(repositories);
+        List<GitChangeEntry> changes = flattenRepositoryChanges(gitRepositories);
         int added = changes.stream().mapToInt(GitChangeEntry::added).sum();
         int removed = changes.stream().mapToInt(GitChangeEntry::removed).sum();
-        String focusFilePath = changes.stream()
+        String gitFocusFilePath = changes.stream()
                 .filter((c) -> "modified".equals(c.status()) && !c.binary())
                 .map(GitChangeEntry::path)
                 .findFirst()
                 .orElse(changes.isEmpty() ? null : changes.get(0).path());
-        String statusLabel = changes.isEmpty() ? "Diff is empty for now" : nonEmptyStatusLabel;
+        String runScopeFocusFilePath = runScopeChanges.stream()
+                .map(RunScopeChangeEntry::path)
+                .map(GitReviewService::toRunScopeReviewPath)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+        String focusFilePath = gitFocusFilePath == null ? runScopeFocusFilePath : gitFocusFilePath;
+        boolean hasChanges = !changes.isEmpty() || !runScopeChanges.isEmpty();
+        String statusLabel = hasChanges ? nonEmptyStatusLabel : "Diff is empty for now";
         return new GateChangesResult(
                 gate.getId(),
                 run.getId(),
@@ -533,9 +542,9 @@ public class GitReviewService {
                 gate.getStatus().name().toLowerCase(Locale.ROOT),
                 statusLabel,
                 changes,
-                repositories,
+                gitRepositories,
                 runScopeChanges,
-                changes.size(),
+                changes.size() + runScopeChanges.size(),
                 added,
                 removed,
                 focusFilePath,
@@ -544,11 +553,142 @@ public class GitReviewService {
         );
     }
 
-    private List<RunScopeChangeEntry> currentRunScopeChanges(RunEntity run) {
+    private List<RepositoryChangesResult> excludeRunScopeGitChanges(List<RepositoryChangesResult> repositories) {
+        return repositories.stream()
+                .map(repository -> RepositoryChangesResult.from(
+                        repository.alias(),
+                        repository.changes().stream()
+                                .filter(change -> !isRunScopeGitChange(change))
+                                .toList()
+                ))
+                .filter(repository -> !repository.changes().isEmpty())
+                .toList();
+    }
+
+    private boolean isRunScopeGitChange(GitChangeEntry change) {
+        return isRunScopeGitChangePath(change.path()) || isRunScopeGitChangePath(change.workspacePath());
+    }
+
+    private boolean isRunScopeGitChangePath(String path) {
+        String normalized = TextUtil.trimToNull(path);
+        if (normalized == null) {
+            return false;
+        }
+        String comparable = normalized.replace('\\', '/').replaceFirst("^\\./+", "");
+        return comparable.startsWith(".hgsdlc/") || comparable.contains("/.hgsdlc/");
+    }
+
+    private static String toRunScopeReviewPath(String path) {
+        String normalized = TextUtil.trimToNull(path);
+        if (normalized == null) {
+            return null;
+        }
+        return normalized.startsWith(".hgsdlc/") ? normalized : ".hgsdlc/" + normalized;
+    }
+
+    private List<RunScopeChangeEntry> currentRunScopeChanges(GateInstanceEntity gate, RunEntity run) {
         if (runScopeSnapshotService == null) {
             return List.of();
         }
-        return runScopeSnapshotService.listRunScopeChanges(run);
+        List<RunScopeChangeEntry> current = runScopeSnapshotService.listRunScopeChanges(run);
+        Optional<List<RunScopeChangeEntry>> baseline = extractTakeoverRunScopeBaseline(gate.getPayloadJson());
+        if (baseline.isEmpty()) {
+            return current;
+        }
+        return diffRunScopeChanges(baseline.get(), current);
+    }
+
+    private Optional<List<RunScopeChangeEntry>> extractTakeoverRunScopeBaseline(String payloadJson) {
+        Optional<List<RunScopeChangeEntry>> explicitBaseline = extractRunScopeChanges(payloadJson, "takeover_run_scope_baseline");
+        if (explicitBaseline.isPresent()) {
+            return explicitBaseline;
+        }
+        return extractRunScopeChanges(payloadJson, "run_scope_changes");
+    }
+
+    private Optional<List<RunScopeChangeEntry>> extractRunScopeChanges(String payloadJson, String fieldName) {
+        String normalizedPayload = TextUtil.trimToNull(payloadJson);
+        if (normalizedPayload == null) {
+            return Optional.empty();
+        }
+        try {
+            JsonNode payload = objectMapper.readTree(normalizedPayload);
+            JsonNode items = payload.get(fieldName);
+            if (items == null || !items.isArray()) {
+                return Optional.empty();
+            }
+            List<RunScopeChangeEntry> result = new ArrayList<>();
+            for (JsonNode item : items) {
+                String path = TextUtil.trimToNull(item.path("path").asText(null));
+                if (path == null) {
+                    continue;
+                }
+                result.add(new RunScopeChangeEntry(
+                        normalizeRunScopePath(path),
+                        TextUtil.trimToNull(item.path("status").asText(null)),
+                        item.path("size_bytes").asLong(0L),
+                        TextUtil.trimToNull(item.path("checksum").asText(null))
+                ));
+            }
+            return Optional.of(result);
+        } catch (Exception ex) {
+            return Optional.empty();
+        }
+    }
+
+    private List<RunScopeChangeEntry> diffRunScopeChanges(
+            List<RunScopeChangeEntry> baseline,
+            List<RunScopeChangeEntry> current
+    ) {
+        Map<String, RunScopeChangeEntry> baselineByPath = baseline.stream()
+                .collect(Collectors.toMap(
+                        entry -> normalizeRunScopePath(entry.path()),
+                        Function.identity(),
+                        (left, ignored) -> left,
+                        LinkedHashMap::new
+                ));
+        Map<String, RunScopeChangeEntry> currentByPath = current.stream()
+                .collect(Collectors.toMap(
+                        entry -> normalizeRunScopePath(entry.path()),
+                        Function.identity(),
+                        (left, ignored) -> left,
+                        LinkedHashMap::new
+                ));
+        List<RunScopeChangeEntry> result = new ArrayList<>();
+        for (Map.Entry<String, RunScopeChangeEntry> entry : currentByPath.entrySet()) {
+            RunScopeChangeEntry previous = baselineByPath.get(entry.getKey());
+            RunScopeChangeEntry currentEntry = entry.getValue();
+            if (previous == null || !sameRunScopeFile(previous, currentEntry)) {
+                result.add(new RunScopeChangeEntry(
+                        entry.getKey(),
+                        currentEntry.status(),
+                        currentEntry.sizeBytes(),
+                        currentEntry.checksum()
+                ));
+            }
+        }
+        for (Map.Entry<String, RunScopeChangeEntry> entry : baselineByPath.entrySet()) {
+            if (!currentByPath.containsKey(entry.getKey())) {
+                result.add(new RunScopeChangeEntry(entry.getKey(), "deleted", 0L, null));
+            }
+        }
+        result.sort(Comparator.comparing(RunScopeChangeEntry::path));
+        return result;
+    }
+
+    private boolean sameRunScopeFile(RunScopeChangeEntry baseline, RunScopeChangeEntry current) {
+        return Objects.equals(TextUtil.trimToNull(baseline.status()), TextUtil.trimToNull(current.status()))
+                && baseline.sizeBytes() == current.sizeBytes()
+                && Objects.equals(TextUtil.trimToNull(baseline.checksum()), TextUtil.trimToNull(current.checksum()));
+    }
+
+    private static String normalizeRunScopePath(String path) {
+        String normalized = TextUtil.trimToNull(path);
+        if (normalized == null) {
+            return "";
+        }
+        String comparable = normalized.replace('\\', '/').replaceFirst("^\\./+", "");
+        return comparable.startsWith(".hgsdlc/") ? comparable.substring(".hgsdlc/".length()) : comparable;
     }
 
     private GateDiffResult buildTakeoverGateDiff(GateInstanceEntity gate, RunEntity run, String path, String reviewHeadSha) {
