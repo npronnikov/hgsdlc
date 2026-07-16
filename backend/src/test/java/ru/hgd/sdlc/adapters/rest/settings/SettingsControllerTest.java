@@ -427,7 +427,7 @@ class SettingsControllerTest {
         String payload = objectMapper.writeValueAsString(Map.of(
                 "name", name,
                 "scm_provider", "github",
-                "api_base_url", "https://api.github.com",
+                "api_base_url", "https://api.example.com",
                 "username", "git-bot",
                 "api_token", "secret-token"
         ));

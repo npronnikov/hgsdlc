@@ -112,6 +112,33 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void createRejectsRepositoryHostOutsideSelectedScmProviderHosts() throws Exception {
+        String token = loginAsTestUser();
+        String providerName = "Mismatch Provider " + Instant.now().toEpochMilli();
+        String providerId = createScmProvider(token, providerName);
+        String createPayload = objectMapper.writeValueAsString(Map.of(
+                "name", "Mismatched Project",
+                "description", "Should be rejected",
+                "scm_provider_id", providerId,
+                "repositories", List.of(Map.of(
+                        "alias", "main",
+                        "repo_url", "https://other.example.com/project.git",
+                        "default_branch", "main"
+                ))
+        ));
+
+        mockMvc.perform(post("/api/projects")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.message").value(
+                        "repository \"main\" host other.example.com does not match SCM provider \"" + providerName
+                                + "\" hosts: api.example.com, example.com"
+                ));
+    }
+
+    @Test
     void listAndGetReturnSavedProjectRepositories() throws Exception {
         String token = loginAsTestUser();
         String providerId = createScmProvider(token, "Multi Repo Provider " + Instant.now().toEpochMilli());
@@ -423,7 +450,7 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
         String payload = objectMapper.writeValueAsString(Map.of(
                 "name", name,
                 "scm_provider", "github",
-                "api_base_url", "https://api.github.com",
+                "api_base_url", "https://api.example.com",
                 "username", "git-bot",
                 "api_token", "secret-token"
         ));

@@ -112,7 +112,7 @@ class BenchmarkControllerTest {
         String body = objectMapper.writeValueAsString(Map.of(
                 "name", "Benchmark Provider " + UUID.randomUUID(),
                 "scm_provider", "github",
-                "api_base_url", "https://api.github.com",
+                "api_base_url", "https://api.example.com",
                 "username", "git-bot",
                 "api_token", "test-token"
         ));
