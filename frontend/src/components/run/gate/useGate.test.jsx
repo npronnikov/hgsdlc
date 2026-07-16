@@ -51,6 +51,12 @@ function mockApi(gate = APPROVAL_GATE, runOverrides = {}) {
     if (path === '/gates/gate-1/takeover/start') return {};
     if (path === '/gates/gate-1/takeover/continue') return {};
     if (path === '/gates/gate-1/chat') return [];
+    if (path === '/gates/gate-1/chat/models') return {
+      current_model_id: 'acp-gpt',
+      available_models: [
+        { model_id: 'acp-gpt', name: 'ACP GPT', description: 'reported by runtime' },
+      ],
+    };
     if (path === '/gates/gate-1/ask') return { answer: 'A' };
     throw new Error(`unexpected ${path}`);
   });
@@ -288,5 +294,19 @@ describe('useGate', () => {
     act(() => { result.current.setChatInput('why?'); });
     await act(async () => { await result.current.sendChatMessage(); });
     expect(result.current.chatHistory.some((m) => m.role === 'agent' && m.content === 'A')).toBe(true);
+  });
+
+  it('openChat грузит модели из ACP runtime и выбирает текущую', async () => {
+    mockApi();
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate).toBeTruthy());
+
+    await act(async () => { await result.current.openChat(); });
+
+    expect(apiRequest).toHaveBeenCalledWith('/gates/gate-1/chat/models');
+    expect(result.current.chatModelOptions).toEqual([
+      { model_id: 'acp-gpt', name: 'ACP GPT', description: 'reported by runtime' },
+    ]);
+    expect(result.current.chatModel).toBe('acp-gpt');
   });
 });

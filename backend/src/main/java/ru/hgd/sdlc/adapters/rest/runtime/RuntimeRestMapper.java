@@ -272,6 +272,19 @@ public class RuntimeRestMapper {
         return new RuntimeController.ChatMessageResponse(msg.getId(), msg.getRole(), msg.getContent(), msg.getCreatedAt());
     }
 
+    public RuntimeController.GateChatModelsResponse toGateChatModelsResponse(GateChatModelStateResult result) {
+        return new RuntimeController.GateChatModelsResponse(
+                result.availableModels().stream()
+                        .map(this::toModelResponse)
+                        .toList(),
+                result.currentModelId()
+        );
+    }
+
+    private RuntimeController.ModelResponse toModelResponse(GateChatModelInfoResult model) {
+        return new RuntimeController.ModelResponse(model.modelId(), model.name(), model.description());
+    }
+
     public RuntimeController.AskResponse toAskResponse(GateAskResult result) {
         return new RuntimeController.AskResponse(result.answer());
     }

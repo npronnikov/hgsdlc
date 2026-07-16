@@ -35,4 +35,17 @@ describe('GateChat', () => {
     fireEvent.keyDown(screen.getByPlaceholderText(/Ask about the changes/i), { key: 'Enter', ctrlKey: true });
     expect(onSend).toHaveBeenCalled();
   });
+
+  it('показывает модели, пришедшие из ACP runtime', () => {
+    render(<GateChat
+      {...base}
+      model="acp-gpt"
+      modelOptions={[
+        { model_id: 'acp-gpt', name: 'ACP GPT', description: 'reported by runtime' },
+      ]}
+    />);
+
+    expect(screen.getByText('ACP GPT')).toBeInTheDocument();
+    expect(screen.queryByText('qwen3-coder')).not.toBeInTheDocument();
+  });
 });

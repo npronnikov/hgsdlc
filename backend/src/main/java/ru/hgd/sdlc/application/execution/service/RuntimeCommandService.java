@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.result.PurgeRunsBeforeResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
@@ -93,6 +94,10 @@ public class RuntimeCommandService implements
 
     public List<GateChatMessageEntity> getGateChatHistory(UUID gateId) {
         return gateAskService.getChatHistory(gateId);
+    }
+
+    public GateChatModelStateResult getGateChatModelState(UUID gateId) {
+        return gateAskService.getChatModelState(gateId);
     }
 
     public RunEntity createRun(CreateRunCommand command, User user) {

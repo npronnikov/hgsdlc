@@ -56,6 +56,7 @@ export function useGate({ runId, gateId, onResolved }) {
   const [chatHistory, setChatHistory] = useState([]);
   const [chatInput, setChatInput] = useState('');
   const [chatModel, setChatModel] = useState('');
+  const [chatModelOptions, setChatModelOptions] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
   const chatBottomRef = useRef(null);
   const [reworkRequests, setReworkRequests] = useState([]);
@@ -308,13 +309,27 @@ export function useGate({ runId, gateId, onResolved }) {
 
   const openChat = async () => {
     setChatOpen(true);
-    if (chatHistory.length === 0 && gateId) {
+    if (!gateId) {
+      return;
+    }
+    if (chatHistory.length === 0) {
       try {
         const data = await apiRequest(`/gates/${gateId}/chat`);
         setChatHistory(data || []);
       } catch {
         // ignore, start with empty history
       }
+    }
+    try {
+      const data = await apiRequest(`/gates/${gateId}/chat/models`);
+      const options = Array.isArray(data?.available_models) ? data.available_models : [];
+      const currentModelId = data?.current_model_id || '';
+      setChatModelOptions(options);
+      if (currentModelId) {
+        setChatModel((prev) => prev || currentModelId);
+      }
+    } catch {
+      setChatModelOptions([]);
     }
   };
 
@@ -711,6 +726,7 @@ export function useGate({ runId, gateId, onResolved }) {
     setChatInput,
     chatModel,
     setChatModel,
+    chatModelOptions,
     chatLoading,
     openChat,
     sendChatMessage,

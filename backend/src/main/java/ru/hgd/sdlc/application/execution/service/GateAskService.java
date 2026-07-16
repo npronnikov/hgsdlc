@@ -20,6 +20,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
+import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -114,20 +116,10 @@ public class GateAskService {
             Consumer<GateAskStreamEvent> eventConsumer,
             boolean throwOnError
     ) {
-        GateInstanceEntity gate = gateInstanceRepository.findById(gateId)
-                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
-
-        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
-                .orElseThrow(() -> new NotFoundException("NodeExecution not found: " + gate.getNodeExecutionId()));
-
-        RunEntity run = runRepository.findById(gate.getRunId())
-                .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
-
-        NodeExecutionEntity upstreamExecution = resolveUpstreamAgentExecution(run, gateExecution);
-        String sessionId = TextUtil.trimToNull(upstreamExecution.getAgentSessionId());
-        if (sessionId == null) {
-            throw new UnprocessableEntityException("Gate ask requires an upstream agent session");
-        }
+        AskSessionContext context = resolveAskSessionContext(gateId);
+        NodeExecutionEntity gateExecution = context.gateExecution();
+        RunEntity run = context.run();
+        String sessionId = context.sessionId();
 
         List<GateChatMessageEntity> history = chatMessageRepository.findByGateIdOrderByCreatedAtAsc(gateId);
 
@@ -187,6 +179,27 @@ public class GateAskService {
     @Transactional
     public List<GateChatMessageEntity> getChatHistory(UUID gateId) {
         return chatMessageRepository.findByGateIdOrderByCreatedAtAsc(gateId);
+    }
+
+    public GateChatModelStateResult getChatModelState(UUID gateId) {
+        AskSessionContext context = resolveAskSessionContext(gateId);
+        var models = acpRuntimePort.loadSessionModels(new AcpRuntimePort.SessionModelsRequest(
+                context.run(),
+                gateId,
+                resolveCodingAgent(context.run()),
+                runWorkspacePaths.resolveRunWorkspaceRoot(context.run()),
+                context.sessionId()
+        ));
+        return new GateChatModelStateResult(
+                models.availableModels().stream()
+                        .map(model -> new GateChatModelInfoResult(
+                                model.modelId(),
+                                model.name(),
+                                model.description()
+                        ))
+                        .toList(),
+                models.currentModelId()
+        );
     }
 
     @Transactional
@@ -313,10 +326,35 @@ public class GateAskService {
                 .orElseThrow(() -> new UnprocessableEntityException("Gate ask requires an upstream agent session"));
     }
 
+    private AskSessionContext resolveAskSessionContext(UUID gateId) {
+        GateInstanceEntity gate = gateInstanceRepository.findById(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+
+        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
+                .orElseThrow(() -> new NotFoundException("NodeExecution not found: " + gate.getNodeExecutionId()));
+
+        RunEntity run = runRepository.findById(gate.getRunId())
+                .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
+
+        NodeExecutionEntity upstreamExecution = resolveUpstreamAgentExecution(run, gateExecution);
+        String sessionId = TextUtil.trimToNull(upstreamExecution.getAgentSessionId());
+        if (sessionId == null) {
+            throw new UnprocessableEntityException("Gate ask requires an upstream agent session");
+        }
+        return new AskSessionContext(gateExecution, run, sessionId);
+    }
+
     private void emit(Consumer<GateAskStreamEvent> consumer, GateAskStreamEvent event) {
         if (consumer != null) {
             consumer.accept(event);
         }
+    }
+
+    private record AskSessionContext(
+            NodeExecutionEntity gateExecution,
+            RunEntity run,
+            String sessionId
+    ) {
     }
 
     private final class StreamingAskTurnListener implements AcpTurnListener {

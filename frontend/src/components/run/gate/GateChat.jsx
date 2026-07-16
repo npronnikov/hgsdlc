@@ -10,12 +10,30 @@ export default function GateChat({
   input = '',
   onInputChange,
   model = '',
+  modelOptions = [],
   onModelChange,
   loading = false,
   onSend,
   bottomRef,
   getContainer,
 }) {
+  const normalizedModelOptions = (Array.isArray(modelOptions) ? modelOptions : [])
+    .map((option) => {
+      const value = option?.model_id || option?.modelId || option?.value || '';
+      if (!value) {
+        return null;
+      }
+      return {
+        value,
+        label: option?.name || option?.label || value,
+        title: option?.description || option?.name || value,
+      };
+    })
+    .filter(Boolean);
+  const selectOptions = model && !normalizedModelOptions.some((option) => option.value === model)
+    ? [{ value: model, label: model, title: model }, ...normalizedModelOptions]
+    : normalizedModelOptions;
+
   return (
     <Drawer
       title="Ask agent"
@@ -66,17 +84,15 @@ export default function GateChat({
       <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
         <Select
           allowClear
+          showSearch
           value={model || undefined}
           onChange={(value) => onModelChange?.(value || '')}
           placeholder="Default model"
           disabled={loading}
+          optionFilterProp="label"
+          notFoundContent="ACP runtime did not report models"
           style={{ width: '100%', marginBottom: 8 }}
-          options={[
-            { value: 'qwen3-coder', label: 'qwen3-coder' },
-            { value: 'claude-sonnet-4', label: 'claude-sonnet-4' },
-            { value: 'o4-mini', label: 'o4-mini' },
-            { value: 'gpt-5-codex', label: 'gpt-5-codex' },
-          ]}
+          options={selectOptions}
         />
         <Input.TextArea
           rows={3}

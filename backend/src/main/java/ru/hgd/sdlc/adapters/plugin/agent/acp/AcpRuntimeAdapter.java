@@ -2,7 +2,9 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
@@ -16,6 +18,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 
@@ -114,6 +117,30 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         } finally {
             processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
         }
+    }
+
+    @Override
+    public AcpSessionModels loadSessionModels(SessionModelsRequest request) {
+        String sessionId = TextUtil.trimToNull(request.sessionId());
+        if (sessionId == null) {
+            throw new AcpRuntimeException("ACP_SESSION_MISSING", "ACP session id is required to load models");
+        }
+        AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
+        AcpClientSideConnection.SessionResult session = process.connection().loadSession(request.runWorkspaceRoot(), sessionId);
+        AcpClientSideConnection.SessionModelState models = session.models();
+        if (models == null) {
+            return new AcpSessionModels(List.of(), null);
+        }
+        List<AcpModelInfo> available = models.availableModels() == null
+                ? List.of()
+                : models.availableModels().stream()
+                .map(model -> new AcpModelInfo(
+                        model.modelId(),
+                        model.name(),
+                        model.description()
+                ))
+                .toList();
+        return new AcpSessionModels(available, TextUtil.trimToNull(models.currentModelId()));
     }
 
     private AcpTurnListener fanOut(AcpTurnListener first, AcpTurnListener second) {

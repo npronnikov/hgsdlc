@@ -327,6 +327,16 @@ public class RuntimeController {
                 .toList();
     }
 
+    @GetMapping("/gates/{gateId}/chat/models")
+    public GateChatModelsResponse getGateChatModels(
+            @PathVariable UUID gateId,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireGateRespond(gateId, user);
+        GateChatModelStateResult result = executionCommandUseCase.getGateChatModelState(gateId);
+        return mapper.toGateChatModelsResponse(result);
+    }
+
     @PostMapping("/gates/{gateId}/ask")
     public AskResponse askGate(
             @PathVariable UUID gateId,
@@ -1107,6 +1117,17 @@ public class RuntimeController {
             @JsonProperty("role") String role,
             @JsonProperty("content") String content,
             @JsonProperty("created_at") Instant createdAt
+    ) {}
+
+    public record GateChatModelsResponse(
+            @JsonProperty("available_models") List<ModelResponse> availableModels,
+            @JsonProperty("current_model_id") String currentModelId
+    ) {}
+
+    public record ModelResponse(
+            @JsonProperty("model_id") String modelId,
+            @JsonProperty("name") String name,
+            @JsonProperty("description") String description
     ) {}
 
     public record GateAskRequest(

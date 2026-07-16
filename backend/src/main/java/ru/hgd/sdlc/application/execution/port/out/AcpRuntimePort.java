@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -15,6 +16,8 @@ public interface AcpRuntimePort {
     AcpTurnResult executeNodeTurn(NodeTurnRequest request);
 
     AcpTurnResult executeAskTurn(AskTurnRequest request, AcpTurnListener listener);
+
+    AcpSessionModels loadSessionModels(SessionModelsRequest request);
 
     record NodeTurnRequest(
             RunEntity run,
@@ -42,6 +45,15 @@ public interface AcpRuntimePort {
             String prompt,
             Path stdoutPath,
             String requestedModel,
+            String sessionId
+    ) {
+    }
+
+    record SessionModelsRequest(
+            RunEntity run,
+            UUID gateId,
+            String codingAgent,
+            Path runWorkspaceRoot,
             String sessionId
     ) {
     }

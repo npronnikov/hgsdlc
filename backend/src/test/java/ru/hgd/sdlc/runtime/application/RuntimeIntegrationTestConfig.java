@@ -16,7 +16,9 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
@@ -82,6 +84,14 @@ public class RuntimeIntegrationTestConfig {
                         new AcpModelSelection(request.requestedModel(), request.requestedModel(), "requested"),
                         "end_turn",
                         "stub ask answer"
+                );
+            }
+
+            @Override
+            public AcpSessionModels loadSessionModels(SessionModelsRequest request) {
+                return new AcpSessionModels(
+                        List.of(new AcpModelInfo("stub-acp-model", "Stub ACP Model", "Integration test runtime model")),
+                        "stub-acp-model"
                 );
             }
         };
