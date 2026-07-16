@@ -14,4 +14,6 @@ public interface ScmProviderConfigRepository {
     Optional<ScmProviderConfig> findByNameIgnoreCase(String name);
 
     ScmProviderConfig saveAndFlush(ScmProviderConfig provider);
+
+    void delete(ScmProviderConfig provider);
 }

@@ -192,6 +192,16 @@ public class SettingsController {
         ));
     }
 
+    @DeleteMapping("/scm-providers/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteScmProvider(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireSettingsEdit(user);
+        scmProviderConfigService.delete(id, user == null ? "system" : user.getUsername());
+    }
+
     // ---- API Keys ----
 
     @GetMapping("/api-keys")

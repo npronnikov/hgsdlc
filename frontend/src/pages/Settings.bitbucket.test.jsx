@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Settings from './Settings.jsx';
@@ -10,6 +10,14 @@ const authState = {
 };
 
 vi.mock('../api/request.js', () => ({ apiRequest: vi.fn() }));
+vi.mock('../ui/notifications.js', () => ({
+  message: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    errorFrom: vi.fn(),
+  },
+}));
 vi.mock('../auth/AuthContext.jsx', () => ({
   useAuth: () => authState,
 }));
@@ -104,6 +112,23 @@ describe('Settings Git provider selection', () => {
       }
       if (path === '/settings/catalog') {
         return JSON.parse(options.body);
+      }
+      if (path === '/projects') {
+        return [
+          {
+            id: 'project-1',
+            name: 'Runtime Project',
+            scm_provider_id: 'provider-1',
+          },
+          {
+            id: 'project-2',
+            name: 'Other Project',
+            scm_provider_id: 'provider-2',
+          },
+        ];
+      }
+      if (path === '/settings/scm-providers/provider-1' && options.method === 'DELETE') {
+        return null;
       }
       throw new Error(`Unexpected API path: ${path}`);
     });

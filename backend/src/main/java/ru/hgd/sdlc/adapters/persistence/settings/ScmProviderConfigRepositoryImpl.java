@@ -35,4 +35,9 @@ public class ScmProviderConfigRepositoryImpl implements ScmProviderConfigReposit
     public ScmProviderConfig saveAndFlush(ScmProviderConfig provider) {
         return repository.saveAndFlush(provider);
     }
+
+    @Override
+    public void delete(ScmProviderConfig provider) {
+        repository.delete(provider);
+    }
 }

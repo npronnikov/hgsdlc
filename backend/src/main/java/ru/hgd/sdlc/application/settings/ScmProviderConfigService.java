@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
@@ -19,13 +20,19 @@ import java.util.UUID;
 public class ScmProviderConfigService {
     private final ScmProviderConfigRepository repository;
     private final ScmProviderRegistry scmProviderRegistry;
+    private final ProjectRepository projectRepository;
+    private final SystemSettingStore systemSettingStore;
 
     public ScmProviderConfigService(
             ScmProviderConfigRepository repository,
-            ScmProviderRegistry scmProviderRegistry
+            ScmProviderRegistry scmProviderRegistry,
+            ProjectRepository projectRepository,
+            SystemSettingStore systemSettingStore
     ) {
         this.repository = repository;
         this.scmProviderRegistry = scmProviderRegistry;
+        this.projectRepository = projectRepository;
+        this.systemSettingStore = systemSettingStore;
     }
 
     @Transactional(readOnly = true)
@@ -93,6 +100,14 @@ public class ScmProviderConfigService {
         return toResult(repository.saveAndFlush(entity));
     }
 
+    @Transactional
+    public void delete(UUID id, String actorId) {
+        ScmProviderConfig entity = getRequired(id);
+        projectRepository.clearScmProviderId(entity.getId());
+        clearCatalogProviderIfSelected(entity.getId(), actorId);
+        repository.delete(entity);
+    }
+
     private void assertNameAvailable(String name, UUID currentId) {
         repository.findByNameIgnoreCase(name).ifPresent(existing -> {
             if (currentId == null || !currentId.equals(existing.getId())) {
@@ -112,6 +127,17 @@ public class ScmProviderConfigService {
     private String normalize(String value) {
         String normalized = TextUtil.trimToNull(value);
         return normalized == null ? "" : normalized;
+    }
+
+    private void clearCatalogProviderIfSelected(UUID providerId, String actorId) {
+        systemSettingStore.findSetting(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY)
+                .map(setting -> TextUtil.trimToNull(setting.getSettingValue()))
+                .filter(value -> providerId.toString().equalsIgnoreCase(value))
+                .ifPresent(value -> systemSettingStore.upsert(
+                        SettingsService.CATALOG_SCM_PROVIDER_ID_KEY,
+                        "",
+                        actorId
+                ));
     }
 
     private ScmProviderConfigResult toResult(ScmProviderConfig provider) {

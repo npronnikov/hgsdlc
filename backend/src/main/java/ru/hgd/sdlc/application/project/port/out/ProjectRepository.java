@@ -25,4 +25,6 @@ public interface ProjectRepository {
     Project saveAndFlush(Project project);
 
     List<Project> saveAll(List<Project> projects);
+
+    int clearScmProviderId(UUID scmProviderId);
 }

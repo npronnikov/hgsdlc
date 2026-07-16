@@ -873,6 +873,9 @@ export default function Settings() {
   const [scmProviderConfigs, setScmProviderConfigs] = useState([]);
   const [providerModalOpen, setProviderModalOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState(null);
+  const [deleteProviderTarget, setDeleteProviderTarget] = useState(null);
+  const [deleteProviderUsage, setDeleteProviderUsage] = useState({ projects: [], catalog: false });
+  const [deleteProviderLoading, setDeleteProviderLoading] = useState(false);
   const [repairModalOpen, setRepairModalOpen] = useState(false);
   const [commandAgent, setCommandAgent] = useState(null);
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState(defaultAgentSettingsJsonTemplate('qwen'));
@@ -1131,6 +1134,54 @@ export default function Settings() {
     }
   };
 
+  const openDeleteProviderModal = async (provider) => {
+    if (isReadOnlySettings) return;
+    setDeleteProviderTarget(provider);
+    setDeleteProviderUsage({
+      projects: [],
+      catalog: form.getFieldValue('catalog_scm_provider_id') === provider.id,
+    });
+    setDeleteProviderLoading(true);
+    try {
+      const projects = await apiRequest('/projects');
+      const usedProjects = Array.isArray(projects)
+        ? projects.filter((project) => project?.scm_provider_id === provider.id)
+        : [];
+      setDeleteProviderUsage({
+        projects: usedProjects,
+        catalog: form.getFieldValue('catalog_scm_provider_id') === provider.id,
+      });
+    } catch (err) {
+      message.errorFrom(err, 'Failed to load SCM provider usage');
+    } finally {
+      setDeleteProviderLoading(false);
+    }
+  };
+
+  const cancelDeleteProvider = () => {
+    setDeleteProviderTarget(null);
+    setDeleteProviderUsage({ projects: [], catalog: false });
+    setDeleteProviderLoading(false);
+  };
+
+  const confirmDeleteProvider = async () => {
+    if (isReadOnlySettings || !deleteProviderTarget) return;
+    try {
+      setDeleteProviderLoading(true);
+      await apiRequest(`/settings/scm-providers/${deleteProviderTarget.id}`, { method: 'DELETE' });
+      setScmProviderConfigs((current) => current.filter((provider) => provider.id !== deleteProviderTarget.id));
+      if (form.getFieldValue('catalog_scm_provider_id') === deleteProviderTarget.id) {
+        form.setFieldValue('catalog_scm_provider_id', '');
+      }
+      message.success('SCM provider deleted');
+      cancelDeleteProvider();
+    } catch (err) {
+      message.errorFrom(err, 'Failed to delete SCM provider');
+    } finally {
+      setDeleteProviderLoading(false);
+    }
+  };
+
   const isFormSection = activeSection === 'Runtime Settings' || activeSection === 'Catalog Settings' || activeSection === 'Git Settings';
   const sectionMeta = SETTINGS_SECTIONS.find((s) => s.key === activeSection);
 
@@ -1355,17 +1406,29 @@ export default function Settings() {
                             <span className="mono" style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {provider.api_base_url || '—'}
                             </span>
-                            <Button
-                              size="small"
-                              style={{ marginLeft: 'auto' }}
-                              onClick={(event) => {
-                                event.preventDefault();
-                                openProviderModal(provider);
-                              }}
-                              disabled={isReadOnlySettings}
-                            >
-                              Edit
-                            </Button>
+                            <Space size={6} style={{ marginLeft: 'auto' }}>
+                              <Button
+                                size="small"
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  openProviderModal(provider);
+                                }}
+                                disabled={isReadOnlySettings}
+                              >
+                                Edit
+                              </Button>
+                              <Button
+                                size="small"
+                                danger
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  openDeleteProviderModal(provider);
+                                }}
+                                disabled={isReadOnlySettings}
+                              >
+                                Delete
+                              </Button>
+                            </Space>
                           </summary>
                           <Descriptions size="small" column={1} style={{ marginTop: 10 }}>
                             <Descriptions.Item label="API base URL">{provider.api_base_url || '—'}</Descriptions.Item>
@@ -1472,6 +1535,41 @@ export default function Settings() {
             />
           </Form.Item>
         </Form>
+      </Modal>
+      <Modal
+        title="Delete SCM provider"
+        open={Boolean(deleteProviderTarget)}
+        onCancel={cancelDeleteProvider}
+        onOk={confirmDeleteProvider}
+        okText="Delete"
+        okButtonProps={{ danger: true, loading: deleteProviderLoading, disabled: isReadOnlySettings }}
+        cancelText="Cancel"
+        confirmLoading={deleteProviderLoading}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <Text>
+            Delete SCM provider <Text strong>{deleteProviderTarget?.name}</Text>?
+          </Text>
+          <Text type="warning">
+            After deletion, assign another provider before running affected projects or publishing the catalog.
+          </Text>
+          {deleteProviderUsage.projects.length > 0 && (
+            <div>
+              <Text strong>Projects using this provider:</Text>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                {deleteProviderUsage.projects.map((project) => (
+                  <li key={project.id}>{project.name || project.id}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {deleteProviderUsage.catalog && (
+            <Text>Catalog Settings uses this provider.</Text>
+          )}
+          {!deleteProviderLoading && deleteProviderUsage.projects.length === 0 && !deleteProviderUsage.catalog && (
+            <Text type="secondary">No projects or catalog settings currently use this provider.</Text>
+          )}
+        </div>
       </Modal>
     </div>
   );
