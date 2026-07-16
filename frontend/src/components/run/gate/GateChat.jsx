@@ -1,5 +1,7 @@
 import { Button, Drawer, Input, Select, Typography } from 'antd';
 import { SendOutlined } from '@ant-design/icons';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 const { Text } = Typography;
 
@@ -65,12 +67,17 @@ export default function GateChat({
                 borderRadius: 8,
                 background: msg.role === 'user' ? 'var(--primary)' : 'var(--surface-2)',
                 color: msg.role === 'user' ? 'var(--btn-primary-text)' : 'var(--text)',
-                whiteSpace: 'pre-wrap',
+                whiteSpace: msg.role === 'user' ? 'pre-wrap' : 'normal',
                 wordBreak: 'break-word',
                 fontSize: 13,
               }}
+              className={msg.role === 'agent' ? 'gate-chat-message-markdown' : undefined}
             >
-              {msg.content}
+              {msg.role === 'agent' ? (
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {String(msg.content || '')}
+                </ReactMarkdown>
+              ) : msg.content}
             </div>
           </div>
         ))}

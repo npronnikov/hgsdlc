@@ -17,6 +17,18 @@ describe('GateChat', () => {
     expect(screen.getByText('A.')).toBeInTheDocument();
   });
 
+  it('рендерит markdown только для agent-сообщений', () => {
+    render(<GateChat {...base} history={[
+      { id: '1', role: 'user', content: '**user bold**' },
+      { id: '2', role: 'agent', content: '**agent bold**\n\n- item' },
+    ]} />);
+
+    expect(screen.getByText('**user bold**')).toBeInTheDocument();
+    expect(screen.getByText('agent bold').tagName).toBe('STRONG');
+    expect(screen.getByText('item').tagName).toBe('LI');
+    expect(document.body.querySelectorAll('strong')).toHaveLength(1);
+  });
+
   it('Send зовёт onSend когда есть непустой ввод', () => {
     const onSend = vi.fn();
     render(<GateChat {...base} input="hi" onSend={onSend} />);
