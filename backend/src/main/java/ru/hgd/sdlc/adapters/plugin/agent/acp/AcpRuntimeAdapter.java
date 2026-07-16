@@ -121,6 +121,15 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
     }
 
     @Override
+    public void cancelTurn(CancelTurnRequest request) {
+        String sessionId = TextUtil.trimToNull(request.sessionId());
+        if (sessionId == null || request.run() == null) {
+            return;
+        }
+        processManager.cancelTurn(request.run().getId(), sessionId);
+    }
+
+    @Override
     public AcpSessionModels loadSessionModels(SessionModelsRequest request) {
         String sessionId = TextUtil.trimToNull(request.sessionId());
         if (sessionId == null) {
@@ -189,6 +198,10 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
     private boolean isTimeout(Throwable ex) {
         Throwable current = ex;
         while (current != null) {
+            if (current instanceof AcpRuntimeException acpException
+                    && "ACP_TIMEOUT".equals(acpException.getErrorCode())) {
+                return true;
+            }
             if (current instanceof TimeoutException) {
                 return true;
             }

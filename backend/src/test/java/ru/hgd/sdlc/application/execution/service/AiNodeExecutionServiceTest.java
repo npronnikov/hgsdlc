@@ -205,6 +205,22 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
+    void selectAgentSessionLoadsSharedSessionWhenRunSessionExists() {
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .aiSessionMode(AiSessionMode.SHARED_RUN_SESSION)
+                .runSessionId("run-session-1")
+                .build();
+        NodeModel node = NodeModel.builder().id("draft").build();
+
+        AiNodeExecutionService.AgentSessionSelection selection = service.selectAgentSession(run, node, "codex", null);
+
+        Assertions.assertEquals(AcpSessionOperation.LOAD_SESSION, selection.operation());
+        Assertions.assertEquals("run-session-1", selection.sessionId());
+        Assertions.assertEquals("run_session", selection.sessionLookup());
+    }
+
+    @Test
     void executeMaterializesRuntimeWorkspaceSettingsBeforeAgentWorkspace() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();

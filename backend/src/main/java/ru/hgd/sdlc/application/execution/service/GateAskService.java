@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -160,6 +161,7 @@ public class GateAskService {
 
         saveUserMessage(gateId, question);
         String codingAgent = resolveCodingAgent(run);
+        Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         StringBuilder answer = new StringBuilder();
         AcpTurnListener listener = new StreamingAskTurnListener(eventConsumer, answer);
         try {
@@ -167,7 +169,7 @@ public class GateAskService {
                     run,
                     gateId,
                     codingAgent,
-                    runWorkspacePaths.resolveRunWorkspaceRoot(run),
+                    runWorkspaceRoot,
                     prompt,
                     stdoutPath,
                     model,
@@ -183,14 +185,31 @@ public class GateAskService {
             saveAgentMessage(gateId, finalAnswer);
             emit(eventConsumer, new GateAskStreamEvent("done", Map.of("stop_reason", result.stopReason())));
             return new GateAskResult(finalAnswer);
+        } catch (AcpProcessLimitReachedException ex) {
+            String persisted = persistAskError(gateId, answer, ex.getMessage());
+            emit(eventConsumer, new GateAskStreamEvent("error", Map.of(
+                    "error_code", ex.getErrorCode(),
+                    "message", ex.getMessage(),
+                    "details", ex.getDetails()
+            )));
+            if (throwOnError) {
+                throw ex;
+            }
+            return new GateAskResult(persisted);
         } catch (RuntimeException ex) {
-            String message = ex instanceof AcpRuntimeException
+            boolean streamWriteFailure = isStreamWriteFailure(ex);
+            if (streamWriteFailure) {
+                cancelAskTurn(run, gateId, codingAgent, runWorkspaceRoot, sessionId);
+            }
+            String message = streamWriteFailure
+                    ? "Ask agent stream write failed: " + rootCauseMessage(ex)
+                    : ex instanceof AcpRuntimeException
                     ? ex.getMessage()
                     : "Ask agent execution failed: " + ex.getMessage();
-            String partial = TextUtil.trimToNull(answer.toString());
-            String persisted = partial == null ? message : partial + "\n\n" + message;
-            saveAgentMessage(gateId, persisted);
-            emit(eventConsumer, new GateAskStreamEvent("error", Map.of("message", message)));
+            String persisted = persistAskError(gateId, answer, message);
+            if (!streamWriteFailure) {
+                emit(eventConsumer, new GateAskStreamEvent("error", Map.of("message", message)));
+            }
             if (throwOnError) {
                 throw new UnprocessableEntityException(message);
             }
@@ -423,6 +442,52 @@ public class GateAskService {
         if (consumer != null) {
             consumer.accept(event);
         }
+    }
+
+    private String persistAskError(UUID gateId, StringBuilder answer, String message) {
+        String partial = TextUtil.trimToNull(answer.toString());
+        String persisted = partial == null ? message : partial + "\n\n" + message;
+        saveAgentMessage(gateId, persisted);
+        return persisted;
+    }
+
+    private void cancelAskTurn(RunEntity run, UUID gateId, String codingAgent, Path runWorkspaceRoot, String sessionId) {
+        try {
+            acpRuntimePort.cancelTurn(new AcpRuntimePort.CancelTurnRequest(
+                    run,
+                    gateId,
+                    codingAgent,
+                    runWorkspaceRoot,
+                    sessionId
+            ));
+        } catch (RuntimeException cancelEx) {
+            log.warn("Failed to cancel ACP ask turn after stream write failure, run {}", run.getId(), cancelEx);
+        }
+    }
+
+    private boolean isStreamWriteFailure(Throwable ex) {
+        Throwable current = ex;
+        while (current != null) {
+            if (current instanceof IOException) {
+                return true;
+            }
+            String className = current.getClass().getName();
+            if (className.endsWith("ClientAbortException")) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private String rootCauseMessage(Throwable ex) {
+        Throwable current = ex;
+        Throwable root = ex;
+        while (current != null) {
+            root = current;
+            current = current.getCause();
+        }
+        return root.getMessage() == null ? ex.getMessage() : root.getMessage();
     }
 
     private record AskSessionContext(

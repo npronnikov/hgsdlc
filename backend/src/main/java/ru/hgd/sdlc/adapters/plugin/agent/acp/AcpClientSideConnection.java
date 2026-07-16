@@ -18,7 +18,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class AcpClientSideConnection implements AutoCloseable {
@@ -45,33 +48,33 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     public void initialize() {
-        client.call("initialize", new InitializeParams(
+        await(client.call("initialize", new InitializeParams(
                 PROTOCOL_VERSION,
                 new ClientCapabilities(new FsCapability(true, true), false),
                 new ClientInfo("hgsdlc-backend", "0.1.0")
-        ), InitializeResult.class).join();
+        ), InitializeResult.class));
     }
 
     public SessionResult newSession(Path cwd) {
-        NewSessionResult result = client.call(
+        NewSessionResult result = await(client.call(
                 "session/new",
                 new NewSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of()),
                 NewSessionResult.class
-        ).join();
+        ));
         return new SessionResult(result.sessionId(), result.models());
     }
 
     public SessionResult loadSession(Path cwd, String sessionId) {
-        LoadSessionResult result = client.call(
+        LoadSessionResult result = await(client.call(
                 "session/load",
                 new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId),
                 LoadSessionResult.class
-        ).join();
+        ));
         return new SessionResult(sessionId, result.models());
     }
 
     public void setModel(String sessionId, String modelId) {
-        client.call("session/set_model", new SetSessionModelParams(sessionId, modelId), SetSessionModelResult.class).join();
+        await(client.call("session/set_model", new SetSessionModelParams(sessionId, modelId), SetSessionModelResult.class));
     }
 
     public PromptTurnResult prompt(
@@ -86,11 +89,11 @@ public class AcpClientSideConnection implements AutoCloseable {
             throw new AcpRuntimeException("ACP_TURN_ALREADY_ACTIVE", "Another ACP turn is already active");
         }
         try {
-            PromptResult result = client.call(
+            PromptResult result = await(client.call(
                     "session/prompt",
                     new PromptParams(sessionId, List.of(ContentBlock.text(text))),
                     PromptResult.class
-            ).orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS).join();
+            ).orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS));
             return new PromptTurnResult(result.stopReason(), scope.message().toString());
         } catch (RuntimeException ex) {
             client.notify("session/cancel", Map.of("sessionId", sessionId));
@@ -106,6 +109,31 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     public boolean isAlive() {
         return client.isAlive();
+    }
+
+    private <T> T await(CompletableFuture<T> future) {
+        try {
+            return future.join();
+        } catch (CompletionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof AcpRuntimeException acpException) {
+                throw acpException;
+            }
+            if (cause instanceof TimeoutException) {
+                throw withCause(new AcpRuntimeException("ACP_TIMEOUT", "ACP call timed out"), cause);
+            }
+            String message = cause == null || cause.getMessage() == null
+                    ? ex.getMessage()
+                    : cause.getMessage();
+            throw withCause(new AcpRuntimeException("ACP_CALL_FAILED", message), cause);
+        }
+    }
+
+    private AcpRuntimeException withCause(AcpRuntimeException exception, Throwable cause) {
+        if (cause != null) {
+            exception.initCause(cause);
+        }
+        return exception;
     }
 
     private Object handlePermission(JsonNode params) {

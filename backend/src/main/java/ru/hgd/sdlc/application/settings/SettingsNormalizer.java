@@ -100,6 +100,26 @@ public class SettingsNormalizer {
         return normalized;
     }
 
+    public int normalizeAcpIdleTimeoutSeconds(int idleTimeoutSeconds) {
+        if (idleTimeoutSeconds < 30) {
+            throw new ValidationException("acp_idle_timeout_seconds must be at least 30");
+        }
+        if (idleTimeoutSeconds > 86400) {
+            throw new ValidationException("acp_idle_timeout_seconds must not exceed 86400");
+        }
+        return idleTimeoutSeconds;
+    }
+
+    public int normalizeAcpMaxLiveProcesses(int maxLiveProcesses) {
+        if (maxLiveProcesses < 1) {
+            throw new ValidationException("acp_max_live_processes must be at least 1");
+        }
+        if (maxLiveProcesses > 64) {
+            throw new ValidationException("acp_max_live_processes must not exceed 64");
+        }
+        return maxLiveProcesses;
+    }
+
     public String normalizeCodingAgent(String codingAgent) {
         if (codingAgent == null || codingAgent.isBlank()) {
             throw new ValidationException("coding_agent is required");

@@ -181,16 +181,6 @@ public class NodeExecutionTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public NodeExecutionEntity assignAgentSession(
-            UUID runId,
-            UUID nodeExecutionId,
-            AiSessionMode sessionMode,
-            String sessionId
-    ) {
-        return assignAgentSessionAndModel(runId, nodeExecutionId, sessionMode, sessionId, null, null, null);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity assignAgentSessionAndModel(
             UUID runId,
             UUID nodeExecutionId,

@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.domain.shared.*;
 
 import java.util.HashMap;
@@ -35,6 +36,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConflictException.class)
     public ResponseEntity<ApiError> handleConflict(ConflictException ex) {
         return error(HttpStatus.CONFLICT, "conflict", ex.getMessage());
+    }
+
+    @ExceptionHandler(AcpProcessLimitReachedException.class)
+    public ResponseEntity<ApiError> handleAcpProcessLimitReached(AcpProcessLimitReachedException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
     }
 
     @ExceptionHandler(ForbiddenException.class)

@@ -12,5 +12,10 @@ public interface AcpProcessLifecyclePort {
 
     void suspendIdle(UUID runId);
 
-    void cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command);
+    CleanupResult cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command);
+
+    enum CleanupResult {
+        CLEANED,
+        SKIPPED
+    }
 }

@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -30,6 +33,24 @@ class GlobalExceptionHandlerTest {
                         && event.getFormattedMessage().contains("request_failed error_code=internal_error handler=global_exception")
                         && event.getThrowableProxy() != null
         ));
+    }
+
+    @Test
+    void handleAcpProcessLimitReachedReturnsConflictWithDetails() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleAcpProcessLimitReached(
+                new AcpProcessLimitReachedException(
+                        "ACP process limit reached",
+                        Map.of("max_live_processes", 1, "live_processes", 1)
+                )
+        );
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("ACP_PROCESS_LIMIT_REACHED", response.getBody().error().code());
+        assertEquals("ACP process limit reached", response.getBody().error().message());
+        assertEquals(1, response.getBody().error().details().get("max_live_processes"));
     }
 
     private ListAppender<ILoggingEvent> attachAppender(Class<?> type) {

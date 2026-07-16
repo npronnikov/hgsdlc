@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -106,8 +107,11 @@ public class AcpJsonRpcClient implements AutoCloseable {
                 }
                 try {
                     dispatch(objectMapper.readTree(line));
-                } catch (Exception ex) {
+                } catch (JsonProcessingException ex) {
                     log.warn("Failed to dispatch ACP JSON-RPC line: {}", line, ex);
+                } catch (RuntimeException ex) {
+                    log.warn("ACP JSON-RPC handler failed: {}", line, ex);
+                    completePendingExceptionally(ex);
                 }
             }
         } catch (IOException ex) {
@@ -117,9 +121,13 @@ public class AcpJsonRpcClient implements AutoCloseable {
                     "ACP_PROCESS_TERMINATED",
                     "ACP process terminated before responding"
             );
-            pending.values().forEach(future -> future.completeExceptionally(closed));
-            pending.clear();
+            completePendingExceptionally(closed);
         }
+    }
+
+    private void completePendingExceptionally(Throwable ex) {
+        pending.values().forEach(future -> future.completeExceptionally(ex));
+        pending.clear();
     }
 
     private void drainStderr() {

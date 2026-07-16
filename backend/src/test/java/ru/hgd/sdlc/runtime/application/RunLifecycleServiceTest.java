@@ -1376,6 +1376,8 @@ class RunLifecycleServiceTest {
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
                 List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
         )).thenReturn(List.of(waitingGateRun));
+        Mockito.when(acpProcessLifecyclePort.cleanupOrphan(runId, 1234L, startedAt, "qwen --acp"))
+                .thenReturn(AcpProcessLifecyclePort.CleanupResult.CLEANED);
 
         service.recoverActiveRuns();
 
@@ -1384,6 +1386,40 @@ class RunLifecycleServiceTest {
         Assertions.assertEquals(AcpProcessStatus.SUSPENDED, waitingGateRun.getAcpProcessStatus());
         Mockito.verify(runRepository).save(waitingGateRun);
         Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(runId, "backend_restart_reconciliation");
+    }
+
+    @Test
+    void recoverActiveRunsMarksCrashedRunAcpProcessStoppedAfterCleanup() {
+        UUID runId = UUID.randomUUID();
+        Instant startedAt = Instant.parse("2026-07-15T00:00:00Z");
+        RunEntity runningRun = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .acpProcessStatus(AcpProcessStatus.ACTIVE)
+                .acpProcessPid(1234L)
+                .acpProcessStartedAt(startedAt)
+                .acpProcessCommand("qwen --acp")
+                .build();
+
+        Mockito.when(runRepository.findByAcpProcessStatusInAndAcpProcessPidIsNotNull(
+                List.of(AcpProcessStatus.ACTIVE, AcpProcessStatus.IDLE)
+        )).thenReturn(List.of(runningRun));
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
+                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+        )).thenReturn(List.of(runningRun));
+        Mockito.when(acpProcessLifecyclePort.cleanupOrphan(runId, 1234L, startedAt, "qwen --acp"))
+                .thenReturn(AcpProcessLifecyclePort.CleanupResult.CLEANED);
+        Mockito.when(runStateTxService.markRunCrashed(runId, "backend_restart_reconciliation"))
+                .thenAnswer(invocation -> {
+                    runningRun.setStatus(RunStatus.CRASHED);
+                    return runningRun;
+                });
+
+        service.recoverActiveRuns();
+
+        Assertions.assertNull(runningRun.getAcpProcessPid());
+        Assertions.assertEquals(AcpProcessStatus.STOPPED, runningRun.getAcpProcessStatus());
+        Mockito.verify(runRepository).save(runningRun);
     }
 
     @Test

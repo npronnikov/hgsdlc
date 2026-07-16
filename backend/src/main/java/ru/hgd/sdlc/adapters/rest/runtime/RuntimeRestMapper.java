@@ -71,7 +71,8 @@ public class RuntimeRestMapper {
             GateInstanceEntity currentGate,
             UUID teamId,
             String teamName,
-            List<RunRepositoryEntity> repositories
+            List<RunRepositoryEntity> repositories,
+            boolean includeAcpProcessMetadata
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -80,7 +81,8 @@ public class RuntimeRestMapper {
                 parseJson(run.getTokenUsageJson()),
                 teamId,
                 teamName,
-                runRepositories(repositories)
+                runRepositories(repositories),
+                includeAcpProcessMetadata
         );
     }
 
@@ -89,7 +91,8 @@ public class RuntimeRestMapper {
             GateInstanceEntity currentGate,
             UUID teamId,
             String teamName,
-            List<RunRepositoryEntity> repositories
+            List<RunRepositoryEntity> repositories,
+            boolean includeAcpProcessMetadata
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -98,7 +101,8 @@ public class RuntimeRestMapper {
                 parseJson(run.getTokenUsageJson()),
                 teamId,
                 teamName,
-                runRepositories(repositories)
+                runRepositories(repositories),
+                includeAcpProcessMetadata
         );
     }
 

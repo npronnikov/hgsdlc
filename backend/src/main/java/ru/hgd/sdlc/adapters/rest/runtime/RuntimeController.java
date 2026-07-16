@@ -82,7 +82,8 @@ public class RuntimeController {
                 currentGate,
                 team.teamId(),
                 team.teamName(),
-                executionQueryUseCase.findRunRepositories(runId)
+                executionQueryUseCase.findRunRepositories(runId),
+                authorizationService.isPlatformOperator(user)
         );
     }
 
@@ -92,7 +93,7 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         List<RunEntity> runs = authorizationService.listAccessibleRuns(user, limit);
-        return toRunResponses(runs);
+        return toRunResponses(runs, user);
     }
 
     @PostMapping("/runs/purge")
@@ -123,7 +124,7 @@ public class RuntimeController {
             @RequestParam(name = "limit", defaultValue = "50") int limit,
             @AuthenticationPrincipal User user
     ) {
-        return toRunResponses(executionQueryUseCase.findDebugRuns(canonicalName, limit, user));
+        return toRunResponses(executionQueryUseCase.findDebugRuns(canonicalName, limit, user), user);
     }
 
     @PostMapping("/runs/{runId}/resume")
@@ -132,7 +133,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.resumeRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/cancel")
@@ -141,7 +142,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/retry")
@@ -151,7 +152,7 @@ public class RuntimeController {
         executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/recover")
@@ -160,7 +161,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/publish/retry")
@@ -169,7 +170,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
     }
 
     @GetMapping("/runs/{runId}/nodes")
@@ -602,10 +603,11 @@ public class RuntimeController {
         return created;
     }
 
-    private List<RunResponse> toRunResponses(List<RunEntity> runs) {
+    private List<RunResponse> toRunResponses(List<RunEntity> runs, User user) {
         Map<UUID, AuthorizationService.ProjectTeamRef> teamRefsByProjectId = authorizationService.resolveProjectTeamRefs(
                 runs.stream().map(RunEntity::getProjectId).toList()
         );
+        boolean includeAcpProcessMetadata = authorizationService.isPlatformOperator(user);
         return runs.stream()
                 .map((run) -> {
                     var team = teamRefsByProjectId.getOrDefault(run.getProjectId(), AuthorizationService.ProjectTeamRef.empty());
@@ -614,7 +616,8 @@ public class RuntimeController {
                             executionQueryUseCase.findCurrentGate(run.getId()).orElse(null),
                             team.teamId(),
                             team.teamName(),
-                            executionQueryUseCase.findRunRepositories(run.getId())
+                            executionQueryUseCase.findRunRepositories(run.getId()),
+                            includeAcpProcessMetadata
                     );
                 })
                 .toList();
@@ -718,11 +721,11 @@ public class RuntimeController {
             @JsonProperty("repositories") List<RunRepositoryResponse> repositories
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null, null, null, null);
+            return from(run, currentGate, null, null, null, null, List.of(), false);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
-            return from(run, currentGate, flowSnapshot, null, null, null);
+            return from(run, currentGate, flowSnapshot, null, null, null, List.of(), false);
         }
 
         static RunResponse from(
@@ -733,7 +736,7 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName
         ) {
-            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of());
+            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of(), false);
         }
 
         static RunResponse from(
@@ -743,7 +746,8 @@ public class RuntimeController {
                 Object tokenUsage,
                 UUID teamId,
                 String teamName,
-                List<RunRepositoryResponse> repositories
+                List<RunRepositoryResponse> repositories,
+                boolean includeAcpProcessMetadata
         ) {
             return new RunResponse(
                     run.getId(),
@@ -759,11 +763,13 @@ public class RuntimeController {
                     run.getFlowCanonicalName(),
                     run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
                     run.getRunSessionId(),
-                    run.getAcpProcessStatus() == null ? null : run.getAcpProcessStatus().name().toLowerCase(),
-                    run.getAcpProcessStartedAt(),
-                    run.getAcpProcessLastSeenAt(),
-                    run.getAcpProcessCommand(),
-                    run.getAcpProcessPid(),
+                    includeAcpProcessMetadata && run.getAcpProcessStatus() != null
+                            ? run.getAcpProcessStatus().name().toLowerCase()
+                            : null,
+                    includeAcpProcessMetadata ? run.getAcpProcessStartedAt() : null,
+                    includeAcpProcessMetadata ? run.getAcpProcessLastSeenAt() : null,
+                    includeAcpProcessMetadata ? run.getAcpProcessCommand() : null,
+                    includeAcpProcessMetadata ? run.getAcpProcessPid() : null,
                     run.getStatus().name().toLowerCase(),
                     run.getCurrentNodeId(),
                     run.getFeatureRequest(),

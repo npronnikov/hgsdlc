@@ -290,13 +290,13 @@ public class SystemSettingStore {
     }
 
     public SystemSetting updateAcpIdleTimeoutSeconds(int idleTimeoutSeconds, String actorId) {
-        validateAcpIdleTimeoutSeconds(idleTimeoutSeconds);
-        return upsert(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(idleTimeoutSeconds), actorId);
+        int normalized = normalizer.normalizeAcpIdleTimeoutSeconds(idleTimeoutSeconds);
+        return upsert(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(normalized), actorId);
     }
 
     public SystemSetting updateAcpMaxLiveProcesses(int maxLiveProcesses, String actorId) {
-        validateAcpMaxLiveProcesses(maxLiveProcesses);
-        return upsert(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, String.valueOf(maxLiveProcesses), actorId);
+        int normalized = normalizer.normalizeAcpMaxLiveProcesses(maxLiveProcesses);
+        return upsert(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, String.valueOf(normalized), actorId);
     }
 
     public SystemSetting updateAllowParallelRuns(boolean allowParallelRuns, String actorId) {
@@ -385,21 +385,4 @@ public class SystemSettingStore {
         }
     }
 
-    public void validateAcpIdleTimeoutSeconds(int idleTimeoutSeconds) {
-        if (idleTimeoutSeconds < 30) {
-            throw new ValidationException("acp_idle_timeout_seconds must be at least 30");
-        }
-        if (idleTimeoutSeconds > 86400) {
-            throw new ValidationException("acp_idle_timeout_seconds must not exceed 86400");
-        }
-    }
-
-    public void validateAcpMaxLiveProcesses(int maxLiveProcesses) {
-        if (maxLiveProcesses < 1) {
-            throw new ValidationException("acp_max_live_processes must be at least 1");
-        }
-        if (maxLiveProcesses > 64) {
-            throw new ValidationException("acp_max_live_processes must not exceed 64");
-        }
-    }
 }

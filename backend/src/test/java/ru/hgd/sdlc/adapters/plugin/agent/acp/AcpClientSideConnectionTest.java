@@ -2,10 +2,12 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 
 import java.io.BufferedReader;
@@ -19,6 +21,7 @@ import java.io.OutputStreamWriter;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -108,6 +111,86 @@ class AcpClientSideConnectionTest {
             assertEquals(8, usages.get(0).cacheReadInputTokens());
         }
         process.assertNoFailure();
+    }
+
+    @Test
+    void newSessionUnwrapsAcpRequestFailure() throws Exception {
+        ErrorAcpProcess process = new ErrorAcpProcess(objectMapper);
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            AcpRuntimeException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                    AcpRuntimeException.class,
+                    () -> connection.newSession(workspaceRoot)
+            );
+
+            assertEquals("ACP_REQUEST_FAILED", ex.getErrorCode());
+            org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("session unavailable"));
+        }
+        process.assertNoFailure();
+    }
+
+    @Test
+    void promptPoliciesAreIsolatedAcrossTurnsOnSameSession() throws Exception {
+        Path target = workspaceRoot.resolve("policy.txt");
+        TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, target);
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            AcpTurnListener listener = new AcpTurnListener() {
+                @Override
+                public AcpTurnPolicy turnPolicy() {
+                    return AcpTurnPolicy.AI_NODE;
+                }
+            };
+
+            connection.prompt("session-1", "ai", AcpTurnPolicy.AI_NODE, listener, Duration.ofSeconds(2));
+            connection.prompt("session-1", "ask", AcpTurnPolicy.ASK_AGENT, listener, Duration.ofSeconds(2));
+        }
+
+        process.assertNoFailure();
+        assertEquals(2, process.writeResponses().size());
+        org.junit.jupiter.api.Assertions.assertFalse(process.writeResponses().get(0).has("error"));
+        org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(1).has("error"));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                process.writeResponses().get(1).path("error").path("message").asText("").contains("Ask-agent turns cannot write files")
+        );
+        assertEquals("ai", Files.readString(target));
+    }
+
+    @Test
+    void promptPropagatesListenerFailureAndCancelsSession() throws Exception {
+        ListenerFailureProcess process = new ListenerFailureProcess(objectMapper);
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            AcpTurnListener listener = new AcpTurnListener() {
+                @Override
+                public AcpTurnPolicy turnPolicy() {
+                    return AcpTurnPolicy.ASK_AGENT;
+                }
+
+                @Override
+                public void onMessage(String chunk) {
+                    throw new RuntimeException(new IOException("broken pipe"));
+                }
+            };
+
+            RuntimeException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                    RuntimeException.class,
+                    () -> connection.prompt("session-1", "ask", AcpTurnPolicy.ASK_AGENT, listener, Duration.ofSeconds(2))
+            );
+
+            org.junit.jupiter.api.Assertions.assertTrue(hasCause(ex, IOException.class));
+        }
+
+        process.assertCancelReceived();
+        process.assertNoFailure();
+    }
+
+    private boolean hasCause(Throwable ex, Class<? extends Throwable> type) {
+        Throwable current = ex;
+        while (current != null) {
+            if (type.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private static final class FakeAcpProcess extends Process {
@@ -231,6 +314,365 @@ class AcpClientSideConnectionTest {
         @Override
         public long pid() {
             return 4242L;
+        }
+    }
+
+    private static final class ErrorAcpProcess extends Process {
+        private final ObjectMapper objectMapper;
+        private final PipedOutputStream agentToClient = new PipedOutputStream();
+        private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
+        private final PipedOutputStream clientToAgent = new PipedOutputStream();
+        private final PipedInputStream agentInput = new PipedInputStream(clientToAgent);
+        private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final Thread agentThread;
+        private volatile boolean alive = true;
+
+        ErrorAcpProcess(ObjectMapper objectMapper) throws IOException {
+            this.objectMapper = objectMapper;
+            this.agentThread = new Thread(this::serveError, "fake-acp-error-agent");
+            this.agentThread.setDaemon(true);
+            this.agentThread.start();
+        }
+
+        private void serveError() {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
+                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(agentToClient, StandardCharsets.UTF_8))) {
+                String line = reader.readLine();
+                JsonNode request = objectMapper.readTree(line);
+                long id = request.path("id").asLong();
+                writeLine(writer, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"error\":{\"code\":-32000,\"message\":\"session unavailable\"}}");
+            } catch (Throwable ex) {
+                failure.set(ex);
+            } finally {
+                alive = false;
+            }
+        }
+
+        private void writeLine(BufferedWriter writer, String value) throws IOException {
+            writer.write(value);
+            writer.write('\n');
+            writer.flush();
+        }
+
+        void assertNoFailure() throws Exception {
+            agentThread.join(1000);
+            Throwable ex = failure.get();
+            if (ex instanceof Exception exception) {
+                throw exception;
+            }
+            if (ex != null) {
+                throw new AssertionError(ex);
+            }
+        }
+
+        @Override
+        public OutputStream getOutputStream() {
+            return clientToAgent;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return clientInput;
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return stderr;
+        }
+
+        @Override
+        public int waitFor() throws InterruptedException {
+            agentThread.join();
+            return 0;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            agentThread.join(unit.toMillis(timeout));
+            return !agentThread.isAlive();
+        }
+
+        @Override
+        public int exitValue() {
+            if (alive) {
+                throw new IllegalThreadStateException("fake ACP process still alive");
+            }
+            return 0;
+        }
+
+        @Override
+        public void destroy() {
+            alive = false;
+            try {
+                clientToAgent.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                agentToClient.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        @Override
+        public boolean isAlive() {
+            return alive;
+        }
+
+        @Override
+        public long pid() {
+            return 4343L;
+        }
+    }
+
+    private static final class TurnPolicyWriteRequestProcess extends Process {
+        private final ObjectMapper objectMapper;
+        private final Path target;
+        private final PipedOutputStream agentToClient = new PipedOutputStream();
+        private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
+        private final PipedOutputStream clientToAgent = new PipedOutputStream();
+        private final PipedInputStream agentInput = new PipedInputStream(clientToAgent);
+        private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
+        private final List<JsonNode> writeResponses = new CopyOnWriteArrayList<>();
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final Thread agentThread;
+        private volatile boolean alive = true;
+
+        TurnPolicyWriteRequestProcess(ObjectMapper objectMapper, Path target) throws IOException {
+            this.objectMapper = objectMapper;
+            this.target = target;
+            this.agentThread = new Thread(this::servePrompts, "fake-acp-policy-agent");
+            this.agentThread.setDaemon(true);
+            this.agentThread.start();
+        }
+
+        List<JsonNode> writeResponses() {
+            return writeResponses;
+        }
+
+        private void servePrompts() {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
+                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(agentToClient, StandardCharsets.UTF_8))) {
+                servePrompt(reader, writer, 101L, "ai");
+                servePrompt(reader, writer, 102L, "ask");
+            } catch (Throwable ex) {
+                failure.set(ex);
+            } finally {
+                alive = false;
+            }
+        }
+
+        private void servePrompt(BufferedReader reader, BufferedWriter writer, long writeRequestId, String content) throws IOException {
+            JsonNode promptRequest = objectMapper.readTree(reader.readLine());
+            long promptRequestId = promptRequest.path("id").asLong();
+            writeLine(writer, writeRequest(writeRequestId, content));
+            writeResponses.add(objectMapper.readTree(reader.readLine()));
+            writeLine(writer, "{\"jsonrpc\":\"2.0\",\"id\":" + promptRequestId + ",\"result\":{\"stopReason\":\"end_turn\"}}");
+        }
+
+        private String writeRequest(long requestId, String content) throws IOException {
+            ObjectNode envelope = objectMapper.createObjectNode();
+            envelope.put("jsonrpc", "2.0");
+            envelope.put("id", requestId);
+            envelope.put("method", "fs/write_text_file");
+            ObjectNode params = objectMapper.createObjectNode();
+            params.put("path", target.toString());
+            params.put("content", content);
+            envelope.set("params", params);
+            return objectMapper.writeValueAsString(envelope);
+        }
+
+        private void writeLine(BufferedWriter writer, String value) throws IOException {
+            writer.write(value);
+            writer.write('\n');
+            writer.flush();
+        }
+
+        void assertNoFailure() throws Exception {
+            agentThread.join(1000);
+            Throwable ex = failure.get();
+            if (ex instanceof Exception exception) {
+                throw exception;
+            }
+            if (ex != null) {
+                throw new AssertionError(ex);
+            }
+        }
+
+        @Override
+        public OutputStream getOutputStream() {
+            return clientToAgent;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return clientInput;
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return stderr;
+        }
+
+        @Override
+        public int waitFor() throws InterruptedException {
+            agentThread.join();
+            return 0;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            agentThread.join(unit.toMillis(timeout));
+            return !agentThread.isAlive();
+        }
+
+        @Override
+        public int exitValue() {
+            if (alive) {
+                throw new IllegalThreadStateException("fake ACP process still alive");
+            }
+            return 0;
+        }
+
+        @Override
+        public void destroy() {
+            alive = false;
+            try {
+                clientToAgent.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                agentToClient.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        @Override
+        public boolean isAlive() {
+            return alive;
+        }
+
+        @Override
+        public long pid() {
+            return 4444L;
+        }
+    }
+
+    private static final class ListenerFailureProcess extends Process {
+        private final ObjectMapper objectMapper;
+        private final PipedOutputStream agentToClient = new PipedOutputStream();
+        private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
+        private final PipedOutputStream clientToAgent = new PipedOutputStream();
+        private final PipedInputStream agentInput = new PipedInputStream(clientToAgent);
+        private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
+        private final AtomicReference<JsonNode> cancelNotification = new AtomicReference<>();
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final Thread agentThread;
+        private volatile boolean alive = true;
+
+        ListenerFailureProcess(ObjectMapper objectMapper) throws IOException {
+            this.objectMapper = objectMapper;
+            this.agentThread = new Thread(this::servePrompt, "fake-acp-listener-failure-agent");
+            this.agentThread.setDaemon(true);
+            this.agentThread.start();
+        }
+
+        private void servePrompt() {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(agentInput, StandardCharsets.UTF_8));
+                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(agentToClient, StandardCharsets.UTF_8))) {
+                reader.readLine();
+                writeLine(writer, """
+                        {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"chunk"}}}}
+                        """.trim());
+                cancelNotification.set(objectMapper.readTree(reader.readLine()));
+            } catch (Throwable ex) {
+                failure.set(ex);
+            } finally {
+                alive = false;
+            }
+        }
+
+        private void writeLine(BufferedWriter writer, String value) throws IOException {
+            writer.write(value);
+            writer.write('\n');
+            writer.flush();
+        }
+
+        void assertCancelReceived() throws Exception {
+            agentThread.join(1000);
+            JsonNode notification = cancelNotification.get();
+            org.junit.jupiter.api.Assertions.assertNotNull(notification);
+            assertEquals("session/cancel", notification.path("method").asText());
+            assertEquals("session-1", notification.path("params").path("sessionId").asText());
+        }
+
+        void assertNoFailure() throws Exception {
+            agentThread.join(1000);
+            Throwable ex = failure.get();
+            if (ex instanceof Exception exception) {
+                throw exception;
+            }
+            if (ex != null) {
+                throw new AssertionError(ex);
+            }
+        }
+
+        @Override
+        public OutputStream getOutputStream() {
+            return clientToAgent;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return clientInput;
+        }
+
+        @Override
+        public InputStream getErrorStream() {
+            return stderr;
+        }
+
+        @Override
+        public int waitFor() throws InterruptedException {
+            agentThread.join();
+            return 0;
+        }
+
+        @Override
+        public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            agentThread.join(unit.toMillis(timeout));
+            return !agentThread.isAlive();
+        }
+
+        @Override
+        public int exitValue() {
+            if (alive) {
+                throw new IllegalThreadStateException("fake ACP process still alive");
+            }
+            return 0;
+        }
+
+        @Override
+        public void destroy() {
+            alive = false;
+            try {
+                clientToAgent.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                agentToClient.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        @Override
+        public boolean isAlive() {
+            return alive;
+        }
+
+        @Override
+        public long pid() {
+            return 4545L;
         }
     }
 }

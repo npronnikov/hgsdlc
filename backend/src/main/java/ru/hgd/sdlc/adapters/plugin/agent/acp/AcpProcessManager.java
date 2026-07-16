@@ -3,6 +3,8 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -31,7 +33,9 @@ import java.util.concurrent.TimeUnit;
 
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
+    private static final Logger log = LoggerFactory.getLogger(AcpProcessManager.class);
     private static final Duration PROCESS_TERMINATION_WAIT = Duration.ofSeconds(2);
+    private static final Duration PROCESS_IDENTITY_START_TOLERANCE = Duration.ofSeconds(5);
 
     private final SettingsService settingsService;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -133,14 +137,43 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         }
     }
 
-    @Override
-    public void cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command) {
-        if (pid == null) {
-            persistStopped(runId, AcpProcessStatus.SUSPENDED);
+    public synchronized void cancelTurn(UUID runId, String sessionId) {
+        AcpRunProcess process = processes.get(runId);
+        if (process == null || !process.process().isAlive() || TextUtil.trimToNull(sessionId) == null) {
             return;
         }
-        ProcessHandle.of(pid).ifPresent(this::terminateProcessTree);
+        process.connection().cancel(sessionId);
+    }
+
+    @Override
+    public CleanupResult cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command) {
+        if (pid == null) {
+            persistStopped(runId, AcpProcessStatus.SUSPENDED);
+            return CleanupResult.CLEANED;
+        }
+        java.util.Optional<ProcessHandle> handle;
+        try {
+            handle = ProcessHandle.of(pid);
+        } catch (IllegalArgumentException | SecurityException ex) {
+            log.warn(
+                    "acp_orphan_process_cleanup_skipped run_id={} pid={} reason=process_handle_unavailable",
+                    runId,
+                    pid,
+                    ex
+            );
+            return CleanupResult.SKIPPED;
+        }
+        if (handle.isPresent() && !matchesRecordedProcess(handle.get(), startedAt, command)) {
+            log.warn(
+                    "acp_orphan_process_cleanup_skipped run_id={} pid={} reason=process_identity_mismatch",
+                    runId,
+                    pid
+            );
+            return CleanupResult.SKIPPED;
+        }
+        handle.ifPresent(this::terminateProcessTree);
         persistStopped(runId, AcpProcessStatus.SUSPENDED);
+        return CleanupResult.CLEANED;
     }
 
     public AcpRuntimeStatusSnapshot snapshot() {
@@ -204,6 +237,27 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             run.setAcpProcessPid(null);
             runRepository.save(run);
         });
+    }
+
+    private boolean matchesRecordedProcess(ProcessHandle handle, Instant recordedStartedAt, String recordedCommand) {
+        ProcessHandle.Info info = handle.info();
+        java.util.Optional<Instant> actualStartedAt = info.startInstant();
+        if (recordedStartedAt == null || actualStartedAt.isEmpty()) {
+            return false;
+        }
+        Duration startDelta = Duration.between(recordedStartedAt, actualStartedAt.get()).abs();
+        if (startDelta.compareTo(PROCESS_IDENTITY_START_TOLERANCE) > 0) {
+            return false;
+        }
+        String expectedCommand = TextUtil.trimToNull(recordedCommand);
+        if (expectedCommand == null) {
+            return false;
+        }
+        String actualCommandLine = info.commandLine().map(String::trim).orElse("");
+        String actualCommand = info.command().map(String::trim).orElse("");
+        return actualCommandLine.equals(expectedCommand)
+                || actualCommandLine.contains(expectedCommand)
+                || actualCommand.equals(expectedCommand);
     }
 
     private void writeProcessMarker(AcpRunProcess process) throws IOException {

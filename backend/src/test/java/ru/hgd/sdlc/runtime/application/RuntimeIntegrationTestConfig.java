@@ -93,6 +93,10 @@ public class RuntimeIntegrationTestConfig {
             }
 
             @Override
+            public void cancelTurn(CancelTurnRequest request) {
+            }
+
+            @Override
             public AcpSessionModels loadSessionModels(SessionModelsRequest request) {
                 return new AcpSessionModels(
                         List.of(new AcpModelInfo("stub-acp-model", "Stub ACP Model", "Integration test runtime model")),

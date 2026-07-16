@@ -17,6 +17,8 @@ public interface AcpRuntimePort {
 
     AcpTurnResult executeAskTurn(AskTurnRequest request, AcpTurnListener listener);
 
+    void cancelTurn(CancelTurnRequest request);
+
     AcpSessionModels loadSessionModels(SessionModelsRequest request);
 
     record NodeTurnRequest(
@@ -45,6 +47,15 @@ public interface AcpRuntimePort {
             String prompt,
             Path stdoutPath,
             String requestedModel,
+            String sessionId
+    ) {
+    }
+
+    record CancelTurnRequest(
+            RunEntity run,
+            UUID gateId,
+            String codingAgent,
+            Path runWorkspaceRoot,
             String sessionId
     ) {
     }

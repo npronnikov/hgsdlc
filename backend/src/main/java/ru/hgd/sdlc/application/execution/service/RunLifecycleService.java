@@ -428,7 +428,6 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void recoverActiveRuns() {
-        cleanupRecordedAcpProcesses();
         List<RunEntity> activeRuns = runRepository.findByStatusInOrderByCreatedAtAsc(
                 List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
         );
@@ -439,6 +438,7 @@ public class RunLifecycleService {
                 runPublishService.markInterruptedPublishFailed(run.getId());
             }
         }
+        cleanupRecordedAcpProcesses();
     }
 
     private void cleanupRecordedAcpProcesses() {
@@ -446,12 +446,15 @@ public class RunLifecycleService {
                 List.of(AcpProcessStatus.ACTIVE, AcpProcessStatus.IDLE)
         )).orElse(List.of());
         for (RunEntity run : runs) {
-            acpProcessLifecyclePort.cleanupOrphan(
+            AcpProcessLifecyclePort.CleanupResult cleanupResult = acpProcessLifecyclePort.cleanupOrphan(
                     run.getId(),
                     run.getAcpProcessPid(),
                     run.getAcpProcessStartedAt(),
                     run.getAcpProcessCommand()
             );
+            if (cleanupResult != AcpProcessLifecyclePort.CleanupResult.CLEANED) {
+                continue;
+            }
             run.setAcpProcessPid(null);
             run.setAcpProcessStatus(isTerminal(run.getStatus())
                     ? AcpProcessStatus.STOPPED

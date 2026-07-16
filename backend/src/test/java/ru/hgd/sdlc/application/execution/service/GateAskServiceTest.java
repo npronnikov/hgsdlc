@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -27,6 +28,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -390,6 +392,88 @@ class GateAskServiceTest {
 
         Assertions.assertTrue(ex.getMessage().contains("Gate ask session is not available for this gate"));
         Mockito.verify(fixture.acpRuntimePort, Mockito.never()).executeAskTurn(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void streamAskCancelsAcpTurnWhenStreamWriteFails() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID gateExecutionId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+        NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-propose")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("session-1")
+                .startedAt(Instant.parse("2026-07-16T10:00:00Z"))
+                .build();
+        Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(aiExecution, fixture.gateExecution()));
+        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
+        Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+            ru.hgd.sdlc.application.execution.acp.AcpTurnListener listener = invocation.getArgument(1);
+            listener.onMessage("partial");
+            return new AcpTurnResult(
+                    "session-1",
+                    new AcpModelSelection(null, null, "agent_default"),
+                    "end_turn",
+                    "partial"
+            );
+        });
+
+        fixture.service().streamAsk(
+                gateId,
+                "Question",
+                null,
+                null,
+                null,
+                event -> {
+                    throw new RuntimeException(new IOException("broken pipe"));
+                }
+        );
+
+        ArgumentCaptor<AcpRuntimePort.CancelTurnRequest> cancelCaptor =
+                ArgumentCaptor.forClass(AcpRuntimePort.CancelTurnRequest.class);
+        Mockito.verify(fixture.acpRuntimePort).cancelTurn(cancelCaptor.capture());
+        Assertions.assertEquals(runId, cancelCaptor.getValue().run().getId());
+        Assertions.assertEquals(gateId, cancelCaptor.getValue().gateId());
+        Assertions.assertEquals("session-1", cancelCaptor.getValue().sessionId());
+    }
+
+    @Test
+    void askPropagatesAcpProcessLimitReachedWithoutWrappingAsUnprocessableEntity() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID gateExecutionId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+        NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-propose")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("session-1")
+                .startedAt(Instant.parse("2026-07-16T10:00:00Z"))
+                .build();
+        Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(aiExecution, fixture.gateExecution()));
+        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
+        Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any()))
+                .thenThrow(new AcpProcessLimitReachedException(
+                        "ACP process limit reached",
+                        java.util.Map.of("max_live_processes", 1)
+                ));
+
+        AcpProcessLimitReachedException ex = Assertions.assertThrows(
+                AcpProcessLimitReachedException.class,
+                () -> fixture.service().ask(gateId, "Question", null)
+        );
+
+        Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", ex.getErrorCode());
     }
 
     private TestFixture fixture(UUID gateId, UUID runId, UUID gateExecutionId) {
