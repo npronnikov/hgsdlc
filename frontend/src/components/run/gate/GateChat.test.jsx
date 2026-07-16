@@ -29,6 +29,16 @@ describe('GateChat', () => {
     expect(document.body.querySelectorAll('strong')).toHaveLength(1);
   });
 
+  it('показывает fallback вместо пустого agent-сообщения', () => {
+    render(<GateChat {...base} history={[
+      { id: '1', role: 'agent', content: '   ' },
+    ]} />);
+
+    expect(screen.getByText(
+      'Ask agent cannot modify files from this chat. Use Request Rework or Human Takeover to change files.',
+    )).toBeInTheDocument();
+  });
+
   it('Send зовёт onSend когда есть непустой ввод', () => {
     const onSend = vi.fn();
     render(<GateChat {...base} input="hi" onSend={onSend} />);

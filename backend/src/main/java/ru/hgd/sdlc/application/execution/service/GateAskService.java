@@ -51,6 +51,8 @@ import java.util.function.Consumer;
 public class GateAskService {
 
     private static final Logger log = LoggerFactory.getLogger(GateAskService.class);
+    private static final String EMPTY_ASK_AGENT_RESPONSE = "Ask agent cannot modify files from this chat. "
+            + "Use Request Rework or Human Takeover to change files.";
 
     private final ExecutionGateInstanceRepository gateInstanceRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -173,7 +175,10 @@ public class GateAskService {
             ), listener);
             String finalAnswer = TextUtil.trimToNull(answer.toString());
             if (finalAnswer == null) {
-                finalAnswer = result.text() == null ? "" : result.text().trim();
+                finalAnswer = TextUtil.trimToNull(result.text());
+            }
+            if (finalAnswer == null) {
+                finalAnswer = EMPTY_ASK_AGENT_RESPONSE;
             }
             saveAgentMessage(gateId, finalAnswer);
             emit(eventConsumer, new GateAskStreamEvent("done", Map.of("stop_reason", result.stopReason())));

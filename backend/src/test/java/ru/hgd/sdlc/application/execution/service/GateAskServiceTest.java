@@ -323,6 +323,46 @@ class GateAskServiceTest {
     }
 
     @Test
+    void askReturnsVisibleFallbackWhenAcpTurnCompletesWithoutText() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID gateExecutionId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+
+        NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-propose")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("session-1")
+                .startedAt(Instant.parse("2026-07-16T10:00:00Z"))
+                .build();
+
+        Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(aiExecution, fixture.gateExecution()));
+        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
+        Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenReturn(new AcpTurnResult(
+                "session-1",
+                new AcpModelSelection(null, null, "agent_default"),
+                "end_turn",
+                "   "
+        ));
+
+        GateAskResult result = fixture.service().ask(gateId, "Please edit src/a.js", null);
+
+        Assertions.assertEquals(
+                "Ask agent cannot modify files from this chat. Use Request Rework or Human Takeover to change files.",
+                result.answer()
+        );
+        ArgumentCaptor<GateChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(GateChatMessageEntity.class);
+        Mockito.verify(fixture.chatRepository, Mockito.times(2)).save(messageCaptor.capture());
+        Assertions.assertEquals("agent", messageCaptor.getAllValues().get(1).getRole());
+        Assertions.assertEquals(result.answer(), messageCaptor.getAllValues().get(1).getContent());
+    }
+
+    @Test
     void askRejectsExplicitSessionOutsideSuccessfulAiExecutions() {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();

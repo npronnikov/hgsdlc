@@ -4,6 +4,19 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 const { Text } = Typography;
+const EMPTY_AGENT_MESSAGE = 'Ask agent cannot modify files from this chat. Use Request Rework or Human Takeover to change files.';
+
+function AgentMessage({ content }) {
+  const text = String(content || '');
+  if (!text.trim()) {
+    return <Text type="secondary">{EMPTY_AGENT_MESSAGE}</Text>;
+  }
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+      {text}
+    </ReactMarkdown>
+  );
+}
 
 export default function GateChat({
   open,
@@ -93,9 +106,7 @@ export default function GateChat({
               className={msg.role === 'agent' ? 'gate-chat-message-markdown' : undefined}
             >
               {msg.role === 'agent' ? (
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {String(msg.content || '')}
-                </ReactMarkdown>
+                <AgentMessage content={msg.content} />
               ) : msg.content}
             </div>
           </div>
