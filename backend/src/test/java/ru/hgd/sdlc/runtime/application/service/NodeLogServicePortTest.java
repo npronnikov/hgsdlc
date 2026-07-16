@@ -160,11 +160,12 @@ class NodeLogServicePortTest {
                 .resolve("agent.stdout.log");
 
         String jsonLines = """
-                {"type":"agent_thought_chunk","data":"checking files"}
-                {"type":"agent_message_chunk","data":"Hello "}
-                {"type":"agent_message_chunk","data":"world"}
+                {"type":"agent_thought_chunk","data":"checking"}
+                {"type":"agent_thought_chunk","data":" files"}
                 {"type":"tool_call","data":{"tool_call_id":"tool-1","title":"rg","kind":"search","status":"started"}}
                 {"type":"tool_call_update","data":{"tool_call_id":"tool-1","status":"completed"}}
+                {"type":"agent_message_chunk","data":"Hello "}
+                {"type":"agent_message_chunk","data":"world"}
                 {"type":"done","data":"end_turn"}
                 """;
         byte[] bytes = jsonLines.getBytes(StandardCharsets.UTF_8);
@@ -177,10 +178,10 @@ class NodeLogServicePortTest {
         NodeLogResult result = service.readNodeLog(runId, nodeExecutionId, 0L);
 
         Assertions.assertEquals("""
-                [thought] checking files
-                Hello world
+                checking files
                 [tool] rg - started
                 [tool] tool-1 - completed
+                Hello world
                 [done] end_turn
                 """, result.content());
         Assertions.assertEquals(bytes.length, result.offset());

@@ -78,7 +78,7 @@ public final class AcpAgentLogParser implements AgentLogParser {
             JsonNode data = root.path("data");
             switch (type) {
                 case "agent_message_chunk" -> output.append(text(data));
-                case "agent_thought_chunk" -> appendStatus(output, "thought", text(data));
+                case "agent_thought_chunk" -> output.append(text(data));
                 case "tool_call" -> appendToolCall(output, data);
                 case "tool_call_update" -> appendToolCallUpdate(output, data);
                 case "done" -> appendStatus(output, "done", text(data));
