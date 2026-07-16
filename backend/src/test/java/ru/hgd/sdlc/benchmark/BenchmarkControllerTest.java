@@ -88,8 +88,10 @@ class BenchmarkControllerTest {
     }
 
     private UUID createProject(String token) throws Exception {
+        String providerId = createScmProvider(token);
         String body = objectMapper.writeValueAsString(Map.of(
                 "name", "Benchmark Test Project",
+                "scm_provider_id", providerId,
                 "repositories", List.of(Map.of(
                         "alias", "main",
                         "repo_url", "https://example.com/bench-test.git",
@@ -104,6 +106,24 @@ class BenchmarkControllerTest {
                 .andReturn();
         JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
         return UUID.fromString(data.path("id").asText());
+    }
+
+    private String createScmProvider(String token) throws Exception {
+        String body = objectMapper.writeValueAsString(Map.of(
+                "name", "Benchmark Provider " + UUID.randomUUID(),
+                "scm_provider", "github",
+                "api_base_url", "https://api.example.com",
+                "username", "git-bot",
+                "api_token", "test-token"
+        ));
+        MvcResult result = mockMvc.perform(post("/api/settings/scm-providers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode data = objectMapper.readTree(result.getResponse().getContentAsString()).path("data");
+        return data.path("id").asText();
     }
 
     private String loginAsTestUser() throws Exception {

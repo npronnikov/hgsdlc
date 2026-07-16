@@ -121,6 +121,7 @@ public abstract class RuntimeIntegrationTestBase {
                 "DELETE FROM flows",
                 "DELETE FROM project_repositories",
                 "DELETE FROM projects",
+                "DELETE FROM scm_providers",
                 "DELETE FROM idempotency_keys",
                 "DELETE FROM system_settings"
         );
@@ -183,10 +184,12 @@ public abstract class RuntimeIntegrationTestBase {
 
     protected Project createProject(String repoUrl, UUID teamId) {
         Instant now = Instant.now();
+        UUID scmProviderId = createRuntimeScmProvider();
         Project project = Project.builder()
                 .id(UUID.randomUUID())
                 .name("Runtime Test Project")
                 .teamId(teamId)
+                .scmProviderId(scmProviderId)
                 .status(ProjectStatus.ACTIVE)
                 .createdAt(now)
                 .updatedAt(now)
@@ -207,6 +210,24 @@ public abstract class RuntimeIntegrationTestBase {
                 saved.getUpdatedAt()
         );
         return saved;
+    }
+
+    protected UUID createRuntimeScmProvider() {
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        jdbcTemplate.update(
+                """
+                INSERT INTO scm_providers (
+                    id, name, scm_provider, api_base_url, username, api_token, created_at, updated_at, resource_version
+                )
+                VALUES (?, ?, 'github', 'https://api.github.com', 'git-bot', 'test-token', ?, ?, 0)
+                """,
+                id,
+                "Runtime Provider " + id,
+                now,
+                now
+        );
+        return id;
     }
 
     protected String projectRepoUrl(Project project) {

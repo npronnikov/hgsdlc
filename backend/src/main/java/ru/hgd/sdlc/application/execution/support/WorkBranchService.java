@@ -3,10 +3,15 @@ package ru.hgd.sdlc.application.execution.support;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmGitAuthService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -25,6 +30,9 @@ public class WorkBranchService {
     private final WorkspaceFs workspaceFs;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
+    private final ProjectRepository projectRepository;
+    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmGitAuthService scmGitAuthService;
 
     public WorkBranchService(
             RunGitCommandRunner gitCommandRunner,
@@ -33,7 +41,10 @@ public class WorkBranchService {
             WorkspacePort workspacePort,
             WorkspaceFs workspaceFs,
             AuditTxService auditTxService,
-            JsonPayloads jsonPayloads
+            JsonPayloads jsonPayloads,
+            ProjectRepository projectRepository,
+            ScmProviderConfigService scmProviderConfigService,
+            ScmGitAuthService scmGitAuthService
     ) {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
@@ -42,6 +53,9 @@ public class WorkBranchService {
         this.workspaceFs = workspaceFs;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
+        this.projectRepository = projectRepository;
+        this.scmProviderConfigService = scmProviderConfigService;
+        this.scmGitAuthService = scmGitAuthService;
     }
 
     public CommandResult runGitCheckout(RunEntity run, Path projectRoot) {
@@ -92,9 +106,15 @@ public class WorkBranchService {
             }
         }
         try {
+            List<String> cloneCommand = List.of(
+                    "git", "clone", "--branch", targetBranch, "--single-branch", repoUrl, projectRoot.toString());
+            ScmProviderConfig provider = resolveRunScmProvider(run);
+            if (provider != null) {
+                cloneCommand = scmGitAuthService.applyHttpAuth(cloneCommand, repoUrl, provider);
+            }
             CommandResult rawCloneResult = executeGitCommand(
                     run.getId(),
-                    List.of("git", "clone", "--branch", targetBranch, "--single-branch", repoUrl, projectRoot.toString()),
+                    cloneCommand,
                     workspaceParent,
                     settingsService.getAiTimeoutSeconds(),
                     checkoutStdout,
@@ -281,6 +301,16 @@ public class WorkBranchService {
     private CommandResult executeGitCommand(UUID runId, List<String> command, Path workingDirectory,
                                              int timeoutSeconds, Path stdoutPath, Path stderrPath) throws IOException {
         return gitCommandRunner.runGitCommand(runId, command, workingDirectory, timeoutSeconds, stdoutPath, stderrPath);
+    }
+
+    private ScmProviderConfig resolveRunScmProvider(RunEntity run) {
+        if (run == null || run.getProjectId() == null) {
+            return null;
+        }
+        return projectRepository.findById(run.getProjectId())
+                .map(Project::getScmProviderId)
+                .map(scmProviderConfigService::getRequired)
+                .orElse(null);
     }
 
     private CommandResult relocateCheckoutResult(RunEntity run, CommandResult result, Path stdoutPath, Path stderrPath) {

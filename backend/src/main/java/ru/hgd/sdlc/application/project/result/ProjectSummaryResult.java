@@ -11,6 +11,7 @@ public record ProjectSummaryResult(
         String name,
         String description,
         UUID teamId,
+        UUID scmProviderId,
         ProjectStatus status,
         UUID lastRunId,
         Instant updatedAt,

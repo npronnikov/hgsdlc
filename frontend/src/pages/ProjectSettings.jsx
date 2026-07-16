@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Button, Form, Input, Space, Spin, Tag } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Form, Input, Select, Space, Spin, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
@@ -9,6 +9,10 @@ import { message } from '../ui/notifications.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 import ProjectRules from './ProjectRules.jsx';
+import {
+  hasRepositoryProviderMismatch,
+  validateRepositoryMatchesProvider,
+} from '../utils/scmProviderRepositoryMatch.js';
 
 const PROJECT_SETTINGS_SECTIONS = [
   {
@@ -91,7 +95,13 @@ function normalizeRepositories(values) {
     .filter((repository) => repository.repo_url);
 }
 
-function RepositoryFormList({ form }) {
+function RepositoryFormList({ form, scmProviders }) {
+  const validateRepositoryUrlForProvider = (_, value) => {
+    const provider = scmProviders.find((item) => item.id === form.getFieldValue('scm_provider_id'));
+    const validation = validateRepositoryMatchesProvider(value, provider);
+    return validation.valid ? Promise.resolve() : Promise.reject(new Error(validation.message));
+  };
+
   return (
     <Form.List name="repositories">
       {(fields, { add, remove }) => (
@@ -119,7 +129,10 @@ function RepositoryFormList({ form }) {
                 <Form.Item
                   {...fieldProps}
                   name={[field.name, 'repo_url']}
-                  rules={[{ required: true, message: 'Enter repository URL' }]}
+                  rules={[
+                    { required: true, message: 'Enter repository URL' },
+                    { validator: validateRepositoryUrlForProvider },
+                  ]}
                   style={{ marginBottom: 0 }}
                 >
                   <Input
@@ -206,6 +219,7 @@ export default function ProjectSettings() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [project, setProject] = useState(null);
+  const [scmProviders, setScmProviders] = useState([]);
   const [defaultFlags, setDefaultFlags] = useState({
     publish_commit_message_template: true,
     publish_pr_title_template: true,
@@ -215,21 +229,58 @@ export default function ProjectSettings() {
   const sectionMeta = PROJECT_SETTINGS_SECTIONS.find((section) => section.key === activeSection);
   const isCommitTemplatesSection = activeSection === COMMIT_TEMPLATES_SECTION;
   const isRepositoriesSection = activeSection === REPOSITORIES_SECTION;
+  const selectedRepositoryProviderId = Form.useWatch('scm_provider_id', repositoryForm);
+  const watchedRepositories = Form.useWatch('repositories', repositoryForm);
+  const selectedRepositoryProvider = useMemo(
+    () => scmProviders.find((provider) => provider.id === selectedRepositoryProviderId),
+    [scmProviders, selectedRepositoryProviderId]
+  );
+  const hasRepositoryMismatch = useMemo(
+    () => hasRepositoryProviderMismatch(watchedRepositories, selectedRepositoryProvider),
+    [selectedRepositoryProvider, watchedRepositories]
+  );
+
+  const repositoryUrlFieldPathsWithValues = () => {
+    const rows = repositoryForm.getFieldValue('repositories') || [];
+    return rows
+      .map((repository, index) => (String(repository?.repo_url || '').trim() ? ['repositories', index, 'repo_url'] : null))
+      .filter(Boolean);
+  };
+
+  const revalidateRepositoryUrls = () => {
+    const paths = repositoryUrlFieldPathsWithValues();
+    if (paths.length === 0) {
+      return;
+    }
+    setTimeout(() => {
+      repositoryForm.validateFields(paths).catch(() => {});
+    }, 0);
+  };
+
+  useEffect(() => {
+    if (!isRepositoriesSection) {
+      return;
+    }
+    revalidateRepositoryUrls();
+  }, [isRepositoriesSection, selectedRepositoryProviderId]);
 
   useEffect(() => {
     let active = true;
     const loadSettings = async () => {
       setLoading(true);
       try {
-        const [projectData, data] = await Promise.all([
+        const [projectData, data, providersData] = await Promise.all([
           apiRequest(`/projects/${projectId}`),
           apiRequest(`/projects/${projectId}/publication-templates`),
+          apiRequest('/settings/scm-providers').catch(() => []),
         ]);
         if (!active) {
           return;
         }
         setProject(projectData);
+        setScmProviders(Array.isArray(providersData) ? providersData : []);
         repositoryForm.setFieldsValue({
+          scm_provider_id: projectData?.scm_provider_id || undefined,
           repositories: repositoriesForForm(projectData),
         });
         form.setFieldsValue({
@@ -293,19 +344,24 @@ export default function ProjectSettings() {
     try {
       const values = await repositoryForm.validateFields();
       const repositories = normalizeRepositories(values);
+      const primaryRepository = repositories[0] || {};
       setSaving(true);
       const saved = await apiRequest(`/projects/${projectId}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: project?.name,
           description: project?.description || '',
+          repo_url: primaryRepository.repo_url || '',
+          default_branch: primaryRepository.default_branch || 'main',
           team_id: project?.team_id || undefined,
+          scm_provider_id: values.scm_provider_id || undefined,
           resource_version: project?.resource_version,
           repositories,
         }),
       });
       setProject(saved);
       repositoryForm.setFieldsValue({
+        scm_provider_id: saved?.scm_provider_id || undefined,
         repositories: repositoriesForForm(saved),
       });
       message.success('Project repositories saved');
@@ -328,6 +384,7 @@ export default function ProjectSettings() {
                 type="primary"
                 onClick={isRepositoriesSection ? saveRepositories : saveTemplates}
                 loading={saving}
+                disabled={isRepositoriesSection && hasRepositoryMismatch}
               >
                 Save
               </Button>
@@ -364,11 +421,22 @@ export default function ProjectSettings() {
               <Form form={repositoryForm} layout="vertical">
                 <SettingSection title="Runtime repositories" desc="Source repositories available to flows and runtime workspaces." last>
                   <Form.Item
+                    label="SCM provider"
+                    name="scm_provider_id"
+                    rules={[{ required: true, message: 'Select SCM provider' }]}
+                  >
+                    <Select
+                      options={scmProviders.map((provider) => ({ value: provider.id, label: provider.name }))}
+                      placeholder="Select provider"
+                      onChange={revalidateRepositoryUrls}
+                    />
+                  </Form.Item>
+                  <Form.Item
                     label="Repositories"
                     required
                     extra="The first row is used for legacy project defaults. Aliases are derived from URL when left blank."
                   >
-                    <RepositoryFormList form={repositoryForm} />
+                    <RepositoryFormList form={repositoryForm} scmProviders={scmProviders} />
                   </Form.Item>
                 </SettingSection>
               </Form>
