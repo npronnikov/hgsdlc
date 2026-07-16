@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.usage.TokenUsageParserSupport;
+import ru.hgd.sdlc.domain.execution.TokenUsage;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -186,6 +188,11 @@ public class AcpClientSideConnection implements AutoCloseable {
             scope.listener().onToolCall(toolCall.toolCallId(), toolCall.title(), toolCall.kind(), toolCall.status());
         } else if (update instanceof SessionUpdate.ToolCallUpdate toolCallUpdate) {
             scope.listener().onToolCallUpdate(toolCallUpdate.toolCallId(), toolCallUpdate.status());
+        } else if (update instanceof SessionUpdate.TokenUsageUpdate usageUpdate) {
+            TokenUsage usage = TokenUsageParserSupport.parseOpenAiUsage(usageUpdate.usageNode());
+            if (usage.known()) {
+                scope.listener().onUsage(usage, "acp:session/update.token_usage");
+            }
         }
     }
 
@@ -282,7 +289,9 @@ public class AcpClientSideConnection implements AutoCloseable {
             @JsonSubTypes.Type(value = SessionUpdate.AgentMessageChunk.class, name = "agent_message_chunk"),
             @JsonSubTypes.Type(value = SessionUpdate.AgentThoughtChunk.class, name = "agent_thought_chunk"),
             @JsonSubTypes.Type(value = SessionUpdate.ToolCall.class, name = "tool_call"),
-            @JsonSubTypes.Type(value = SessionUpdate.ToolCallUpdate.class, name = "tool_call_update")
+            @JsonSubTypes.Type(value = SessionUpdate.ToolCallUpdate.class, name = "tool_call_update"),
+            @JsonSubTypes.Type(value = SessionUpdate.TokenUsageUpdate.class, name = "token_usage"),
+            @JsonSubTypes.Type(value = SessionUpdate.TokenUsageUpdate.class, name = "turn_usage")
     })
     sealed interface SessionUpdate {
         @JsonIgnoreProperties(ignoreUnknown = true)
@@ -299,6 +308,19 @@ public class AcpClientSideConnection implements AutoCloseable {
 
         @JsonIgnoreProperties(ignoreUnknown = true)
         record ToolCallUpdate(String toolCallId, String status) implements SessionUpdate {
+        }
+
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        record TokenUsageUpdate(JsonNode usage, JsonNode data) implements SessionUpdate {
+            JsonNode usageNode() {
+                if (usage != null && !usage.isMissingNode() && !usage.isNull()) {
+                    return usage;
+                }
+                if (data != null && data.has("usage")) {
+                    return data.path("usage");
+                }
+                return data;
+            }
         }
 
         record Unknown() implements SessionUpdate {

@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.acp;
 
+import ru.hgd.sdlc.domain.execution.TokenUsage;
+
 public interface AcpTurnListener {
     AcpTurnPolicy turnPolicy();
 
@@ -7,6 +9,9 @@ public interface AcpTurnListener {
     }
 
     default void onMessage(String chunk) {
+    }
+
+    default void onUsage(TokenUsage usage, String source) {
     }
 
     default void onToolCall(String toolCallId, String title, String kind, String status) {

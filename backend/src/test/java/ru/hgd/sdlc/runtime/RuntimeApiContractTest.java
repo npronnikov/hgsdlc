@@ -264,6 +264,32 @@ class RuntimeApiContractTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void runAndNodeResponsesExposeAcpNormalizedTokenUsage() throws Exception {
+        var flow = createPublishedFlow(
+                "acp-token-usage-contract-flow",
+                aiTokenUsageFlowYaml("acp-token-usage-contract-flow", "[[TOKEN_USAGE_ACP]] produce usage"),
+                "implement-change"
+        );
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "ACP token usage contract");
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
+
+        mockMvc.perform(get("/api/runs/{runId}", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.token_usage.known").value(true))
+                .andExpect(jsonPath("$.data.token_usage.input_tokens").value(321))
+                .andExpect(jsonPath("$.data.token_usage.output_tokens").value(54))
+                .andExpect(jsonPath("$.data.token_usage.total_tokens").value(375));
+
+        mockMvc.perform(get("/api/runs/{runId}/nodes", runId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].token_usage.known").value(true))
+                .andExpect(jsonPath("$.data[0].token_usage.total_tokens").value(375));
+    }
+
+    @Test
     void reworkDiscardAvailabilityReflectsCheckpointPresence() throws Exception {
         var flow = createPublishedFlow(
                 "discard-unavailable-flow",

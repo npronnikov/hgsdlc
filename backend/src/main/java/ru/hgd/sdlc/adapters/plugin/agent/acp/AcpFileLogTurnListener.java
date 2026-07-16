@@ -2,8 +2,10 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import ru.hgd.sdlc.application.execution.TokenUsagePayload;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
+import ru.hgd.sdlc.domain.execution.TokenUsage;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -42,6 +44,14 @@ public class AcpFileLogTurnListener implements AcpTurnListener, AutoCloseable {
     @Override
     public void onMessage(String chunk) {
         write("agent_message_chunk", chunk);
+    }
+
+    @Override
+    public void onUsage(TokenUsage usage, String source) {
+        ObjectNode data = objectMapper.createObjectNode();
+        data.put("source", source == null ? "acp:session/update.usage" : source);
+        data.set("usage", objectMapper.valueToTree(TokenUsagePayload.from(usage)));
+        write("token_usage", data);
     }
 
     @Override

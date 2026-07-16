@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -163,6 +164,12 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             public void onMessage(String chunk) {
                 first.onMessage(chunk);
                 second.onMessage(chunk);
+            }
+
+            @Override
+            public void onUsage(TokenUsage usage, String source) {
+                first.onUsage(usage, source);
+                second.onUsage(usage, source);
             }
 
             @Override

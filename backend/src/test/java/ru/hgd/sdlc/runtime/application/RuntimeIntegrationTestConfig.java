@@ -52,6 +52,12 @@ public class RuntimeIntegrationTestConfig {
                                 .append("\"cached_input_tokens\":8,\"cache_creation_input_tokens\":2,")
                                 .append("\"cache_read_input_tokens\":6,\"reasoning_output_tokens\":9,\"total_tokens\":165}}\n");
                     }
+                    if (instruction != null && instruction.contains("[[TOKEN_USAGE_ACP]]")) {
+                        stdout.append("{\"type\":\"token_usage\",\"data\":{\"source\":\"acp:session/update.token_usage\",")
+                                .append("\"usage\":{\"input_tokens\":321,\"output_tokens\":54,")
+                                .append("\"cached_input_tokens\":11,\"cache_creation_input_tokens\":3,")
+                                .append("\"cache_read_input_tokens\":8,\"reasoning_output_tokens\":13,\"total_tokens\":375}}}\n");
+                    }
                     if (instruction != null && instruction.contains("[[FAIL]]")) {
                         stdout.append("{\"type\":\"error\",\"message\":\"stub failure\"}\n");
                         Files.writeString(request.stdoutPath(), stdout.toString(), StandardCharsets.UTF_8);
