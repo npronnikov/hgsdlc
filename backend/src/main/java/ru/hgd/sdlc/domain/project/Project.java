@@ -32,6 +32,9 @@ public class Project {
     @Column(name = "team_id", nullable = false)
     private UUID teamId;
 
+    @Column(name = "scm_provider_id")
+    private UUID scmProviderId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private ProjectStatus status;

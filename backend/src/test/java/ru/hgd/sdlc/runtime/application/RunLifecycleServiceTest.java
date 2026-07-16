@@ -35,6 +35,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
@@ -150,7 +151,8 @@ class RunLifecycleServiceTest {
                 authorizationService,
                 runRepositorySelectionService,
                 multirepoFlowPathService,
-                runRepositoryRepository
+                runRepositoryRepository,
+                Mockito.mock(ScmProviderUsageService.class)
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()

@@ -153,3 +153,7 @@ databaseChangeLog:
       file: db/changelog/081-drop-project-repo-mirror.sql
   - include:
       file: db/changelog/082-drop-run-publish-detail-mirror.sql
+  - include:
+      file: db/changelog/083-scm-providers.sql
+  - include:
+      file: db/changelog/084-project-catalog-scm-provider-refs.sql

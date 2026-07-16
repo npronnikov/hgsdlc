@@ -2,7 +2,7 @@ import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
 import {
-  render, screen, waitFor,
+  fireEvent, render, screen, waitFor,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -49,6 +49,16 @@ describe('Projects team member create flow', () => {
       if (path === '/teams') {
         return [{ id: 'team-1', name: 'Alpha Team' }];
       }
+      if (path === '/settings/scm-providers') {
+        return [{
+          id: 'provider-1',
+          name: 'Example Cloud',
+          scm_provider: 'github',
+          api_base_url: 'https://api.example.com',
+          username: 'git-bot',
+          token_masked: true,
+        }];
+      }
       if (path === '/projects' && options?.method === 'POST') {
         return {
           id: 'project-1',
@@ -57,6 +67,7 @@ describe('Projects team member create flow', () => {
           repo_url: 'https://example.com/team-member.git',
           team_id: 'team-1',
           team_name: 'Alpha Team',
+          scm_provider_id: 'provider-1',
           default_branch: 'main',
           repositories: [{
             alias: 'main',
@@ -82,9 +93,10 @@ describe('Projects team member create flow', () => {
 
     await user.click(screen.getByText('New project').closest('button'));
 
-    await user.type(screen.getByLabelText('Name'), 'Team Member Project');
-    await user.type(screen.getByLabelText('Repository URL'), 'https://example.com/team-member.git');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Team Member Project' } });
+    fireEvent.change(screen.getByLabelText('Repository URL'), { target: { value: 'https://example.com/team-member.git' } });
     expect(screen.getByText('Alpha Team')).toBeInTheDocument();
+    await screen.findByText('Example Cloud');
 
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
@@ -97,6 +109,7 @@ describe('Projects team member create flow', () => {
           repo_url: 'https://example.com/team-member.git',
           default_branch: 'main',
           team_id: 'team-1',
+          scm_provider_id: 'provider-1',
           repositories: [{
             alias: 'main',
             repo_url: 'https://example.com/team-member.git',
@@ -105,6 +118,20 @@ describe('Projects team member create flow', () => {
         }),
       }));
     });
+  });
+
+  it('blocks creating a project when repository host does not match selected provider', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByText('New project').closest('button'));
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Team Member Project' } });
+    fireEvent.change(screen.getByLabelText('Repository URL'), { target: { value: 'https://other.example.com/team-member.git' } });
+
+    expect(await screen.findByText('Repository host other.example.com does not match selected SCM provider "Example Cloud" hosts: api.example.com, example.com.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+    expect(apiRequest.mock.calls.some(([path, options]) => path === '/projects' && options?.method === 'POST')).toBe(false);
   });
 
   it('shows the current team from /teams for team member', async () => {

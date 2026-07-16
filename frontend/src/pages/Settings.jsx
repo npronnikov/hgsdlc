@@ -55,10 +55,13 @@ function defaultAgentSettingsJsonTemplate(agent) {
   return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 
-function SettingSection({ title, desc, children, last }) {
+function SettingSection({ title, desc, children, last, extra }) {
   return (
     <div style={{ marginBottom: last ? 0 : 28, paddingBottom: last ? 0 : 24, borderBottom: last ? 'none' : '1px solid var(--border)' }}>
-      <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600 }}>{title}</h3>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 4 }}>
+        <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{title}</h3>
+        {extra}
+      </div>
       {desc && <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: 12.5 }}>{desc}</p>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {children}
@@ -67,11 +70,14 @@ function SettingSection({ title, desc, children, last }) {
   );
 }
 
-function SettingRow({ label, hint, children }) {
+function SettingRow({ label, hint, required = false, children }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)' }}>
       <div style={{ flex: '1 1 0%', minWidth: 0 }}>
-        <div style={{ fontSize: 13, fontWeight: 500 }}>{label}</div>
+        <div style={{ fontSize: 13, fontWeight: 500 }}>
+          {label}
+          {required ? <span aria-hidden="true" style={{ color: '#ff4d4f', marginLeft: 4 }}>*</span> : null}
+        </div>
         {hint && <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{hint}</div>}
       </div>
       {children}
@@ -857,25 +863,33 @@ export default function Settings() {
   const { user } = useAuth();
   const [activeSection, setActiveSection] = useState('Runtime Settings');
   const [form] = Form.useForm();
+  const [providerForm] = Form.useForm();
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [initialValues, setInitialValues] = useState(null);
   const [scmProviderOptions, setScmProviderOptions] = useState([]);
+  const [scmProviderConfigs, setScmProviderConfigs] = useState([]);
+  const [providerModalOpen, setProviderModalOpen] = useState(false);
+  const [editingProvider, setEditingProvider] = useState(null);
+  const [deleteProviderTarget, setDeleteProviderTarget] = useState(null);
+  const [deleteProviderUsage, setDeleteProviderUsage] = useState({ projects: [], catalog: false });
+  const [deleteProviderLoading, setDeleteProviderLoading] = useState(false);
   const [repairModalOpen, setRepairModalOpen] = useState(false);
   const [commandAgent, setCommandAgent] = useState(null);
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState(defaultAgentSettingsJsonTemplate('qwen'));
   const [codingAgentValue, setCodingAgentValue] = useState('qwen');
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
-  const selectedScmProvider = Form.useWatch('scm_provider', form);
-  const selectedScmProviderOption = scmProviderOptions.find((option) => option.value === selectedScmProvider);
+  const selectedProviderType = Form.useWatch('scm_provider', providerForm);
+  const selectedProviderTypeOption = scmProviderOptions.find((option) => option.value === selectedProviderType);
 
   const load = async () => {
     setLoading(true);
     try {
       const data = await apiRequest('/settings/runtime');
+      const configuredProviders = await apiRequest('/settings/scm-providers').catch(() => []);
       const providers = Array.isArray(data?.scm_providers) ? data.scm_providers : [];
       const selectedProvider = providers.find((provider) => provider.value === data?.scm_provider)
         || providers.find((provider) => provider.default_provider)
@@ -894,6 +908,7 @@ export default function Settings() {
         catalog_repo_url: data?.catalog_repo_url || DEFAULT_CATALOG_REPO_URL,
         catalog_default_branch: data?.catalog_default_branch || 'main',
         catalog_verify_checksum: data?.catalog_verify_checksum ?? true,
+        catalog_scm_provider_id: data?.catalog_scm_provider_id || '',
         git_username: data?.git_username || '',
         scm_provider: data?.scm_provider || selectedProvider?.value || '',
         scm_api_base_url: data?.scm_api_base_url || selectedProvider?.default_api_base_url || '',
@@ -903,6 +918,7 @@ export default function Settings() {
       };
       setInitialValues(values);
       setScmProviderOptions(providers);
+      setScmProviderConfigs(Array.isArray(configuredProviders) ? configuredProviders : []);
       setCommandAgent(values.coding_agent);
       setCodingAgentValue(values.coding_agent);
       setAgentSettingsDefaults(data?.agent_settings_json_template || defaultAgentSettingsJsonTemplate(values.coding_agent));
@@ -922,6 +938,7 @@ export default function Settings() {
         catalog_repo_url: DEFAULT_CATALOG_REPO_URL,
         catalog_default_branch: 'main',
         catalog_verify_checksum: true,
+        catalog_scm_provider_id: '',
         git_username: '',
         scm_provider: '',
         scm_api_base_url: '',
@@ -931,6 +948,7 @@ export default function Settings() {
       };
       setInitialValues(fallback);
       setScmProviderOptions([]);
+      setScmProviderConfigs([]);
       setCommandAgent('qwen');
       setCodingAgentValue('qwen');
       setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate('qwen'));
@@ -1000,10 +1018,7 @@ export default function Settings() {
             catalog_repo_url: values.catalog_repo_url,
             catalog_default_branch: values.catalog_default_branch,
             catalog_verify_checksum: values.catalog_verify_checksum ?? true,
-            git_username: values.git_username,
-            scm_provider: values.scm_provider,
-            scm_api_base_url: values.scm_api_base_url,
-            scm_api_token: values.scm_api_token,
+            catalog_scm_provider_id: values.catalog_scm_provider_id || null,
             local_git_username: values.local_git_username,
             local_git_email: values.local_git_email,
           }),
@@ -1059,6 +1074,111 @@ export default function Settings() {
       message.errorFrom(err, 'Failed to repair catalog');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openProviderModal = (provider = null) => {
+    const defaultProviderType = scmProviderOptions.find((option) => option.default_provider)?.value
+      || scmProviderOptions[0]?.value
+      || '';
+    const providerType = provider?.scm_provider || defaultProviderType;
+    const defaultApiBaseUrl = scmProviderOptions.find((option) => option.value === providerType)?.default_api_base_url || '';
+    setEditingProvider(provider);
+    providerForm.setFieldsValue({
+      name: provider?.name || '',
+      scm_provider: providerType,
+      api_base_url: provider?.api_base_url || defaultApiBaseUrl,
+      username: provider?.username || '',
+      api_token: provider?.token_masked ? '********' : '',
+    });
+    setProviderModalOpen(true);
+  };
+
+  const submitProvider = async () => {
+    if (isReadOnlySettings) return;
+    try {
+      const values = await providerForm.validateFields();
+      const payload = {
+        name: values.name?.trim(),
+        scm_provider: values.scm_provider,
+        api_base_url: values.api_base_url?.trim() || '',
+        username: values.username?.trim() || '',
+        api_token: editingProvider?.token_masked && values.api_token === '********'
+          ? null
+          : values.api_token ?? null,
+      };
+      const saved = await apiRequest(
+        editingProvider ? `/settings/scm-providers/${editingProvider.id}` : '/settings/scm-providers',
+        {
+          method: editingProvider ? 'PATCH' : 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+      setScmProviderConfigs((current) => {
+        if (!editingProvider) {
+          return [...current, saved].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        }
+        return current.map((item) => (item.id === saved.id ? saved : item))
+          .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      });
+      if (!form.getFieldValue('catalog_scm_provider_id')) {
+        form.setFieldValue('catalog_scm_provider_id', saved.id);
+      }
+      setProviderModalOpen(false);
+      setEditingProvider(null);
+      providerForm.resetFields();
+      message.success('SCM provider saved');
+    } catch (err) {
+      if (err?.errorFields) return;
+      message.errorFrom(err, 'Failed to save SCM provider');
+    }
+  };
+
+  const openDeleteProviderModal = async (provider) => {
+    if (isReadOnlySettings) return;
+    setDeleteProviderTarget(provider);
+    setDeleteProviderUsage({
+      projects: [],
+      catalog: form.getFieldValue('catalog_scm_provider_id') === provider.id,
+    });
+    setDeleteProviderLoading(true);
+    try {
+      const projects = await apiRequest('/projects');
+      const usedProjects = Array.isArray(projects)
+        ? projects.filter((project) => project?.scm_provider_id === provider.id)
+        : [];
+      setDeleteProviderUsage({
+        projects: usedProjects,
+        catalog: form.getFieldValue('catalog_scm_provider_id') === provider.id,
+      });
+    } catch (err) {
+      message.errorFrom(err, 'Failed to load SCM provider usage');
+    } finally {
+      setDeleteProviderLoading(false);
+    }
+  };
+
+  const cancelDeleteProvider = () => {
+    setDeleteProviderTarget(null);
+    setDeleteProviderUsage({ projects: [], catalog: false });
+    setDeleteProviderLoading(false);
+  };
+
+  const confirmDeleteProvider = async () => {
+    if (isReadOnlySettings || !deleteProviderTarget) return;
+    try {
+      setDeleteProviderLoading(true);
+      await apiRequest(`/settings/scm-providers/${deleteProviderTarget.id}`, { method: 'DELETE' });
+      setScmProviderConfigs((current) => current.filter((provider) => provider.id !== deleteProviderTarget.id));
+      if (form.getFieldValue('catalog_scm_provider_id') === deleteProviderTarget.id) {
+        form.setFieldValue('catalog_scm_provider_id', '');
+      }
+      message.success('SCM provider deleted');
+      cancelDeleteProvider();
+    } catch (err) {
+      message.errorFrom(err, 'Failed to delete SCM provider');
+    } finally {
+      setDeleteProviderLoading(false);
     }
   };
 
@@ -1229,6 +1349,22 @@ export default function Settings() {
 
               {activeSection === 'Catalog Settings' && (
                 <SettingSection title="Repository" desc="Remote git repository used for catalog synchronization." last>
+                  <SettingRow label="SCM provider" required>
+                    <Form.Item
+                      name="catalog_scm_provider_id"
+                      rules={[{ required: true, message: 'Select SCM provider' }]}
+                      style={{ marginBottom: 0 }}
+                    >
+                      <Select
+                        style={{ width: 260 }}
+                        placeholder="Select provider"
+                        options={scmProviderConfigs.map((provider) => ({
+                          value: provider.id,
+                          label: provider.name,
+                        }))}
+                      />
+                    </Form.Item>
+                  </SettingRow>
                   <SettingRowExpanded label="Repository URL" hint="Remote git repository that stores published catalog versions">
                     <Form.Item name="catalog_repo_url" noStyle>
                       <Input placeholder="git@github.com:org/catalog.git" />
@@ -1249,40 +1385,59 @@ export default function Settings() {
 
               {activeSection === 'Git Settings' && (
                 <>
-                  <SettingSection title="Remote Authentication" desc="Credentials for SCM API access and HTTPS push.">
-                    <SettingRow label="SCM provider">
-                      <Form.Item name="scm_provider" noStyle>
-                        <Select
-                          style={{ width: 180 }}
-                          options={scmProviderOptions.map((provider) => ({
-                            value: provider.value,
-                            label: provider.label,
-                          }))}
-                          onChange={(value) => {
-                            const nextProvider = scmProviderOptions.find((provider) => provider.value === value);
-                            const currentBaseUrl = form.getFieldValue('scm_api_base_url');
-                            if (!currentBaseUrl || currentBaseUrl === selectedScmProviderOption?.default_api_base_url) {
-                              form.setFieldValue('scm_api_base_url', nextProvider?.default_api_base_url || '');
-                            }
-                          }}
-                        />
-                      </Form.Item>
-                    </SettingRow>
-                    <SettingRowExpanded label="API base URL" hint="Use the API base URL for the selected SCM provider">
-                      <Form.Item name="scm_api_base_url" noStyle>
-                        <Input placeholder={selectedScmProviderOption?.default_api_base_url || 'API base URL'} />
-                      </Form.Item>
-                    </SettingRowExpanded>
-                    <SettingRow label="SCM username">
-                      <Form.Item name="git_username" noStyle>
-                        <Input style={{ width: 240 }} placeholder="git-bot" />
-                      </Form.Item>
-                    </SettingRow>
-                    <SettingRow label="API token" hint="Used for PR creation and HTTPS push">
-                      <Form.Item name="scm_api_token" noStyle>
-                        <Input.Password style={{ width: 240 }} placeholder="API token" />
-                      </Form.Item>
-                    </SettingRow>
+                  <SettingSection
+                    title="SCM Providers"
+                    desc="Reusable provider credentials for projects and catalog publication."
+                    extra={(
+                      <Button type="primary" onClick={() => openProviderModal()} disabled={isReadOnlySettings}>
+                        Add SCM provider
+                      </Button>
+                    )}
+                  >
+                    {scmProviderConfigs.length === 0 ? (
+                      <div className="card-muted">No SCM providers configured.</div>
+                    ) : scmProviderConfigs.map((provider) => {
+                      const providerLabel = scmProviderOptions.find((option) => option.value === provider.scm_provider)?.label || provider.scm_provider;
+                      return (
+                        <details key={provider.id} style={{ border: '1px solid var(--border)', borderRadius: 6, background: 'var(--surface)', padding: '10px 12px' }}>
+                          <summary style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                            <span style={{ fontWeight: 600, minWidth: 0 }}>{provider.name}</span>
+                            <Tag>{providerLabel}</Tag>
+                            <span className="mono" style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {provider.api_base_url || '—'}
+                            </span>
+                            <Space size={6} style={{ marginLeft: 'auto' }}>
+                              <Button
+                                size="small"
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  openProviderModal(provider);
+                                }}
+                                disabled={isReadOnlySettings}
+                              >
+                                Edit
+                              </Button>
+                              <Button
+                                size="small"
+                                danger
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  openDeleteProviderModal(provider);
+                                }}
+                                disabled={isReadOnlySettings}
+                              >
+                                Delete
+                              </Button>
+                            </Space>
+                          </summary>
+                          <Descriptions size="small" column={1} style={{ marginTop: 10 }}>
+                            <Descriptions.Item label="API base URL">{provider.api_base_url || '—'}</Descriptions.Item>
+                            <Descriptions.Item label="SCM username">{provider.username || '—'}</Descriptions.Item>
+                            <Descriptions.Item label="API token">{provider.token_masked ? '********' : '—'}</Descriptions.Item>
+                          </Descriptions>
+                        </details>
+                      );
+                    })}
                   </SettingSection>
 
                   <SettingSection title="Local Git" desc="Identity used for local git commits." last>
@@ -1339,6 +1494,83 @@ export default function Settings() {
         loading={saving}
         readOnly={isReadOnlySettings}
       />
+      <Modal
+        title={editingProvider ? 'Edit SCM provider' : 'Add SCM provider'}
+        open={providerModalOpen}
+        onCancel={() => {
+          setProviderModalOpen(false);
+          setEditingProvider(null);
+          providerForm.resetFields();
+        }}
+        onOk={submitProvider}
+        okText={editingProvider ? 'Save' : 'Add'}
+        okButtonProps={{ disabled: isReadOnlySettings }}
+      >
+        <Form form={providerForm} layout="vertical" disabled={isReadOnlySettings}>
+          <Form.Item label="Name" name="name" rules={[{ required: true, message: 'Enter provider name' }]}>
+            <Input placeholder="GitHub Enterprise" />
+          </Form.Item>
+          <Form.Item label="SCM provider" name="scm_provider" rules={[{ required: true, message: 'Select SCM provider' }]}>
+            <Select
+              options={scmProviderOptions.map((provider) => ({
+                value: provider.value,
+                label: provider.label,
+              }))}
+              onChange={(value) => {
+                const nextProvider = scmProviderOptions.find((provider) => provider.value === value);
+                providerForm.setFieldValue('api_base_url', nextProvider?.default_api_base_url || '');
+              }}
+            />
+          </Form.Item>
+          <Form.Item label="API base URL" name="api_base_url">
+            <Input placeholder={selectedProviderTypeOption?.default_api_base_url || 'https://api.github.com'} />
+          </Form.Item>
+          <Form.Item label="SCM username" name="username">
+            <Input placeholder="git-bot" />
+          </Form.Item>
+          <Form.Item label="API token" name="api_token">
+            <Input.Password
+              placeholder={editingProvider?.token_masked ? 'Saved token' : 'API token'}
+              visibilityToggle={!editingProvider}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title="Delete SCM provider"
+        open={Boolean(deleteProviderTarget)}
+        onCancel={cancelDeleteProvider}
+        onOk={confirmDeleteProvider}
+        okText="Delete"
+        okButtonProps={{ danger: true, loading: deleteProviderLoading, disabled: isReadOnlySettings }}
+        cancelText="Cancel"
+        confirmLoading={deleteProviderLoading}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <Text>
+            Delete SCM provider <Text strong>{deleteProviderTarget?.name}</Text>?
+          </Text>
+          <Text type="warning">
+            After deletion, assign another provider before running affected projects or publishing the catalog.
+          </Text>
+          {deleteProviderUsage.projects.length > 0 && (
+            <div>
+              <Text strong>Projects using this provider:</Text>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                {deleteProviderUsage.projects.map((project) => (
+                  <li key={project.id}>{project.name || project.id}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {deleteProviderUsage.catalog && (
+            <Text>Catalog Settings uses this provider.</Text>
+          )}
+          {!deleteProviderLoading && deleteProviderUsage.projects.length === 0 && !deleteProviderUsage.catalog && (
+            <Text type="secondary">No projects or catalog settings currently use this provider.</Text>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

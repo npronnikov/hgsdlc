@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Settings from './Settings.jsx';
@@ -10,6 +10,14 @@ const authState = {
 };
 
 vi.mock('../api/request.js', () => ({ apiRequest: vi.fn() }));
+vi.mock('../ui/notifications.js', () => ({
+  message: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    errorFrom: vi.fn(),
+  },
+}));
 vi.mock('../auth/AuthContext.jsx', () => ({
   useAuth: () => authState,
 }));
@@ -46,8 +54,11 @@ function renderPage() {
 }
 
 describe('Settings Git provider selection', () => {
+  let catalogProviderId;
+
   beforeEach(() => {
     authState.user = { roles: ['ADMIN'] };
+    catalogProviderId = 'provider-1';
     apiRequest.mockReset();
     apiRequest.mockImplementation(async (path, options = {}) => {
       if (path === '/settings/runtime') {
@@ -65,6 +76,7 @@ describe('Settings Git provider selection', () => {
           catalog_repo_url: 'https://bitbucket.example.com/scm/PRJ/catalog.git',
           catalog_default_branch: 'main',
           catalog_verify_checksum: true,
+          catalog_scm_provider_id: catalogProviderId,
           git_username: 'git-bot',
           scm_provider: 'github',
           scm_api_base_url: 'https://api.github.com',
@@ -78,8 +90,45 @@ describe('Settings Git provider selection', () => {
           ],
         };
       }
+      if (path === '/settings/scm-providers') {
+        return [
+          {
+            id: 'provider-1',
+            name: 'GitHub Enterprise',
+            scm_provider: 'github',
+            api_base_url: 'https://github.example.com/api/v3',
+            username: 'git-bot',
+            token_masked: true,
+          },
+          {
+            id: 'provider-2',
+            name: 'Bitbucket Server',
+            scm_provider: 'bitbucket',
+            api_base_url: 'https://bitbucket.example.com/rest/api/1.0',
+            username: 'bb-bot',
+            token_masked: true,
+          },
+        ];
+      }
       if (path === '/settings/catalog') {
         return JSON.parse(options.body);
+      }
+      if (path === '/projects') {
+        return [
+          {
+            id: 'project-1',
+            name: 'Runtime Project',
+            scm_provider_id: 'provider-1',
+          },
+          {
+            id: 'project-2',
+            name: 'Other Project',
+            scm_provider_id: 'provider-2',
+          },
+        ];
+      }
+      if (path === '/settings/scm-providers/provider-1' && options.method === 'DELETE') {
+        return null;
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
@@ -90,11 +139,11 @@ describe('Settings Git provider selection', () => {
     document.body.innerHTML = '';
   });
 
-  it('allows selecting Bitbucket Server in Git settings and submits it', async () => {
+  it('allows selecting a configured provider for catalog settings', async () => {
     const user = userEvent.setup();
     renderPage();
 
-    await user.click(await screen.findByText('Git Settings'));
+    await user.click(await screen.findByText('Catalog Settings'));
     await user.click(screen.getByRole('combobox'));
     await user.click(await screen.findByText('Bitbucket Server'));
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -102,8 +151,105 @@ describe('Settings Git provider selection', () => {
     const catalogRequest = apiRequest.mock.calls.find(([path]) => path === '/settings/catalog');
     expect(catalogRequest).toBeTruthy();
     expect(JSON.parse(catalogRequest[1].body)).toMatchObject({
-      scm_provider: 'bitbucket',
-      scm_api_base_url: '',
+      catalog_scm_provider_id: 'provider-2',
+    });
+  });
+
+  it('requires selecting a provider for catalog settings', async () => {
+    const user = userEvent.setup();
+    catalogProviderId = '';
+    renderPage();
+
+    await user.click(await screen.findByText('Catalog Settings'));
+    expect(within(screen.getByText('SCM provider').parentElement).getByText('*')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Select SCM provider')).toBeInTheDocument();
+    expect(apiRequest.mock.calls.some(([path]) => path === '/settings/catalog')).toBe(false);
+  });
+
+  it('renders configured SCM providers in Git settings', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText('Git Settings'));
+
+    expect(await screen.findByText('GitHub Enterprise')).toBeInTheDocument();
+    expect(screen.getAllByText('Bitbucket Server').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('https://github.example.com/api/v3').length).toBeGreaterThan(0);
+    expect(screen.queryByText('token saved')).not.toBeInTheDocument();
+    expect(screen.getAllByText('********').length).toBeGreaterThan(0);
+  });
+
+  it('prefills API base URL when selecting SCM provider type', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText('Git Settings'));
+    await user.click(screen.getByRole('button', { name: 'Add SCM provider' }));
+    const modal = screen.getByRole('dialog');
+    expect(within(modal).getByLabelText('API base URL')).toHaveValue('https://api.github.com');
+
+    const providerField = within(modal).getByLabelText('SCM provider');
+    await user.click(providerField);
+    await user.click(await screen.findByText('GitVerse'));
+
+    expect(within(modal).getByLabelText('API base URL')).toHaveValue('https://api.gitverse.ru');
+  });
+
+  it('uses masked API token placeholder when editing a provider with saved token', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText('Git Settings'));
+    const providerRow = (await screen.findByText('GitHub Enterprise')).closest('details');
+    await user.click(within(providerRow).getByRole('button', { name: 'Edit' }));
+    const modal = screen.getByRole('dialog');
+    const tokenField = within(modal).getByLabelText('API token');
+
+    expect(tokenField).toHaveValue('********');
+    expect(modal.querySelector('.ant-input-password-icon')).toBeNull();
+
+    await user.click(within(modal).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/settings/scm-providers/provider-1', expect.objectContaining({
+        method: 'PATCH',
+        body: expect.any(String),
+      }));
+    });
+    const updateCall = apiRequest.mock.calls.find(([path, options]) => (
+      path === '/settings/scm-providers/provider-1' && options?.method === 'PATCH'
+    ));
+    expect(JSON.parse(updateCall[1].body)).toMatchObject({
+      api_token: null,
+    });
+  });
+
+  it('confirms deleting an SCM provider and warns about dependent projects and catalog', async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByText('Git Settings'));
+    const providerRow = (await screen.findByText('GitHub Enterprise')).closest('details');
+    fireEvent.click(within(providerRow).getByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText('Delete SCM provider')).toBeInTheDocument();
+    expect(await screen.findByText('Runtime Project')).toBeInTheDocument();
+    expect(screen.getByText('Catalog Settings uses this provider.')).toBeInTheDocument();
+    expect(screen.getByText(/assign another provider/i)).toBeInTheDocument();
+
+    const modal = screen.getByRole('dialog');
+    const confirmDeleteButton = within(modal).getByRole('button', { name: 'Delete' });
+    await waitFor(() => {
+      expect(confirmDeleteButton).not.toBeDisabled();
+    });
+    fireEvent.click(confirmDeleteButton);
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/settings/scm-providers/provider-1', { method: 'DELETE' });
+    });
+    await waitFor(() => {
+      expect(document.querySelectorAll('details')).toHaveLength(1);
     });
   });
 });

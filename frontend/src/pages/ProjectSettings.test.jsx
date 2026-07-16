@@ -2,7 +2,7 @@ import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
 import {
-  render, screen, waitFor,
+  fireEvent, render, screen, waitFor, within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -66,6 +66,7 @@ describe('ProjectSettings', () => {
           repo_url: 'https://example.com/main.git',
           default_branch: 'main',
           team_id: 'team-1',
+          scm_provider_id: 'provider-1',
           resource_version: 7,
           repositories: [{
             alias: 'main',
@@ -83,6 +84,26 @@ describe('ProjectSettings', () => {
           resource_version: 8,
           ...JSON.parse(options.body),
         };
+      }
+      if (path === '/settings/scm-providers' && !options) {
+        return [
+          {
+            id: 'provider-1',
+            name: 'Example Cloud',
+            scm_provider: 'github',
+            api_base_url: 'https://api.example.com',
+            username: 'git-bot',
+            token_masked: true,
+          },
+          {
+            id: 'provider-2',
+            name: 'Bitbucket Server',
+            scm_provider: 'bitbucket',
+            api_base_url: 'https://api.example.com/rest/api/1.0',
+            username: 'bb-bot',
+            token_masked: true,
+          },
+        ];
       }
       if (path === '/projects/project-1/publication-templates' && !options) {
         return {
@@ -157,6 +178,21 @@ describe('ProjectSettings', () => {
     expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/rules');
   });
 
+  it('blocks saving repository settings when repository host does not match selected provider', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole('heading', { name: 'Commit message templates' });
+    await user.click(screen.getByText('Repositories'));
+
+    expect(await screen.findByDisplayValue('https://example.com/main.git')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Repository URL'), { target: { value: 'https://other.example.com/main.git' } });
+
+    expect(await screen.findByText('Repository host other.example.com does not match selected SCM provider "Example Cloud" hosts: api.example.com, example.com.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(apiRequest.mock.calls.some(([path, options]) => path === '/projects/project-1' && options?.method === 'PATCH')).toBe(false);
+  });
+
   it('saves project repositories from settings', async () => {
     const user = userEvent.setup();
     renderPage();
@@ -180,6 +216,7 @@ describe('ProjectSettings', () => {
           repo_url: 'https://example.com/main.git',
           default_branch: 'main',
           team_id: 'team-1',
+          scm_provider_id: 'provider-1',
           resource_version: 7,
           repositories: [
             {
@@ -195,6 +232,41 @@ describe('ProjectSettings', () => {
           ],
         }),
       }));
+    });
+  });
+
+  it('saves selected SCM provider from repository settings', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByRole('heading', { name: 'Commit message templates' });
+    await user.click(screen.getByText('Repositories'));
+
+    expect(await screen.findByText('Example Cloud')).toBeInTheDocument();
+    const providerItem = screen.getByText('SCM provider').closest('.ant-form-item');
+    fireEvent.mouseDown(within(providerItem).getByRole('combobox'));
+    await user.click(await screen.findByText('Bitbucket Server'));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      const updateCall = apiRequest.mock.calls.find(([path, options]) => path === '/projects/project-1' && options?.method === 'PATCH');
+      expect(updateCall).toBeTruthy();
+      expect(JSON.parse(updateCall[1].body)).toMatchObject({
+        name: 'Runtime Project',
+        description: '',
+        repo_url: 'https://example.com/main.git',
+        default_branch: 'main',
+        team_id: 'team-1',
+        scm_provider_id: 'provider-2',
+        resource_version: 7,
+        repositories: [
+          {
+            alias: 'main',
+            repo_url: 'https://example.com/main.git',
+            default_branch: 'main',
+          },
+        ],
+      });
     });
   });
 });

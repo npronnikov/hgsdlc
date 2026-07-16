@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
@@ -695,7 +696,8 @@ class RunPublishServiceTest {
                 projectPublicationTemplateService,
                 stepContextResolver,
                 new ObjectMapper(),
-                new InstructionTemplateRenderer()
+                new InstructionTemplateRenderer(),
+                Mockito.mock(ScmProviderConfigService.class)
         );
     }
 

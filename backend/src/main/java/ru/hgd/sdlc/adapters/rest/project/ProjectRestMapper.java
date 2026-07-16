@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.team.Team;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
 import java.util.UUID;
@@ -57,10 +58,14 @@ public class ProjectRestMapper {
         if (request == null) {
             return null;
         }
+        if (request.scmProviderId() == null) {
+            throw new ValidationException("scm_provider_id is required");
+        }
         return new CreateProjectCommand(
                 request.name(),
                 request.description(),
                 request.teamId(),
+                request.scmProviderId(),
                 toRepositoryCommands(request.repositories())
         );
     }
@@ -74,6 +79,7 @@ public class ProjectRestMapper {
                 request.name(),
                 request.description(),
                 request.teamId(),
+                request.scmProviderId(),
                 request.resourceVersion(),
                 toRepositoryCommandsOrNull(request.repositories())
         );
@@ -106,6 +112,7 @@ public class ProjectRestMapper {
                 result.description(),
                 result.teamId(),
                 team == null ? null : team.getName(),
+                result.scmProviderId(),
                 result.status().name().toLowerCase(),
                 result.lastRunId(),
                 result.createdAt(),
@@ -123,6 +130,7 @@ public class ProjectRestMapper {
                 result.description(),
                 result.teamId(),
                 team == null ? null : team.getName(),
+                result.scmProviderId(),
                 result.status().name().toLowerCase(),
                 result.lastRunId(),
                 result.updatedAt(),
@@ -139,6 +147,7 @@ public class ProjectRestMapper {
                 project.getDescription(),
                 project.getTeamId(),
                 team == null ? null : team.getName(),
+                project.getScmProviderId(),
                 project.getStatus().name().toLowerCase(),
                 project.getLastRunId(),
                 project.getCreatedAt(),
@@ -156,6 +165,7 @@ public class ProjectRestMapper {
                 project.getDescription(),
                 project.getTeamId(),
                 team == null ? null : team.getName(),
+                project.getScmProviderId(),
                 project.getStatus().name().toLowerCase(),
                 project.getLastRunId(),
                 project.getUpdatedAt(),

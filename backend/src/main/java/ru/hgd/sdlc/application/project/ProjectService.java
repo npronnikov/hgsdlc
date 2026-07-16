@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.project;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
@@ -40,10 +41,21 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
 
     private final ProjectRepository repository;
     private final ProjectRepositoryRefRepository repositoryRefs;
+    private final ProjectScmProviderValidator scmProviderValidator;
 
     public ProjectService(ProjectRepository repository, ProjectRepositoryRefRepository repositoryRefs) {
+        this(repository, repositoryRefs, null);
+    }
+
+    @Autowired
+    public ProjectService(
+            ProjectRepository repository,
+            ProjectRepositoryRefRepository repositoryRefs,
+            ProjectScmProviderValidator scmProviderValidator
+    ) {
         this.repository = repository;
         this.repositoryRefs = repositoryRefs;
+        this.scmProviderValidator = scmProviderValidator;
     }
 
     @Override
@@ -79,11 +91,13 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         Instant now = Instant.now();
         UUID projectId = UUID.randomUUID();
         List<ProjectRepositoryEntity> repositories = normalizeRepositoriesForCreate(projectId, command, now);
+        validateScmProviderRepositories(command.scmProviderId(), repositories);
         Project project = new Project();
         project.setId(projectId);
         project.setName(name);
         project.setDescription(description);
         project.setTeamId(command.teamId());
+        project.setScmProviderId(command.scmProviderId());
         project.setRulesBootstrapMarkdown(null);
         project.setStatus(ProjectStatus.ACTIVE);
         project.setCreatedAt(now);
@@ -130,6 +144,8 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             project.setTeamId(command.teamId());
             updated = true;
         }
+        boolean scmProviderUpdated = command.scmProviderId() != null && !command.scmProviderId().equals(project.getScmProviderId());
+        UUID effectiveScmProviderId = command.scmProviderId() == null ? project.getScmProviderId() : command.scmProviderId();
         List<ProjectRepositoryEntity> savedRepositories = null;
         if (command.repositories() != null) {
             Instant now = Instant.now();
@@ -138,8 +154,18 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                     command.repositories(),
                     now
             );
+            validateScmProviderRepositories(effectiveScmProviderId, repositories);
             syncRemovedRepositories(project.getId(), repositories);
             savedRepositories = repositoryRefs.saveAll(repositories);
+            updated = true;
+        } else if (scmProviderUpdated) {
+            validateScmProviderRepositories(
+                    effectiveScmProviderId,
+                    repositoryRefs.findByProjectIdOrderByAliasAsc(project.getId())
+            );
+        }
+        if (scmProviderUpdated) {
+            project.setScmProviderId(command.scmProviderId());
             updated = true;
         }
         if (!updated) {
@@ -211,6 +237,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getName(),
                 project.getDescription(),
                 project.getTeamId(),
+                project.getScmProviderId(),
                 project.getStatus(),
                 project.getLastRunId(),
                 project.getUpdatedAt(),
@@ -229,6 +256,7 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                 project.getName(),
                 project.getDescription(),
                 project.getTeamId(),
+                project.getScmProviderId(),
                 project.getRulesBootstrapMarkdown(),
                 project.getStatus(),
                 project.getLastRunId(),
@@ -332,6 +360,12 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
                         repo.getDefaultBranch()
                 ))
                 .toList();
+    }
+
+    private void validateScmProviderRepositories(UUID scmProviderId, List<ProjectRepositoryEntity> repositories) {
+        if (scmProviderValidator != null) {
+            scmProviderValidator.validate(scmProviderId, repositories);
+        }
     }
 
     private Comparator<ProjectRepositoryEntity> repositoryOrder() {

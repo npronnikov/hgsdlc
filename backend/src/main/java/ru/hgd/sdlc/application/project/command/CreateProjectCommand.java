@@ -7,6 +7,7 @@ public record CreateProjectCommand(
         String name,
         String description,
         UUID teamId,
+        UUID scmProviderId,
         List<ProjectRepositoryCommand> repositories
 ) {
     public CreateProjectCommand {
@@ -18,6 +19,15 @@ public record CreateProjectCommand(
             String description,
             UUID teamId
     ) {
-        this(name, description, teamId, List.of());
+        this(name, description, teamId, null, List.of());
+    }
+
+    public CreateProjectCommand(
+            String name,
+            String description,
+            UUID teamId,
+            List<ProjectRepositoryCommand> repositories
+    ) {
+        this(name, description, teamId, null, repositories);
     }
 }

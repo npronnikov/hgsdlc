@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -50,7 +51,8 @@ class PublicationServiceTest {
                 Mockito.mock(CatalogYamlWriter.class),
                 Mockito.mock(CatalogGitClient.class),
                 Mockito.mock(ScmPrService.class),
-                settingsService
+                settingsService,
+                Mockito.mock(ScmProviderConfigService.class)
         );
         service = new PublicationService(
                 publicationRepository, skillRepository, subagentRepository, workflowRepository, publicationPipeline, publicationTxService

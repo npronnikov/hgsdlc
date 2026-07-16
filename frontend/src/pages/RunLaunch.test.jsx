@@ -39,6 +39,7 @@ const multirepoProject = {
   id: 'project-1',
   name: 'Platform',
   status: 'active',
+  scm_provider_id: 'provider-1',
   repo_url: 'https://example.com/main.git',
   default_branch: 'main',
   repositories: [
@@ -63,6 +64,7 @@ const monorepoProject = {
   id: 'project-single',
   name: 'Core',
   status: 'active',
+  scm_provider_id: 'provider-1',
   repo_url: 'https://example.com/core.git',
   default_branch: 'trunk',
   repositories: [
@@ -80,6 +82,7 @@ const remappedProject = {
   id: 'project-remapped',
   name: 'Remapped Platform',
   status: 'active',
+  scm_provider_id: 'provider-1',
   repo_url: 'https://example.com/back.git',
   default_branch: 'main',
   repositories: [
@@ -339,6 +342,29 @@ describe('RunLaunch multirepository selection', () => {
     expect(payload.repository_aliases).toEqual(['main', 'api']);
     expect(payload.repository_alias_mapping).toEqual({ api: 'main' });
     expect(payload.target_branch).toBeUndefined();
+  });
+
+  it('blocks launching a project without selected SCM provider', async () => {
+    const user = userEvent.setup();
+    const legacyProject = { ...monorepoProject, scm_provider_id: null };
+    mockLaunchData({
+      project: legacyProject,
+      flows: [{
+        flow_id: 'flow-single',
+        canonical_name: 'single@1.0',
+        status: 'published',
+        lifecycle_status: 'active',
+        coding_agent: 'qwen',
+        multirepository: false,
+        flow_yaml: singleRepoFlowYaml,
+      }],
+    });
+    renderPage();
+
+    await screen.findByText('Select SCM provider for this project before launching a run.');
+    await user.type(screen.getByLabelText('Feature request'), 'Update API service');
+
+    expect(screen.getByRole('button', { name: /Launch/i })).toBeDisabled();
   });
 
   it('sends repository branch overrides when provided', async () => {

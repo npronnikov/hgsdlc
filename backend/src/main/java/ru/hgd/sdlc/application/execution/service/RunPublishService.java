@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
@@ -25,6 +26,7 @@ import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -59,6 +61,7 @@ public class RunPublishService {
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
     private final InstructionTemplateRenderer templateRenderer;
+    private final ScmProviderConfigService scmProviderConfigService;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
 
     public RunPublishService(
@@ -77,7 +80,8 @@ public class RunPublishService {
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
             ObjectMapper objectMapper,
-            InstructionTemplateRenderer templateRenderer
+            InstructionTemplateRenderer templateRenderer,
+            ScmProviderConfigService scmProviderConfigService
     ) {
         this.runRepository = runRepository;
         this.projectRepository = projectRepository;
@@ -95,6 +99,7 @@ public class RunPublishService {
         this.stepContextResolver = stepContextResolver;
         this.objectMapper = objectMapper;
         this.templateRenderer = templateRenderer;
+        this.scmProviderConfigService = scmProviderConfigService;
     }
 
     public void dispatchPublish(UUID runId) {
@@ -457,8 +462,8 @@ public class RunPublishService {
             return new PrResult(existingPrUrl, existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null));
         }
 
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String token = TextUtil.trimToNull(settings.scmApiToken());
+        ScmProviderConfig providerConfig = resolveRunScmProvider(run);
+        String token = TextUtil.trimToNull(providerConfig.getApiToken());
         if (token == null) {
             throw new PublishException(
                     "create_pr",
@@ -466,8 +471,8 @@ public class RunPublishService {
                     "scm_api_token must be configured to create a pull request"
             );
         }
-        String provider = scmProviderRegistry.normalizeScmProvider(settings.scmProvider());
-        String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(provider, settings.scmApiBaseUrl());
+        String provider = scmProviderRegistry.normalizeScmProvider(providerConfig.getScmProvider());
+        String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(provider, providerConfig.getApiBaseUrl());
         if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
             throw new PublishException(
                     "create_pr",
@@ -483,7 +488,7 @@ public class RunPublishService {
                     provider,
                     apiBaseUrl,
                     token,
-                    settings.gitUsername(),
+                    providerConfig.getUsername(),
                     repository.workBranch(),
                     renderPublishPrTitle(run),
                     renderPublishPrBody(run)
@@ -491,6 +496,23 @@ public class RunPublishService {
         } catch (ValidationException ex) {
             throw new PublishException("create_pr", "PR_CREATION_FAILED", ex.getMessage());
         }
+    }
+
+    private ScmProviderConfig resolveRunScmProvider(RunEntity run) {
+        Project project = projectRepository.findById(run.getProjectId())
+                .orElseThrow(() -> new PublishException(
+                        "create_pr",
+                        "PROJECT_NOT_FOUND",
+                        "Project not found: " + run.getProjectId()
+                ));
+        if (project.getScmProviderId() == null) {
+            throw new PublishException(
+                    "create_pr",
+                    "SCM_PROVIDER_MISSING",
+                    "SCM provider must be selected for project before creating a pull request"
+            );
+        }
+        return scmProviderConfigService.getRequired(project.getScmProviderId());
     }
 
     private CommandResult runGitOrThrow(RunEntity run, String opName, List<String> command, String step) {

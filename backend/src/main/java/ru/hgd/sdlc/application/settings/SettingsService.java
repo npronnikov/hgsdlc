@@ -14,6 +14,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase {
@@ -39,6 +40,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String CATALOG_GIT_USERNAME_KEY = "catalog.git.username";
     public static final String CATALOG_GIT_PASSWORD_KEY = "catalog.git.password_or_pat";
     public static final String CATALOG_SCM_PROVIDER_KEY = "catalog.scm.provider";
+    public static final String CATALOG_SCM_PROVIDER_ID_KEY = "catalog.scm.provider_id";
     public static final String CATALOG_SCM_API_BASE_URL_KEY = "catalog.scm.api_base_url";
     public static final String CATALOG_SCM_API_TOKEN_KEY = "catalog.scm.api_token";
     public static final String CATALOG_LOCAL_GIT_USERNAME_KEY = "catalog.local_git.username";
@@ -110,6 +112,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.gitCertificateKey(),
                 command.gitUsername(),
                 command.gitPasswordOrPat(),
+                command.catalogScmProviderId(),
                 command.scmProvider(),
                 command.scmApiBaseUrl(),
                 command.scmApiToken(),
@@ -310,6 +313,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String gitCertificateKey,
             String gitUsername,
             String gitPasswordOrPat,
+            UUID catalogScmProviderId,
             String scmProvider,
             String scmApiBaseUrl,
             String scmApiToken,
@@ -329,6 +333,48 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 gitCertificateKey,
                 gitUsername,
                 gitPasswordOrPat,
+                catalogScmProviderId,
+                scmProvider,
+                scmApiBaseUrl,
+                scmApiToken,
+                localGitUsername,
+                localGitEmail,
+                actorId
+        );
+    }
+
+    public RuntimeSettings updateCatalogSettings(
+            String catalogRepoUrl,
+            String catalogDefaultBranch,
+            Boolean catalogVerifyChecksum,
+            String publishMode,
+            String gitSshPrivateKey,
+            String gitSshPublicKey,
+            String gitSshPassphrase,
+            String gitCertificate,
+            String gitCertificateKey,
+            String gitUsername,
+            String gitPasswordOrPat,
+            String scmProvider,
+            String scmApiBaseUrl,
+            String scmApiToken,
+            String localGitUsername,
+            String localGitEmail,
+            String actorId
+    ) {
+        return updateCatalogSettings(
+                catalogRepoUrl,
+                catalogDefaultBranch,
+                catalogVerifyChecksum,
+                publishMode,
+                gitSshPrivateKey,
+                gitSshPublicKey,
+                gitSshPassphrase,
+                gitCertificate,
+                gitCertificateKey,
+                gitUsername,
+                gitPasswordOrPat,
+                null,
                 scmProvider,
                 scmApiBaseUrl,
                 scmApiToken,
@@ -360,6 +406,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String gitCertificateKey,
             String gitUsername,
             String gitPasswordOrPat,
+            UUID catalogScmProviderId,
             String scmProvider,
             String scmApiBaseUrl,
             String scmApiToken,
@@ -367,7 +414,70 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String localGitEmail,
             Instant updatedAt,
             String updatedBy
-    ) {}
+    ) {
+        public RuntimeSettings(
+                String workspaceRoot,
+                String codingAgent,
+                int aiTimeoutSeconds,
+                boolean allowParallelRuns,
+                String promptLanguage,
+                String agentLaunchCommand,
+                String agentSettingsJson,
+                String agentSettingsJsonTemplate,
+                boolean agentSettingsJsonEnabled,
+                boolean agentLoginShellEnabled,
+                String catalogRepoUrl,
+                String catalogDefaultBranch,
+                boolean catalogVerifyChecksum,
+                String publishMode,
+                String gitSshPrivateKey,
+                String gitSshPublicKey,
+                String gitSshPassphrase,
+                String gitCertificate,
+                String gitCertificateKey,
+                String gitUsername,
+                String gitPasswordOrPat,
+                String scmProvider,
+                String scmApiBaseUrl,
+                String scmApiToken,
+                String localGitUsername,
+                String localGitEmail,
+                Instant updatedAt,
+                String updatedBy
+        ) {
+            this(
+                    workspaceRoot,
+                    codingAgent,
+                    aiTimeoutSeconds,
+                    allowParallelRuns,
+                    promptLanguage,
+                    agentLaunchCommand,
+                    agentSettingsJson,
+                    agentSettingsJsonTemplate,
+                    agentSettingsJsonEnabled,
+                    agentLoginShellEnabled,
+                    catalogRepoUrl,
+                    catalogDefaultBranch,
+                    catalogVerifyChecksum,
+                    publishMode,
+                    gitSshPrivateKey,
+                    gitSshPublicKey,
+                    gitSshPassphrase,
+                    gitCertificate,
+                    gitCertificateKey,
+                    gitUsername,
+                    gitPasswordOrPat,
+                    null,
+                    scmProvider,
+                    scmApiBaseUrl,
+                    scmApiToken,
+                    localGitUsername,
+                    localGitEmail,
+                    updatedAt,
+                    updatedBy
+            );
+        }
+    }
 
     public record PublishModeOption(
             String code,

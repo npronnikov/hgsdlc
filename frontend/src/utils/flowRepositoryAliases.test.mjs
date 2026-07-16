@@ -6,7 +6,7 @@ import {
   buildRepositoryMappingState,
   extractFlowRepositoryAliases,
 } from './flowRepositoryAliases.js';
-import { buildRepositoryLaunchPayload } from './repositoryLaunch.js';
+import { buildRepositoryLaunchPayload, projectRepositories } from './repositoryLaunch.js';
 
 describe('flow repository aliases', () => {
   it('extracts aliases from project-scoped multirepo paths', () => {
@@ -34,6 +34,17 @@ describe('flow repository aliases', () => {
     };
 
     assert.deepEqual(extractFlowRepositoryAliases(flow), []);
+  });
+
+  it('treats legacy single-repository projects as the main repository', () => {
+    assert.deepEqual(projectRepositories({
+      repo_url: 'git@example.com:org/roadmap.git',
+      default_branch: 'develop',
+    }), [{
+      alias: 'main',
+      repo_url: 'git@example.com:org/roadmap.git',
+      default_branch: 'develop',
+    }]);
   });
 
   it('builds identity mapping when flow and project aliases match', () => {

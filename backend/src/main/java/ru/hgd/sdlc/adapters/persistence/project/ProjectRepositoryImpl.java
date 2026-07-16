@@ -31,6 +31,7 @@ public class ProjectRepositoryImpl implements ProjectRepository {
     public List<Project> findByLastRunIdIn(Collection<UUID> runIds) {
         return repository.findByLastRunIdIn(runIds);
     }
+
     @Override
     public Optional<Project> findById(UUID projectId) {
         return repository.findById(projectId);
@@ -53,5 +54,10 @@ public class ProjectRepositoryImpl implements ProjectRepository {
     @Override
     public List<Project> saveAll(List<Project> projects) {
         return repository.saveAll(projects);
+    }
+
+    @Override
+    public int clearScmProviderId(UUID scmProviderId) {
+        return repository.clearScmProviderId(scmProviderId);
     }
 }
