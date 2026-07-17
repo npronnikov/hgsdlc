@@ -56,10 +56,10 @@ export function formatStatusLabel(value) {
     .replace(/\b\w/g, (match) => match.toUpperCase());
 }
 
-export default function StatusTag({ value }) {
+export default function StatusTag({ value, ...rest }) {
   const tone = toneMap[value] || 'neutral';
   return (
-    <Tag className={`status-chip status-chip-${tone}`}>
+    <Tag className={`status-chip status-chip-${tone}`} {...rest}>
       {formatStatusLabel(value)}
     </Tag>
   );

@@ -1,0 +1,32 @@
+id: e2e-ai-stub-1
+version: "0.1"
+canonical_name: e2e-ai-stub-1@0.1
+title: E2E AI stub agent
+description: >
+  Минимальный флоу с одной ai-нодой для проверки стаб-агента Claude
+  (активен по профилю e2e). Настоящего агента не вызывает — статическая
+  маршрутизация переводит ран в terminal после успешной стаб-команды.
+start_node_id: ai-stub-do-work
+failure_node_id: terminal-done
+fail_on_missing_declared_output: false
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: ai-stub-do-work
+    title: Выполнить задачу кодинг-агентом
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      stub: выполни задачу и заверши успешно.
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: terminal-done
+
+  - id: terminal-done
+    title: Complete
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

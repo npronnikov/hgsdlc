@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
@@ -24,6 +25,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 
 @Component
+@Profile("!e2e")
 public class AcpRuntimeAdapter implements AcpRuntimePort {
     private final AcpProcessManager processManager;
     private final SettingsService settingsService;

@@ -353,7 +353,7 @@ export default function Projects() {
               style={{ width: 130 }}
             />
             {canCreateProject(user) ? (
-              <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>New project</Button>
+              <Button type="primary" icon={<PlusOutlined />} onClick={openCreate} data-testid="projects-new">New project</Button>
             ) : null}
           </Space>
         </div>
@@ -396,6 +396,7 @@ export default function Projects() {
                   className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
                   hoverable
                   onClick={() => navigate(buildProjectAutonomyPath(project.id))}
+                  data-testid="project-card"
                 >
                   <div className="resource-card-header">
                     <div className="resource-card-title">
@@ -588,6 +589,7 @@ export default function Projects() {
               options={teamOptions}
               disabled={!canAssignTeam}
               placeholder="Select team"
+              data-testid="project-team"
             />
           </Form.Item>
         </Form>
