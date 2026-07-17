@@ -13,6 +13,7 @@ import RunCodeEditor from "./RunCodeEditor.jsx";
 import LiveGraph from "./LiveGraph.jsx";
 import NodeDetailPanel from "./NodeDetailPanel.jsx";
 import NodeExecDuration from "./NodeExecDuration.jsx";
+import TokenUsageSummary from "./TokenUsageSummary.jsx";
 import { apiRequest } from "../../api/request.js";
 import { shouldShowRunConsoleGate } from "../../utils/runConsoleGatePolicy.js";
 import {
@@ -20,7 +21,7 @@ import {
   PANEL_RESIZER_HEIGHT_PX, readStoredInfoPanelHeight, storeInfoPanelHeight,
 } from "../../utils/infoPanelHeight.js";
 import {
-  ACTIVE_RUN_STATUSES, formatTokenCount, resolveRunType,
+  ACTIVE_RUN_STATUSES, resolveRunType,
   resolveRunProjectName, resolveWorkflowConfigAgent, nodeTimelineColor, isSamePollPayload,
 } from "../../utils/runConsoleFormat.js";
 import { hasGateBeenNotified, markGateNotified } from "../../utils/notifiedGates.js";
@@ -36,20 +37,6 @@ const RUN_CONSOLE_VIEW_PANELS = [
   { key: "info", label: "Information" },
 ];
 const INFO_PANEL_HEIGHT_STORAGE_KEY = "runConsole.infoPanelHeightPx";
-
-function renderTokenUsageSummary(tokenUsage) {
-  if (!tokenUsage) {
-    return <Text type="secondary">—</Text>;
-  }
-  return (
-    <Space size={6} wrap>
-      <span className="mono">in {formatTokenCount(tokenUsage.input_tokens)}</span>
-      <span className="mono">out {formatTokenCount(tokenUsage.output_tokens)}</span>
-      <span className="mono">total {formatTokenCount(tokenUsage.total_tokens)}</span>
-      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">partial</Tag> : null}
-    </Space>
-  );
-}
 
 export default function RunDetailView({ runId }) {
   const [run, setRun] = useState(null);
@@ -573,7 +560,7 @@ export default function RunDetailView({ runId }) {
     { key: 'project', label: 'Project', tone: 'neutral', value: <span className="mono">{projectName}</span> },
     { key: 'workspace', label: 'Workspace', tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
     { key: 'workflow-config-agent', label: 'Workflow Config Agent', tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
-    { key: 'token-usage', label: 'Token Usage', tone: 'metric', value: renderTokenUsageSummary(run.token_usage) },
+    { key: 'token-usage', label: 'Token Usage', tone: 'metric', value: <TokenUsageSummary tokenUsage={run.token_usage} /> },
     { key: 'audit-events', label: 'Audit Events', tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },
   ];
 

@@ -47,6 +47,43 @@ public final class TokenUsageParserSupport {
         );
     }
 
+    public static TokenUsage parseAcpUsage(JsonNode usageNode) {
+        TokenUsage openAiUsage = parseOpenAiUsage(usageNode);
+        if (openAiUsage.known()) {
+            return openAiUsage;
+        }
+        if (usageNode == null || usageNode.isMissingNode() || usageNode.isNull()) {
+            return TokenUsage.unknown();
+        }
+        boolean hasAny = hasAnyField(
+                usageNode,
+                "inputTokens",
+                "outputTokens",
+                "totalTokens",
+                "thoughtTokens",
+                "cachedReadTokens"
+        );
+        if (!hasAny) {
+            return TokenUsage.unknown();
+        }
+        long input = longValue(usageNode, "inputTokens");
+        long output = longValue(usageNode, "outputTokens");
+        long total = usageNode.hasNonNull("totalTokens") ? usageNode.path("totalTokens").asLong() : input + output;
+        return new TokenUsage(
+                input,
+                output,
+                0,
+                0,
+                longValue(usageNode, "cachedReadTokens"),
+                longValue(usageNode, "thoughtTokens"),
+                total,
+                true,
+                1,
+                0,
+                Map.of()
+        );
+    }
+
     public static TokenUsage parseStatsModelsUsage(JsonNode tokensNode) {
         if (tokensNode == null || tokensNode.isMissingNode() || tokensNode.isNull()) {
             return TokenUsage.unknown();

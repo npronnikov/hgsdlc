@@ -57,6 +57,10 @@ public class CodexTokenUsageParser implements AgentTokenUsageParser {
                             List.of()
                     );
                 }
+                AgentTokenUsageParseResult resultUsage = resolveResultUsage(root, sourceName);
+                if (resultUsage != null && resultUsage.usage().known()) {
+                    return resultUsage;
+                }
                 usageNode = findLastTokenUsage(root);
                 if (usageNode != null) {
                     return new AgentTokenUsageParseResult(
@@ -79,6 +83,24 @@ public class CodexTokenUsageParser implements AgentTokenUsageParser {
         if ("turn.completed".equals(event.path("type").asText("")) && event.has("usage")) {
             return event.path("usage");
         }
+        return null;
+    }
+
+    private AgentTokenUsageParseResult resolveResultUsage(JsonNode root, String sourceName) {
+        JsonNode directUsage = root.path("usage");
+        if ("result".equals(root.path("type").asText(""))) {
+            TokenUsage parsed = TokenUsageParserSupport.parseAcpUsage(directUsage);
+            if (parsed.known()) {
+                return new AgentTokenUsageParseResult(parsed, sourceName + ":result.usage", List.of());
+            }
+        }
+
+        JsonNode resultUsage = root.path("result").path("usage");
+        TokenUsage parsed = TokenUsageParserSupport.parseAcpUsage(resultUsage);
+        if (parsed.known()) {
+            return new AgentTokenUsageParseResult(parsed, sourceName + ":result.usage", List.of());
+        }
+
         return null;
     }
 

@@ -98,6 +98,46 @@ describe('RunDetailView run summary', () => {
     expect(await screen.findByText('Platform Team')).toBeInTheDocument();
     expect(screen.queryByText('Publish Status')).not.toBeInTheDocument();
   });
+
+  it('shows cache token fields in token usage summary', async () => {
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          ...buildRunResponse(),
+          token_usage: {
+            known: true,
+            input_tokens: 423,
+            output_tokens: 327,
+            cached_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 101248,
+            reasoning_output_tokens: 125,
+            total_tokens: 101998,
+            missing_node_executions: 0,
+          },
+        };
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [];
+      }
+      if (path === '/settings/runtime') {
+        return { workspace_root: '/tmp/workspace' };
+      }
+      if (path === '/runs/run-1/audit/count') {
+        return { count: 0 };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    render(<RunDetailView runId="run-1" />);
+
+    expect(await screen.findByText('Token Usage')).toBeInTheDocument();
+    expect(await screen.findByText('in 423')).toBeInTheDocument();
+    expect(screen.getByText('out 327')).toBeInTheDocument();
+    expect(screen.getByText('cache read 101,248')).toBeInTheDocument();
+    expect(screen.getByText('reasoning 125')).toBeInTheDocument();
+    expect(screen.getByText('total 101,998')).toBeInTheDocument();
+  });
 });
 
 describe('RunDetailView active node auto-select', () => {

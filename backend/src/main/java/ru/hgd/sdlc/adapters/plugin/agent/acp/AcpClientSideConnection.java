@@ -94,6 +94,10 @@ public class AcpClientSideConnection implements AutoCloseable {
                     new PromptParams(sessionId, List.of(ContentBlock.text(text))),
                     PromptResult.class
             ).orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS));
+            TokenUsage usage = parseAcpUsage(result.usage());
+            if (usage.known()) {
+                scope.listener().onUsage(usage, "acp:session/prompt.usage");
+            }
             return new PromptTurnResult(result.stopReason(), scope.message().toString());
         } catch (RuntimeException ex) {
             client.notify("session/cancel", Map.of("sessionId", sessionId));
@@ -230,53 +234,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     private TokenUsage parseAcpUsage(JsonNode usageNode) {
-        TokenUsage openAiUsage = TokenUsageParserSupport.parseOpenAiUsage(usageNode);
-        if (openAiUsage.known()) {
-            return openAiUsage;
-        }
-        if (usageNode == null || usageNode.isMissingNode() || usageNode.isNull()) {
-            return TokenUsage.unknown();
-        }
-        boolean hasAny = hasAnyField(
-                usageNode,
-                "inputTokens",
-                "outputTokens",
-                "totalTokens",
-                "thoughtTokens",
-                "cachedReadTokens"
-        );
-        if (!hasAny) {
-            return TokenUsage.unknown();
-        }
-        long input = longValue(usageNode, "inputTokens");
-        long output = longValue(usageNode, "outputTokens");
-        long total = usageNode.hasNonNull("totalTokens") ? usageNode.path("totalTokens").asLong() : input + output;
-        return new TokenUsage(
-                input,
-                output,
-                0,
-                0,
-                longValue(usageNode, "cachedReadTokens"),
-                longValue(usageNode, "thoughtTokens"),
-                total,
-                true,
-                1,
-                0,
-                Map.of()
-        );
-    }
-
-    private boolean hasAnyField(JsonNode node, String... fieldNames) {
-        for (String fieldName : fieldNames) {
-            if (node.has(fieldName) && !node.path(fieldName).isNull()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private long longValue(JsonNode node, String fieldName) {
-        return node.hasNonNull(fieldName) ? node.path(fieldName).asLong() : 0L;
+        return TokenUsageParserSupport.parseAcpUsage(usageNode);
     }
 
     @Override
@@ -346,7 +304,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record PromptResult(String stopReason) {
+    record PromptResult(String stopReason, JsonNode usage) {
     }
 
     record ContentBlock(String type, String text) {

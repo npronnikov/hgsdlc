@@ -114,6 +114,51 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void promptNotifiesListenerForPromptResultUsage() throws Exception {
+        FakeAcpProcess process = new FakeAcpProcess(
+                objectMapper,
+                List.of(),
+                """
+                {"stopReason":"end_turn","usage":{"inputTokens":321,"outputTokens":54,"totalTokens":375,"thoughtTokens":13,"cachedReadTokens":8}}
+                """
+        );
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            List<TokenUsage> usages = new CopyOnWriteArrayList<>();
+            List<String> sources = new CopyOnWriteArrayList<>();
+            AcpTurnListener listener = new AcpTurnListener() {
+                @Override
+                public AcpTurnPolicy turnPolicy() {
+                    return AcpTurnPolicy.AI_NODE;
+                }
+
+                @Override
+                public void onUsage(TokenUsage usage, String source) {
+                    usages.add(usage);
+                    sources.add(source);
+                }
+            };
+
+            AcpClientSideConnection.PromptTurnResult result = connection.prompt(
+                    "session-1",
+                    "hello",
+                    AcpTurnPolicy.AI_NODE,
+                    listener,
+                    Duration.ofSeconds(2)
+            );
+
+            assertEquals("end_turn", result.stopReason());
+            assertEquals(1, usages.size());
+            assertEquals("acp:session/prompt.usage", sources.getFirst());
+            assertEquals(321, usages.getFirst().inputTokens());
+            assertEquals(54, usages.getFirst().outputTokens());
+            assertEquals(375, usages.getFirst().totalTokens());
+            assertEquals(13, usages.getFirst().reasoningOutputTokens());
+            assertEquals(8, usages.getFirst().cacheReadInputTokens());
+        }
+        process.assertNoFailure();
+    }
+
+    @Test
     void newSessionUnwrapsAcpRequestFailure() throws Exception {
         ErrorAcpProcess process = new ErrorAcpProcess(objectMapper);
         try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
@@ -203,6 +248,7 @@ class AcpClientSideConnectionTest {
         private final InputStream stderr = new ByteArrayInputStream(new byte[0]);
         private final AtomicReference<Throwable> failure = new AtomicReference<>();
         private final Thread agentThread;
+        private final String promptResult;
         private volatile boolean alive = true;
 
         FakeAcpProcess(ObjectMapper objectMapper) throws IOException {
@@ -217,8 +263,15 @@ class AcpClientSideConnectionTest {
         }
 
         FakeAcpProcess(ObjectMapper objectMapper, List<String> updates) throws IOException {
+            this(objectMapper, updates, """
+                    {"stopReason":"end_turn"}
+                    """);
+        }
+
+        FakeAcpProcess(ObjectMapper objectMapper, List<String> updates, String promptResult) throws IOException {
             this.objectMapper = objectMapper;
             this.updates = updates;
+            this.promptResult = promptResult;
             this.agentThread = new Thread(this::servePrompt, "fake-acp-agent");
             this.agentThread.setDaemon(true);
             this.agentThread.start();
@@ -233,7 +286,7 @@ class AcpClientSideConnectionTest {
                 for (String update : updates) {
                     writeLine(writer, update);
                 }
-                writeLine(writer, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"stopReason\":\"end_turn\"}}");
+                writeLine(writer, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + promptResult.trim() + "}");
             } catch (Throwable ex) {
                 failure.set(ex);
             } finally {

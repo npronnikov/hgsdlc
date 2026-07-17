@@ -30,6 +30,7 @@ import {
 import Editor from '@monaco-editor/react';
 import AuditTab from './AuditTab.jsx';
 import StatusTag from '../StatusTag.jsx';
+import TokenUsageSummary from './TokenUsageSummary.jsx';
 import { apiRequest } from '../../api/request.js';
 import { useRunHooksPolling } from '../../hooks/useRunHooksPolling.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
@@ -88,28 +89,6 @@ function formatRunElapsed(startedAt, finishedAt, nowTimestamp) {
   const effectiveEnd = Number.isFinite(finishedTimestamp) ? finishedTimestamp : nowTimestamp;
   const diffMs = Math.max(0, effectiveEnd - startedTimestamp);
   return formatElapsedDuration(diffMs / 1000);
-}
-
-function formatTokenCount(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) {
-    return '—';
-  }
-  return new Intl.NumberFormat('en-US').format(numeric);
-}
-
-function renderNodeTokenUsage(tokenUsage) {
-  if (!tokenUsage) {
-    return '—';
-  }
-  return (
-    <Space size={6} wrap>
-      <span className="mono">in {formatTokenCount(tokenUsage.input_tokens)}</span>
-      <span className="mono">out {formatTokenCount(tokenUsage.output_tokens)}</span>
-      <span className="mono">total {formatTokenCount(tokenUsage.total_tokens)}</span>
-      {Number(tokenUsage.missing_node_executions || 0) > 0 ? <Tag color="warning">partial</Tag> : null}
-    </Space>
-  );
 }
 
 function isPublishPhaseVisible(run) {
@@ -1315,7 +1294,7 @@ function NodeDetailPanel({
         )}
         {isAiNode && (
           <Descriptions.Item label="Token Usage">
-            {renderNodeTokenUsage(nodeExecution.token_usage)}
+            <TokenUsageSummary tokenUsage={nodeExecution.token_usage} empty="—" />
           </Descriptions.Item>
         )}
         {nodeExecution.error_code && (

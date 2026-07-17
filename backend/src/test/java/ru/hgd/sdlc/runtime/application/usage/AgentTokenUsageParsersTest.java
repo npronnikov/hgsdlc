@@ -36,6 +36,29 @@ class AgentTokenUsageParsersTest {
     }
 
     @Test
+    void codexParserExtractsPromptResultUsage() {
+        CodexTokenUsageParser parser = new CodexTokenUsageParser(objectMapper);
+
+        AgentTokenUsageParseResult result = parser.parse(new AgentTokenUsageParseRequest(
+                "codex",
+                """
+                {"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn","usage":{"inputTokens":321,"outputTokens":54,"totalTokens":375,"thoughtTokens":13,"cachedReadTokens":8}}}
+                """,
+                "",
+                0,
+                "session-1"
+        ));
+
+        Assertions.assertTrue(result.usage().known());
+        Assertions.assertEquals(321, result.usage().inputTokens());
+        Assertions.assertEquals(54, result.usage().outputTokens());
+        Assertions.assertEquals(375, result.usage().totalTokens());
+        Assertions.assertEquals(13, result.usage().reasoningOutputTokens());
+        Assertions.assertEquals(8, result.usage().cacheReadInputTokens());
+        Assertions.assertEquals("stdout:result.usage", result.source());
+    }
+
+    @Test
     void claudeParserExtractsResultMessageUsage() {
         ClaudeTokenUsageParser parser = new ClaudeTokenUsageParser(objectMapper);
 
