@@ -8,7 +8,6 @@ import {
 import HeaderActionsPortal from "../HeaderActionsPortal.jsx";
 import HeaderBreadcrumbChipsPortal from "../HeaderBreadcrumbChipsPortal.jsx";
 import StatusTag, { formatStatusLabel } from "../StatusTag.jsx";
-import { TESTIDS } from "../../testids";
 import HumanGatePanel from "./HumanGatePanel.jsx";
 import RunCodeEditor from "./RunCodeEditor.jsx";
 import LiveGraph from "./LiveGraph.jsx";
@@ -645,7 +644,7 @@ export default function RunDetailView({ runId }) {
   return (
     <div className="flow-debugger-page run-console-debug-page">
       <HeaderBreadcrumbChipsPortal>
-        <StatusTag value={run.status} data-testid={TESTIDS.run.status} />
+        <StatusTag value={run.status} data-testid="run-status" />
       </HeaderBreadcrumbChipsPortal>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
