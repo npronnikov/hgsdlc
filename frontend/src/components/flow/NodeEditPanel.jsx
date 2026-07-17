@@ -39,6 +39,10 @@ const AI_RETRY_ERROR_OPTIONS = [
     label: 'Agent session resume failed',
   },
   {
+    value: 'ACP_REQUEST_FAILED',
+    label: 'ACP request failed',
+  },
+  {
     value: 'NODE_VALIDATION_FAILED',
     label: 'Node output validation failed',
   },

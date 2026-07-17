@@ -1157,6 +1157,49 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void retryRunForAcpRequestFailureRollsBackWorkspaceAndResetsSameAiNode() {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.FAILED)
+                .currentNodeId("draft")
+                .errorCode("ACP_REQUEST_FAILED")
+                .flowSnapshotJson("{\"id\":\"flow\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .build();
+        NodeExecutionEntity failedExecution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(3)
+                .status(NodeExecutionStatus.FAILED)
+                .errorCode("ACP_REQUEST_FAILED")
+                .preAttemptSha("abc123")
+                .checkpointRef("refs/hgdlc/checkpoints/" + runId + "/draft/base")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failedExecution));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("user-1");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, executionId))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "abc123",
+                        "refs/hgdlc/checkpoints/" + runId + "/draft/base",
+                        List.of(),
+                        List.of()
+                ));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, failedExecution.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(
+                runId, "draft", "user-1", 3, "ACP_REQUEST_FAILED"
+        );
+    }
+
+    @Test
     void retryRunForCommandExecutionFailureRollsBackWorkspaceAndResetsSameCommandNode() {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();

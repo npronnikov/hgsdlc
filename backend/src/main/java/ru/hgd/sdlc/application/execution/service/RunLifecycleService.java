@@ -382,6 +382,7 @@ public class RunLifecycleService {
             "NODE_VALIDATION_FAILED",
             "AGENT_EXECUTION_FAILED",
             "AGENT_SESSION_RESUME_FAILED",
+            "ACP_REQUEST_FAILED",
             "NODE_SUMMARY_VALIDATION_FAILED",
             "MAX_LOOP_COUNT_EXCEEDED",
             "COMMAND_EXECUTION_FAILED"
