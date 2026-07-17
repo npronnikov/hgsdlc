@@ -181,6 +181,23 @@ describe('Settings Git provider selection', () => {
     expect(screen.getAllByText('********').length).toBeGreaterThan(0);
   });
 
+  it('renders Add SCM provider before Save in the Git settings header', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText('Git Settings'));
+
+    const addProviderButton = screen.getByRole('button', { name: 'Add SCM provider' });
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    const headerActions = saveButton.closest('.ant-space');
+
+    expect(headerActions).toContainElement(addProviderButton);
+    expect([...headerActions.querySelectorAll('button')]).toEqual([addProviderButton, saveButton]);
+
+    await user.click(addProviderButton);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Add SCM provider');
+  });
+
   it('prefills API base URL when selecting SCM provider type', async () => {
     const user = userEvent.setup();
     renderPage();

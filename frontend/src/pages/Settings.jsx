@@ -1202,6 +1202,9 @@ export default function Settings() {
               {activeSection === 'Catalog Settings' && (
                 <Button onClick={() => setRepairModalOpen(true)} loading={saving} disabled={isReadOnlySettings}>Repair Catalog</Button>
               )}
+              {activeSection === 'Git Settings' && (
+                <Button onClick={() => openProviderModal()} disabled={isReadOnlySettings}>Add SCM provider</Button>
+              )}
               <Button type="primary" onClick={handleSave} loading={saving} disabled={isReadOnlySettings}>Save</Button>
             </Space>
           </div>
@@ -1411,11 +1414,6 @@ export default function Settings() {
                   <SettingSection
                     title="SCM Providers"
                     desc="Reusable provider credentials for projects and catalog publication."
-                    extra={(
-                      <Button type="primary" onClick={() => openProviderModal()} disabled={isReadOnlySettings}>
-                        Add SCM provider
-                      </Button>
-                    )}
                   >
                     {scmProviderConfigs.length === 0 ? (
                       <div className="card-muted">No SCM providers configured.</div>
