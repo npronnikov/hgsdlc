@@ -75,7 +75,12 @@ export default function FlowEditor() {
   const [yamlEditorValue, setYamlEditorValue] = useState('');
   const canvasCardRef = useRef(null);
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
-  const canShowDebugRun = debugFlowTarget && !isCreateMode && !startedInCreateMode && currentStatus !== 'published';
+  const normalizedCurrentStatus = String(currentStatus || '').toLowerCase();
+  const canShowDebugRun = debugFlowTarget
+    && !isCreateMode
+    && !startedInCreateMode
+    && normalizedCurrentStatus !== 'published'
+    && normalizedCurrentStatus !== 'draft';
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
   const flowCanvasKey = `${graphDirection}-${nodes[0]?.data?.edgeDirection || 'none'}`;
 
