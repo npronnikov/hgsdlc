@@ -5,7 +5,7 @@
 ## 1. Что есть что
 
 - `Flow` — сценарий выполнения задачи (YAML-граф из нод).
-- `Project Rules` — проектные инструкции для конкретного coding agent; задаются вне flow и materialize в runtime rules file (`AGENTS.md`, `CLAUDE.md`, `QWEN.md`, `GIGACODE.md`).
+- `Project Rules` — проектные инструкции для конкретного coding agent; задаются вне flow и materialize в runtime rules file (`AGENTS.md` для Codex/OpenCode, `CLAUDE.md`, `QWEN.md`, `GIGACODE.md`).
 - `Skill` — узкоспециализированная инструкция для конкретной AI-ноды.
 - `Subagent` — специализированный помощник, которого AI-нода может materialize и использовать локально.
 

@@ -92,6 +92,55 @@ class RunWorkspaceBootstrapTest {
     }
 
     @Test
+    void materializeAgentSettingsJsonWritesOpenCodeProjectConfig() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("opencode")).thenReturn(true);
+        Mockito.when(settingsService.getRuntimeAgentSettingsJson("opencode")).thenReturn("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
+        AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
+
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
+                Mockito.mock(WorkBranchService.class),
+                settingsService,
+                workspaceFs,
+                workspacePort,
+                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(RunStateTxService.class),
+                auditTxService,
+                new JsonPayloads(new ObjectMapper()),
+                new ObjectMapper(),
+                new RunWorkspacePaths(settingsService, workspaceFs),
+                Mockito.mock(RunRepositoryWorkspaceService.class),
+                Mockito.mock(RunRepositoryRepository.class),
+                new RepositoryRulesBootstrapSection()
+        );
+
+        Path projectRoot = tempDir.resolve("opencode-project");
+        Files.createDirectories(projectRoot);
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .flowSnapshotJson("{\"coding_agent\":\"opencode\"}")
+                .build();
+
+        bootstrap.materializeAgentSettingsJson(run, projectRoot);
+
+        Path opencodeConfigPath = projectRoot.resolve("opencode.json");
+        Assertions.assertTrue(Files.exists(opencodeConfigPath));
+        Assertions.assertEquals("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n", Files.readString(opencodeConfigPath));
+        Assertions.assertFalse(Files.exists(projectRoot.resolve(".opencode/settings.json")));
+        Mockito.verify(auditTxService).appendAudit(
+                Mockito.eq(run.getId()),
+                Mockito.isNull(),
+                Mockito.isNull(),
+                Mockito.eq("agent_settings_json_materialized"),
+                Mockito.eq(ActorType.SYSTEM),
+                Mockito.eq("runtime"),
+                Mockito.argThat(payload -> ((java.util.Map<?, ?>) payload).get("path").toString().endsWith("opencode.json"))
+        );
+    }
+
+    @Test
     void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         SettingsService settingsService = Mockito.mock(SettingsService.class);

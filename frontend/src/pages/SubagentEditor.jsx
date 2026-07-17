@@ -44,6 +44,7 @@ const codingAgentOptions = [
   { value: 'gigacode', label: 'gigacode' },
   { value: 'claude', label: 'claude' },
   { value: 'codex', label: 'codex' },
+  { value: 'opencode', label: 'opencode' },
 ];
 const scopeOptions = [
   { value: 'organization', label: 'Organization' },

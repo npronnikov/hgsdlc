@@ -273,4 +273,8 @@ describe('Settings Git provider selection', () => {
   it('loads the native GigaCode ACP launch command by default', async () => {
     expect(defaultAgentLaunchCommand('gigacode')).toBe('gigacode --acp');
   });
+
+  it('loads the native OpenCode ACP launch command by default', async () => {
+    expect(defaultAgentLaunchCommand('opencode')).toBe('opencode acp');
+  });
 });

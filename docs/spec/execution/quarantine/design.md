@@ -64,6 +64,7 @@ agentWorkspaceQuarantineService.restoreBestEffort(run, projectRoot);
 | `claude` | `.claude` |
 | `gigacode` | `.gigacode` |
 | `codex` | `.codex` |
+| `opencode` | `.opencode` |
 
 Важно:
 

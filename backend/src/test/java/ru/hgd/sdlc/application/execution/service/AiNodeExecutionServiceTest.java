@@ -190,6 +190,75 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
+    void executeResolvesOpenCodeStrategyWhenRuntimeAndFlowMatch() throws Exception {
+        CodingAgentPort openCodePort = Mockito.mock(CodingAgentPort.class);
+        Mockito.when(openCodePort.codingAgent()).thenReturn("opencode");
+        AiNodeExecutionService openCodeService = new AiNodeExecutionService(
+                instructionTemplateRenderer,
+                stepContextResolver,
+                nodeExecutionSupportService,
+                nodeExecutionTxService,
+                auditTxService,
+                executionTraceBuilder,
+                acpRuntimePort,
+                settingsService,
+                runWorkspacePaths,
+                nodeExecutionRepository,
+                runRepository,
+                jsonPayloads,
+                new ObjectMapper(),
+                revisitOrchestrationService,
+                tokenUsageCaptureService,
+                runWorkspaceBootstrap,
+                List.of(codingAgentPort, openCodePort)
+        );
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowSnapshotJson("{\"coding_agent\":\"opencode\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .status(RunStatus.RUNNING)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("ai")
+                .handlers(java.util.Map.of())
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+
+        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(Mockito.any())).thenReturn(false);
+        Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution)).thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
+                runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("opencode");
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(Path.of("/tmp/project-root"));
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-root"));
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-root"));
+        Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-root"));
+        Mockito.when(openCodePort.materializeWorkspace(Mockito.any()))
+                .thenThrow(new CodingAgentException("TEST_STOP", "stop after strategy selection"));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> openCodeService.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
+        Mockito.verify(openCodePort).materializeWorkspace(Mockito.any());
+        Mockito.verify(codingAgentPort, Mockito.never()).materializeWorkspace(Mockito.any());
+    }
+
+    @Test
     void selectAgentSessionCreatesSharedSessionWhenRunSessionIsMissing() {
         RunEntity run = RunEntity.builder()
                 .id(UUID.randomUUID())

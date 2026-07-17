@@ -47,4 +47,15 @@ describe('flowValidator multirepository project paths', () => {
 
     assert.ok(errors.includes('single-repository project path must not use alias:path: ai -> backend:src/App.java'));
   });
+
+  it('rejects opencode runtime metadata as a repository alias', () => {
+    const errors = validateFlow(
+      [nodeWithMutation('.opencode:notes.md'), terminalNode()],
+      { startNodeId: 'ai', failureNodeId: 'end', codingAgent: 'opencode', multirepository: true },
+      [],
+      [],
+    );
+
+    assert.ok(errors.includes('repository alias must be a safe folder name: .opencode'));
+  });
 });

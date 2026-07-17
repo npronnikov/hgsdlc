@@ -64,7 +64,7 @@
 
 **Flow** — декларативный YAML-сценарий: граф нод, описывающий что должен делать агент и где нужна проверка человека. Это центральная сущность системы — «программа» для агента.
 
-**Project Rules** — Markdown bootstrap template проекта. Runtime создаёт файл, который реально читает агент (`AGENTS.md` для Codex, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode), вставляет туда template и добавляет неизменяемую секцию repository rules для выбранных репозиториев run. Это не часть Flow YAML.
+**Project Rules** — Markdown bootstrap template проекта. Runtime создаёт файл, который реально читает агент (`AGENTS.md` для Codex/OpenCode, `CLAUDE.md` для Claude, `QWEN.md` для Qwen, `GIGACODE.md` для Gigacode), вставляет туда template и добавляет неизменяемую секцию repository rules для выбранных репозиториев run. Это не часть Flow YAML.
 
 **Skill** — Markdown-документ с инструкцией для конкретной задачи. Например: «как строить C4-диаграммы», «как писать unit-тесты в этом проекте». Подключается к отдельной ноде.
 
@@ -353,7 +353,7 @@ stateDiagram-v2
 
 ### Project Rules — bootstrap правил проекта
 
-Project Rules — это Markdown bootstrap template проекта. Runtime создаёт root rules file выбранного coding agent (`AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md`), добавляет пользовательский template и системную секцию со ссылками на rule-файлы выбранных репозиториев. Template задаёт **общие ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
+Project Rules — это Markdown bootstrap template проекта. Runtime создаёт root rules file выбранного coding agent (`AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md`; OpenCode и Codex оба используют `AGENTS.md`), добавляет пользовательский template и системную секцию со ссылками на rule-файлы выбранных репозиториев. Template задаёт **общие ограничения и соглашения**: архитектурные паттерны, требования к безопасности, стиль кода, обязательные команды проверки.
 
 **Данные Project Rules:**
 
@@ -363,7 +363,7 @@ Project Rules — это Markdown bootstrap template проекта. Runtime с�
 | selected repositories run | Да | Определяют системную repository rules section |
 | coding agent run | Да | Определяет root rules file: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md` |
 
-Как связывается с runtime: не через Flow YAML, а через страницу проекта `/projects/:projectId/rules`. Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md`, `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
+Как связывается с runtime: не через Flow YAML, а через страницу проекта `/projects/:projectId/rules`. Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md` (Codex/OpenCode), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
 
 ### Skill — инструкция для конкретной задачи
 
@@ -616,7 +616,7 @@ C4Context
 
     System(hgsdlc, "Human Guided SDLC", "Управляемый рантайм для AI coding-агентов.\nВерсионирует flow/skill/subagent, materialize project rules,\nобеспечивает человеческий контроль и аудит.")
 
-    System_Ext(agent, "Coding Agent", "AI coding agent — запускается как subprocess\n(Claude Code / Qwen / Gigacode / Codex)")
+    System_Ext(agent, "Coding Agent", "AI coding agent — запускается как subprocess\n(Claude Code / Qwen / Gigacode / Codex / OpenCode)")
     System_Ext(gitWorkspace, "Git Workspace", "Проектный git-репозиторий.\nРабочая директория агента.")
     System_Ext(catalogRepo, "catalog-repo", "Git-каталог с опубликованными\nYAML-артефактами (flow/skill/subagent)")
     System_Ext(github, "GitHub / GitLab", "Хостинг PR для публикаций\nи финальных merge")
@@ -642,7 +642,7 @@ C4Container
     ContainerDb(db, "PostgreSQL 16", "База данных", "Runs, артефакты, gate instances, audit events, publication jobs, catalog versions")
     Container(workspace, "Git Workspace", "Файловая система", "Проектный git-репозиторий.\nАгент пишет сюда код.")
     Container(catalogGit, "catalog-repo", "Git + YAML", "Иммутабельный каталог flow/skill/subagent")
-    Container(agent, "Coding Agent", "CLI subprocess", "AI coding agent (Claude Code / Qwen / Gigacode / Codex).\nЧитает AGENTS.md/CLAUDE.md/QWEN.md/GIGACODE.md и .<agent>/skills/")
+    Container(agent, "Coding Agent", "CLI subprocess", "AI coding agent (Claude Code / Qwen / Gigacode / Codex / OpenCode).\nЧитает AGENTS.md/CLAUDE.md/QWEN.md/GIGACODE.md и .<agent>/skills/")
 
     Rel(user, frontend, "HTTPS, браузер")
     Rel(frontend, backend, "REST /api/*, Bearer token")
@@ -680,7 +680,7 @@ graph TB
 
     subgraph agent["Agent Strategy"]
         CAS["CodingAgentStrategy\ninterface — точка расширения"]
-        QAS["ClaudeCodingAgentStrategy\nQwenCodingAgentStrategy\nGigacodeCodingAgentStrategy\nCodexCodingAgentStrategy"]
+        QAS["ClaudeCodingAgentStrategy\nQwenCodingAgentStrategy\nGigacodeCodingAgentStrategy\nCodexCodingAgentStrategy\nOpenCodeCodingAgentStrategy"]
         APB["AgentPromptBuilder\nbuild prompt from template"]
     end
 
@@ -729,7 +729,8 @@ ru.hgd.sdlc/
 │   └── plugin/
 │       ├── executor/  # AiNodeExecutor, CommandNodeExecutor, HumanApprovalNodeExecutor, ...
 │       ├── agent/     # ClaudeCodingAgentStrategy, QwenCodingAgentStrategy,
-│       │              # GigacodeCodingAgentStrategy, CodexCodingAgentStrategy
+│       │              # GigacodeCodingAgentStrategy, CodexCodingAgentStrategy,
+│       │              # OpenCodeCodingAgentStrategy
 │       └── shared/    # DefaultWorkspaceAdapter, DefaultProcessExecutionAdapter
 │
 └── bootstrap/     # Инициализация приложения, seed-данные
@@ -743,6 +744,12 @@ ru.hgd.sdlc/
 ---
 
 ## 7. Runtime — движок исполнения
+
+### OpenCode runtime
+
+Для `coding_agent=opencode` runtime использует общий ACP execution path и запускает агент командой `opencode acp`. На runtime host должен быть установлен `opencode` CLI и доступен в `PATH`.
+
+OpenCode читает root rules file `AGENTS.md`, поэтому отдельный `OPENCODE.md` не создаётся. Skills materialize в `.opencode/skills/<canonical_name>/SKILL.md`, subagents — в `.opencode/agents/<subagent_id>.md`. Если включён Agent Settings JSON, runtime пишет OpenCode config в `opencode.json` в project root, а не в `.opencode/settings.json`.
 
 ### Ограничение Codex CLI для runtime
 
@@ -881,7 +888,7 @@ AiNodeExecutor.execute()
   ├─ 2. RunWorkspaceBootstrap.ensureWorkspacePrepared()
   │       a. bootstrap rules → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md в run root
   │          audit: bootstrap_rules_materialized
-  │       b. agent settings json → пишет .<agent>/settings.json (если включено)
+  │       b. agent settings json → пишет .<agent>/settings.json или opencode.json для OpenCode (если включено)
   │          audit: agent_settings_json_materialized
   │
   ├─ 3. CodingAgentStrategy.materializeWorkspace()
@@ -891,7 +898,8 @@ AiNodeExecutor.execute()
   │          audit: subagents_materialized
   │       c. AgentPromptBuilder.build(AgentInput) → итоговый промпт
   │       Реализации: ClaudeCodingAgentStrategy / QwenCodingAgentStrategy /
-  │                   GigacodeCodingAgentStrategy / CodexCodingAgentStrategy
+  │                   GigacodeCodingAgentStrategy / CodexCodingAgentStrategy /
+  │                   OpenCodeCodingAgentStrategy
   │
   ├─ 4. DefaultProcessExecutionAdapter.execute(["qwen", ...], workDir)
   │       stdout/stderr → .hgsdlc/nodes/<nodeId>/attempt-<n>/agent.*.log
@@ -1018,13 +1026,20 @@ catalog-repo/
 
 ```
 <workspace_root>/<project_id>/              ← project root
-├── AGENTS.md                               ← runtime bootstrap rules для Codex
+├── AGENTS.md                               ← runtime bootstrap rules для Codex/OpenCode
 ├── .codex/
 │   ├── skills/
 │   │   └── restore-c4-architecture@1.0/
 │   │       └── SKILL.md
 │   └── agents/
 │       └── reviewer.toml
+├── opencode.json                           ← OpenCode project config, если включён settings JSON
+├── .opencode/
+│   ├── skills/
+│   │   └── restore-c4-architecture@1.0/
+│   │       └── SKILL.md
+│   └── agents/
+│       └── reviewer.md
 ├── .hgsdlc/
 │   └── nodes/
 │       └── <nodeId>/
@@ -1135,6 +1150,9 @@ classDiagram
     class CodexCodingAgentStrategy {
         +materializeWorkspace(MaterializationRequest) AgentInvocationContext
     }
+    class OpenCodeCodingAgentStrategy {
+        +materializeWorkspace(MaterializationRequest) AgentInvocationContext
+    }
 
     RunEntity "1" --> "*" NodeExecutionEntity : runId
     RunEntity "1" --> "*" GateInstanceEntity : runId
@@ -1147,6 +1165,7 @@ classDiagram
     QwenCodingAgentStrategy ..|> CodingAgentStrategy
     GigacodeCodingAgentStrategy ..|> CodingAgentStrategy
     CodexCodingAgentStrategy ..|> CodingAgentStrategy
+    OpenCodeCodingAgentStrategy ..|> CodingAgentStrategy
     RunLifecycleService --> RunEntity
 ```
 
@@ -1210,7 +1229,7 @@ classDiagram
 
     class CodingAgentStrategyImpl {
         +AgentInvocationContext materializeWorkspace(MaterializationRequest)
-        note: Claude / Qwen / Gigacode / Codex реализации
+        note: Claude / Qwen / Gigacode / Codex / OpenCode реализации
     }
 
     CodingAgentStrategyImpl --> WorkspacePort : пишет runtime skills/subagents в .<agent>/

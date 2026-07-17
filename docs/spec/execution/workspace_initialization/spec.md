@@ -80,6 +80,7 @@ last_updated: 2026-07-09
 - **ТОГДА** runtime записывает root rules file
 - **И** файл выбирается по coding agent:
   - `codex` → `AGENTS.md`
+  - `opencode` → `AGENTS.md`
   - `claude` → `CLAUDE.md`
   - `qwen` → `QWEN.md`
   - `gigacode` → `GIGACODE.md`
@@ -89,7 +90,7 @@ last_updated: 2026-07-09
 #### Сценарий: Repository rules section
 - **КОГДА** Run запущен с выбранными repositories
 - **ТОГДА** generated section перечисляет только selected repository aliases
-- **И** для каждого alias перечислены `AGENTS.md`, `CLAUDE.md`, `QWEN.md` и `GIGACODE.md`
+- **И** для каждого alias перечислены `AGENTS.md` (Codex/OpenCode), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md`
 - **И** repo-local rules files не перезаписываются
 
 #### Сценарий: Пустой bootstrap template

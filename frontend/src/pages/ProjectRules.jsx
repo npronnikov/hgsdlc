@@ -16,6 +16,7 @@ const TEMPLATE_OPTIONS = [
   { key: 'qwen', label: 'Qwen bootstrap template' },
   { key: 'gigacode', label: 'Gigacode bootstrap template' },
   { key: 'codex', label: 'Codex bootstrap template' },
+  { key: 'opencode', label: 'OpenCode bootstrap template' },
 ];
 
 const BOOTSTRAP_EDITOR_HEIGHT = '360px';

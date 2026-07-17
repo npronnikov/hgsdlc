@@ -44,6 +44,7 @@ export function defaultAgentLaunchCommand(agent) {
   if (n === 'claude') return 'npx -y @agentclientprotocol/claude-agent-acp';
   if (n === 'gigacode') return 'gigacode --acp';
   if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
+  if (n === 'opencode') return 'opencode acp';
   return 'qwen --acp';
 }
 
@@ -52,6 +53,7 @@ function defaultAgentSettingsJsonTemplate(agent) {
   if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
   if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
   if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
+  if (n === 'opencode') return '{\n  "$schema": "https://opencode.ai/config.json",\n  "permission": {\n    "edit": "allow",\n    "bash": "allow",\n    "skill": {\n      "*": "allow"\n    }\n  }\n}\n';
   return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 
@@ -1255,6 +1257,7 @@ export default function Settings() {
                             { value: 'gigacode', label: 'gigacode' },
                             { value: 'claude', label: 'claude' },
                             { value: 'codex', label: 'codex' },
+                            { value: 'opencode', label: 'opencode' },
                           ]}
                         />
                       </Form.Item>
@@ -1344,7 +1347,7 @@ export default function Settings() {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                           <div>
                             <div style={{ fontSize: 13, fontWeight: 600 }}>Agent Settings JSON</div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>Written to .qwen/settings.json, .claude/settings.json, .gigacode/settings.json or .codex/settings.json inside the run workspace</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>Written to .qwen/settings.json, .claude/settings.json, .gigacode/settings.json, .codex/settings.json, or opencode.json inside the run workspace</div>
                           </div>
                           <Button
                             type="primary"

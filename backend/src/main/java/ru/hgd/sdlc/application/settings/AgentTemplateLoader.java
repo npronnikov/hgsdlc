@@ -32,6 +32,9 @@ public class AgentTemplateLoader {
         if ("codex".equals(codingAgent)) {
             return "runtime/agent-settings-json/codex.settings.json";
         }
+        if ("opencode".equals(codingAgent)) {
+            return "runtime/agent-settings-json/opencode.settings.json";
+        }
         return "runtime/agent-settings-json/qwen.settings.json";
     }
 
@@ -45,6 +48,9 @@ public class AgentTemplateLoader {
         }
         if ("codex".equals(normalized)) {
             return "npx -y @agentclientprotocol/codex-acp";
+        }
+        if ("opencode".equals(normalized)) {
+            return "opencode acp";
         }
         return "qwen --acp";
     }

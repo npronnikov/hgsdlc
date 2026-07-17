@@ -44,4 +44,20 @@ class AgentTemplateLoaderTest {
                 loader.defaultAgentLaunchCommand("qwen")
         );
     }
+
+    @Test
+    void opencodeLaunchCommandStartsNativeAcpServer() {
+        AgentTemplateLoader loader = new AgentTemplateLoader();
+
+        Assertions.assertEquals("opencode acp", loader.defaultAgentLaunchCommand("opencode"));
+    }
+
+    @Test
+    void opencodeSettingsTemplateUsesProjectConfigSchema() {
+        AgentTemplateLoader loader = new AgentTemplateLoader();
+
+        String template = loader.loadTemplate("opencode");
+
+        Assertions.assertTrue(template.contains("https://opencode.ai/config.json"));
+    }
 }

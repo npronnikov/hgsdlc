@@ -33,7 +33,7 @@ last_updated: 2026-07-09
 
 | Термин | Определение |
 |--------|-----------|
-| **Project-owned agent directory** | Agent-specific directory из репозитория, например `.qwen`, `.claude`, `.gigacode`, `.codex` |
+| **Project-owned agent directory** | Agent-specific directory из репозитория, например `.qwen`, `.claude`, `.gigacode`, `.codex`, `.opencode` |
 | **Runtime-owned agent state** | Временные `settings.json`, `skills`, `agents` и другие runtime-артефакты текущей AI-ноды |
 | **Project view** | Состояние workspace, где виден только project-owned state |
 | **Runtime view** | Состояние workspace, где project-owned `.<agent>/` скрыт в quarantine, а runtime materialize своё содержимое |
@@ -49,6 +49,7 @@ last_updated: 2026-07-09
 | `claude` | `.claude` |
 | `gigacode` | `.gigacode` |
 | `codex` | `.codex` |
+| `opencode` | `.opencode` |
 
 ---
 

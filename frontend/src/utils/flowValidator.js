@@ -12,7 +12,7 @@ export const EXECUTION_CONTEXT_TYPES = [
   { value: 'artifact_ref', label: 'Artifact' },
 ];
 const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
-const RESERVED_REPOSITORY_ALIASES = new Set(['.', '..', '.git', '.hgsdlc', '.codex', '.claude', '.qwen', '.gigacode']);
+const RESERVED_REPOSITORY_ALIASES = new Set(['.', '..', '.git', '.hgsdlc', '.codex', '.opencode', '.claude', '.qwen', '.gigacode']);
 
 function hasGlobPattern(path) {
   return typeof path === 'string' && path.includes('*');

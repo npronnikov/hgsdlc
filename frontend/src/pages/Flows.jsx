@@ -14,7 +14,7 @@ import { apiRequest } from '../api/request.js';
 
 const { Text } = Typography;
 const PAGE_LIMIT_DEFAULT = 12;
-const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex'];
+const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex', 'opencode'];
 const STATUS_OPTIONS = ['published', 'draft'];
 const TEAM_SCOPE_TOOLTIP = 'This flow has team scope.';
 

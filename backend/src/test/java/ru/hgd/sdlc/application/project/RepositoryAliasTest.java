@@ -14,7 +14,7 @@ class RepositoryAliasTest {
 
     @Test
     void rejectsUnsafeAliases() {
-        for (String alias : java.util.List.of("", "../x", ".git", ".hgsdlc", ".codex", "a/b", "main/sub")) {
+        for (String alias : java.util.List.of("", "../x", ".git", ".hgsdlc", ".codex", ".opencode", "a/b", "main/sub")) {
             Assertions.assertThrows(ValidationException.class, () -> RepositoryAlias.requireValid(alias));
         }
     }

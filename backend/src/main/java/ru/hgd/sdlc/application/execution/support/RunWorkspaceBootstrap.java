@@ -181,21 +181,28 @@ public class RunWorkspaceBootstrap {
         if (!"qwen".equals(codingAgent)
                 && !"claude".equals(codingAgent)
                 && !"gigacode".equals(codingAgent)
-                && !"codex".equals(codingAgent)) {
+                && !"codex".equals(codingAgent)
+                && !"opencode".equals(codingAgent)) {
             return;
         }
         if (!settingsService.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {
             return;
         }
         String settingsJson = settingsService.getRuntimeAgentSettingsJson(codingAgent);
-        Path agentConfigRoot = projectRoot.resolve("." + codingAgent);
-        Path settingsJsonPath = agentConfigRoot.resolve("settings.json");
-        workspaceFs.createDirectories(agentConfigRoot);
+        Path settingsJsonPath = agentSettingsPath(projectRoot, codingAgent);
+        workspaceFs.createDirectories(settingsJsonPath.getParent());
         workspaceFs.writeFile(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
         auditTxService.appendAudit(
                 run.getId(), null, null, "agent_settings_json_materialized", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("coding_agent", codingAgent, "path", settingsJsonPath.toString())
         );
+    }
+
+    private Path agentSettingsPath(Path projectRoot, String codingAgent) {
+        if ("opencode".equals(codingAgent)) {
+            return projectRoot.resolve("opencode.json");
+        }
+        return projectRoot.resolve("." + codingAgent).resolve("settings.json");
     }
 
     private void materializeBootstrapRules(
@@ -254,7 +261,7 @@ public class RunWorkspaceBootstrap {
                     "!.hgsdlc/nodes/", "!.hgsdlc/nodes/**",
                     ".hgsdlc/nodes/**/*.log", ".hgsdlc/nodes/**/prompt.md",
                     ".hgsdlc/nodes/**/step-summary.json",
-                    ".qwen/", ".gigacode/", ".claude/", ".cursor/"
+                    ".qwen/", ".gigacode/", ".claude/", ".codex/", ".opencode/", ".cursor/"
             ));
             String runtimeAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
             if (runtimeAgent != null && runtimeAgent.matches("[a-z0-9_-]+")) {

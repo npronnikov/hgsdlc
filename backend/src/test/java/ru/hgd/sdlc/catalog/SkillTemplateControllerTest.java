@@ -58,6 +58,18 @@ class SkillTemplateControllerTest {
     }
 
     @Test
+    void getTemplateForOpenCodeProviderReturnsContent() throws Exception {
+        String token = loginAsTestUser();
+
+        mockMvc.perform(get("/api/skill-templates/opencode")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.provider").value("opencode"))
+                .andExpect(jsonPath("$.data.template").value(org.hamcrest.Matchers.containsString("name:")))
+                .andExpect(jsonPath("$.data.frontmatterSummary").isArray());
+    }
+
+    @Test
     void getTemplateForUnknownProviderReturns400() throws Exception {
         String token = loginAsTestUser();
 
