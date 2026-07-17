@@ -30,6 +30,27 @@ class AcpAgentLogParserTest {
     }
 
     @Test
+    void parseChunkHidesTokenUsageLines() {
+        String parsed = parser.parseChunk("""
+                {"type":"agent_message_chunk","data":"hello "}
+                {"type":"token_usage","data":{"source":"acp:session/update.token_usage","usage":{"input_tokens":20364,"output_tokens":297,"cached_input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":64,"reasoning_output_tokens":0,"total_tokens":20661,"known":true,"known_node_executions":1,"missing_node_executions":0}}}
+                {"type":"agent_message_chunk","data":"world"}
+                """);
+
+        Assertions.assertEquals("hello world", parsed);
+    }
+
+    @Test
+    void looksLikeAcpTreatsTokenUsageAsAcpLine() {
+        boolean acp = parser.looksLikeAcp("""
+                {"type":"token_usage","data":{"source":"acp:session/update.token_usage","usage":{"input_tokens":20364,"output_tokens":297,"total_tokens":20661,"known":true}}}
+                {"type":"agent_message_chunk","data":"visible"}
+                """);
+
+        Assertions.assertTrue(acp);
+    }
+
+    @Test
     void parseChunkRendersErrorLines() {
         String parsed = parser.parseChunk("""
                 {"type":"error","data":{"message":"model failed"}}

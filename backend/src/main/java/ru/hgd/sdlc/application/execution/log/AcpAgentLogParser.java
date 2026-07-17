@@ -58,6 +58,8 @@ public final class AcpAgentLogParser implements AgentLogParser {
                         "agent_thought_chunk",
                         "tool_call",
                         "tool_call_update",
+                        "token_usage",
+                        "turn_usage",
                         "done",
                         "error" -> true;
                 default -> false;
@@ -81,6 +83,8 @@ public final class AcpAgentLogParser implements AgentLogParser {
                 case "agent_thought_chunk" -> output.append(text(data));
                 case "tool_call" -> appendToolCall(output, data);
                 case "tool_call_update" -> appendToolCallUpdate(output, data);
+                case "token_usage", "turn_usage" -> {
+                }
                 case "done" -> appendStatus(output, "done", text(data));
                 case "error" -> appendStatus(output, "error", text(data));
                 default -> output.append(line).append('\n');
