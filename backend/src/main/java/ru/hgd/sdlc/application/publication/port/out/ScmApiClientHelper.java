@@ -20,7 +20,7 @@ public final class ScmApiClientHelper {
         if (rawProvider == null || rawProvider.isBlank()) {
             return normalizedDefaultProvider;
         }
-        String normalized = rawProvider.trim().toLowerCase(Locale.ROOT);
+        String normalized = rawProvider.trim().toLowerCase(Locale.ROOT).replace(' ', '-').replace('_', '-');
         if (!supportedProviders.contains(normalized)) {
             throw new ValidationException("scm_provider must be " + String.join(", ", supportedProviders));
         }

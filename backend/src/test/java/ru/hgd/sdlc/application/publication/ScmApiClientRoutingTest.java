@@ -30,13 +30,17 @@ class ScmApiClientRoutingTest {
             Assertions.assertInstanceOf(GitVerseScmApiClient.class, clients.get("gitea"));
             Assertions.assertInstanceOf(BitbucketScmApiClient.class, clients.get("bitbucket"));
             Assertions.assertInstanceOf(BitbucketCloudScmApiClient.class, clients.get("bitbucket-cloud"));
+            Assertions.assertInstanceOf(SourceControlScmApiClient.class, clients.get("source-control"));
             Assertions.assertNotNull(clients.get("bitbucket-cloud"));
             Assertions.assertEquals("https://api.gitverse.ru", clients.get("gitea").defaultApiBaseUrl());
             Assertions.assertEquals(
-                    java.util.List.of("github", "gitea", "bitbucket", "bitbucket-cloud"),
+                    java.util.List.of("github", "gitea", "bitbucket", "bitbucket-cloud", "source-control"),
                     router.availableProviders().stream().map(ScmProviderOption::value).toList()
             );
             Assertions.assertEquals("github", router.defaultProvider());
+            Assertions.assertEquals("source-control", router.normalizeScmProvider("source control"));
+            Assertions.assertEquals("source-control", router.normalizeScmProvider("source_control"));
+            Assertions.assertEquals("source-control", router.normalizeScmProvider("source-control"));
             Assertions.assertEquals(
                     new PrCoordinates("PRJ", "catalog", 101),
                     prService.parsePrUrl("https://bitbucket.example.com/projects/PRJ/repos/catalog/pull-requests/101")
@@ -60,6 +64,10 @@ class ScmApiClientRoutingTest {
             Assertions.assertEquals(
                     new PrCoordinates("~john", "catalog", 106),
                     prService.parsePrUrl("https://bitbucket.example.com/users/john/repos/catalog/pull-requests/106")
+            );
+            Assertions.assertEquals(
+                    new PrCoordinates("DEVOPS", "mcp-sourcecontrol", 107),
+                    prService.parsePrUrl("https://sc-ci.sber.ru/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls/107")
             );
         }
     }
@@ -90,6 +98,11 @@ class ScmApiClientRoutingTest {
         @Bean
         BitbucketCloudScmApiClient bitbucketCloudScmApiClient(ScmProviderProperties scmProviderProperties) {
             return new BitbucketCloudScmApiClient(scmProviderProperties);
+        }
+
+        @Bean
+        SourceControlScmApiClient sourceControlScmApiClient(ScmProviderProperties scmProviderProperties) {
+            return new SourceControlScmApiClient(scmProviderProperties);
         }
 
         @Bean
