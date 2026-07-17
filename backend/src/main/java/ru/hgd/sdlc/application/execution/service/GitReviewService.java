@@ -151,6 +151,7 @@ public class GitReviewService {
                 run,
                 new RunGitReviewCore.WorkingTreeBase("HEAD")
         );
+        repositories = excludeGateAskRuntimePaths(repositories);
         List<GitChangeEntry> changes = flattenRepositoryChanges(repositories);
         if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
             changes = excludeCurrentHumanInputEditableArtifacts(gate, changes);
@@ -437,6 +438,33 @@ public class GitReviewService {
         return repositories.stream()
                 .flatMap(repository -> repository.changes().stream())
                 .toList();
+    }
+
+    private List<RepositoryChangesResult> excludeGateAskRuntimePaths(List<RepositoryChangesResult> repositories) {
+        return repositories.stream()
+                .map(repository -> RepositoryChangesResult.from(
+                        repository.alias(),
+                        repository.changes().stream()
+                                .filter(change -> !isGateAskRuntimeChange(change))
+                                .toList()
+                ))
+                .filter(repository -> !repository.changes().isEmpty())
+                .toList();
+    }
+
+    private boolean isGateAskRuntimeChange(GitChangeEntry change) {
+        return isGateAskRuntimePath(change.path()) || isGateAskRuntimePath(change.workspacePath());
+    }
+
+    private boolean isGateAskRuntimePath(String path) {
+        String normalized = TextUtil.trimToNull(path);
+        if (normalized == null) {
+            return false;
+        }
+        String comparable = normalized.replace('\\', '/').replaceFirst("^\\./+", "");
+        return comparable.startsWith(".hgsdlc/ask/")
+                || comparable.equals(".hgsdlc/ask")
+                || comparable.contains("/.hgsdlc/ask/");
     }
 
     private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {

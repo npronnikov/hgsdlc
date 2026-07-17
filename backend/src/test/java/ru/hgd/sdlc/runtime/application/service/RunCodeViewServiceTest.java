@@ -425,6 +425,7 @@ class RunCodeViewServiceTest {
         Path hgsdlc = projectRoot.resolve(".hgsdlc");
         Path runtime = hgsdlc.resolve(".runtime");
         Path acp = hgsdlc.resolve("acp");
+        Path ask = hgsdlc.resolve("ask");
         Path context = hgsdlc.resolve("context");
         Path logs = hgsdlc.resolve("logs");
         Path nodes = hgsdlc.resolve("nodes");
@@ -433,12 +434,13 @@ class RunCodeViewServiceTest {
         when(workspacePort.isDirectory(hgsdlc)).thenReturn(true);
         when(workspacePort.isDirectory(runtime)).thenReturn(true);
         when(workspacePort.isDirectory(acp)).thenReturn(true);
+        when(workspacePort.isDirectory(ask)).thenReturn(true);
         when(workspacePort.isDirectory(context)).thenReturn(true);
         when(workspacePort.isDirectory(logs)).thenReturn(true);
         when(workspacePort.isDirectory(nodes)).thenReturn(true);
         when(workspacePort.isDirectory(report)).thenReturn(false);
         try {
-            when(workspacePort.listDirectChildren(hgsdlc)).thenReturn(List.of(runtime, acp, context, logs, nodes, report));
+            when(workspacePort.listDirectChildren(hgsdlc)).thenReturn(List.of(runtime, acp, ask, context, logs, nodes, report));
             when(workspacePort.listDirectChildren(nodes)).thenReturn(List.of());
         } catch (java.io.IOException ex) {
             throw new RuntimeException(ex);
@@ -450,6 +452,7 @@ class RunCodeViewServiceTest {
                 .collect(java.util.stream.Collectors.toMap(RunCodeTreeResult.RunCodeTreeNode::name, n -> n));
         assertFalse(byName.containsKey(".runtime"), ".hgsdlc/.runtime must be hidden");
         assertFalse(byName.containsKey("acp"), ".hgsdlc/acp must be hidden");
+        assertFalse(byName.containsKey("ask"), ".hgsdlc/ask must be hidden");
         assertFalse(byName.containsKey("context"), ".hgsdlc/context must be hidden");
         assertFalse(byName.containsKey("logs"), ".hgsdlc/logs must be hidden");
         assertTrue(byName.containsKey("nodes"), ".hgsdlc/nodes remains browsable");
@@ -520,6 +523,10 @@ class RunCodeViewServiceTest {
     void changesHideNoisyRunScopePaths() {
         RunEntity run = readyRun("base-sha");
         when(core.listChanges(eq(run), any())).thenReturn(List.of(
+                new GitChangeEntry(".hgsdlc/ask/gate-1/question.prompt.md",
+                        "untracked", 10, 0, false, false),
+                new GitChangeEntry(".hgsdlc/ask/gate-1/question.stdout.log",
+                        "untracked", 3, 0, false, false),
                 new GitChangeEntry(".hgsdlc/nodes/review/attempt-1/agent.output.log",
                         "untracked", 10, 0, false, false),
                 new GitChangeEntry(".hgsdlc/nodes/review/attempt-1/checkpoint-before/README.md",
@@ -532,6 +539,8 @@ class RunCodeViewServiceTest {
         RunCodeChangesResult result = service.listChanges(run.getId());
 
         List<String> paths = result.changes().stream().map(GitChangeEntry::path).toList();
+        assertFalse(paths.contains(".hgsdlc/ask/gate-1/question.prompt.md"));
+        assertFalse(paths.contains(".hgsdlc/ask/gate-1/question.stdout.log"));
         assertFalse(paths.contains(".hgsdlc/nodes/review/attempt-1/agent.output.log"));
         assertFalse(paths.contains(".hgsdlc/nodes/review/attempt-1/checkpoint-before/README.md"));
         assertTrue(paths.contains(".hgsdlc/nodes/review/attempt-1/report.md"));
