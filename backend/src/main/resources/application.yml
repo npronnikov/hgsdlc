@@ -92,6 +92,10 @@ scm:
       default-api-base-url: https://api.bitbucket.org/2.0
       ui-pr-path: ^/([^/]+)/([^/]+)/pull-requests/(\d+)$
       api-pr-path: ^/repositories/([^/]+)/([^/]+)/pullrequests/(\d+)$
+    source-control:
+      default-api-base-url: https://api.sc-ci.sber.ru
+      ui-pr-path: ^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\d+)$
+      api-pr-path: ^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\d+)$
 
 ---
 spring:

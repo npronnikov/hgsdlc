@@ -37,6 +37,12 @@ public final class ScmProviderTestProperties {
                 "^/([^/]+)/([^/]+)/pull-requests/(\\d+)$",
                 "^/repositories/([^/]+)/([^/]+)/pullrequests/(\\d+)$"
         ));
+        providers.put("source-control", provider(
+                false,
+                "https://sc-ci.sber.ru",
+                "^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\\d+)$",
+                "^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\\d+)$"
+        ));
         properties.setProviders(providers);
         return properties;
     }

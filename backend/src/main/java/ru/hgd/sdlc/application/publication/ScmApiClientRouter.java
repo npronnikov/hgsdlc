@@ -136,15 +136,11 @@ public class ScmApiClientRouter implements ScmProviderRegistry, ScmPrService {
     }
 
     private ScmApiClient clientFor(String provider) {
-        String normalized = normalizeScmProviderValue(provider);
+        String normalized = normalizeScmProvider(provider);
         ScmApiClient client = clientsByProvider.get(normalized);
         if (client == null) {
             throw new ValidationException("Unsupported scm_provider: " + normalized);
         }
         return client;
-    }
-
-    private String normalizeScmProviderValue(String provider) {
-        return provider == null ? "" : provider.trim().toLowerCase(java.util.Locale.ROOT);
     }
 }

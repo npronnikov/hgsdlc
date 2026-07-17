@@ -145,6 +145,203 @@ class ScmApiClientTest {
     }
 
     @Test
+    void sourceControlClientUsesTenantAwarePullRequestEndpoint() throws Exception {
+        SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
+        List<RequestCapture> requests = new ArrayList<>();
+        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+            RequestCapture capture = capture(exchange);
+            requests.add(capture);
+            Assertions.assertEquals("POST", exchange.getRequestMethod());
+            Assertions.assertEquals("application/json", firstHeader(exchange, "Accept"));
+            Assertions.assertEquals("application/json", firstHeader(exchange, "Content-Type"));
+            Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
+            Assertions.assertTrue(capture.body().contains("\"title\":\"My cool feature\""));
+            Assertions.assertTrue(capture.body().contains("\"head\":\"feature/my-branch\""));
+            Assertions.assertTrue(capture.body().contains("\"base\":\"main\""));
+            Assertions.assertTrue(capture.body().contains("\"body\":\"## Done\""));
+            respond(exchange, 201, """
+                    {
+                      "index": 109,
+                      "state": "open",
+                      "html_url": "http://127.0.0.1/sc/pulls/109"
+                    }
+                    """);
+        });
+        server.start();
+
+        PrResult result = sourceControlClient.createOrFindPullRequest(
+                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "main",
+                "source-control",
+                baseUrl(),
+                "secret",
+                "git-bot",
+                "feature/my-branch",
+                "My cool feature",
+                "## Done"
+        );
+
+        Assertions.assertEquals(1, requests.size());
+        Assertions.assertEquals("http://127.0.0.1/sc/pulls/109", result.url());
+        Assertions.assertEquals(109, result.number());
+    }
+
+    @Test
+    void sourceControlClientResolvesTenantFromConfiguredHost() throws Exception {
+        SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
+
+        Assertions.assertEquals(
+                "167df516-b484-48d5-ac64-d8645d456db9",
+                sourceControlClient.resolveTenantId("https://sc-ci.sber.ru")
+        );
+        Assertions.assertEquals(
+                "e9a9e2bf-2b75-403e-aaa3-14175864dc43",
+                sourceControlClient.resolveTenantId("https://sc-cd.sber.ru")
+        );
+        Assertions.assertEquals(
+                "1bf865d5-535e-444b-819b-6dce215e8770",
+                sourceControlClient.resolveTenantId("https://api.sc-ci-gs.sberbank.ru")
+        );
+        Assertions.assertEquals(
+                "834c8e52-0834-4c14-91bb-f6bbfa1400ef",
+                sourceControlClient.resolveTenantId("https://sc-ci-ift.sigma.sbrf.ru")
+        );
+        Assertions.assertEquals(
+                "4ceb3f9d-f35c-435b-83d3-ab9f51bb65ca",
+                sourceControlClient.resolveTenantId("https://sc-cd-ift.sigma.sbrf.ru")
+        );
+        Assertions.assertEquals(
+                "167df516-b484-48d5-ac64-d8645d456db9",
+                sourceControlClient.resolveTenantId("http://127.0.0.1:8080")
+        );
+    }
+
+    @Test
+    void sourceControlClientOmitsOptionalBodyWhenDescriptionIsMissing() throws Exception {
+        SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
+        List<RequestCapture> requests = new ArrayList<>();
+        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+            RequestCapture capture = capture(exchange);
+            requests.add(capture);
+            Assertions.assertFalse(capture.body().contains("\"body\""));
+            respond(exchange, 201, """
+                    {"index": 111, "url": "http://127.0.0.1/sc/pulls/111"}
+                    """);
+        });
+        server.start();
+
+        PrResult result = sourceControlClient.createOrFindPullRequest(
+                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "main",
+                "source-control",
+                baseUrl(),
+                "secret",
+                "git-bot",
+                "feature/my-branch",
+                "My cool feature",
+                null
+        );
+
+        Assertions.assertEquals(1, requests.size());
+        Assertions.assertEquals("http://127.0.0.1/sc/pulls/111", result.url());
+        Assertions.assertEquals(111, result.number());
+    }
+
+    @Test
+    void sourceControlClientFallsBackToRelativeLocation() throws Exception {
+        SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
+        String location = "repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls/112";
+        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange -> {
+            exchange.getResponseHeaders().set("Location", location);
+            respond(exchange, 201, "{}");
+        });
+        server.start();
+
+        PrResult result = sourceControlClient.createOrFindPullRequest(
+                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "main",
+                "source-control",
+                baseUrl() + "/sc/api/v3",
+                "secret",
+                "git-bot",
+                "feature/my-branch",
+                "My cool feature",
+                null
+        );
+
+        Assertions.assertEquals(baseUrl() + "/sc/api/v3/" + location, result.url());
+        Assertions.assertEquals(112, result.number());
+    }
+
+    @Test
+    void sourceControlClientParsesSwaggerPrState() throws Exception {
+        SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
+        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls/113", exchange -> {
+            Assertions.assertEquals("GET", exchange.getRequestMethod());
+            Assertions.assertEquals("Bearer secret", firstHeader(exchange, "Authorization"));
+            respond(exchange, 200, """
+                    {
+                      "index": 113,
+                      "state": "merged",
+                      "merge_commit_sha": "abc123"
+                    }
+                    """);
+        });
+        server.start();
+
+        PrState state = sourceControlClient.fetchPrState(
+                new PrCoordinates("DEVOPS", "mcp-sourcecontrol", 113),
+                "secret",
+                "source-control",
+                baseUrl(),
+                "git-bot"
+        );
+
+        Assertions.assertNotNull(state);
+        Assertions.assertTrue(state.merged());
+        Assertions.assertTrue(state.closed());
+        Assertions.assertEquals("abc123", state.mergeCommitSha());
+    }
+
+    @Test
+    void sourceControlClientRejectsSwaggerLengthViolations() {
+        SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
+
+        assertSourceControlValidationMessage(sourceControlClient, "main", "feature", "", null, "title is required");
+        assertSourceControlValidationMessage(sourceControlClient, "main", "", "title", null, "head is required");
+        assertSourceControlValidationMessage(sourceControlClient, "", "feature", "title", null, "base is required");
+        assertSourceControlValidationMessage(sourceControlClient, "main", "feature", "x".repeat(101), null, "title must not exceed 100 characters");
+        assertSourceControlValidationMessage(sourceControlClient, "main", "x".repeat(101), "title", null, "head must not exceed 100 characters");
+        assertSourceControlValidationMessage(sourceControlClient, "x".repeat(101), "feature", "title", null, "base must not exceed 100 characters");
+        assertSourceControlValidationMessage(sourceControlClient, "main", "feature", "title", "x".repeat(513), "body must not exceed 512 characters");
+    }
+
+    @Test
+    void routerCreatesSourceControlPullRequestFromSpacedProviderName() throws Exception {
+        SourceControlScmApiClient sourceControlClient = new SourceControlScmApiClient(ScmProviderTestProperties.create());
+        ScmPrService sourceControlRouter = new ScmApiClientRouter(List.of(sourceControlClient));
+        server.createContext("/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls", exchange ->
+                respond(exchange, 201, """
+                        {"index": 114, "html_url": "http://127.0.0.1/sc/pulls/114"}
+                        """));
+        server.start();
+
+        PrResult result = sourceControlRouter.createOrFindPullRequest(
+                "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                "main",
+                "source control",
+                baseUrl(),
+                "secret",
+                "git-bot",
+                "feature/my-branch",
+                "My cool feature",
+                null
+        );
+
+        Assertions.assertEquals(114, result.number());
+    }
+
+    @Test
     void createPullRequestUsesBitbucketServerPayload() throws Exception {
         List<RequestCapture> requests = new ArrayList<>();
         server.createContext("/rest/api/1.0/projects/PRJ/repos/catalog/pull-requests", exchange -> {
@@ -321,6 +518,31 @@ class ScmApiClientTest {
         exchange.sendResponseHeaders(status, bytes.length);
         exchange.getResponseBody().write(bytes);
         exchange.close();
+    }
+
+    private void assertSourceControlValidationMessage(
+            SourceControlScmApiClient sourceControlClient,
+            String base,
+            String head,
+            String title,
+            String body,
+            String expectedMessage
+    ) {
+        ru.hgd.sdlc.domain.shared.ValidationException exception = Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> sourceControlClient.createOrFindPullRequest(
+                        "https://sc-ci.sber.ru/scm/DEVOPS/mcp-sourcecontrol.git",
+                        base,
+                        "source-control",
+                        baseUrl(),
+                        "secret",
+                        "git-bot",
+                        head,
+                        title,
+                        body
+                )
+        );
+        Assertions.assertEquals(expectedMessage, exception.getMessage());
     }
 
     private Map<String, String> parseQuery(String rawQuery) {
