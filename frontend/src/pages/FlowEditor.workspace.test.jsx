@@ -147,4 +147,11 @@ describe('FlowEditor workspace', () => {
 
     expect(screen.getByRole('button', { name: 'Add AI Executor' })).toBeDisabled();
   });
+
+  it('exposes the center editor as a named region instead of nesting main landmarks', () => {
+    useFlowEditorMock.mockReturnValue(createEditorState());
+    renderPage();
+
+    expect(screen.getByRole('region', { name: 'Flow canvas workspace' })).toBeInTheDocument();
+  });
 });

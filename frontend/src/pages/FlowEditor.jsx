@@ -261,9 +261,10 @@ export default function FlowEditor() {
           </aside>
         )}
 
-        <main
+        <section
           ref={canvasCardRef}
           className={`flow-editor-center-column flow-canvas-card-shell${isCanvasFullscreen ? ' is-fullscreen' : ''}`}
+          aria-label="Flow canvas workspace"
         >
           <Card className="flow-editor-center-card flow-canvas-card">
             <div className="flow-debugger-panel-head flow-editor-center-head">
@@ -472,7 +473,7 @@ export default function FlowEditor() {
               )}
             </div>
           </Card>
-        </main>
+        </section>
 
         {(isPanelVisible('inspector') || isPanelVisible('validation')) && (
           <aside className="flow-editor-right-column">
