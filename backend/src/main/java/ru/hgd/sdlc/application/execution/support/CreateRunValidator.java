@@ -103,11 +103,12 @@ public class CreateRunValidator {
         if (publishMode != RunPublishMode.PR) {
             return;
         }
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String scmApiBaseUrl = TextUtil.trimToNull(settings.scmApiBaseUrl());
-        String scmApiToken = TextUtil.trimToNull(settings.scmApiToken());
-        if (scmApiBaseUrl == null || scmApiBaseUrl.isBlank() || scmApiToken == null || scmApiToken.isBlank()) {
-            throw new ValidationException("publish_mode=pr is unavailable: configure scm_api_base_url and scm_api_token");
+        boolean prAvailable = settingsService.listAvailablePublishModes("run_launch").stream()
+                .anyMatch(option -> "pr".equals(option.code()) && option.enabled());
+        if (!prAvailable) {
+            throw new ValidationException(
+                    "publish_mode=pr is unavailable: configure API base URL and API token in Git Settings"
+            );
         }
     }
 

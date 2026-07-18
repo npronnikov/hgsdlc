@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.List;
 import java.util.UUID;
 
 class CreateRunValidatorTest {
@@ -73,5 +74,33 @@ class CreateRunValidatorTest {
                 null,
                 false
         )));
+    }
+
+    @Test
+    void validatePublishModeAvailabilityAllowsPrWhenEnabledBySettings() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.listAvailablePublishModes("run_launch")).thenReturn(List.of(
+                new SettingsService.PublishModeOption("branch", "Branch", true),
+                new SettingsService.PublishModeOption("pr", "PR", true)
+        ));
+        CreateRunValidator validator = new CreateRunValidator(settingsService);
+
+        Assertions.assertDoesNotThrow(() -> validator.validatePublishModeAvailability(RunPublishMode.PR));
+    }
+
+    @Test
+    void validatePublishModeAvailabilityRejectsPrWhenDisabledBySettings() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.listAvailablePublishModes("run_launch")).thenReturn(List.of(
+                new SettingsService.PublishModeOption("branch", "Branch", true),
+                new SettingsService.PublishModeOption("pr", "PR", false)
+        ));
+        CreateRunValidator validator = new CreateRunValidator(settingsService);
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> validator.validatePublishModeAvailability(RunPublishMode.PR)
+        );
+        Assertions.assertTrue(ex.getMessage().contains("Git Settings"));
     }
 }

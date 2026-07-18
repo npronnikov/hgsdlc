@@ -4,7 +4,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.ArrayList;
@@ -314,6 +316,29 @@ public class RuntimeSettingsAssembler {
     }
 
     private boolean isPrPublishModeAvailable() {
+        // Prefer credentials from linked catalog SCM provider or any configured SCM provider.
+        // Legacy catalog.scm.api_* keys remain as a fallback for older installs.
+        if (scmProviderConfigService != null) {
+            UUID catalogProviderId = parseUuidOrNull(
+                    systemSettingStore.findSetting(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY)
+                            .map(SystemSetting::getSettingValue)
+                            .orElse(null)
+            );
+            if (catalogProviderId != null) {
+                try {
+                    if (hasPrCredentials(scmProviderConfigService.getRequired(catalogProviderId))) {
+                        return true;
+                    }
+                } catch (NotFoundException ignored) {
+                    // Fall through to other checks.
+                }
+            }
+            if (scmProviderConfigService.list().stream().anyMatch(provider ->
+                    !normalizer.trimToEmpty(provider.apiBaseUrl()).isBlank() && provider.tokenMasked())) {
+                return true;
+            }
+        }
+
         String apiBaseUrl = normalizer.trimToEmpty(
                 systemSettingStore.findSetting(SettingsService.CATALOG_SCM_API_BASE_URL_KEY)
                         .map(SystemSetting::getSettingValue).orElse(""));
@@ -321,6 +346,26 @@ public class RuntimeSettingsAssembler {
                 systemSettingStore.findSetting(SettingsService.CATALOG_SCM_API_TOKEN_KEY)
                         .map(SystemSetting::getSettingValue).orElse(""));
         return !apiBaseUrl.isBlank() && !apiToken.isBlank();
+    }
+
+    private boolean hasPrCredentials(ScmProviderConfig provider) {
+        if (provider == null) {
+            return false;
+        }
+        return !normalizer.trimToEmpty(provider.getApiBaseUrl()).isBlank()
+                && !normalizer.trimToEmpty(provider.getApiToken()).isBlank();
+    }
+
+    private UUID parseUuidOrNull(String value) {
+        String normalized = normalizer.trimToEmpty(value);
+        if (normalized.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(normalized);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     private SettingsService.PublishModeOption option(RunPublishMode mode, boolean enabled) {
