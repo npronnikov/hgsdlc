@@ -118,6 +118,7 @@ docker-compose.override.yml
 
 # Worktrees (temporary)
 .claude/worktrees/
+.worktrees/
 
 # Memory can be kept or ignored depending on preference
 # .claude/memory/
