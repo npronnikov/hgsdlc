@@ -2169,13 +2169,16 @@ body {
 
 .flow-editor-left-column > .flow-workspace-panel:only-child,
 .flow-editor-right-column > .flow-workspace-panel:only-child,
-.flow-workspace-panel--library,
 .flow-workspace-panel--inspector {
   flex: 1 1 auto;
 }
 
+.flow-workspace-panel--library {
+  flex: 36 1 0;
+}
+
 .flow-workspace-panel--outline {
-  flex: 0 0 34%;
+  flex: 64 1 0;
 }
 
 .flow-workspace-panel--validation {
@@ -2549,6 +2552,32 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.node-inspector-tabs > .ant-tabs-nav {
+  margin: -4px 0 0;
+}
+
+.node-inspector-tabs .ant-tabs-tab {
+  padding-block: 8px;
+  font-size: var(--fs-13);
+}
+
+.node-inspector-tabs .ant-tabs-ink-bar {
+  background: var(--primary);
+}
+
+.node-inspector-tabs > .ant-tabs-content-holder {
+  display: none;
+}
+
+.node-inspector-tab-content[data-active-tab="context"]
+  > [data-inspector-tab-section]:not([data-inspector-tab-section="context"]),
+.node-inspector-tab-content[data-active-tab="config"]
+  > [data-inspector-tab-section]:not([data-inspector-tab-section="config"]),
+.node-inspector-tab-content[data-active-tab="instruction"]
+  > [data-inspector-tab-section]:not([data-inspector-tab-section="instruction"]) {
+  display: none;
 }
 
 .form-stack {
@@ -9986,7 +10015,12 @@ body {
     min-height: 420px;
   }
 
-  .flow-workspace-panel--outline,
+  .flow-workspace-panel--library,
+  .flow-workspace-panel--outline {
+    flex: 0 0 auto;
+    min-height: 180px;
+  }
+
   .flow-workspace-panel--validation {
     flex-basis: auto;
     min-height: 180px;

@@ -131,14 +131,14 @@ describe('FlowEditor workspace', () => {
     useFlowEditorMock.mockReturnValue(createEditorState());
     renderPage();
 
-    expect(screen.getByPlaceholderText('Filter node types…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add AI Executor' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Views/i }));
     fireEvent.click(await screen.findByText('Library'));
-    expect(screen.queryByPlaceholderText('Filter node types…')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add AI Executor' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Views/i }));
     fireEvent.click(await screen.findByText('Library'));
-    expect(screen.getByPlaceholderText('Filter node types…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add AI Executor' })).toBeInTheDocument();
   });
 
   it('disables node library actions when the flow is readonly', () => {

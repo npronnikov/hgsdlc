@@ -1,4 +1,5 @@
-import { Button, Card, Input, InputNumber, List, Select, Typography } from 'antd';
+import { useEffect, useState } from 'react';
+import { Button, Card, Input, InputNumber, List, Select, Tabs, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import Editor from '@monaco-editor/react';
 import { configureMonacoThemes } from '../../utils/monacoTheme.js';
@@ -75,6 +76,12 @@ export function NodeEditPanel({ editor }) {
     updateSelectedNode, renameSelectedNodeId,
     updateSelectedNodeList, addSelectedNodeListItem, removeSelectedNodeListItem,
   } = editor;
+  const [activeTab, setActiveTab] = useState('config');
+
+  useEffect(() => {
+    setActiveTab('config');
+  }, [selectedNode?.id]);
+
   const outputsAutoManaged = selectedNodeKind === 'human_input';
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
@@ -184,8 +191,22 @@ export function NodeEditPanel({ editor }) {
         <Title level={5} style={{ margin: 0 }}>Selected node</Title>
         {renderVersionSelector()}
       </div>
-      <div className="form-stack">
-        <div>
+      <Tabs
+        className="node-inspector-tabs"
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { key: 'context', label: 'Context' },
+          { key: 'config', label: 'Config' },
+          { key: 'instruction', label: 'Instruction' },
+        ]}
+      />
+      <div
+        className="form-stack node-inspector-tab-content"
+        data-testid="node-inspector-tab-content"
+        data-active-tab={activeTab}
+      >
+        <div data-inspector-tab-section="config">
           <Text className="muted">{requiredLabel('Node ID')}</Text>
           <div className="field-control">
             <Input
@@ -213,7 +234,7 @@ export function NodeEditPanel({ editor }) {
             />
           </div>
         </div>
-        <div>
+        <div data-inspector-tab-section="config">
           <Text className="muted">{requiredLabel('Name')}</Text>
           <div className="field-control">
             <Input
@@ -224,7 +245,7 @@ export function NodeEditPanel({ editor }) {
             />
           </div>
         </div>
-        <div>
+        <div data-inspector-tab-section="config">
           <Text className="muted">Description</Text>
           <div className="field-control">
             <Input.TextArea
@@ -236,7 +257,7 @@ export function NodeEditPanel({ editor }) {
             />
           </div>
         </div>
-        <div>
+        <div data-inspector-tab-section="config">
           <Text className="muted">{requiredLabel('Node type')}</Text>
           <div className="field-control">
             <Select
@@ -282,7 +303,7 @@ export function NodeEditPanel({ editor }) {
           </div>
         </div>
         {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && (
-          <div>
+          <div data-inspector-tab-section="config">
             <Text className="muted">Approve/Input role</Text>
             <div className="field-control">
               <Select
@@ -299,7 +320,7 @@ export function NodeEditPanel({ editor }) {
           </div>
         )}
         {showExecutionContextEditor && (
-            <div className="flow-section">
+            <div className="flow-section" data-inspector-tab-section="context">
               <Title level={5}>Execution context</Title>
               <Text className="muted">Node input data</Text>
               {executionContextAutoManaged && (
@@ -415,7 +436,7 @@ export function NodeEditPanel({ editor }) {
 
         {selectedNodeKind === 'ai' && (
           <>
-            <div>
+            <div data-inspector-tab-section="instruction">
               <Text className="muted">Instruction</Text>
               <div className="field-control">
                 <Input.TextArea
@@ -427,7 +448,7 @@ export function NodeEditPanel({ editor }) {
                 />
               </div>
             </div>
-            <div>
+            <div data-inspector-tab-section="config">
               <Text className="muted">Model (optional)</Text>
               <div className="field-control">
                 <Input
@@ -439,7 +460,7 @@ export function NodeEditPanel({ editor }) {
               </div>
             </div>
             {SHOW_AI_RESPONSE_SCHEMA_EDITOR && (
-              <div>
+              <div data-inspector-tab-section="config">
                 <Text className="muted">Response schema (optional, JSON)</Text>
                 <div className="field-control schema-editor-wrap">
                   <Editor
@@ -471,7 +492,7 @@ export function NodeEditPanel({ editor }) {
         )}
 
         {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && (
-          <div>
+          <div data-inspector-tab-section="instruction">
             <Text className="muted">Instruction for gate</Text>
             <div className="field-control">
               <Input.TextArea
@@ -486,7 +507,7 @@ export function NodeEditPanel({ editor }) {
         )}
 
         {selectedNodeKind === 'command' && (
-          <div className="flow-section">
+          <div className="flow-section" data-inspector-tab-section="instruction">
               <Text className="muted">Bash commands</Text>
               <div className="field-control">
                 <Input.TextArea
@@ -501,8 +522,14 @@ export function NodeEditPanel({ editor }) {
             </div>
         )}
 
+        {selectedNodeKind === 'terminal' && (
+          <div className="flow-panel-empty" data-inspector-tab-section="instruction">
+            This node type has no instruction.
+          </div>
+        )}
+
         {selectedNodeKind !== 'terminal' && (
-          <div className="flow-section">
+          <div className="flow-section" data-inspector-tab-section="context">
               <Title level={5}>Expected outputs</Title>
               <Text className="muted">Generated artifacts</Text>
               {outputsAutoManaged && (
@@ -619,7 +646,7 @@ export function NodeEditPanel({ editor }) {
         )}
 
         {selectedNodeKind === 'ai' && (
-          <div className="flow-section">
+          <div className="flow-section" data-inspector-tab-section="config">
             <Title level={5}>Retry policy</Title>
             <Text className="muted">Auto-retry on selected errors</Text>
             <div className="field-control" style={{ marginTop: 8 }}>
@@ -686,7 +713,7 @@ export function NodeEditPanel({ editor }) {
         )}
 
         {selectedNodeKind !== 'terminal' && (
-            <div className="flow-section">
+            <div className="flow-section" data-inspector-tab-section="config">
               <Title level={5}>Transitions</Title>
               {selectedNodeKind === 'ai' && (
                 <div className="transition-block">
@@ -975,7 +1002,7 @@ export function NodeEditPanel({ editor }) {
         )}
 
         {selectedNodeKind === 'ai' && (
-          <div className="flow-section linked-block">
+          <div className="flow-section linked-block" data-inspector-tab-section="config">
             <div className="linked-header">
               <Title level={5}>Linked skills</Title>
               <Text className="muted">AI only</Text>
@@ -1014,7 +1041,7 @@ export function NodeEditPanel({ editor }) {
           </div>
         )}
         {selectedNodeKind === 'ai' && (
-          <div className="flow-section linked-block">
+          <div className="flow-section linked-block" data-inspector-tab-section="config">
             <div className="linked-header">
               <Title level={5}>Linked subagents</Title>
               <Text className="muted">AI only</Text>

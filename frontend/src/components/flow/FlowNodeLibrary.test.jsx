@@ -3,17 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { FlowNodeLibrary } from './FlowNodeLibrary.jsx';
 
 describe('FlowNodeLibrary', () => {
-  it('filters node types and adds the selected type', () => {
+  it('shows the fixed node catalog without a filter and adds the selected type', () => {
     const onAddNode = vi.fn();
     render(<FlowNodeLibrary disabled={false} onAddNode={onAddNode} />);
 
     expect(screen.getAllByRole('button', { name: /add/i })).toHaveLength(5);
-    fireEvent.change(screen.getByPlaceholderText('Filter node types…'), {
-      target: { value: 'approval' },
-    });
-
+    expect(screen.queryByPlaceholderText('Filter node types…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add AI Executor' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add Human Approval Gate' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add AI Executor' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Human Approval Gate' }));
     expect(onAddNode).toHaveBeenCalledWith('human_approval');
