@@ -59,9 +59,11 @@ A compact filter input matches node labels case-insensitively. Selecting an item
 
 In read-only mode, the library stays visible for orientation but add actions are disabled and communicate their disabled state using existing Ant Design behavior. Drag-and-drop from the library is explicitly out of scope.
 
+On desktop, Node Library uses 36% of the available left-column height and scrolls internally when its content does not fit. This keeps node creation readily available without allowing the library to dominate the column.
+
 ### Outline
 
-Outline lists nodes in the current editor order and shows the node ID plus a compact type cue. Clicking an item selects the same node on the React Flow canvas and opens it in the inspector. Canvas selection updates the active outline item. The list scrolls independently and exposes the current node count.
+Outline occupies the remaining 64% of the desktop left-column height. It lists nodes in the current editor order and shows the node ID plus a compact type cue. Clicking an item selects the same node on the React Flow canvas and opens it in the inspector. Canvas selection updates the active outline item. The list scrolls independently and exposes the current node count. At the narrow breakpoint, both panels return to content-driven sizing with their existing minimum heights.
 
 ## Center panel
 
