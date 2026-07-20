@@ -679,7 +679,9 @@ body {
 
 .app-version-content {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 20px;
+  max-height: min(72vh, 680px);
 }
 
 .app-version-summary {
@@ -732,7 +734,9 @@ body {
 }
 
 .app-version-release-notes {
+  min-height: 0;
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -741,13 +745,17 @@ body {
 }
 
 .app-version-markdown {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
   color: var(--text-secondary);
   line-height: 1.55;
 }
 
 .app-version-markdown h2,
 .app-version-markdown h3 {
-  margin: 0 0 10px;
+  margin: 14px 0 12px;
   color: var(--text);
   font-size: var(--fs-16);
   line-height: 1.3;
