@@ -2214,14 +2214,20 @@ body {
   flex-direction: column;
 }
 
+.flow-workspace-panel--library .flow-workspace-panel-body {
+  overflow: hidden;
+}
+
 .flow-workspace-collapse {
   flex: 1 1 auto;
+  height: 100%;
   min-height: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .flow-workspace-collapse > .ant-collapse-item {
@@ -2253,6 +2259,8 @@ body {
 
 .flow-workspace-collapse > .ant-collapse-item-active > .ant-collapse-content {
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
 }
 
@@ -2261,14 +2269,21 @@ body {
   flex: 1 1 auto;
 }
 
+.flow-workspace-collapse > .ant-collapse-item-active > .ant-collapse-content > .ant-collapse-content-box {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
 .flow-workspace-panel--library .flow-workspace-collapse > .ant-collapse-item-active {
   flex: 1 1 auto;
 }
 
 .flow-workspace-panel--library .flow-meta-panel {
-  height: 100%;
+  height: auto;
   min-height: 0;
-  overflow: auto;
+  overflow: visible;
 }
 
 .flow-workspace-panel--inspector .flow-workspace-panel-body > .flow-panel-card {
@@ -2412,14 +2427,51 @@ body {
   flex-direction: column;
 }
 
-.flow-version-item:disabled {
+.flow-version-item.is-disabled {
   color: var(--control-disabled-text);
   cursor: not-allowed;
   opacity: 0.72;
 }
 
-.flow-version-item:disabled:hover {
+.flow-version-item.is-disabled:hover {
   background: transparent;
+}
+
+.flow-version-item {
+  gap: 6px;
+}
+
+.flow-version-select-btn {
+  appearance: none;
+  min-width: 0;
+  flex: 1 1 auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flow-version-select-btn:disabled {
+  cursor: not-allowed;
+}
+
+.flow-version-select-btn .flow-outline-copy {
+  min-width: 0;
+}
+
+.flow-version-delete-btn {
+  flex: 0 0 auto;
+}
+
+.flow-version-delete-btn.ant-btn-sm {
+  width: 28px;
+  height: 28px;
 }
 
 .flow-node-library-list {

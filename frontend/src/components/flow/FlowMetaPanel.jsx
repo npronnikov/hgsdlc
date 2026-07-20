@@ -1,4 +1,5 @@
-import { Input, Select, Switch, Typography } from 'antd';
+import { Button, Input, Select, Switch, Typography } from 'antd';
+import { DeleteOutlined } from '@ant-design/icons';
 
 const { Text } = Typography;
 
@@ -25,6 +26,10 @@ const scopeOptions = [
 ];
 
 const requiredLabel = (label) => `${label} *`;
+const formatVersionScope = (scope) => (scope === 'team' ? 'team' : 'org');
+const formatVersionStatus = (version) => String(version.publicationStatus || version.status || 'unknown')
+  .replaceAll('_', ' ')
+  .toLowerCase();
 
 function FlowMetaGroup({ title, description, children }) {
   return (
@@ -41,7 +46,7 @@ function FlowMetaGroup({ title, description, children }) {
 export function FlowVersionPanel({ editor }) {
   const {
     flowMeta, versionOptions = [],
-    flowVersion, handleVersionSelect, isEditing,
+    flowVersion, handleVersionSelect, isEditing, canDeleteDraft, deleteCurrentDraft,
   } = editor;
 
   if (!flowMeta.flowId) {
@@ -65,22 +70,41 @@ export function FlowVersionPanel({ editor }) {
           {versionOptions.map((version) => {
             const active = version.value === flowVersion;
             const status = String(version.status || '').toLowerCase();
+            const scopeLabel = formatVersionScope(version.scope);
+            const statusLabel = formatVersionStatus(version);
+            const canDeleteVersion = active && status === 'draft' && canDeleteDraft && !isEditing;
             return (
-              <button
+              <div
                 key={version.value}
-                type="button"
-                className={`flow-outline-item flow-version-item${active ? ' is-active' : ''}`}
-                aria-label={`Select version ${version.value}`}
+                className={`flow-outline-item flow-version-item${active ? ' is-active' : ''}${isEditing ? ' is-disabled' : ''}`}
                 aria-current={active ? 'true' : undefined}
-                disabled={isEditing}
-                onClick={() => handleVersionSelect(version.value)}
               >
-                <span className={`flow-outline-kind version-${status || 'unknown'}`} />
-                <span className="flow-outline-copy">
-                  <span className="flow-outline-title">v{version.value}</span>
-                  <span className="flow-outline-id mono">{version.label || status || 'unknown'}</span>
-                </span>
-              </button>
+                <button
+                  type="button"
+                  className="flow-version-select-btn"
+                  aria-label={`Select version ${version.value}`}
+                  disabled={isEditing}
+                  onClick={() => handleVersionSelect(version.value)}
+                >
+                  <span className={`flow-outline-kind version-${status || 'unknown'}`} />
+                  <span className="flow-outline-copy">
+                    <span className="flow-outline-title">version {version.value}</span>
+                    <span className="flow-outline-id mono">{scopeLabel} &middot; {statusLabel}</span>
+                  </span>
+                </button>
+                {canDeleteVersion && (
+                  <Button
+                    danger
+                    type="text"
+                    size="small"
+                    className="flow-version-delete-btn"
+                    icon={<DeleteOutlined />}
+                    title={`Delete draft v${version.value}`}
+                    aria-label={`Delete draft v${version.value}`}
+                    onClick={deleteCurrentDraft}
+                  />
+                )}
+              </div>
             );
           })}
         </div>

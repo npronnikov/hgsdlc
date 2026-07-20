@@ -562,6 +562,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         label: `v${item.version} · ${formatStatusLabel(item.status)}`,
         value: item.version,
         status: item.status,
+        publicationStatus: item.publication_status,
         scope: item.scope || 'organization',
         flowId: item.flow_id,
         resourceVersion: item.resource_version,

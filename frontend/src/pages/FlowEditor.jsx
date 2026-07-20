@@ -94,15 +94,15 @@ export default function FlowEditor() {
     publishVariant, setPublishVariant,
     graphDirection, setGraphDirection,
     publishLabel, releaseLabel,
-    flowVersion, flowVersionLabel,
+    flowVersionLabel,
     validationErrors,
     monacoTheme,
-    canEditCurrentDraft, canDeleteDraft,
+    canEditCurrentDraft,
     canManageCatalog,
     nextDraftVersion, currentStatus,
     getRouteOptions, applyConnection, removeConnection,
     addNode, removeNodeById,
-    saveFlow, openPublishDialog, deleteCurrentDraft, confirmPublish,
+    saveFlow, openPublishDialog, confirmPublish,
     startDraftFromPublished,
     beginEditDraft,
     importFlowYaml,
@@ -112,17 +112,14 @@ export default function FlowEditor() {
   const [visiblePanels, setVisiblePanels] = useState(PANEL_OPTIONS.map(({ key }) => key));
   const [problemsExpanded, setProblemsExpanded] = useState(false);
   const canvasCardRef = useRef(null);
+  const yamlShortcutStateRef = useRef({
+    showYaml: false,
+    isEditing: false,
+    isReadOnly: true,
+    importFlowYaml: null,
+  });
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const normalizedCurrentStatus = String(currentStatus || '').toLowerCase();
-  const workspaceTitle = isCreateMode ? 'New flow' : (flowMeta.title || flowMeta.flowId || 'Flow');
-  const workspaceIdentity = isCreateMode
-    ? 'Create mode'
-    : `${flowMeta.flowId || 'flow'}@${flowVersion || flowVersionLabel}`;
-  const workspaceStatus = isCreateMode
-    ? 'Unsaved draft'
-    : isEditing
-      ? 'Editing draft'
-      : String(currentStatus || 'draft');
   const problemCount = validationErrors.length;
   const problemsLabel = `${problemCount} ${problemCount === 1 ? 'problem' : 'problems'}`;
   const canShowDebugRun = debugFlowTarget
@@ -161,6 +158,25 @@ export default function FlowEditor() {
     setContextMenu(null);
   };
 
+  const handleApplyYaml = (value = yamlEditorValue) => {
+    if (!showYaml || !isEditing || isReadOnly) {
+      return;
+    }
+    importFlowYaml(value);
+  };
+
+  const handleYamlEditorMount = (monacoEditor, monaco) => {
+    monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+      const nextValue = monacoEditor.getValue();
+      const shortcutState = yamlShortcutStateRef.current;
+      setYamlEditorValue(nextValue);
+      if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
+        return;
+      }
+      shortcutState.importFlowYaml?.(nextValue);
+    });
+  };
+
   useEffect(() => {
     if (showYaml) {
       const viewYaml = isEditing
@@ -170,18 +186,20 @@ export default function FlowEditor() {
     }
   }, [showYaml, isEditing, rawFlowYaml]);
 
+  useEffect(() => {
+    yamlShortcutStateRef.current = {
+      showYaml,
+      isEditing,
+      isReadOnly,
+      importFlowYaml,
+    };
+  }, [showYaml, isEditing, isReadOnly, importFlowYaml]);
+
 
   return (
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
-          <div className="flow-command-context" aria-label="Flow workspace context">
-            <span className="flow-command-title">{workspaceTitle}</span>
-            <span className="flow-command-id mono">{workspaceIdentity}</span>
-            <span className={`flow-command-status status-${normalizedCurrentStatus || 'draft'}`}>
-              {workspaceStatus}
-            </span>
-          </div>
           <Space>
             {canManageCatalog && !isEditing && (
               currentStatus === 'draft' ? (
@@ -204,11 +222,6 @@ export default function FlowEditor() {
                   ) : (
                     <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
                       Request publication
-                    </Button>
-                  )}
-                  {canDeleteDraft && (
-                    <Button danger type="default" onClick={deleteCurrentDraft}>
-                      Delete draft
                     </Button>
                   )}
                 </>
@@ -315,7 +328,7 @@ export default function FlowEditor() {
                   <Button
                     size="small"
                     type="primary"
-                    onClick={() => importFlowYaml(yamlEditorValue)}
+                    onClick={() => handleApplyYaml()}
                   >
                     Apply YAML
                   </Button>
@@ -357,6 +370,7 @@ export default function FlowEditor() {
                   height="100%"
                   language="yaml"
                   beforeMount={configureMonacoThemes}
+                  onMount={handleYamlEditorMount}
                   theme={monacoTheme}
                   value={yamlEditorValue}
                   onChange={(value) => setYamlEditorValue(value ?? '')}
