@@ -69,6 +69,10 @@ class ScmApiClientRoutingTest {
                     new PrCoordinates("DEVOPS", "mcp-sourcecontrol", 107),
                     prService.parsePrUrl("https://sc-ci.sber.ru/sc/api/v3/repos/167df516-b484-48d5-ac64-d8645d456db9/DEVOPS/mcp-sourcecontrol/pulls/107")
             );
+            Assertions.assertEquals(
+                    new PrCoordinates("UPF-SOURCE", "catalog", 2),
+                    prService.parsePrUrl("https://sc-ci.sber.ru/sc/UPF-SOURCE/catalog/pulls/2")
+            );
         }
     }
 

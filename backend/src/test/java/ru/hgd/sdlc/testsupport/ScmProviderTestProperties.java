@@ -40,8 +40,8 @@ public final class ScmProviderTestProperties {
         providers.put("source-control", provider(
                 false,
                 "https://sc-ci.sber.ru",
-                "^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\\d+)$",
-                "^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\\d+)$"
+                "^/sc/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\\d+)$",
+                "^/sc/api/v3/repos/[^/]+/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\\d+)$"
         ));
         properties.setProviders(providers);
         return properties;

@@ -92,9 +92,9 @@ public class SourceControlScmApiClient implements ScmApiClient {
     @Override
     public PrCoordinates pullRequestCoordinates(Matcher matcher, String path) {
         return new PrCoordinates(
-                matcher.group(2),
-                matcher.group(3),
-                Integer.parseInt(matcher.group(4))
+                matcher.group("owner"),
+                matcher.group("repo"),
+                Integer.parseInt(matcher.group("number"))
         );
     }
 
