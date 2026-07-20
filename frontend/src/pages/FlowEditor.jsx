@@ -52,6 +52,7 @@ const YAML_VIEW_OPTIONS = {
   tabSize: 2,
   insertSpaces: true,
 };
+const YAML_AUTO_APPLY_DELAY_MS = 900;
 
 function FlowWorkspacePanel({ title, onHide, className = '', children }) {
   return (
@@ -114,6 +115,9 @@ export default function FlowEditor() {
   const [visiblePanels, setVisiblePanels] = useState(PANEL_OPTIONS.map(({ key }) => key));
   const [problemsExpanded, setProblemsExpanded] = useState(false);
   const canvasCardRef = useRef(null);
+  const yamlAutoApplyTimerRef = useRef(null);
+  const yamlDirtyRef = useRef(false);
+  const yamlAppliedFromEditorRef = useRef(false);
   const yamlShortcutStateRef = useRef({
     showYaml: false,
     isEditing: false,
@@ -161,11 +165,52 @@ export default function FlowEditor() {
     setContextMenu(null);
   };
 
+  const clearYamlAutoApplyTimer = () => {
+    if (yamlAutoApplyTimerRef.current) {
+      clearTimeout(yamlAutoApplyTimerRef.current);
+      yamlAutoApplyTimerRef.current = null;
+    }
+  };
+
+  const applyYamlEditorValue = (value, { silent = false } = {}) => {
+    const shortcutState = yamlShortcutStateRef.current;
+    if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
+      return false;
+    }
+    const ok = shortcutState.importFlowYaml?.(value, {
+      silent,
+      preserveSelectedNodeId: true,
+    });
+    if (ok) {
+      yamlDirtyRef.current = false;
+      yamlAppliedFromEditorRef.current = true;
+    }
+    return !!ok;
+  };
+
   const handleApplyYaml = (value = yamlEditorValue) => {
-    if (!showYaml || !isEditing || isReadOnly) {
+    clearYamlAutoApplyTimer();
+    applyYamlEditorValue(value, { silent: false });
+  };
+
+  const scheduleYamlAutoApply = (value) => {
+    clearYamlAutoApplyTimer();
+    const shortcutState = yamlShortcutStateRef.current;
+    if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
       return;
     }
-    importFlowYaml(value);
+    yamlAutoApplyTimerRef.current = setTimeout(() => {
+      yamlAutoApplyTimerRef.current = null;
+      applyYamlEditorValue(value, { silent: true });
+    }, YAML_AUTO_APPLY_DELAY_MS);
+  };
+
+  const handleYamlEditorChange = (value) => {
+    const nextValue = value ?? '';
+    yamlDirtyRef.current = true;
+    yamlAppliedFromEditorRef.current = false;
+    setYamlEditorValue(nextValue);
+    scheduleYamlAutoApply(nextValue);
   };
 
   const handleCancelEditing = () => {
@@ -184,12 +229,8 @@ export default function FlowEditor() {
   const handleYamlEditorMount = (monacoEditor, monaco) => {
     monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       const nextValue = monacoEditor.getValue();
-      const shortcutState = yamlShortcutStateRef.current;
       setYamlEditorValue(nextValue);
-      if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
-        return;
-      }
-      shortcutState.importFlowYaml?.(nextValue);
+      handleApplyYaml(nextValue);
     });
     monacoEditor.onDidChangeCursorPosition((event) => {
       const model = monacoEditor.getModel();
@@ -212,9 +253,23 @@ export default function FlowEditor() {
       const viewYaml = isEditing
         ? editor.buildFlowYaml()
         : (rawFlowYaml || editor.buildFlowYaml());
-      setYamlEditorValue(viewYaml);
+      if (yamlDirtyRef.current) {
+        return;
+      }
+      if (yamlAppliedFromEditorRef.current) {
+        yamlAppliedFromEditorRef.current = false;
+        return;
+      }
+      setYamlEditorValue((current) => (current === viewYaml ? current : viewYaml));
     }
-  }, [showYaml, isEditing, rawFlowYaml]);
+  }, [showYaml, isEditing, rawFlowYaml, nodes, flowMeta]);
+
+  useEffect(() => () => {
+    if (yamlAutoApplyTimerRef.current) {
+      clearTimeout(yamlAutoApplyTimerRef.current);
+      yamlAutoApplyTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     yamlShortcutStateRef.current = {
@@ -407,7 +462,7 @@ export default function FlowEditor() {
                   onMount={handleYamlEditorMount}
                   theme={monacoTheme}
                   value={yamlEditorValue}
-                  onChange={(value) => setYamlEditorValue(value ?? '')}
+                  onChange={handleYamlEditorChange}
                   options={{ ...YAML_VIEW_OPTIONS, readOnly: isReadOnly }}
                 />
               ) : (

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Modal } from 'antd';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -125,6 +125,7 @@ describe('FlowEditor workspace', () => {
   beforeEach(() => {
     useFlowEditorMock.mockReset();
     monacoEditorMounts.length = 0;
+    vi.useRealTimers();
   });
 
   it('shows create-mode editing actions and canvas identity', () => {
@@ -296,6 +297,138 @@ describe('FlowEditor workspace', () => {
 
     expect(editor.setSelectedNodeId).not.toHaveBeenCalledWith('draft-only');
     expect(editor.setContextMenu).not.toHaveBeenCalled();
+  });
+
+  it('auto-applies YAML after editing pauses', () => {
+    vi.useFakeTimers();
+    const initialYaml = [
+      'id: my-flow',
+      'nodes:',
+      '  - id: analyze',
+      '    title: Analyze request',
+      '',
+    ].join('\n');
+    const changedYaml = initialYaml.replace('Analyze request', 'Analyze changed request');
+    const editor = createEditorState({
+      showYaml: true,
+      isEditing: true,
+      rawFlowYaml: initialYaml,
+      buildFlowYaml: vi.fn(() => initialYaml),
+      importFlowYaml: vi.fn(() => true),
+    });
+    useFlowEditorMock.mockReturnValue(editor);
+    renderPage();
+
+    act(() => {
+      monacoEditorMounts.at(-1).onChange(changedYaml);
+      vi.advanceTimersByTime(899);
+    });
+
+    expect(editor.importFlowYaml).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+
+    expect(editor.importFlowYaml).toHaveBeenCalledWith(changedYaml, {
+      silent: true,
+      preserveSelectedNodeId: true,
+    });
+  });
+
+  it('keeps the YAML editor value stable after auto-apply from YAML', () => {
+    vi.useFakeTimers();
+    const initialYaml = [
+      'id: my-flow',
+      'nodes:',
+      '  - id: analyze',
+      '    title: Analyze request',
+      '',
+    ].join('\n');
+    const changedYaml = initialYaml.replace('Analyze request', 'Analyze changed request');
+    const normalizedYaml = `${changedYaml.trim()}\nproduced_artifacts: []\n`;
+    const editor = createEditorState({
+      showYaml: true,
+      isEditing: true,
+      rawFlowYaml: initialYaml,
+      buildFlowYaml: vi.fn(() => initialYaml),
+      importFlowYaml: vi.fn(() => true),
+    });
+    useFlowEditorMock.mockReturnValue(editor);
+    const { rerender } = renderPage();
+
+    act(() => {
+      monacoEditorMounts.at(-1).onChange(changedYaml);
+      vi.advanceTimersByTime(900);
+    });
+
+    useFlowEditorMock.mockReturnValue(createEditorState({
+      showYaml: true,
+      isEditing: true,
+      rawFlowYaml: changedYaml,
+      nodes: [
+        {
+          ...FLOW_NODES[0],
+          data: { ...FLOW_NODES[0].data, title: 'Analyze changed request' },
+        },
+        FLOW_NODES[1],
+      ],
+      buildFlowYaml: vi.fn(() => normalizedYaml),
+      importFlowYaml: vi.fn(() => true),
+    }));
+    rerender(
+      <MemoryRouter initialEntries={['/flows/my-flow']}>
+        <Routes>
+          <Route path="/flows/:flowId" element={<FlowEditor />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(monacoEditorMounts.at(-1).value).toBe(changedYaml);
+  });
+
+  it('refreshes YAML from editor state after inspector changes', () => {
+    const initialYaml = [
+      'id: my-flow',
+      'nodes:',
+      '  - id: analyze',
+      '    title: Analyze request',
+      '',
+    ].join('\n');
+    const inspectorYaml = initialYaml.replace('Analyze request', 'Inspector changed request');
+    const initialEditor = createEditorState({
+      showYaml: true,
+      isEditing: true,
+      rawFlowYaml: initialYaml,
+      buildFlowYaml: vi.fn(() => initialYaml),
+    });
+    useFlowEditorMock.mockReturnValue(initialEditor);
+    const { rerender } = renderPage();
+
+    expect(monacoEditorMounts.at(-1).value).toBe(initialYaml);
+
+    useFlowEditorMock.mockReturnValue(createEditorState({
+      showYaml: true,
+      isEditing: true,
+      rawFlowYaml: initialYaml,
+      nodes: [
+        {
+          ...FLOW_NODES[0],
+          data: { ...FLOW_NODES[0].data, title: 'Inspector changed request' },
+        },
+        FLOW_NODES[1],
+      ],
+      buildFlowYaml: vi.fn(() => inspectorYaml),
+    }));
+    rerender(
+      <MemoryRouter initialEntries={['/flows/my-flow']}>
+        <Routes>
+          <Route path="/flows/:flowId" element={<FlowEditor />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(monacoEditorMounts.at(-1).value).toBe(inspectorYaml);
   });
 
   it('uses Views to hide and restore the unified Flow panel', async () => {

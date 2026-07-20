@@ -1254,26 +1254,29 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }
   };
 
-  const importFlowYaml = (yamlString) => {
+  const importFlowYaml = (yamlString, options = {}) => {
+    const { silent = false, preserveSelectedNodeId = false } = options;
+    const failImport = (errorMessage) => {
+      if (!silent) {
+        message.error(errorMessage);
+      }
+      return false;
+    };
     let result;
     try {
       result = parseFlowYamlWithMeta(yamlString, graphDirection);
     } catch (err) {
-      message.error(`YAML parse error: ${err.message}`);
-      return false;
+      return failImport(`YAML parse error: ${err.message}`);
     }
     if (!result) {
-      message.error('Invalid YAML: expected a mapping at the root');
-      return false;
+      return failImport('Invalid YAML: expected a mapping at the root');
     }
     const { meta: parsed, nodes: importedNodes } = result;
     if (!Array.isArray(parsed.nodes) || parsed.nodes.length === 0) {
-      message.error('Invalid flow YAML: "nodes" array is missing or empty');
-      return false;
+      return failImport('Invalid flow YAML: "nodes" array is missing or empty');
     }
     if (importedNodes.length === 0) {
-      message.error('Failed to parse nodes from YAML');
-      return false;
+      return failImport('Failed to parse nodes from YAML');
     }
 
     setFlowMeta((prev) => ({
@@ -1296,10 +1299,17 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         : prev.responseSchema,
     }));
     setNodes(importedNodes);
-    setSelectedNodeId(importedNodes[0]?.id ?? null);
+    setSelectedNodeId((currentSelectedNodeId) => {
+      if (preserveSelectedNodeId && importedNodes.some((node) => node.id === currentSelectedNodeId)) {
+        return currentSelectedNodeId;
+      }
+      return importedNodes[0]?.id ?? null;
+    });
     setRawFlowYaml(yamlString);
 
-    message.success(`Imported ${importedNodes.length} nodes from YAML`);
+    if (!silent) {
+      message.success(`Imported ${importedNodes.length} nodes from YAML`);
+    }
     return true;
   };
 
