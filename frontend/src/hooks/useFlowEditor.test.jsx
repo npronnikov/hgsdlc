@@ -113,6 +113,10 @@ describe('useFlowEditor', () => {
     expect(result.current.currentStatus).toBe('draft');
     expect(result.current.isEditing).toBe(true);
     expect(result.current.flowMeta.forkedFrom).toBe('my-flow@1.0');
+    expect(result.current.versionOptions).toEqual([
+      expect.objectContaining({ value: '1.0', status: 'published' }),
+      expect.objectContaining({ value: '1.1', status: 'draft', scope: 'organization' }),
+    ]);
   });
 
   it('round-trips the multirepository flow flag into generated YAML', async () => {
@@ -126,6 +130,200 @@ describe('useFlowEditor', () => {
 
     const outputYaml = result.current.buildFlowYaml();
     expect(outputYaml).toContain('multirepository: true');
+  });
+
+  it('reloads the saved draft when cancelling editing', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/skills' || path === '/subagents') {
+        return [];
+      }
+      if (path === '/flows/my-flow') {
+        return {
+          flow_id: 'my-flow',
+          title: 'Saved Draft',
+          description: 'Saved draft description',
+          status: 'draft',
+          version: '1.1',
+          resource_version: 9,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          canonical_name: 'my-flow@1.1',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          flow_kind: '',
+          risk_level: '',
+          scope: 'organization',
+          forked_from: 'my-flow@1.0',
+          lifecycle_status: 'active',
+          publication_status: 'draft',
+          flow_yaml: FLOW_YAML.replace('version: "1.0"', 'version: "1.1"'),
+        };
+      }
+      if (path === '/flows/my-flow/versions') {
+        return [
+          {
+            flow_id: 'my-flow',
+            version: '1.0',
+            status: 'published',
+            scope: 'organization',
+            resource_version: 7,
+          },
+          {
+            flow_id: 'my-flow',
+            version: '1.1',
+            status: 'draft',
+            scope: 'organization',
+            resource_version: 9,
+          },
+        ];
+      }
+      if (path === '/flows/my-flow/versions/1.1') {
+        return {
+          flow_id: 'my-flow',
+          title: 'Saved Draft',
+          description: 'Saved draft description',
+          status: 'draft',
+          version: '1.1',
+          resource_version: 9,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          canonical_name: 'my-flow@1.1',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          flow_kind: '',
+          risk_level: '',
+          scope: 'organization',
+          forked_from: 'my-flow@1.0',
+          lifecycle_status: 'active',
+          publication_status: 'draft',
+          flow_yaml: FLOW_YAML.replace('version: "1.0"', 'version: "1.1"'),
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.flowVersion).toBe('1.1'));
+
+    act(() => {
+      result.current.updateFlowMeta({ title: 'Unsaved title' });
+    });
+    expect(result.current.flowMeta.title).toBe('Unsaved title');
+
+    await act(async () => {
+      await result.current.cancelEdit();
+    });
+
+    expect(apiRequest).toHaveBeenCalledWith('/flows/my-flow/versions/1.1');
+    expect(result.current.flowMeta.title).toBe('Saved Draft');
+    expect(result.current.isEditing).toBe(false);
+  });
+
+  it('opens an existing draft instead of editing from a published version state', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/skills' || path === '/subagents') {
+        return [];
+      }
+      if (path === '/flows/my-flow') {
+        return {
+          flow_id: 'my-flow',
+          title: 'Published Flow',
+          description: 'Published description',
+          status: 'published',
+          version: '1.0',
+          resource_version: 7,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          canonical_name: 'my-flow@1.0',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          flow_kind: '',
+          risk_level: '',
+          scope: 'team',
+          forked_from: '',
+          lifecycle_status: 'active',
+          publication_status: 'published',
+          flow_yaml: FLOW_YAML,
+        };
+      }
+      if (path === '/flows/my-flow/versions') {
+        return [
+          {
+            flow_id: 'my-flow',
+            version: '1.1',
+            status: 'draft',
+            publication_status: 'draft',
+            scope: 'organization',
+            resource_version: 9,
+          },
+          {
+            flow_id: 'my-flow',
+            version: '1.0',
+            status: 'published',
+            publication_status: 'published',
+            scope: 'team',
+            resource_version: 7,
+          },
+        ];
+      }
+      if (path === '/flows/my-flow/versions/1.1') {
+        return {
+          flow_id: 'my-flow',
+          title: 'Existing Draft',
+          description: 'Existing draft description',
+          status: 'draft',
+          version: '1.1',
+          resource_version: 9,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          canonical_name: 'my-flow@1.1',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          flow_kind: '',
+          risk_level: '',
+          scope: 'organization',
+          forked_from: 'my-flow@1.0',
+          lifecycle_status: 'active',
+          publication_status: 'draft',
+          flow_yaml: FLOW_YAML.replace('version: "1.0"', 'version: "1.1"'),
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.flowMeta.publicationStatus).toBe('published'));
+    await waitFor(() => expect(result.current.draftForMajor?.value).toBe('1.1'));
+
+    await act(async () => {
+      await result.current.startDraftFromPublished();
+    });
+
+    expect(apiRequest).toHaveBeenCalledWith('/flows/my-flow/versions/1.1');
+    expect(result.current.flowVersion).toBe('1.1');
+    expect(result.current.flowMeta.title).toBe('Existing Draft');
+    expect(result.current.flowMeta.publicationStatus).toBe('draft');
+    expect(result.current.canEditCurrentDraft).toBe(true);
   });
 
   it('preserves max_loop_count on a cyclic on_success transition across editor round-trip', async () => {

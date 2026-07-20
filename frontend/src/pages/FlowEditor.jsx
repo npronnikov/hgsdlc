@@ -23,6 +23,7 @@ import { FlowOutline } from '../components/flow/FlowOutline.jsx';
 import { useFlowEditor } from '../hooks/useFlowEditor.js';
 import { useFullscreen } from '../hooks/useFullscreen.js';
 import { configureMonacoThemes } from '../utils/monacoTheme.js';
+import { findFlowYamlNodeIdAtOffset } from '../utils/flowSerializer.js';
 
 const { Text } = Typography;
 
@@ -99,12 +100,13 @@ export default function FlowEditor() {
     monacoTheme,
     canEditCurrentDraft,
     canManageCatalog,
-    nextDraftVersion, currentStatus,
+    nextDraftVersion, currentStatus, draftForMajor,
     getRouteOptions, applyConnection, removeConnection,
     addNode, removeNodeById,
     saveFlow, openPublishDialog, confirmPublish,
     startDraftFromPublished,
     beginEditDraft,
+    cancelEdit,
     importFlowYaml,
   } = editor;
 
@@ -117,6 +119,7 @@ export default function FlowEditor() {
     isEditing: false,
     isReadOnly: true,
     importFlowYaml: null,
+    nodeIds: new Set(),
   });
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const normalizedCurrentStatus = String(currentStatus || '').toLowerCase();
@@ -165,6 +168,19 @@ export default function FlowEditor() {
     importFlowYaml(value);
   };
 
+  const handleCancelEditing = () => {
+    Modal.confirm({
+      title: 'Cancel editing?',
+      content: isCreateMode
+        ? 'Unsaved changes will be discarded.'
+        : 'Unsaved changes will be discarded and the saved flow version will be restored.',
+      okText: 'Discard changes',
+      okButtonProps: { danger: true },
+      cancelText: 'Keep editing',
+      onOk: cancelEdit,
+    });
+  };
+
   const handleYamlEditorMount = (monacoEditor, monaco) => {
     monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       const nextValue = monacoEditor.getValue();
@@ -174,6 +190,20 @@ export default function FlowEditor() {
         return;
       }
       shortcutState.importFlowYaml?.(nextValue);
+    });
+    monacoEditor.onDidChangeCursorPosition((event) => {
+      const model = monacoEditor.getModel();
+      if (!model || !event?.position) {
+        return;
+      }
+      const offset = model.getOffsetAt(event.position);
+      const nodeId = findFlowYamlNodeIdAtOffset(monacoEditor.getValue(), offset);
+      const shortcutState = yamlShortcutStateRef.current;
+      if (!nodeId || !shortcutState.nodeIds.has(nodeId)) {
+        return;
+      }
+      setSelectedNodeId(nodeId);
+      setContextMenu(null);
     });
   };
 
@@ -192,8 +222,9 @@ export default function FlowEditor() {
       isEditing,
       isReadOnly,
       importFlowYaml,
+      nodeIds: new Set(nodes.map((node) => node.id)),
     };
-  }, [showYaml, isEditing, isReadOnly, importFlowYaml]);
+  }, [showYaml, isEditing, isReadOnly, importFlowYaml, nodes]);
 
 
   return (
@@ -225,14 +256,17 @@ export default function FlowEditor() {
                     </Button>
                   )}
                 </>
-              ) : (
+              ) : !draftForMajor ? (
                 <Button type="primary" onClick={startDraftFromPublished}>
                   {`Create new version ${nextDraftVersion}`}
                 </Button>
-              )
+              ) : null
             )}
             {canManageCatalog && isEditing && (
               <>
+                <Button onClick={handleCancelEditing}>
+                  Cancel
+                </Button>
                 <Button
                   type="primary"
                   disabled={currentStatus === 'draft' && !canEditCurrentDraft}

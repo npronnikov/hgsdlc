@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { Modal } from 'antd';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import FlowEditor from './FlowEditor.jsx';
+
+const monacoEditorMounts = vi.hoisted(() => []);
 
 vi.mock('reactflow', () => ({
   ReactFlow: ({ children }) => <div data-testid="react-flow">{children}</div>,
@@ -14,7 +17,10 @@ vi.mock('../components/HeaderActionsPortal.jsx', () => ({
   default: ({ children }) => <>{children}</>,
 }));
 vi.mock('@monaco-editor/react', () => ({
-  default: () => <div data-testid="monaco-editor" />,
+  default: (props) => {
+    monacoEditorMounts.push(props);
+    return <div data-testid="monaco-editor" />;
+  },
 }));
 vi.mock('../hooks/useFullscreen.js', () => ({
   useFullscreen: () => [false, vi.fn()],
@@ -98,6 +104,7 @@ function createEditorState(overrides = {}) {
     confirmPublish: vi.fn(),
     startDraftFromPublished: vi.fn(),
     beginEditDraft: vi.fn(),
+    cancelEdit: vi.fn(),
     importFlowYaml: vi.fn(),
     buildFlowYaml: vi.fn(() => 'id: my-flow'),
     ...overrides,
@@ -117,9 +124,10 @@ function renderPage(path = '/flows/my-flow') {
 describe('FlowEditor workspace', () => {
   beforeEach(() => {
     useFlowEditorMock.mockReset();
+    monacoEditorMounts.length = 0;
   });
 
-  it('shows create-mode context in the command bar', () => {
+  it('shows create-mode editing actions and canvas identity', () => {
     useFlowEditorMock.mockReturnValue(createEditorState({
       flowMeta: {
         scope: 'organization',
@@ -132,9 +140,9 @@ describe('FlowEditor workspace', () => {
 
     renderPage('/flows/create');
 
-    expect(screen.getByText('New flow')).toBeInTheDocument();
-    expect(screen.getByText('Create mode')).toBeInTheDocument();
-    expect(screen.getByText('Unsaved draft')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByText('new-flow@new')).toBeInTheDocument();
   });
 
   it('opens flow settings first in create mode', () => {
@@ -152,7 +160,7 @@ describe('FlowEditor workspace', () => {
     expect(screen.getByLabelText('Flow ID')).toBeInTheDocument();
   });
 
-  it('shows flow identity, version, and editing state in edit mode', () => {
+  it('shows current flow identity and editing actions in edit mode', () => {
     useFlowEditorMock.mockReturnValue(createEditorState({
       isEditing: true,
       flowVersion: '1.1',
@@ -161,9 +169,30 @@ describe('FlowEditor workspace', () => {
 
     renderPage();
 
-    expect(screen.getByText('My flow')).toBeInTheDocument();
-    expect(screen.getAllByText('my-flow@1.1').length).toBeGreaterThan(0);
-    expect(screen.getByText('Editing draft')).toBeInTheDocument();
+    expect(screen.getByText('my-flow@draft')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+
+  it('confirms before cancelling flow editing', () => {
+    const editor = createEditorState({ isEditing: true });
+    const confirmSpy = vi.spyOn(Modal, 'confirm').mockImplementation(({ onOk }) => {
+      onOk();
+    });
+    useFlowEditorMock.mockReturnValue(editor);
+
+    renderPage();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(confirmSpy).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Cancel editing?',
+      okText: 'Discard changes',
+      cancelText: 'Keep editing',
+    }));
+    expect(editor.cancelEdit).toHaveBeenCalled();
+
+    confirmSpy.mockRestore();
   });
 
   it('synchronizes outline selection and exposes Graph/YAML views', () => {
@@ -179,6 +208,94 @@ describe('FlowEditor workspace', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'YAML' }));
     expect(editor.setShowYaml).toHaveBeenCalledWith(true);
+  });
+
+  it('selects the inspector node under the YAML editor cursor', () => {
+    const yaml = [
+      'id: my-flow',
+      'nodes:',
+      '  - id: analyze',
+      '    title: Analyze request',
+      '  - id: approve',
+      '    title: Approve result',
+      '',
+    ].join('\n');
+    const editor = createEditorState({
+      showYaml: true,
+      isEditing: true,
+      rawFlowYaml: yaml,
+      buildFlowYaml: vi.fn(() => yaml),
+    });
+    useFlowEditorMock.mockReturnValue(editor);
+    renderPage();
+
+    const cursorListeners = [];
+    const fakeModel = {
+      getOffsetAt: vi.fn(() => yaml.indexOf('Approve result')),
+    };
+    const fakeMonacoEditor = {
+      addCommand: vi.fn(),
+      getValue: vi.fn(() => yaml),
+      getModel: vi.fn(() => fakeModel),
+      onDidChangeCursorPosition: vi.fn((listener) => {
+        cursorListeners.push(listener);
+        return { dispose: vi.fn() };
+      }),
+    };
+    const fakeMonaco = {
+      KeyMod: { CtrlCmd: 1 },
+      KeyCode: { KeyS: 2 },
+    };
+    monacoEditorMounts.at(-1).onMount(fakeMonacoEditor, fakeMonaco);
+
+    cursorListeners[0]({ position: { lineNumber: 6, column: 12 } });
+
+    expect(editor.setSelectedNodeId).toHaveBeenCalledWith('approve');
+    expect(editor.setContextMenu).toHaveBeenCalledWith(null);
+  });
+
+  it('ignores YAML cursor nodes that are not in the applied graph yet', () => {
+    const yaml = [
+      'id: my-flow',
+      'nodes:',
+      '  - id: analyze',
+      '    title: Analyze request',
+      '  - id: draft-only',
+      '    title: Draft-only node',
+      '',
+    ].join('\n');
+    const editor = createEditorState({
+      showYaml: true,
+      isEditing: true,
+      rawFlowYaml: yaml,
+      buildFlowYaml: vi.fn(() => yaml),
+    });
+    useFlowEditorMock.mockReturnValue(editor);
+    renderPage();
+
+    const cursorListeners = [];
+    const fakeModel = {
+      getOffsetAt: vi.fn(() => yaml.indexOf('Draft-only node')),
+    };
+    const fakeMonacoEditor = {
+      addCommand: vi.fn(),
+      getValue: vi.fn(() => yaml),
+      getModel: vi.fn(() => fakeModel),
+      onDidChangeCursorPosition: vi.fn((listener) => {
+        cursorListeners.push(listener);
+        return { dispose: vi.fn() };
+      }),
+    };
+    const fakeMonaco = {
+      KeyMod: { CtrlCmd: 1 },
+      KeyCode: { KeyS: 2 },
+    };
+    monacoEditorMounts.at(-1).onMount(fakeMonacoEditor, fakeMonaco);
+
+    cursorListeners[0]({ position: { lineNumber: 6, column: 12 } });
+
+    expect(editor.setSelectedNodeId).not.toHaveBeenCalledWith('draft-only');
+    expect(editor.setContextMenu).not.toHaveBeenCalled();
   });
 
   it('uses Views to hide and restore the unified Flow panel', async () => {
@@ -255,7 +372,8 @@ describe('FlowEditor workspace', () => {
     expect(within(flowPanel).getByRole('tab', { name: /Outline/i })).toBeInTheDocument();
     expect(within(flowPanel).getByRole('tab', { name: /Node library/i })).toBeInTheDocument();
     expect(within(flowPanel).getByText('2 versions')).toBeInTheDocument();
-    expect(within(flowPanel).getByRole('button', { name: 'Select version 1.1' })).toHaveAttribute('aria-current', 'true');
+    expect(within(flowPanel).getByRole('button', { name: 'Select version 1.1' }).parentElement)
+      .toHaveAttribute('aria-current', 'true');
     fireEvent.click(within(flowPanel).getByRole('button', { name: 'Select version 1.0' }));
     expect(handleVersionSelect).toHaveBeenCalledWith('1.0');
 

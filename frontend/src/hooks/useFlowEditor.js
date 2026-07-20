@@ -37,7 +37,7 @@ import { applyCatalogIdInput, applyCatalogScopeChange } from '../utils/catalogId
 import { confirmOrganizationReplacement, hasPublishedOrganizationConflict } from '../utils/catalogPublishGuard.js';
 import { v4 as uuidv4 } from 'uuid';
 
-const LOCKED_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing', 'published']);
+const LOCKED_DRAFT_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing']);
 const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
 
 function syncHumanInputManagedOutputs(nodes) {
@@ -96,6 +96,16 @@ const emptyFlow = {
   multirepository: false,
   responseSchema: '',
 };
+
+const toVersionOption = (item) => ({
+  label: `v${item.version} · ${formatStatusLabel(item.status)}`,
+  value: item.version,
+  status: item.status,
+  publicationStatus: item.publication_status,
+  scope: item.scope || 'organization',
+  flowId: item.flow_id,
+  resourceVersion: item.resource_version,
+});
 
 export function useFlowEditor({ flowId, isCreateMode }) {
   const { user } = useAuth();
@@ -180,7 +190,8 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   }));
 
   const publicationStatusValue = (flowMeta.publicationStatus || '').toLowerCase();
-  const hasPublicationRequest = LOCKED_PUBLICATION_STATUSES.has(publicationStatusValue);
+  const hasPublicationRequest = currentStatus === 'draft'
+    && LOCKED_DRAFT_PUBLICATION_STATUSES.has(publicationStatusValue);
   const canEditCurrentDraft = canManageCatalog && currentStatus === 'draft' && !hasPublicationRequest;
   const canDeleteDraft = canManageCatalog
     && !isCreateMode
@@ -558,15 +569,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const loadFlowVersions = async (id) => {
     try {
       const versions = await apiRequest(`/flows/${id}/versions`);
-      const mapped = versions.map((item) => ({
-        label: `v${item.version} · ${formatStatusLabel(item.status)}`,
-        value: item.version,
-        status: item.status,
-        publicationStatus: item.publication_status,
-        scope: item.scope || 'organization',
-        flowId: item.flow_id,
-        resourceVersion: item.resource_version,
-      }));
+      const mapped = versions.map(toVersionOption);
       setVersionOptions(mapped);
     } catch (err) {
       message.errorFrom(err, 'Failed to load flow versions');
@@ -608,8 +611,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       setResourceVersion(data.resource_version ?? 0);
       setNodes(parsedNodes);
       setSelectedNodeId(parsedNodes[0]?.id || null);
+      return true;
     } catch (err) {
       message.errorFrom(err, 'Failed to load flow');
+      return false;
     }
   };
 
@@ -679,6 +684,32 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       return;
     }
     setIsEditing(true);
+  };
+
+  const cancelEdit = async () => {
+    if (isCreateMode) {
+      navigate('/flows');
+      return true;
+    }
+
+    const currentFlowId = flowMeta.flowId || flowId;
+    const hasSavedCurrentVersion = versionOptions.some((option) => option.value === flowVersion);
+    if (currentFlowId && flowVersion && hasSavedCurrentVersion) {
+      return handleVersionSelect(flowVersion, { keepEditing: false });
+    }
+    if (currentFlowId && latestPublishedVersion) {
+      return handleVersionSelect(latestPublishedVersion, { keepEditing: false });
+    }
+    if (currentFlowId) {
+      const loaded = await loadFlow(currentFlowId);
+      if (loaded) {
+        setIsEditing(false);
+      }
+      return loaded;
+    }
+
+    setIsEditing(false);
+    return true;
   };
 
   const buildFlowYaml = () => {
@@ -910,7 +941,8 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       return false;
     }
     const publication = (flowMeta.publicationStatus || '').toLowerCase();
-    const isLockedAfterPublicationRequest = LOCKED_PUBLICATION_STATUSES.has(publication);
+    const isLockedAfterPublicationRequest = currentStatus === 'draft'
+      && LOCKED_DRAFT_PUBLICATION_STATUSES.has(publication);
     if (!isCreateMode && isLockedAfterPublicationRequest) {
       message.error('Editing is locked after publication request');
       return false;
@@ -1132,12 +1164,16 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     updateFlowMeta({ failureNodeId: value || '' });
   };
 
-  const startDraftFromPublished = () => {
+  const startDraftFromPublished = async () => {
     if (!canManageCatalog) {
       return;
     }
     if (!latestPublishedVersion) {
       message.error('A published flow is required to create a new version');
+      return;
+    }
+    if (draftForMajor?.value) {
+      await handleVersionSelect(draftForMajor.value, { keepEditing: true });
       return;
     }
     const sourceVersion = latestPublishedVersion;
@@ -1150,13 +1186,25 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     updateFlowMeta({ publicationStatus: 'draft' });
     setSelectedNodeId(null);
     setIsEditing(true);
-    if (draftForMajor) {
-      setResourceVersion(draftForMajor.resourceVersion ?? 0);
-      setFlowVersion(draftForMajor.value || nextDraftVersion);
-      return;
-    }
     setResourceVersion(0);
-    setFlowVersion(nextDraftVersion);
+    const draftVersion = nextDraftVersion;
+    setFlowVersion(draftVersion);
+    setVersionOptions((current) => {
+      if (current.some((option) => option.value === draftVersion)) {
+        return current;
+      }
+      return [
+        ...current,
+        toVersionOption({
+          flow_id: sourceId,
+          version: draftVersion,
+          status: 'draft',
+          publication_status: 'draft',
+          scope: flowMeta.scope,
+          resource_version: 0,
+        }),
+      ];
+    });
   };
 
   const openPublishDialog = () => {
@@ -1319,6 +1367,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     canEditCurrentDraft,
     canDeleteDraft,
     beginEditDraft,
+    cancelEdit,
     // handlers
     updateSelectedNode,
     renameSelectedNodeId,
