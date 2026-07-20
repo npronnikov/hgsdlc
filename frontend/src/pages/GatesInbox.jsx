@@ -262,6 +262,7 @@ export default function GatesInbox() {
           <Space className="gates-inbox-controls" wrap>
             <Input
               allowClear
+              data-testid="gates-inbox-search"
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
               placeholder="Search project, flow, run, instruction"
@@ -349,6 +350,7 @@ export default function GatesInbox() {
               const gatePath = record.gate_kind === 'human_input' ? '/gate-input' : '/gate-approval';
               navigate(`${gatePath}?runId=${record.run_id}&gateId=${record.gate_id}&gateKind=${record.gate_kind}`);
             },
+            'data-testid': 'gates-inbox-row',
             style: { cursor: 'pointer' },
           })}
         />

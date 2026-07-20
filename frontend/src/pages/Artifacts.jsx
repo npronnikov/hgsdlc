@@ -34,7 +34,7 @@ export default function Artifacts() {
   );
 
   if (!runId) {
-    return <Empty description="Add runId: /artifacts?runId=..." />;
+    return <Empty data-testid="artifacts-empty" description="Add runId: /artifacts?runId=..." />;
   }
 
   return (
@@ -48,7 +48,11 @@ export default function Artifacts() {
             <List
               dataSource={artifacts}
               renderItem={(item) => (
-                <List.Item onClick={() => setSelectedArtifactId(item.artifact_version_id)} style={{ cursor: 'pointer' }}>
+                <List.Item
+                  data-testid={`artifact-item-${item.artifact_key}`}
+                  onClick={() => setSelectedArtifactId(item.artifact_version_id)}
+                  style={{ cursor: 'pointer' }}
+                >
                   <List.Item.Meta
                     title={item.artifact_key}
                     description={`${item.node_id} · ${item.kind}`}

@@ -507,10 +507,10 @@ export default function Users() {
               ]}
               style={{ width: 150 }}
             />
-            <Button icon={<PlusOutlined />} onClick={openCreateTeam}>
+            <Button icon={<PlusOutlined />} onClick={openCreateTeam} data-testid="admin-new-team">
               New team
             </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate} data-testid="admin-new-user">
               New user
             </Button>
           </Space>
@@ -536,6 +536,7 @@ export default function Users() {
                     <div
                       key={team.id}
                       className={`users-team-card${selected ? ' is-selected' : ''}`}
+                      data-testid="admin-team-card"
                       onClick={() => {
                         setSearchParams((prev) => {
                           const next = new URLSearchParams(prev);
@@ -660,6 +661,7 @@ export default function Users() {
                         pagination={false}
                         size="middle"
                         locale={{ emptyText: 'No users in this team' }}
+                        onRow={() => ({ 'data-testid': 'admin-user-row' })}
                       />
                     </Card>
 
@@ -751,6 +753,7 @@ export default function Users() {
                       pagination={false}
                       size="middle"
                       locale={{ emptyText: 'No global users' }}
+                      onRow={() => ({ 'data-testid': 'admin-user-row' })}
                     />
                   </Card>
 
@@ -833,6 +836,7 @@ export default function Users() {
                 { value: 'global', label: 'Global' },
                 { value: 'team', label: 'Team' },
               ]}
+              data-testid="user-account-type"
             />
           </Form.Item>
           <Form.Item noStyle dependencies={['account_type']}>
@@ -848,6 +852,7 @@ export default function Users() {
                     <Select
                       options={roleOptions(TEAM_ROLES)}
                       placeholder="Select team role"
+                      data-testid="user-team-role"
                     />
                   </Form.Item>
                   <Form.Item
@@ -858,6 +863,7 @@ export default function Users() {
                     <Select
                       options={teamOptions}
                       placeholder="Select team"
+                      data-testid="user-team"
                     />
                   </Form.Item>
                 </>

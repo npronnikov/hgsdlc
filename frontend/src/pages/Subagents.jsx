@@ -264,6 +264,7 @@ export default function Subagents() {
                 placeholder="Search subagents"
                 prefix={<SearchOutlined />}
                 className="catalog-toolbar-search"
+                data-testid="catalog-rule-search"
               />
               <Select
                 allowClear
@@ -309,6 +310,7 @@ export default function Subagents() {
                   className={`resource-card subagent-card status-${(subagent.status || 'unknown').toLowerCase()}${subagent.scope === 'team' ? ' team-scope-corner' : ''}`}
                   hoverable
                   onClick={() => navigate(`/subagents/${subagent.subagentId}`)}
+                  data-testid={`catalog-rule-card-${subagent.subagentId}`}
                 >
                 <div className="resource-card-header subagent-card-header">
                   <div className="resource-card-title subagent-card-title">
@@ -316,7 +318,7 @@ export default function Subagents() {
                     <span className="resource-card-subtitle mono">{subagent.subagentId}@{subagent.version}</span>
                   </div>
                   <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
-                    <span className="subagent-card-status">{formatStatusLabel(subagent.status || 'unknown')}</span>
+                    <span className="subagent-card-status" data-testid={`catalog-rule-status-${subagent.subagentId}`}>{formatStatusLabel(subagent.status || 'unknown')}</span>
                     {buildCardMenu(subagent).length > 0 ? (
                       <Dropdown
                         trigger={['click']}

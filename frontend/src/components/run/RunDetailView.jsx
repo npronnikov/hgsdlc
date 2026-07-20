@@ -631,7 +631,7 @@ export default function RunDetailView({ runId }) {
   return (
     <div className="flow-debugger-page run-console-debug-page">
       <HeaderBreadcrumbChipsPortal>
-        <StatusTag value={run.status} />
+        <StatusTag value={run.status} data-testid="run-status" />
       </HeaderBreadcrumbChipsPortal>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">

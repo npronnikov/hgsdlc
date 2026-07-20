@@ -67,7 +67,7 @@ export default function GateActionRail({
 }) {
   return (
     <>
-      <Card className="human-approval-summary">
+      <Card className="human-approval-summary" data-testid="gate-summary-card">
         <div className="human-approval-summary-row">
           <Space size={16} wrap>
             <Text strong>{summary.files_changed || 0} files changed</Text>
@@ -94,11 +94,12 @@ export default function GateActionRail({
                 </Button>
               )}
               {isApproval && !isTakeoverInProgress && (
-                <Button size="small" type="primary" onClick={onApproveOpen}>Approve</Button>
+                <Button size="small" type="primary" data-testid="gate-approve-open" onClick={onApproveOpen}>Approve</Button>
               )}
               {isInput && (
                 <Button
                   size="small"
+                  data-testid="gate-submit-input"
                   onClick={onSubmitInput}
                   loading={submitting === 'submit'}
                   type="primary"
@@ -107,7 +108,7 @@ export default function GateActionRail({
                 </Button>
               )}
               {canUseRework && !isTakeoverInProgress && (
-                <Button size="small" type="default" danger onClick={onReworkOpen}>Rework</Button>
+                <Button size="small" type="default" danger data-testid="gate-rework-open" onClick={onReworkOpen}>Rework</Button>
               )}
               {canStartTakeover && (
                 <Dropdown
@@ -122,6 +123,7 @@ export default function GateActionRail({
                 >
                   <Button
                     size="small"
+                    data-testid="gate-takeover-start"
                   >
                     Human Takeover
                   </Button>
@@ -131,6 +133,7 @@ export default function GateActionRail({
                 <Button
                   size="small"
                   type="primary"
+                  data-testid="gate-takeover-end"
                   onClick={onTakeoverEnd}
                 >
                   End Takeover
@@ -142,6 +145,7 @@ export default function GateActionRail({
       </Card>
 
       <Drawer
+        data-testid="gate-action-drawer"
         title={activeActionPanel === 'approve' ? 'Approve Project Changes' : 'Request Project Rework'}
         placement="right"
         width={460}
@@ -175,6 +179,7 @@ export default function GateActionRail({
                 <Text className="muted">Comment</Text>
                 <Input.TextArea
                   rows={4}
+                  data-testid="gate-approve-comment"
                   value={approveComment}
                   onChange={(event) => onApproveCommentChange(event.target.value)}
                 />
@@ -193,6 +198,7 @@ export default function GateActionRail({
                 <Text className="muted">Instruction</Text>
                 <Input.TextArea
                   rows={3}
+                  data-testid="gate-rework-instruction"
                   value={reworkInstruction}
                   onChange={(event) => onReworkInstructionChange(event.target.value)}
                 />
@@ -225,6 +231,7 @@ export default function GateActionRail({
             {activeActionPanel === 'approve' && (
               <Button
                 type="primary"
+                data-testid="gate-approve-confirm"
                 onClick={onApprove}
                 loading={submitting === 'approve'}
               >
@@ -234,6 +241,7 @@ export default function GateActionRail({
             {activeActionPanel === 'rework' && (
               <Button
                 type="default"
+                data-testid="gate-rework-confirm"
                 onClick={onRequestRework}
                 loading={submitting === 'rework'}
                 disabled={!canSubmitRework}

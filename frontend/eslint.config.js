@@ -55,4 +55,17 @@ export default [
       'react/prop-types': 'off',
     },
   },
+  // Тест-файлы исполняются под Node (vitest/node:test) и легитимно используют
+  // node-globals (process, Buffer, __dirname…). Браузерный набор globals из блока
+  // выше их не покрывает — без этого no-undef падает на `process.cwd()` и т.п.
+  // globals мерджатся с основным блоком: тесты рендерят компоненты (нужен browser)
+  // и параллельно ходят в node:fs/process — поэтому добавляем node, а не заменяем.
+  {
+    files: ['src/**/*.{test,spec}.{js,jsx}'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
 ];

@@ -1,0 +1,47 @@
+id: e2e-gate-rework-1
+version: "0.1"
+canonical_name: e2e-gate-rework-1@0.1
+title: E2E gate rework
+description: >
+  Стаб claude-агент создаёт 2 файла (Alpha.txt, Beta.md), human_approval
+  ревьюит их; rework (комментарий на 3 строки Alpha.txt + на целый файл Beta.md)
+  возвращает в ai-ноду, повторный approve завершает ран.
+start_node_id: ai-create-files
+failure_node_id: terminal-done
+fail_on_missing_declared_output: false
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: ai-create-files
+    title: Создать 2 файла на ревью
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      stub: создай src/review/Alpha.txt и src/review/Beta.md.
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: approval-review
+
+  - id: approval-review
+    title: Ревью файлов и решение
+    type: human_approval
+    execution_context:
+      - { type: artifact_ref, required: true, scope: project, transfer_mode: by_ref,
+          path: src/review/Alpha.txt }
+      - { type: artifact_ref, required: false, scope: project, transfer_mode: by_ref,
+          path: src/review/Beta.md }
+    review_artifacts: []
+    allowed_actions: [approve, rework]
+    on_approve:
+      transition: terminal-done
+    on_rework:
+      transition: ai-create-files
+
+  - id: terminal-done
+    title: Done
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

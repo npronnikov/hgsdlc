@@ -42,6 +42,7 @@ function FieldInput({ field, onChange, readOnly }) {
     case 'textarea':
       return (
         <Input.TextArea
+          data-testid={`human-input-input-${id}`}
           rows={4}
           value={value || ''}
           onChange={(e) => onChange(id, e.target.value)}
@@ -50,30 +51,33 @@ function FieldInput({ field, onChange, readOnly }) {
     case 'radio':
       return (
         <Radio.Group
+          data-testid={`human-input-group-${id}`}
           value={value ?? null}
           onChange={(e) => onChange(id, e.target.value)}
           style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
         >
           {options.map((opt) => (
-            <Radio key={opt} value={opt}>{opt}</Radio>
+            <Radio key={opt} value={opt} data-testid={`human-input-option-${id}-${opt}`}>{opt}</Radio>
           ))}
         </Radio.Group>
       );
     case 'checkbox':
       return (
         <Checkbox.Group
+          data-testid={`human-input-group-${id}`}
           value={value ?? []}
           onChange={(vals) => onChange(id, vals)}
           style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
         >
           {options.map((opt) => (
-            <Checkbox key={opt} value={opt}>{opt}</Checkbox>
+            <Checkbox key={opt} value={opt} data-testid={`human-input-option-${id}-${opt}`}>{opt}</Checkbox>
           ))}
         </Checkbox.Group>
       );
     case 'select':
       return (
         <Select
+          data-testid={`human-input-input-${id}`}
           style={{ width: '100%' }}
           value={value ?? undefined}
           onChange={(val) => onChange(id, val)}
@@ -83,6 +87,7 @@ function FieldInput({ field, onChange, readOnly }) {
     case 'number':
       return (
         <InputNumber
+          data-testid={`human-input-input-${id}`}
           style={{ width: '100%' }}
           value={value ?? null}
           onChange={(val) => onChange(id, val)}
@@ -91,6 +96,7 @@ function FieldInput({ field, onChange, readOnly }) {
     default:
       return (
         <Input
+          data-testid={`human-input-input-${id}`}
           value={value || ''}
           onChange={(e) => onChange(id, e.target.value)}
         />

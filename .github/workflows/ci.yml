@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       run_e2e:
-        description: 'Запустить E2E (Playwright) suite'
+        description: 'Запустить e2e-тесты (Playwright)'
         type: boolean
         default: true
 
-# Отменяем устаревшие прогоны на том же ref, чтобы не жечь раннеры.
+# Отменяем устаревшие прогоны на том же ref, чтобы не расходовать раннеры впустую.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -82,12 +82,19 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
-  e2e:
-    name: E2E (Playwright)
+  e2e-v2:
+    name: E2E v2 (regression)
     runs-on: ubuntu-latest
-    # Фоновый bootRun + preview + Playwright — страхуемся от зависаний (иначе дефолт 6ч).
+    # Фоновый bootRun + vite preview + Playwright — страхуемся от зависаний (иначе дефолт 6ч).
     timeout-minutes: 30
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_e2e }}
+    # Постоянный регресс: бежит на push в долгоживущие ветки и на каждый PR.
+    # На workflow_dispatch — по флагу run_e2e (по умолчанию вкл).
+    if: >-
+      ${{
+        github.event_name == 'push'
+        || github.event_name == 'pull_request'
+        || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)
+      }}
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v4
@@ -108,12 +115,12 @@ jobs:
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
-            e2e/package-lock.json
+            e2e_v2/package-lock.json
 
-      # Backend на H2 (дефолтный профиль) в фоне.
-      - name: Start backend (H2)
+      # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
+      - name: Start backend (H2, e2e profile)
         working-directory: backend
-        run: ./gradlew bootRun --no-daemon > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
+        run: SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
 
       # Собрать фронт и поднять vite preview в фоне.
       - name: Build & preview frontend
@@ -129,33 +136,34 @@ jobs:
 
       - name: Wait for stand
         run: |
-          chmod +x e2e/scripts/wait-for.sh
-          e2e/scripts/wait-for.sh http://localhost:8080/api/flows 180
-          e2e/scripts/wait-for.sh http://localhost:4173 60
+          chmod +x e2e_v2/scripts/wait-for.sh
+          e2e_v2/scripts/wait-for.sh http://localhost:8080/api/flows 180
+          e2e_v2/scripts/wait-for.sh http://localhost:4173 60
 
-      - name: Install E2E deps + browser
-        working-directory: e2e
+      - name: Install e2e deps + browser
+        working-directory: e2e_v2
         run: |
           npm ci
           npx playwright install --with-deps chromium
 
       - name: Run Playwright
-        working-directory: e2e
+        working-directory: e2e_v2
+        # Гоняем все e2e-тесты целиком на каждом триггере.
         run: npx playwright test
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
-          path: e2e/playwright-report
+          name: e2e_v2-playwright-report
+          path: e2e_v2/playwright-report
           retention-days: 7
 
       - name: Upload stand logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-stand-logs
+          name: e2e_v2-stand-logs
           path: |
             backend.log
             preview.log

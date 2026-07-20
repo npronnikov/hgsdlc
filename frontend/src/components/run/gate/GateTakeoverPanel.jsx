@@ -114,6 +114,7 @@ export default function GateTakeoverPanel({
         <div className="human-gate-drawer-footer">
           <Button
             type="primary"
+            data-testid="gate-takeover-confirm"
             onClick={async () => {
               const ok = await onSubmit();
               if (!ok) {
