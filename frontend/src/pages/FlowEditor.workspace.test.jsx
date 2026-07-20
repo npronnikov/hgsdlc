@@ -221,6 +221,50 @@ describe('FlowEditor workspace', () => {
     expect(screen.queryByRole('button', { name: 'Apply YAML' })).not.toBeInTheDocument();
   });
 
+  it('saves the draft when pressing Ctrl+S in the YAML editor', async () => {
+    const yaml = [
+      'id: my-flow',
+      'nodes:',
+      '  - id: analyze',
+      '    title: Analyze request',
+      '',
+    ].join('\n');
+    const editor = createEditorState({
+      showYaml: true,
+      isEditing: true,
+      isReadOnly: false,
+      rawFlowYaml: yaml,
+      buildFlowYaml: vi.fn(() => yaml),
+      importFlowYaml: vi.fn(() => true),
+      saveFlow: vi.fn(async () => true),
+    });
+    useFlowEditorMock.mockReturnValue(editor);
+    renderPage();
+
+    const fakeMonacoEditor = {
+      addCommand: vi.fn(),
+      getValue: vi.fn(() => yaml),
+      getModel: vi.fn(() => ({ getOffsetAt: vi.fn() })),
+      onDidChangeCursorPosition: vi.fn(() => ({ dispose: vi.fn() })),
+    };
+    const fakeMonaco = {
+      KeyMod: { CtrlCmd: 1 },
+      KeyCode: { KeyS: 2 },
+    };
+    monacoEditorMounts.at(-1).onMount(fakeMonacoEditor, fakeMonaco);
+
+    await act(async () => {
+      await fakeMonacoEditor.addCommand.mock.calls[0][1]();
+    });
+
+    expect(editor.importFlowYaml).toHaveBeenCalledWith(yaml, {
+      silent: false,
+      preserveSelectedNodeId: true,
+      preservePositionsIfStructureUnchanged: false,
+    });
+    expect(editor.saveFlow).toHaveBeenCalledWith({ publish: false, flowYamlOverride: yaml });
+  });
+
   it('selects the inspector node under the YAML editor cursor', () => {
     const yaml = [
       'id: my-flow',
@@ -343,7 +387,7 @@ describe('FlowEditor workspace', () => {
     expect(editor.importFlowYaml).toHaveBeenCalledWith(changedYaml, {
       silent: true,
       preserveSelectedNodeId: true,
-      skipIfStructureUnchanged: true,
+      preservePositionsIfStructureUnchanged: true,
     });
   });
 

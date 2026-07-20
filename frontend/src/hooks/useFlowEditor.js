@@ -947,7 +947,12 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     return lines.join('\n');
   };
 
-  const saveFlow = async ({ publish, release = false, replacementConfirmed = false }) => {
+  const saveFlow = async ({
+    publish,
+    release = false,
+    replacementConfirmed = false,
+    flowYamlOverride = null,
+  }) => {
     if (!canManageCatalog) {
       message.error('Only ADMIN and FLOW_CONFIGURATOR can edit flows');
       return false;
@@ -959,28 +964,70 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       message.error('Editing is locked after publication request');
       return false;
     }
-    if (!flowMeta.flowId) {
+    let effectiveMeta = flowMeta;
+    if (flowYamlOverride !== null) {
+      let parsedResult;
+      try {
+        parsedResult = parseFlowYamlWithMeta(flowYamlOverride, graphDirection);
+      } catch (err) {
+        message.error(`YAML parse error: ${err.message}`);
+        return false;
+      }
+      if (!parsedResult) {
+        message.error('Invalid YAML: expected a mapping at the root');
+        return false;
+      }
+      const { meta: parsed, nodes: parsedNodes } = parsedResult;
+      if (!Array.isArray(parsed.nodes) || parsed.nodes.length === 0) {
+        message.error('Invalid flow YAML: "nodes" array is missing or empty');
+        return false;
+      }
+      if (parsedNodes.length === 0) {
+        message.error('Failed to parse nodes from YAML');
+        return false;
+      }
+      effectiveMeta = {
+        ...flowMeta,
+        flowId: isCreateMode ? (parsed.id ?? flowMeta.flowId) : flowMeta.flowId,
+        title: parsed.title ?? flowMeta.title,
+        description: parsed.description ?? flowMeta.description,
+        startNodeId: parsed.start_node_id ?? flowMeta.startNodeId,
+        failureNodeId: parsed.failure_node_id ?? flowMeta.failureNodeId,
+        codingAgent: parsed.coding_agent ?? flowMeta.codingAgent,
+        platformCode: parsed.platform_code ?? flowMeta.platformCode,
+        scope: parsed.scope ?? flowMeta.scope,
+        flowKind: parsed.flow_kind ?? flowMeta.flowKind,
+        riskLevel: parsed.risk_level ?? flowMeta.riskLevel,
+        failOnMissingDeclaredOutput: parsed.fail_on_missing_declared_output ?? flowMeta.failOnMissingDeclaredOutput,
+        failOnMissingExpectedMutation: parsed.fail_on_missing_expected_mutation ?? flowMeta.failOnMissingExpectedMutation,
+        multirepository: parsed.multirepository ?? flowMeta.multirepository,
+        responseSchema: parsed.response_schema
+          ? JSON.stringify(parsed.response_schema, null, 2)
+          : flowMeta.responseSchema,
+      };
+    }
+    if (!effectiveMeta.flowId) {
       message.error('Flow ID is required');
       return false;
     }
-    if (!flowMeta.title.trim()) {
+    if (!effectiveMeta.title.trim()) {
       message.error('Name is required');
       return false;
     }
-    if (!flowMeta.startNodeId.trim()) {
+    if (!effectiveMeta.startNodeId.trim()) {
       message.error('Start node is required');
       return false;
     }
-    if (!flowMeta.failureNodeId.trim()) {
+    if (!effectiveMeta.failureNodeId.trim()) {
       message.error('Failure node is required');
       return false;
     }
-    if (!flowMeta.codingAgent.trim()) {
+    if (!effectiveMeta.codingAgent.trim()) {
       message.error('coding_agent is required');
       return false;
     }
-    const normalizedFlowId = flowMeta.flowId.trim();
-    if (publish && flowMeta.scope === 'team' && !replacementConfirmed) {
+    const normalizedFlowId = effectiveMeta.flowId.trim();
+    if (publish && effectiveMeta.scope === 'team' && !replacementConfirmed) {
       try {
         const versions = await apiRequest(`/flows/${normalizedFlowId}/versions`);
         if (hasPublishedOrganizationConflict(versions)) {
@@ -988,7 +1035,12 @@ export function useFlowEditor({ flowId, isCreateMode }) {
           if (!confirmed) {
             return false;
           }
-          return saveFlow({ publish, release, replacementConfirmed: true });
+          return saveFlow({
+            publish,
+            release,
+            replacementConfirmed: true,
+            flowYamlOverride,
+          });
         }
       } catch {
         // Save path below handles creation when no versions exist yet.
@@ -1012,7 +1064,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         // If flow does not exist yet, keep resource_version = 0 for first save.
       }
     }
-    const flowYaml = buildFlowYaml();
+    const flowYaml = flowYamlOverride ?? buildFlowYaml();
     try {
       const response = await apiRequest(`/flows/${normalizedFlowId}/save`, {
         method: 'POST',
@@ -1021,15 +1073,15 @@ export function useFlowEditor({ flowId, isCreateMode }) {
         },
         body: JSON.stringify({
           flow_id: normalizedFlowId,
-          coding_agent: flowMeta.codingAgent,
-          team_code: flowMeta.teamCode?.trim(),
-          platform_code: flowMeta.platformCode,
-          tags: flowMeta.tags || [],
-          flow_kind: flowMeta.flowKind,
-          risk_level: flowMeta.riskLevel,
-          scope: flowMeta.scope,
-          lifecycle_status: flowMeta.lifecycleStatus,
-          forked_from: flowMeta.forkedFrom || undefined,
+          coding_agent: effectiveMeta.codingAgent,
+          team_code: effectiveMeta.teamCode?.trim(),
+          platform_code: effectiveMeta.platformCode,
+          tags: effectiveMeta.tags || [],
+          flow_kind: effectiveMeta.flowKind,
+          risk_level: effectiveMeta.riskLevel,
+          scope: effectiveMeta.scope,
+          lifecycle_status: effectiveMeta.lifecycleStatus,
+          forked_from: effectiveMeta.forkedFrom || undefined,
           flow_yaml: flowYaml,
           publish,
           release,
@@ -1201,22 +1253,6 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     setResourceVersion(0);
     const draftVersion = nextDraftVersion;
     setFlowVersion(draftVersion);
-    setVersionOptions((current) => {
-      if (current.some((option) => option.value === draftVersion)) {
-        return current;
-      }
-      return [
-        ...current,
-        toVersionOption({
-          flow_id: sourceId,
-          version: draftVersion,
-          status: 'draft',
-          publication_status: 'draft',
-          scope: flowMeta.scope,
-          resource_version: 0,
-        }),
-      ];
-    });
   };
 
   const openPublishDialog = () => {
@@ -1267,7 +1303,11 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   };
 
   const importFlowYaml = (yamlString, options = {}) => {
-    const { silent = false, preserveSelectedNodeId = false, skipIfStructureUnchanged = false } = options;
+    const {
+      silent = false,
+      preserveSelectedNodeId = false,
+      preservePositionsIfStructureUnchanged = false,
+    } = options;
     const failImport = (errorMessage) => {
       if (!silent) {
         message.error(errorMessage);
@@ -1283,21 +1323,28 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     if (!result) {
       return failImport('Invalid YAML: expected a mapping at the root');
     }
-    const { meta: parsed, nodes: importedNodes } = result;
+    const { meta: parsed, nodes: parsedNodes } = result;
     if (!Array.isArray(parsed.nodes) || parsed.nodes.length === 0) {
       return failImport('Invalid flow YAML: "nodes" array is missing or empty');
     }
-    if (importedNodes.length === 0) {
+    if (parsedNodes.length === 0) {
       return failImport('Failed to parse nodes from YAML');
     }
-    if (skipIfStructureUnchanged) {
+    let importedNodes = parsedNodes;
+    if (preservePositionsIfStructureUnchanged) {
       const startFailureUnchanged = (parsed.start_node_id ?? '') === (flowMeta.startNodeId ?? '')
         && (parsed.failure_node_id ?? '') === (flowMeta.failureNodeId ?? '');
       if (startFailureUnchanged
-        && computeGraphStructureSignature(importedNodes) === computeGraphStructureSignature(nodes)) {
-        // Only node text fields (title/description/instruction/...) changed — skip the
-        // relayout + full node replacement, apply() will run on manual Save/Ctrl+S instead.
-        return false;
+        && computeGraphStructureSignature(parsedNodes) === computeGraphStructureSignature(nodes)) {
+        // Only node text fields (title/description/instruction/...) changed — keep the
+        // current, possibly hand-arranged positions instead of the fresh dagre relayout
+        // parseFlowYamlWithMeta always computes, while still applying the text edits.
+        const positionById = new Map(nodes.map((node) => [node.id, node.position]));
+        importedNodes = parsedNodes.map((node) => (
+          positionById.has(node.id)
+            ? { ...node, position: positionById.get(node.id) }
+            : node
+        ));
       }
     }
 

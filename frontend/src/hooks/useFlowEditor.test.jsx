@@ -115,8 +115,78 @@ describe('useFlowEditor', () => {
     expect(result.current.flowMeta.forkedFrom).toBe('my-flow@1.0');
     expect(result.current.versionOptions).toEqual([
       expect.objectContaining({ value: '1.0', status: 'published' }),
-      expect.objectContaining({ value: '1.1', status: 'draft', scope: 'organization' }),
     ]);
+  });
+
+  it('discards an unsaved new draft by reloading the latest published version', async () => {
+    apiRequest.mockReset();
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/skills' || path === '/subagents') {
+        return [];
+      }
+      if (path === '/flows/my-flow' || path === '/flows/my-flow/versions/1.0') {
+        return {
+          flow_id: 'my-flow',
+          title: 'Published Flow',
+          description: 'Published description',
+          status: 'published',
+          version: '1.0',
+          resource_version: 7,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          canonical_name: 'my-flow@1.0',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          flow_kind: '',
+          risk_level: '',
+          scope: 'organization',
+          forked_from: '',
+          lifecycle_status: 'active',
+          publication_status: 'published',
+          flow_yaml: FLOW_YAML,
+        };
+      }
+      if (path === '/flows/my-flow/versions') {
+        return [
+          {
+            flow_id: 'my-flow',
+            version: '1.0',
+            status: 'published',
+            scope: 'organization',
+            resource_version: 7,
+          },
+        ];
+      }
+      if (path === '/flows/my-flow/versions/1.1') {
+        throw new Error('Flow version not found: my-flow@1.1');
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.latestPublishedVersion).toBe('1.0'));
+
+    await act(async () => {
+      await result.current.startDraftFromPublished();
+    });
+    expect(result.current.flowVersion).toBe('1.1');
+
+    await act(async () => {
+      await result.current.cancelEdit();
+    });
+
+    expect(apiRequest).toHaveBeenCalledWith('/flows/my-flow/versions/1.0');
+    expect(apiRequest).not.toHaveBeenCalledWith('/flows/my-flow/versions/1.1');
+    expect(result.current.flowVersion).toBe('1.0');
+    expect(result.current.currentStatus).toBe('published');
+    expect(result.current.isEditing).toBe(false);
   });
 
   it('round-trips the multirepository flow flag into generated YAML', async () => {
@@ -130,6 +200,71 @@ describe('useFlowEditor', () => {
 
     const outputYaml = result.current.buildFlowYaml();
     expect(outputYaml).toContain('multirepository: true');
+  });
+
+  it('applies text-only YAML edits without relayout when preservePositionsIfStructureUnchanged is set', async () => {
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.nodes.length).toBe(2));
+
+    const originalPosition = result.current.nodes.find((node) => node.id === 'ai-1').position;
+    const textOnlyYaml = FLOW_YAML.replace('First node', 'First node (renamed)');
+
+    act(() => {
+      const applied = result.current.importFlowYaml(textOnlyYaml, {
+        silent: true,
+        preservePositionsIfStructureUnchanged: true,
+      });
+      expect(applied).toBe(true);
+    });
+
+    const updatedNode = result.current.nodes.find((node) => node.id === 'ai-1');
+    expect(updatedNode.data.title).toBe('First node (renamed)');
+    expect(updatedNode.position).toEqual(originalPosition);
+  });
+
+  it('relays out the graph when preservePositionsIfStructureUnchanged is set but the structure changed', async () => {
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.nodes.length).toBe(2));
+
+    const structuralYaml = FLOW_YAML
+      .replace(
+        '    on_success:\n      transition: end-1\n',
+        '    on_success:\n      transition: ai-2\n',
+      )
+      .replace(
+        '  - id: end-1',
+        [
+          '  - id: ai-2',
+          '    title: Second node',
+          '    type: ai',
+          '    execution_context: []',
+          '    produced_artifacts: []',
+          '    expected_mutations: []',
+          '    on_success:',
+          '      transition: end-1',
+          '  - id: end-1',
+        ].join('\n'),
+      );
+
+    act(() => {
+      const applied = result.current.importFlowYaml(structuralYaml, {
+        silent: true,
+        preservePositionsIfStructureUnchanged: true,
+      });
+      expect(applied).toBe(true);
+    });
+
+    expect(result.current.nodes.map((node) => node.id)).toEqual(['ai-1', 'ai-2', 'end-1']);
   });
 
   it('reloads the saved draft when cancelling editing', async () => {

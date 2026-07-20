@@ -173,7 +173,7 @@ export default function FlowEditor() {
     }
   };
 
-  const applyYamlEditorValue = (value, { silent = false, skipIfStructureUnchanged = false } = {}) => {
+  const applyYamlEditorValue = (value, { silent = false, preservePositionsIfStructureUnchanged = false } = {}) => {
     const shortcutState = yamlShortcutStateRef.current;
     if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
       return false;
@@ -181,7 +181,7 @@ export default function FlowEditor() {
     const ok = shortcutState.importFlowYaml?.(value, {
       silent,
       preserveSelectedNodeId: true,
-      skipIfStructureUnchanged,
+      preservePositionsIfStructureUnchanged,
     });
     if (ok) {
       yamlDirtyRef.current = false;
@@ -192,7 +192,7 @@ export default function FlowEditor() {
 
   const handleApplyYaml = (value = yamlEditorValue) => {
     clearYamlAutoApplyTimer();
-    applyYamlEditorValue(value, { silent: false });
+    return applyYamlEditorValue(value, { silent: false });
   };
 
   const scheduleYamlAutoApply = (value) => {
@@ -203,10 +203,10 @@ export default function FlowEditor() {
     }
     yamlAutoApplyTimerRef.current = setTimeout(() => {
       yamlAutoApplyTimerRef.current = null;
-      // Silent auto-apply only picks up structural edits (nodes/edges/start/failure node);
-      // pure text edits (title/description/instruction) are left for the explicit Apply/Ctrl+S
-      // so we don't force a full dagre relayout while the user is just typing prose.
-      applyYamlEditorValue(value, { silent: true, skipIfStructureUnchanged: true });
+      // Silent auto-apply always lands text edits (title/description/instruction) into
+      // nodes/flowMeta so the inspector stays live; it only skips the dagre relayout
+      // (keeps current node positions) when the graph structure hasn't actually changed.
+      applyYamlEditorValue(value, { silent: true, preservePositionsIfStructureUnchanged: true });
     }, YAML_AUTO_APPLY_DELAY_MS);
   };
 
@@ -232,10 +232,13 @@ export default function FlowEditor() {
   };
 
   const handleYamlEditorMount = (monacoEditor, monaco) => {
-    monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+    monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, async () => {
       const nextValue = monacoEditor.getValue();
       setYamlEditorValue(nextValue);
-      handleApplyYaml(nextValue);
+      const applied = handleApplyYaml(nextValue);
+      if (applied) {
+        await saveFlow({ publish: false, flowYamlOverride: nextValue });
+      }
     });
     monacoEditor.onDidChangeCursorPosition((event) => {
       const model = monacoEditor.getModel();
