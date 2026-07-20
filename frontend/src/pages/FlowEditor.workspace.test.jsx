@@ -211,6 +211,16 @@ describe('FlowEditor workspace', () => {
     expect(editor.setShowYaml).toHaveBeenCalledWith(true);
   });
 
+  it('does not show a manual Apply YAML button in YAML mode', () => {
+    useFlowEditorMock.mockReturnValue(createEditorState({
+      showYaml: true,
+      isEditing: true,
+    }));
+    renderPage();
+
+    expect(screen.queryByRole('button', { name: 'Apply YAML' })).not.toBeInTheDocument();
+  });
+
   it('selects the inspector node under the YAML editor cursor', () => {
     const yaml = [
       'id: my-flow',
@@ -333,6 +343,7 @@ describe('FlowEditor workspace', () => {
     expect(editor.importFlowYaml).toHaveBeenCalledWith(changedYaml, {
       silent: true,
       preserveSelectedNodeId: true,
+      skipIfStructureUnchanged: true,
     });
   });
 
@@ -388,6 +399,7 @@ describe('FlowEditor workspace', () => {
   });
 
   it('refreshes YAML from editor state after inspector changes', () => {
+    vi.useFakeTimers();
     const initialYaml = [
       'id: my-flow',
       'nodes:',
@@ -427,6 +439,10 @@ describe('FlowEditor workspace', () => {
         </Routes>
       </MemoryRouter>,
     );
+
+    act(() => {
+      vi.advanceTimersByTime(900);
+    });
 
     expect(monacoEditorMounts.at(-1).value).toBe(inspectorYaml);
   });

@@ -40,6 +40,18 @@ import { v4 as uuidv4 } from 'uuid';
 const LOCKED_DRAFT_PUBLICATION_STATUSES = new Set(['pending_approval', 'approved', 'publishing']);
 const AI_DYNAMIC_RESERVED_HANDLERS = new Set(['on_success', 'on_failure', 'on_submit', 'on_approve', 'on_rework']);
 
+function computeGraphStructureSignature(nodes) {
+  const nodeSignature = nodes
+    .map((node) => `${node.id}:${node.data?.nodeKind || node.data?.type || ''}`)
+    .sort()
+    .join('|');
+  const edgeSignature = buildEdges(nodes)
+    .map((edge) => `${edge.source}>${edge.target}:${edge.label || ''}`)
+    .sort()
+    .join('|');
+  return `${nodeSignature}##${edgeSignature}`;
+}
+
 function syncHumanInputManagedOutputs(nodes) {
   const contractsByNode = buildHumanInputExecutionContextSyncContracts(nodes);
   let hasChanges = false;
@@ -1255,7 +1267,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   };
 
   const importFlowYaml = (yamlString, options = {}) => {
-    const { silent = false, preserveSelectedNodeId = false } = options;
+    const { silent = false, preserveSelectedNodeId = false, skipIfStructureUnchanged = false } = options;
     const failImport = (errorMessage) => {
       if (!silent) {
         message.error(errorMessage);
@@ -1277,6 +1289,16 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }
     if (importedNodes.length === 0) {
       return failImport('Failed to parse nodes from YAML');
+    }
+    if (skipIfStructureUnchanged) {
+      const startFailureUnchanged = (parsed.start_node_id ?? '') === (flowMeta.startNodeId ?? '')
+        && (parsed.failure_node_id ?? '') === (flowMeta.failureNodeId ?? '');
+      if (startFailureUnchanged
+        && computeGraphStructureSignature(importedNodes) === computeGraphStructureSignature(nodes)) {
+        // Only node text fields (title/description/instruction/...) changed — skip the
+        // relayout + full node replacement, apply() will run on manual Save/Ctrl+S instead.
+        return false;
+      }
     }
 
     setFlowMeta((prev) => ({

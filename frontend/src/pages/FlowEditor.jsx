@@ -116,6 +116,7 @@ export default function FlowEditor() {
   const [problemsExpanded, setProblemsExpanded] = useState(false);
   const canvasCardRef = useRef(null);
   const yamlAutoApplyTimerRef = useRef(null);
+  const yamlSyncFromNodesTimerRef = useRef(null);
   const yamlDirtyRef = useRef(false);
   const yamlAppliedFromEditorRef = useRef(false);
   const yamlShortcutStateRef = useRef({
@@ -172,7 +173,7 @@ export default function FlowEditor() {
     }
   };
 
-  const applyYamlEditorValue = (value, { silent = false } = {}) => {
+  const applyYamlEditorValue = (value, { silent = false, skipIfStructureUnchanged = false } = {}) => {
     const shortcutState = yamlShortcutStateRef.current;
     if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
       return false;
@@ -180,6 +181,7 @@ export default function FlowEditor() {
     const ok = shortcutState.importFlowYaml?.(value, {
       silent,
       preserveSelectedNodeId: true,
+      skipIfStructureUnchanged,
     });
     if (ok) {
       yamlDirtyRef.current = false;
@@ -201,7 +203,10 @@ export default function FlowEditor() {
     }
     yamlAutoApplyTimerRef.current = setTimeout(() => {
       yamlAutoApplyTimerRef.current = null;
-      applyYamlEditorValue(value, { silent: true });
+      // Silent auto-apply only picks up structural edits (nodes/edges/start/failure node);
+      // pure text edits (title/description/instruction) are left for the explicit Apply/Ctrl+S
+      // so we don't force a full dagre relayout while the user is just typing prose.
+      applyYamlEditorValue(value, { silent: true, skipIfStructureUnchanged: true });
     }, YAML_AUTO_APPLY_DELAY_MS);
   };
 
@@ -248,27 +253,54 @@ export default function FlowEditor() {
     });
   };
 
-  useEffect(() => {
-    if (showYaml) {
-      const viewYaml = isEditing
-        ? editor.buildFlowYaml()
-        : (rawFlowYaml || editor.buildFlowYaml());
-      if (yamlDirtyRef.current) {
-        return;
-      }
-      if (yamlAppliedFromEditorRef.current) {
-        yamlAppliedFromEditorRef.current = false;
-        return;
-      }
-      setYamlEditorValue((current) => (current === viewYaml ? current : viewYaml));
+  const syncYamlEditorFromNodes = () => {
+    if (!showYaml) {
+      return;
     }
-  }, [showYaml, isEditing, rawFlowYaml, nodes, flowMeta]);
+    if (yamlDirtyRef.current) {
+      return;
+    }
+    if (yamlAppliedFromEditorRef.current) {
+      yamlAppliedFromEditorRef.current = false;
+      return;
+    }
+    const viewYaml = isEditing
+      ? editor.buildFlowYaml()
+      : (rawFlowYaml || editor.buildFlowYaml());
+    setYamlEditorValue((current) => (current === viewYaml ? current : viewYaml));
+  };
+
+  const clearYamlSyncFromNodesTimer = () => {
+    if (yamlSyncFromNodesTimerRef.current) {
+      clearTimeout(yamlSyncFromNodesTimerRef.current);
+      yamlSyncFromNodesTimerRef.current = null;
+    }
+  };
+
+  // Mode/view changes (opening the YAML tab, entering edit mode, loading a version) are not
+  // continuous typing — reflect them immediately instead of waiting out the debounce below.
+  useEffect(() => {
+    clearYamlSyncFromNodesTimer();
+    syncYamlEditorFromNodes();
+  }, [showYaml, isEditing, rawFlowYaml]);
+
+  // Inspector edits land in `nodes`/`flowMeta` on every keystroke; debounce the same
+  // YAML_AUTO_APPLY_DELAY_MS as the YAML->nodes direction so the YAML view (and the
+  // Monaco re-render/re-tokenize it triggers) only refreshes once typing pauses.
+  useEffect(() => {
+    if (!showYaml) {
+      return;
+    }
+    clearYamlSyncFromNodesTimer();
+    yamlSyncFromNodesTimerRef.current = setTimeout(() => {
+      yamlSyncFromNodesTimerRef.current = null;
+      syncYamlEditorFromNodes();
+    }, YAML_AUTO_APPLY_DELAY_MS);
+  }, [nodes, flowMeta]);
 
   useEffect(() => () => {
-    if (yamlAutoApplyTimerRef.current) {
-      clearTimeout(yamlAutoApplyTimerRef.current);
-      yamlAutoApplyTimerRef.current = null;
-    }
+    clearYamlAutoApplyTimer();
+    clearYamlSyncFromNodesTimer();
   }, []);
 
   useEffect(() => {
@@ -412,15 +444,6 @@ export default function FlowEditor() {
               <Space size={4}>
                 {!showYaml && (
                   <FlowDirectionToggle direction={graphDirection} onChange={setGraphDirection} />
-                )}
-                {showYaml && isEditing && (
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={() => handleApplyYaml()}
-                  >
-                    Apply YAML
-                  </Button>
                 )}
                 <Button
                   className="flow-debugger-hide-btn"

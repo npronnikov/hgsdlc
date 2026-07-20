@@ -124,4 +124,57 @@ describe('NodeEditPanel tabs', () => {
 
     expect(screen.getByText('No runtime settings for this node type.')).toBeInTheDocument();
   });
+
+  it('lets human input gates exclude auto-managed context artifacts from editable input', () => {
+    const gateNode = createNode('answer-questions');
+    gateNode.data.nodeKind = 'human_input';
+    gateNode.data.type = 'human_input';
+    gateNode.data.title = 'Answer questions';
+    gateNode.data.instruction = 'Open questions.md';
+    gateNode.data.executionContext = [
+      {
+        type: 'artifact_ref',
+        required: true,
+        scope: 'run',
+        transfer_mode: 'by_ref',
+        node_id: 'ai-clarifying-questions',
+        path: 'questions.md',
+        modifiable: true,
+      },
+    ];
+    const updateSelectedNodeList = vi.fn();
+    const removeSelectedNodeListItem = vi.fn();
+    const editor = {
+      ...createEditor(gateNode),
+      selectedNodeKind: 'human_input',
+      nodes: [createNode('ai-clarifying-questions'), gateNode],
+      nodeIdOptions: [{ value: 'ai-clarifying-questions', label: 'ai-clarifying-questions' }],
+      updateSelectedNodeList,
+      removeSelectedNodeListItem,
+    };
+
+    const { rerender } = render(<NodeEditPanel editor={editor} />);
+
+    expect(screen.getByDisplayValue('questions.md')).toBeInTheDocument();
+    const removeButton = screen.getByTitle('Exclude this artifact from editable human input.');
+    expect(removeButton).not.toBeDisabled();
+    fireEvent.click(removeButton);
+
+    expect(updateSelectedNodeList).toHaveBeenCalledWith('executionContext', 0, {
+      required: false,
+      modifiable: false,
+    });
+    expect(removeSelectedNodeListItem).not.toHaveBeenCalled();
+
+    gateNode.data.executionContext = [
+      {
+        ...gateNode.data.executionContext[0],
+        required: false,
+        modifiable: false,
+      },
+    ];
+    rerender(<NodeEditPanel editor={editor} />);
+
+    expect(screen.queryByDisplayValue('questions.md')).not.toBeInTheDocument();
+  });
 });

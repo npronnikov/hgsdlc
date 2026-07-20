@@ -92,6 +92,20 @@ export function NodeEditPanel({ editor }) {
   const outputsAutoManaged = selectedNodeKind === 'human_input';
   const executionContextAutoManaged = selectedNodeKind === 'human_input';
   const isOutputEditorReadOnly = isReadOnly || outputsAutoManaged;
+  const excludeHumanInputContextArtifact = (index) => {
+    updateSelectedNodeList('executionContext', index, {
+      required: false,
+      modifiable: false,
+    });
+  };
+  const visibleExecutionContextEntries = (selectedNode?.data?.executionContext || [])
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => {
+      if (!executionContextAutoManaged) {
+        return true;
+      }
+      return entry?.modifiable === true || entry?.required === true;
+    });
   const expectedMutations = Array.isArray(selectedNode?.data?.expectedMutations)
     ? selectedNode.data.expectedMutations
     : [];
@@ -324,11 +338,11 @@ export function NodeEditPanel({ editor }) {
               <Text className="muted">Node input data</Text>
               {executionContextAutoManaged && (
                 <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-                  Auto-managed from upstream AI/Command outputs. You can change only the modifiable flag.
+                  Auto-managed from upstream AI/Command outputs. You can change editability or exclude an artifact from editable input.
                 </Text>
               )}
               <div className="context-list">
-                {(selectedNode.data.executionContext || []).map((entry, index) => (
+                {visibleExecutionContextEntries.map(({ entry, index }) => (
                   <div key={`${entry.type}-${index}`} className="context-row">
                     <div className="context-row-header">
                       <Select
@@ -348,8 +362,20 @@ export function NodeEditPanel({ editor }) {
                         danger
                         className="artifact-delete-btn"
                         icon={<DeleteOutlined />}
-                        disabled={isReadOnly || executionContextAutoManaged}
-                        onClick={() => removeSelectedNodeListItem('executionContext', index)}
+                        disabled={isReadOnly}
+                        title={executionContextAutoManaged
+                          ? 'Exclude this artifact from editable human input.'
+                          : 'Remove context artifact.'}
+                        aria-label={executionContextAutoManaged
+                          ? 'Exclude this artifact from editable human input'
+                          : 'Remove context artifact'}
+                        onClick={() => {
+                          if (executionContextAutoManaged) {
+                            excludeHumanInputContextArtifact(index);
+                            return;
+                          }
+                          removeSelectedNodeListItem('executionContext', index);
+                        }}
                       />
                     </div>
                     {entry.type === 'artifact_ref' && (
@@ -396,7 +422,10 @@ export function NodeEditPanel({ editor }) {
                             options={MODIFIABLE_OPTIONS}
                             disabled={isReadOnly}
                             title="Whether this input artifact is editable on human_input gate."
-                            onChange={(value) => updateSelectedNodeList('executionContext', index, { modifiable: value === 'yes' })}
+                            onChange={(value) => updateSelectedNodeList('executionContext', index, {
+                              modifiable: value === 'yes',
+                              required: value === 'yes' ? (entry.required !== false) : false,
+                            })}
                           />
                         )}
                         <Input
