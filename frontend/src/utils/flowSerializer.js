@@ -1,5 +1,5 @@
 import { MarkerType } from 'reactflow';
-import { parse as parseYaml } from 'yaml';
+import { isMap, isScalar, isSeq, parse as parseYaml, parseDocument } from 'yaml';
 import dagre from 'dagre';
 
 export const DEFAULT_REWORK = {
@@ -350,4 +350,50 @@ export function parseFlowYamlWithMeta(yamlString, direction = 'TB') {
     meta: parsed,
     nodes: layoutNodes(rawNodes, startNodeId, direction),
   };
+}
+
+function includesYamlOffset(range, offset) {
+  if (!Array.isArray(range) || !Number.isInteger(offset)) {
+    return false;
+  }
+  const start = range[0];
+  const end = range[2] ?? range[1];
+  return Number.isInteger(start) && Number.isInteger(end) && offset >= start && offset < end;
+}
+
+function getMapScalarValue(mapNode, keyName) {
+  if (!isMap(mapNode)) {
+    return null;
+  }
+  const pair = mapNode.items.find((item) => item?.key?.value === keyName);
+  const value = pair?.value;
+  if (!isScalar(value)) {
+    return null;
+  }
+  const scalarValue = value.value;
+  return scalarValue == null ? null : String(scalarValue);
+}
+
+export function findFlowYamlNodeIdAtOffset(yamlString, offset) {
+  if (!yamlString || !Number.isInteger(offset) || offset < 0) {
+    return null;
+  }
+  let doc;
+  try {
+    doc = parseDocument(yamlString, { keepSourceTokens: true });
+  } catch {
+    return null;
+  }
+  if (doc.errors.length > 0 || !isMap(doc.contents)) {
+    return null;
+  }
+
+  const nodesPair = doc.contents.items.find((item) => item?.key?.value === 'nodes');
+  const nodesSeq = nodesPair?.value;
+  if (!isSeq(nodesSeq) || !includesYamlOffset(nodesSeq.range, offset)) {
+    return null;
+  }
+
+  const nodeItem = nodesSeq.items.find((item) => isMap(item) && includesYamlOffset(item.range, offset));
+  return getMapScalarValue(nodeItem, 'id');
 }

@@ -55,13 +55,15 @@ The library shows the five existing node types:
 - Human Approval Gate
 - Stop Flow
 
-A compact filter input matches node labels case-insensitively. Selecting an item adds the node through the existing `addNode` editor action. New nodes use the existing default placement behavior and become selected. The existing pane context menu remains available as a secondary fast path.
+Selecting an item adds the node through the existing `addNode` editor action. New nodes use the existing default placement behavior and become selected. The library has no filter because its fixed five-item catalog remains directly scannable. The existing pane context menu remains available as a secondary fast path.
 
 In read-only mode, the library stays visible for orientation but add actions are disabled and communicate their disabled state using existing Ant Design behavior. Drag-and-drop from the library is explicitly out of scope.
 
+On desktop, Node Library uses 36% of the available left-column height and scrolls internally when its content does not fit. This keeps node creation readily available without allowing the library to dominate the column.
+
 ### Outline
 
-Outline lists nodes in the current editor order and shows the node ID plus a compact type cue. Clicking an item selects the same node on the React Flow canvas and opens it in the inspector. Canvas selection updates the active outline item. The list scrolls independently and exposes the current node count.
+Outline occupies the remaining 64% of the desktop left-column height. It lists nodes in the current editor order and shows the node ID plus a compact type cue. Clicking an item selects the same node on the React Flow canvas and opens it in the inspector. Canvas selection updates the active outline item. The list scrolls independently and exposes the current node count. At the narrow breakpoint, both panels return to content-driven sizing with their existing minimum heights.
 
 ## Center panel
 
@@ -71,7 +73,13 @@ The Graph/YAML tabs live directly below the compact panel header, following Run 
 
 ## Right panel
 
-The Inspector panel continues to render `FlowMetaPanel` when no node is selected and `NodeEditPanel` when a node is selected. Business fields and update actions remain unchanged. The panel body scrolls independently rather than scrolling the full page.
+The Inspector panel continues to render `FlowMetaPanel` when no node is selected. When a node is selected, `NodeEditPanel` presents three tabs and opens `Config` by default:
+
+- `Context` contains two stacked sections: input execution context and expected outputs.
+- `Config` contains node identity, description, type-specific options, model, retry policy, transitions, linked skills, and linked subagents.
+- `Instruction` contains the type-specific primary instruction: AI instruction, gate instruction, or Bash commands. For node types without instruction content, the tab shows an explicit empty state.
+
+Changing the selected node resets the active Inspector tab to `Config`. Business fields and update actions remain unchanged. The panel body scrolls independently rather than scrolling the full page.
 
 Validation becomes a compact panel below Inspector, analogous to stacked Run Console information panels. With no errors it presents a quiet success state. With errors it shows the existing validation messages in a scrollable list. Hiding Validation gives the Inspector the available vertical space.
 
@@ -79,7 +87,7 @@ Validation becomes a compact panel below Inspector, analogous to stacked Run Con
 
 `FlowEditor` remains the page orchestrator but does not absorb the internal markup for both new left-panel sections. Introduce focused presentational components under `frontend/src/components/flow/`:
 
-- `FlowNodeLibrary`: filtering, disabled add actions, and node type presentation.
+- `FlowNodeLibrary`: disabled add actions and node type presentation.
 - `FlowOutline`: node list, selection presentation, and selection callbacks.
 
 The components receive data and callbacks from `FlowEditor`; they do not call APIs or duplicate editor state. Existing `FlowMetaPanel`, `NodeEditPanel`, `FlowDirectionToggle`, and editor hook responsibilities remain intact.
@@ -105,19 +113,21 @@ No backend contract, serializer, schema, or persistence change is required.
 - Validation success: compact success copy without an oversized decorative status.
 - Validation errors: readable list with independent scrolling.
 - Hidden panels: Views menu communicates current visibility with text and eye icons.
-- Keyboard: filter input and library actions are reachable; outline rows are buttons with native Enter/Space behavior; panel hide and fullscreen controls have accessible names.
+- Keyboard: library actions and Inspector tabs are reachable; outline rows are buttons with native Enter/Space behavior; panel hide and fullscreen controls have accessible names.
 - Focus, hover, disabled, light theme, and dark theme states use existing project tokens and Ant Design behavior.
 
 ## Testing and acceptance criteria
 
 Add focused frontend tests that verify:
 
-1. Node Library renders all existing node types and filters them.
+1. Node Library renders all existing node types without a filter control.
 2. Adding a node invokes the existing editor mutation and is disabled in read-only mode.
 3. Outline selection updates the shared selected node state.
 4. Canvas-driven selected state is reflected in Outline.
 5. Views toggles hide and restore Library, Outline, Inspector, and Validation.
 6. Graph/YAML switching preserves the existing YAML edit/apply behavior.
+7. Selected-node Inspector opens on Config and switches between Context, Config, and Instruction without losing edits.
+8. Context contains both input context and expected outputs, while Instruction renders the content appropriate to the selected node type.
 
 Existing flow editor and publication tests must remain passing. Run the relevant Vitest files and `npm run build`. Manually verify the desktop three-column composition, the narrow layout, fullscreen, light theme, and dark theme in the local app.
 

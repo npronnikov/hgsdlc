@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildEdges } from './flowSerializer.js';
+import { buildEdges, findFlowYamlNodeIdAtOffset } from './flowSerializer.js';
 
 describe('buildEdges parallel edge metadata', () => {
   it('assigns stable indexes to multiple transitions between the same node pair', () => {
@@ -74,5 +74,39 @@ describe('buildEdges parallel edge metadata', () => {
     ]);
     expect(loopBackEdges.map((edge) => edge.data.loopBackEdgeIndex)).toEqual([0, 1, 2]);
     expect(loopBackEdges.map((edge) => edge.data.loopBackEdgeCount)).toEqual([3, 3, 3]);
+  });
+});
+
+describe('findFlowYamlNodeIdAtOffset', () => {
+  const flowYaml = [
+    'id: demo-flow',
+    'nodes:',
+    '  - id: analyze',
+    '    title: Analyze request',
+    '    instruction: |',
+    '      Review the user request.',
+    '      Produce findings.',
+    '  - title: Approve result',
+    '    id: approve',
+    '    type: human_approval',
+    'failure_node_id: approve',
+    '',
+  ].join('\n');
+
+  it('returns the node id for offsets inside that YAML node item', () => {
+    const offset = flowYaml.indexOf('Produce findings.');
+
+    expect(findFlowYamlNodeIdAtOffset(flowYaml, offset)).toBe('analyze');
+  });
+
+  it('returns the node id when the id field is not the first node field', () => {
+    const offset = flowYaml.indexOf('human_approval');
+
+    expect(findFlowYamlNodeIdAtOffset(flowYaml, offset)).toBe('approve');
+  });
+
+  it('returns null when the offset is outside a node item or YAML cannot be parsed', () => {
+    expect(findFlowYamlNodeIdAtOffset(flowYaml, flowYaml.indexOf('failure_node_id'))).toBeNull();
+    expect(findFlowYamlNodeIdAtOffset('nodes:\n  - id: [', 12)).toBeNull();
   });
 });

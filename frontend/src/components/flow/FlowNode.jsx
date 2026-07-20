@@ -4,22 +4,27 @@ import { Handle, Position } from 'reactflow';
 export const NODE_KIND_META = {
   ai: {
     label: 'AI Executor',
+    description: 'Run an AI instruction',
     variant: 'executor ai',
   },
   command: {
     label: 'Shell Command',
+    description: 'Execute a shell command',
     variant: 'executor command',
   },
   human_input: {
     label: 'Human Input Gate',
+    description: 'Collect human input',
     variant: 'gate input',
   },
   human_approval: {
     label: 'Human Approval Gate',
+    description: 'Require human approval',
     variant: 'gate approval',
   },
   terminal: {
     label: 'Stop Flow',
+    description: 'End the workflow',
     variant: 'terminal',
   },
 };

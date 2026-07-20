@@ -65,6 +65,7 @@ function createEditorState(overrides = {}) {
     canDeleteDraft: false,
     canManageCatalog: true,
     nextDraftVersion: '1.1',
+    draftForMajor: null,
     currentStatus: 'draft',
     getRouteOptions: vi.fn(() => []),
     applyConnection: vi.fn(),
@@ -127,6 +128,19 @@ describe('FlowEditor publication actions', () => {
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request publication' })).not.toBeInTheDocument();
+  });
+
+  it('does not show Create new version when a draft already exists', () => {
+    useFlowEditorMock.mockReturnValue(createEditorState({
+      isEditing: false,
+      currentStatus: 'published',
+      nextDraftVersion: '1.1',
+      draftForMajor: { value: '1.1', status: 'draft', publicationStatus: 'draft' },
+    }));
+
+    renderPage();
+
+    expect(screen.queryByRole('button', { name: 'Create new version 1.1' })).not.toBeInTheDocument();
   });
 
   it('keeps Debug run hidden after first-save navigation from create mode', () => {

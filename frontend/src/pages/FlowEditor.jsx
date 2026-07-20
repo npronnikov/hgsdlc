@@ -1,21 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { Background, Controls, ReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Button, Card, List, Modal, Select, Space, Typography } from 'antd';
-import { BugOutlined, CompressOutlined, ExpandOutlined } from '@ant-design/icons';
+import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
+import {
+  BugOutlined,
+  CompressOutlined,
+  DownOutlined,
+  ExpandOutlined,
+  EyeInvisibleOutlined,
+  EyeOutlined,
+} from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { FlowDirectionToggle } from '../components/flow/FlowDirectionToggle.jsx';
 import { edgeTypes } from '../components/flow/FlowEdge.jsx';
 import { nodeTypes } from '../components/flow/FlowNode.jsx';
-import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
+import { FlowMetaPanel, FlowVersionPanel } from '../components/flow/FlowMetaPanel.jsx';
 import { NodeEditPanel } from '../components/flow/NodeEditPanel.jsx';
+import { FlowNodeLibrary } from '../components/flow/FlowNodeLibrary.jsx';
+import { FlowOutline } from '../components/flow/FlowOutline.jsx';
 import { useFlowEditor } from '../hooks/useFlowEditor.js';
 import { useFullscreen } from '../hooks/useFullscreen.js';
 import { configureMonacoThemes } from '../utils/monacoTheme.js';
+import { findFlowYamlNodeIdAtOffset } from '../utils/flowSerializer.js';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 const NODE_TYPE_OPTIONS = [
   { key: 'ai', label: 'AI Executor' },
@@ -23,6 +33,12 @@ const NODE_TYPE_OPTIONS = [
   { key: 'human_input', label: 'Human Input Gate' },
   { key: 'human_approval', label: 'Human Approval Gate' },
   { key: 'terminal', label: 'Stop Flow' },
+];
+
+const PANEL_OPTIONS = [
+  { key: 'library', label: 'Flow' },
+  { key: 'inspector', label: 'Inspector' },
+  { key: 'validation', label: 'Problems' },
 ];
 
 const YAML_VIEW_OPTIONS = {
@@ -36,6 +52,28 @@ const YAML_VIEW_OPTIONS = {
   tabSize: 2,
   insertSpaces: true,
 };
+const YAML_AUTO_APPLY_DELAY_MS = 900;
+
+function FlowWorkspacePanel({ title, onHide, className = '', children }) {
+  return (
+    <Card className={`flow-workspace-panel ${className}`} aria-label={`${title} panel`}>
+      <div className="flow-debugger-panel-head">
+        <Text strong style={{ fontSize: 12 }}>{title}</Text>
+        <Button
+          className="flow-debugger-hide-btn"
+          type="text"
+          size="small"
+          icon={<EyeInvisibleOutlined />}
+          onClick={onHide}
+          title={`Hide ${title.toLowerCase()} panel`}
+          aria-label={`Hide ${title.toLowerCase()} panel`}
+        />
+      </div>
+      <div className="flow-workspace-panel-body">{children}</div>
+    </Card>
+  );
+}
+
 export default function FlowEditor() {
   const { flowId } = useParams();
   const location = useLocation();
@@ -61,21 +99,37 @@ export default function FlowEditor() {
     flowVersionLabel,
     validationErrors,
     monacoTheme,
-    canEditCurrentDraft, canDeleteDraft,
+    canEditCurrentDraft,
     canManageCatalog,
-    nextDraftVersion, currentStatus,
+    nextDraftVersion, currentStatus, draftForMajor,
     getRouteOptions, applyConnection, removeConnection,
     addNode, removeNodeById,
-    saveFlow, openPublishDialog, deleteCurrentDraft, confirmPublish,
+    saveFlow, openPublishDialog, confirmPublish,
     startDraftFromPublished,
     beginEditDraft,
+    cancelEdit,
     importFlowYaml,
   } = editor;
 
   const [yamlEditorValue, setYamlEditorValue] = useState('');
+  const [visiblePanels, setVisiblePanels] = useState(PANEL_OPTIONS.map(({ key }) => key));
+  const [problemsExpanded, setProblemsExpanded] = useState(false);
   const canvasCardRef = useRef(null);
+  const yamlAutoApplyTimerRef = useRef(null);
+  const yamlSyncFromNodesTimerRef = useRef(null);
+  const yamlDirtyRef = useRef(false);
+  const yamlAppliedFromEditorRef = useRef(false);
+  const yamlShortcutStateRef = useRef({
+    showYaml: false,
+    isEditing: false,
+    isReadOnly: true,
+    importFlowYaml: null,
+    nodeIds: new Set(),
+  });
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const normalizedCurrentStatus = String(currentStatus || '').toLowerCase();
+  const problemCount = validationErrors.length;
+  const problemsLabel = `${problemCount} ${problemCount === 1 ? 'problem' : 'problems'}`;
   const canShowDebugRun = debugFlowTarget
     && !isCreateMode
     && !startedInCreateMode
@@ -83,15 +137,184 @@ export default function FlowEditor() {
     && normalizedCurrentStatus !== 'draft';
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
   const flowCanvasKey = `${graphDirection}-${nodes[0]?.data?.edgeDirection || 'none'}`;
+  const isPanelVisible = (key) => visiblePanels.includes(key);
+  const togglePanel = (key) => {
+    setVisiblePanels((current) => (
+      current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key]
+    ));
+  };
+  const viewsMenu = {
+    items: PANEL_OPTIONS.map(({ key, label }) => {
+      const isVisible = isPanelVisible(key);
+      return {
+        key,
+        icon: isVisible ? <EyeOutlined /> : <EyeInvisibleOutlined />,
+        label: (
+          <span className={`flow-debugger-view-menu-label ${isVisible ? 'is-visible' : 'is-hidden'}`}>
+            {label}
+          </span>
+        ),
+      };
+    }),
+    onClick: ({ key }) => togglePanel(key),
+  };
+
+  const handleOutlineSelect = (nodeId) => {
+    setSelectedNodeId(nodeId);
+    setContextMenu(null);
+  };
+
+  const clearYamlAutoApplyTimer = () => {
+    if (yamlAutoApplyTimerRef.current) {
+      clearTimeout(yamlAutoApplyTimerRef.current);
+      yamlAutoApplyTimerRef.current = null;
+    }
+  };
+
+  const applyYamlEditorValue = (value, { silent = false, preservePositionsIfStructureUnchanged = false } = {}) => {
+    const shortcutState = yamlShortcutStateRef.current;
+    if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
+      return false;
+    }
+    const ok = shortcutState.importFlowYaml?.(value, {
+      silent,
+      preserveSelectedNodeId: true,
+      preservePositionsIfStructureUnchanged,
+    });
+    if (ok) {
+      yamlDirtyRef.current = false;
+      yamlAppliedFromEditorRef.current = true;
+    }
+    return !!ok;
+  };
+
+  const handleApplyYaml = (value = yamlEditorValue) => {
+    clearYamlAutoApplyTimer();
+    return applyYamlEditorValue(value, { silent: false });
+  };
+
+  const scheduleYamlAutoApply = (value) => {
+    clearYamlAutoApplyTimer();
+    const shortcutState = yamlShortcutStateRef.current;
+    if (!shortcutState.showYaml || !shortcutState.isEditing || shortcutState.isReadOnly) {
+      return;
+    }
+    yamlAutoApplyTimerRef.current = setTimeout(() => {
+      yamlAutoApplyTimerRef.current = null;
+      // Silent auto-apply always lands text edits (title/description/instruction) into
+      // nodes/flowMeta so the inspector stays live; it only skips the dagre relayout
+      // (keeps current node positions) when the graph structure hasn't actually changed.
+      applyYamlEditorValue(value, { silent: true, preservePositionsIfStructureUnchanged: true });
+    }, YAML_AUTO_APPLY_DELAY_MS);
+  };
+
+  const handleYamlEditorChange = (value) => {
+    const nextValue = value ?? '';
+    yamlDirtyRef.current = true;
+    yamlAppliedFromEditorRef.current = false;
+    setYamlEditorValue(nextValue);
+    scheduleYamlAutoApply(nextValue);
+  };
+
+  const handleCancelEditing = () => {
+    Modal.confirm({
+      title: 'Cancel editing?',
+      content: isCreateMode
+        ? 'Unsaved changes will be discarded.'
+        : 'Unsaved changes will be discarded and the saved flow version will be restored.',
+      okText: 'Discard changes',
+      okButtonProps: { danger: true },
+      cancelText: 'Keep editing',
+      onOk: cancelEdit,
+    });
+  };
+
+  const handleYamlEditorMount = (monacoEditor, monaco) => {
+    monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, async () => {
+      const nextValue = monacoEditor.getValue();
+      setYamlEditorValue(nextValue);
+      const applied = handleApplyYaml(nextValue);
+      if (applied) {
+        await saveFlow({ publish: false, flowYamlOverride: nextValue });
+      }
+    });
+    monacoEditor.onDidChangeCursorPosition((event) => {
+      const model = monacoEditor.getModel();
+      if (!model || !event?.position) {
+        return;
+      }
+      const offset = model.getOffsetAt(event.position);
+      const nodeId = findFlowYamlNodeIdAtOffset(monacoEditor.getValue(), offset);
+      const shortcutState = yamlShortcutStateRef.current;
+      if (!nodeId || !shortcutState.nodeIds.has(nodeId)) {
+        return;
+      }
+      setSelectedNodeId(nodeId);
+      setContextMenu(null);
+    });
+  };
+
+  const syncYamlEditorFromNodes = () => {
+    if (!showYaml) {
+      return;
+    }
+    if (yamlDirtyRef.current) {
+      return;
+    }
+    if (yamlAppliedFromEditorRef.current) {
+      yamlAppliedFromEditorRef.current = false;
+      return;
+    }
+    const viewYaml = isEditing
+      ? editor.buildFlowYaml()
+      : (rawFlowYaml || editor.buildFlowYaml());
+    setYamlEditorValue((current) => (current === viewYaml ? current : viewYaml));
+  };
+
+  const clearYamlSyncFromNodesTimer = () => {
+    if (yamlSyncFromNodesTimerRef.current) {
+      clearTimeout(yamlSyncFromNodesTimerRef.current);
+      yamlSyncFromNodesTimerRef.current = null;
+    }
+  };
+
+  // Mode/view changes (opening the YAML tab, entering edit mode, loading a version) are not
+  // continuous typing — reflect them immediately instead of waiting out the debounce below.
+  useEffect(() => {
+    clearYamlSyncFromNodesTimer();
+    syncYamlEditorFromNodes();
+  }, [showYaml, isEditing, rawFlowYaml]);
+
+  // Inspector edits land in `nodes`/`flowMeta` on every keystroke; debounce the same
+  // YAML_AUTO_APPLY_DELAY_MS as the YAML->nodes direction so the YAML view (and the
+  // Monaco re-render/re-tokenize it triggers) only refreshes once typing pauses.
+  useEffect(() => {
+    if (!showYaml) {
+      return;
+    }
+    clearYamlSyncFromNodesTimer();
+    yamlSyncFromNodesTimerRef.current = setTimeout(() => {
+      yamlSyncFromNodesTimerRef.current = null;
+      syncYamlEditorFromNodes();
+    }, YAML_AUTO_APPLY_DELAY_MS);
+  }, [nodes, flowMeta]);
+
+  useEffect(() => () => {
+    clearYamlAutoApplyTimer();
+    clearYamlSyncFromNodesTimer();
+  }, []);
 
   useEffect(() => {
-    if (showYaml) {
-      const viewYaml = isEditing
-        ? editor.buildFlowYaml()
-        : (rawFlowYaml || editor.buildFlowYaml());
-      setYamlEditorValue(viewYaml);
-    }
-  }, [showYaml, isEditing, rawFlowYaml]);
+    yamlShortcutStateRef.current = {
+      showYaml,
+      isEditing,
+      isReadOnly,
+      importFlowYaml,
+      nodeIds: new Set(nodes.map((node) => node.id)),
+    };
+  }, [showYaml, isEditing, isReadOnly, importFlowYaml, nodes]);
 
 
   return (
@@ -122,20 +345,18 @@ export default function FlowEditor() {
                       Request publication
                     </Button>
                   )}
-                  {canDeleteDraft && (
-                    <Button danger type="default" onClick={deleteCurrentDraft}>
-                      Delete draft
-                    </Button>
-                  )}
                 </>
-              ) : (
+              ) : !draftForMajor ? (
                 <Button type="primary" onClick={startDraftFromPublished}>
                   {`Create new version ${nextDraftVersion}`}
                 </Button>
-              )
+              ) : null
             )}
             {canManageCatalog && isEditing && (
               <>
+                <Button onClick={handleCancelEditing}>
+                  Cancel
+                </Button>
                 <Button
                   type="primary"
                   disabled={currentStatus === 'draft' && !canEditCurrentDraft}
@@ -160,50 +381,103 @@ export default function FlowEditor() {
                 Debug run
               </Button>
             )}
+            <Dropdown trigger={['click']} menu={viewsMenu}>
+              <Button>Views <DownOutlined /></Button>
+            </Dropdown>
           </Space>
         </div>
       </HeaderActionsPortal>
 
-      <div className="split-layout flow-editor-layout">
-        <div
+      <div className="flow-editor-workspace">
+        {isPanelVisible('library') && (
+          <aside className="flow-editor-left-column">
+            <FlowWorkspacePanel
+              title="Flow"
+              className="flow-workspace-panel--library"
+              onHide={() => togglePanel('library')}
+            >
+              <Collapse
+                accordion
+                className="flow-workspace-collapse"
+                defaultActiveKey={isCreateMode ? 'flow-settings' : 'version-settings'}
+                items={[
+                  {
+                    key: 'flow-settings',
+                    label: 'Flow settings',
+                    children: <FlowMetaPanel editor={editor} />,
+                  },
+                  {
+                    key: 'version-settings',
+                    label: 'Version settings',
+                    children: <FlowVersionPanel editor={editor} />,
+                  },
+                  {
+                    key: 'outline',
+                    label: 'Outline',
+                    children: (
+                      <FlowOutline
+                        nodes={nodes}
+                        selectedNodeId={selectedNodeId}
+                        onSelectNode={handleOutlineSelect}
+                      />
+                    ),
+                  },
+                  {
+                    key: 'node-library',
+                    label: 'Node library',
+                    children: <FlowNodeLibrary disabled={isReadOnly} onAddNode={addNode} />,
+                  },
+                ]}
+              />
+            </FlowWorkspacePanel>
+          </aside>
+        )}
+
+        <section
           ref={canvasCardRef}
-          className={`flow-canvas-card-shell${isCanvasFullscreen ? ' is-fullscreen' : ''}`}
+          className={`flow-editor-center-column flow-canvas-card-shell${isCanvasFullscreen ? ' is-fullscreen' : ''}`}
+          aria-label="Flow canvas workspace"
         >
-            <Card className="flow-canvas-card">
-            <div className="flow-canvas-header">
-            <div>
-              <Text className="muted">Canvas</Text>
-              <div className="mono">{flowMeta.flowId || 'new-flow'}@{flowVersionLabel}</div>
-            </div>
-            <Space>
-              <Button
-                type="default"
-                onClick={() => {
-                  if (showYaml) {
-                    setShowYaml(false);
-                    return;
-                  }
-                  setShowYaml(true);
-                }}
-              >
-                {showYaml ? 'Show designer' : 'YAML view'}
-              </Button>
-              {showYaml && isEditing && (
+          <Card className="flow-editor-center-card flow-canvas-card">
+            <div className="flow-debugger-panel-head flow-editor-center-head">
+              <div className="flow-editor-center-title">
+                <Text strong style={{ fontSize: 12 }}>Flow</Text>
+                <span className="mono">{flowMeta.flowId || 'new-flow'}@{flowVersionLabel}</span>
+              </div>
+              <Space size={4}>
+                {!showYaml && (
+                  <FlowDirectionToggle direction={graphDirection} onChange={setGraphDirection} />
+                )}
                 <Button
-                  type="primary"
-                  onClick={() => importFlowYaml(yamlEditorValue)}
-                >
-                  Apply YAML
-                </Button>
-              )}
-              <Button
-                type="default"
-                icon={isCanvasFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                onClick={toggleCanvasFullscreen}
+                  className="flow-debugger-hide-btn"
+                  type="text"
+                  size="small"
+                  icon={isCanvasFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                  onClick={toggleCanvasFullscreen}
+                  title={isCanvasFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                  aria-label={isCanvasFullscreen ? 'Exit fullscreen for flow panel' : 'Fullscreen flow panel'}
+                />
+              </Space>
+            </div>
+            <div className="flow-editor-center-tabs" role="tablist" aria-label="Flow views">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!showYaml}
+                className={`flow-editor-center-tab${!showYaml ? ' is-active' : ''}`}
+                onClick={() => setShowYaml(false)}
               >
-                {isCanvasFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-              </Button>
-            </Space>
+                Graph
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={showYaml}
+                className={`flow-editor-center-tab${showYaml ? ' is-active' : ''}`}
+                onClick={() => setShowYaml(true)}
+              >
+                YAML
+              </button>
             </div>
             <div className="flow-canvas" ref={flowWrapperRef}>
               {showYaml ? (
@@ -211,16 +485,14 @@ export default function FlowEditor() {
                   height="100%"
                   language="yaml"
                   beforeMount={configureMonacoThemes}
+                  onMount={handleYamlEditorMount}
                   theme={monacoTheme}
                   value={yamlEditorValue}
-                  onChange={(value) => setYamlEditorValue(value ?? '')}
+                  onChange={handleYamlEditorChange}
                   options={{ ...YAML_VIEW_OPTIONS, readOnly: isReadOnly }}
                 />
               ) : (
                 <>
-                  <div style={{ position: 'absolute', top: 8, right: 8, zIndex: 10 }}>
-                    <FlowDirectionToggle direction={graphDirection} onChange={setGraphDirection} />
-                  </div>
                   <ReactFlow
                     key={flowCanvasKey}
                     nodes={nodes}
@@ -364,30 +636,54 @@ export default function FlowEditor() {
                 </div>
               )}
             </div>
-            </Card>
-        </div>
+          </Card>
+          {isPanelVisible('validation') && (
+            <section
+              className={`flow-problems${problemsExpanded ? ' is-expanded' : ''}`}
+              aria-label="Problems"
+            >
+              <button
+                type="button"
+                className="flow-problems-bar"
+                aria-label={`${problemsExpanded ? 'Collapse' : 'Expand'} Problems`}
+                aria-expanded={problemsExpanded}
+                onClick={() => setProblemsExpanded((value) => !value)}
+              >
+                <span className="flow-problems-title">Problems</span>
+                <span className={problemCount ? 'has-errors' : 'is-valid'}>{problemsLabel}</span>
+              </button>
+              {problemsExpanded && (
+                <div className="flow-problems-body">
+                  {problemCount === 0 ? (
+                    <div className="flow-validation-success">No validation errors found.</div>
+                  ) : (
+                    <List
+                      className="flow-validation-list"
+                      dataSource={validationErrors}
+                      renderItem={(item) => <List.Item className="card-muted">{item}</List.Item>}
+                    />
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </section>
 
-        <div className="flow-right-panel">
-          <div>
-            {!selectedNode ? (
-              <FlowMetaPanel editor={editor} />
-            ) : (
-              <NodeEditPanel editor={editor} />
-            )}
-          </div>
-
-            <Card className="flow-panel-card" style={{ marginTop: 16 }}>
-            <Title level={5}>Validation</Title>
-            {validationErrors.length === 0 ? (
-              <div className="card-muted">No validation errors found.</div>
-            ) : (
-              <List
-                dataSource={validationErrors}
-                renderItem={(item) => <List.Item className="card-muted">{item}</List.Item>}
-              />
-            )}
-            </Card>
-        </div>
+        {isPanelVisible('inspector') && (
+          <aside className="flow-editor-right-column">
+            <FlowWorkspacePanel
+              title="Inspector"
+              className="flow-workspace-panel--inspector"
+              onHide={() => togglePanel('inspector')}
+            >
+              {!selectedNode ? (
+                <div className="flow-panel-empty">Select a node to inspect its configuration.</div>
+              ) : (
+                <NodeEditPanel editor={editor} />
+              )}
+            </FlowWorkspacePanel>
+          </aside>
+        )}
       </div>
 
       <Modal
