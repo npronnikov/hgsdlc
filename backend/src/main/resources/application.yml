@@ -94,8 +94,8 @@ scm:
       api-pr-path: ^/repositories/([^/]+)/([^/]+)/pullrequests/(\d+)$
     source-control:
       default-api-base-url: https://api.sc-ci.sber.ru
-      ui-pr-path: ^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\d+)$
-      api-pr-path: ^/sc/api/v3/repos/([^/]+)/([^/]+)/([^/]+)/pulls/(\d+)$
+      ui-pr-path: ^/sc/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)$
+      api-pr-path: ^/sc/api/v3/repos/[^/]+/(?<owner>[^/]+)/(?<repo>[^/]+)/pulls/(?<number>\d+)$
 
 ---
 spring:
