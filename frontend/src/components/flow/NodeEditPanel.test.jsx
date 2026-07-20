@@ -60,22 +60,34 @@ function createEditor(selectedNode = createNode('analyze')) {
 }
 
 describe('NodeEditPanel tabs', () => {
-  it('opens Config and assigns context, config, and instruction sections', () => {
+  it('opens General and assigns general, context, instruction, and runtime sections', () => {
     render(<NodeEditPanel editor={createEditor()} />);
 
     expect(screen.getByRole('tab', { name: 'Context' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Config' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Instruction' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Runtime' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Analyze request' })).toBeInTheDocument();
+    const heading = screen.getByRole('heading', { name: 'Analyze request' }).closest('.node-inspector-heading');
+    expect(within(heading).getByText('analyze')).toBeInTheDocument();
+    expect(within(heading).getByText('AI Executor')).toBeInTheDocument();
 
     const content = screen.getByTestId('node-inspector-tab-content');
-    expect(content).toHaveAttribute('data-active-tab', 'config');
+    expect(content).toHaveAttribute('role', 'tabpanel');
+    expect(content).toHaveAttribute('aria-label', 'General node settings');
+    expect(content).toHaveAttribute('data-active-tab', 'general');
     expect(screen.getByText('Execution context').closest('[data-inspector-tab-section="context"]')).not.toBeNull();
     expect(screen.getByText('Expected outputs').closest('[data-inspector-tab-section="context"]')).not.toBeNull();
     expect(screen.getByTitle('Instruction for the AI node.').closest('[data-inspector-tab-section="instruction"]')).not.toBeNull();
-    expect(screen.getByTitle('Unique node identifier within the flow.').closest('[data-inspector-tab-section="config"]')).not.toBeNull();
+    expect(screen.getByTitle('Unique node identifier within the flow.').closest('[data-inspector-tab-section="general"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Runtime' }));
+    expect(within(content).getByText('Model (optional)')).toBeInTheDocument();
+    expect(within(content).getByText('Linked skills')).toBeInTheDocument();
+    expect(within(content).getByText('Linked subagents')).toBeInTheDocument();
   });
 
-  it('keeps fields mounted while switching and resets to Config for another node', async () => {
+  it('keeps fields mounted while switching and resets to General for another node', async () => {
     const { rerender } = render(<NodeEditPanel editor={createEditor()} />);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Instruction' }));
@@ -86,8 +98,30 @@ describe('NodeEditPanel tabs', () => {
     rerender(<NodeEditPanel editor={nextEditor} />);
 
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: 'Config' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true');
     });
     expect(within(screen.getByTestId('node-inspector-tab-content')).getByTitle('Instruction for the AI node.')).toBeInTheDocument();
+  });
+
+  it('marks node instruction textareas as the inspector fill editor', () => {
+    render(<NodeEditPanel editor={createEditor()} />);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Instruction' }));
+
+    expect(screen.getByTitle('Instruction for the AI node.')).toHaveClass('node-inspector-instruction-editor');
+    expect(screen.getByTitle('Instruction for the AI node.').closest('.node-inspector-instruction-field')).not.toBeNull();
+  });
+
+  it('explains when a node type has no runtime settings', () => {
+    const terminalNode = createNode('complete');
+    terminalNode.data.nodeKind = 'terminal';
+    terminalNode.data.type = 'terminal';
+    const editor = createEditor(terminalNode);
+    editor.selectedNodeKind = 'terminal';
+
+    render(<NodeEditPanel editor={editor} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Runtime' }));
+
+    expect(screen.getByText('No runtime settings for this node type.')).toBeInTheDocument();
   });
 });

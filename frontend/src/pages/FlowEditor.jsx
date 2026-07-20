@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Background, Controls, ReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Button, Card, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
+import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
   BugOutlined,
   CompressOutlined,
@@ -16,7 +16,7 @@ import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { FlowDirectionToggle } from '../components/flow/FlowDirectionToggle.jsx';
 import { edgeTypes } from '../components/flow/FlowEdge.jsx';
 import { nodeTypes } from '../components/flow/FlowNode.jsx';
-import { FlowMetaPanel } from '../components/flow/FlowMetaPanel.jsx';
+import { FlowMetaPanel, FlowVersionPanel } from '../components/flow/FlowMetaPanel.jsx';
 import { NodeEditPanel } from '../components/flow/NodeEditPanel.jsx';
 import { FlowNodeLibrary } from '../components/flow/FlowNodeLibrary.jsx';
 import { FlowOutline } from '../components/flow/FlowOutline.jsx';
@@ -35,10 +35,9 @@ const NODE_TYPE_OPTIONS = [
 ];
 
 const PANEL_OPTIONS = [
-  { key: 'library', label: 'Library' },
-  { key: 'outline', label: 'Outline' },
+  { key: 'library', label: 'Flow' },
   { key: 'inspector', label: 'Inspector' },
-  { key: 'validation', label: 'Validation' },
+  { key: 'validation', label: 'Problems' },
 ];
 
 const YAML_VIEW_OPTIONS = {
@@ -55,7 +54,7 @@ const YAML_VIEW_OPTIONS = {
 
 function FlowWorkspacePanel({ title, onHide, className = '', children }) {
   return (
-    <Card className={`flow-workspace-panel ${className}`}>
+    <Card className={`flow-workspace-panel ${className}`} aria-label={`${title} panel`}>
       <div className="flow-debugger-panel-head">
         <Text strong style={{ fontSize: 12 }}>{title}</Text>
         <Button
@@ -95,7 +94,7 @@ export default function FlowEditor() {
     publishVariant, setPublishVariant,
     graphDirection, setGraphDirection,
     publishLabel, releaseLabel,
-    flowVersionLabel,
+    flowVersion, flowVersionLabel,
     validationErrors,
     monacoTheme,
     canEditCurrentDraft, canDeleteDraft,
@@ -111,9 +110,21 @@ export default function FlowEditor() {
 
   const [yamlEditorValue, setYamlEditorValue] = useState('');
   const [visiblePanels, setVisiblePanels] = useState(PANEL_OPTIONS.map(({ key }) => key));
+  const [problemsExpanded, setProblemsExpanded] = useState(false);
   const canvasCardRef = useRef(null);
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const normalizedCurrentStatus = String(currentStatus || '').toLowerCase();
+  const workspaceTitle = isCreateMode ? 'New flow' : (flowMeta.title || flowMeta.flowId || 'Flow');
+  const workspaceIdentity = isCreateMode
+    ? 'Create mode'
+    : `${flowMeta.flowId || 'flow'}@${flowVersion || flowVersionLabel}`;
+  const workspaceStatus = isCreateMode
+    ? 'Unsaved draft'
+    : isEditing
+      ? 'Editing draft'
+      : String(currentStatus || 'draft');
+  const problemCount = validationErrors.length;
+  const problemsLabel = `${problemCount} ${problemCount === 1 ? 'problem' : 'problems'}`;
   const canShowDebugRun = debugFlowTarget
     && !isCreateMode
     && !startedInCreateMode
@@ -164,6 +175,13 @@ export default function FlowEditor() {
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
+          <div className="flow-command-context" aria-label="Flow workspace context">
+            <span className="flow-command-title">{workspaceTitle}</span>
+            <span className="flow-command-id mono">{workspaceIdentity}</span>
+            <span className={`flow-command-status status-${normalizedCurrentStatus || 'draft'}`}>
+              {workspaceStatus}
+            </span>
+          </div>
           <Space>
             {canManageCatalog && !isEditing && (
               currentStatus === 'draft' ? (
@@ -234,30 +252,47 @@ export default function FlowEditor() {
       </HeaderActionsPortal>
 
       <div className="flow-editor-workspace">
-        {(isPanelVisible('library') || isPanelVisible('outline')) && (
+        {isPanelVisible('library') && (
           <aside className="flow-editor-left-column">
-            {isPanelVisible('library') && (
-              <FlowWorkspacePanel
-                title="Node Library"
-                className="flow-workspace-panel--library"
-                onHide={() => togglePanel('library')}
-              >
-                <FlowNodeLibrary disabled={isReadOnly} onAddNode={addNode} />
-              </FlowWorkspacePanel>
-            )}
-            {isPanelVisible('outline') && (
-              <FlowWorkspacePanel
-                title="Outline"
-                className="flow-workspace-panel--outline"
-                onHide={() => togglePanel('outline')}
-              >
-                <FlowOutline
-                  nodes={nodes}
-                  selectedNodeId={selectedNodeId}
-                  onSelectNode={handleOutlineSelect}
-                />
-              </FlowWorkspacePanel>
-            )}
+            <FlowWorkspacePanel
+              title="Flow"
+              className="flow-workspace-panel--library"
+              onHide={() => togglePanel('library')}
+            >
+              <Collapse
+                accordion
+                className="flow-workspace-collapse"
+                defaultActiveKey={isCreateMode ? 'flow-settings' : 'version-settings'}
+                items={[
+                  {
+                    key: 'flow-settings',
+                    label: 'Flow settings',
+                    children: <FlowMetaPanel editor={editor} />,
+                  },
+                  {
+                    key: 'version-settings',
+                    label: 'Version settings',
+                    children: <FlowVersionPanel editor={editor} />,
+                  },
+                  {
+                    key: 'outline',
+                    label: 'Outline',
+                    children: (
+                      <FlowOutline
+                        nodes={nodes}
+                        selectedNodeId={selectedNodeId}
+                        onSelectNode={handleOutlineSelect}
+                      />
+                    ),
+                  },
+                  {
+                    key: 'node-library',
+                    label: 'Node library',
+                    children: <FlowNodeLibrary disabled={isReadOnly} onAddNode={addNode} />,
+                  },
+                ]}
+              />
+            </FlowWorkspacePanel>
           </aside>
         )}
 
@@ -473,40 +508,51 @@ export default function FlowEditor() {
               )}
             </div>
           </Card>
+          {isPanelVisible('validation') && (
+            <section
+              className={`flow-problems${problemsExpanded ? ' is-expanded' : ''}`}
+              aria-label="Problems"
+            >
+              <button
+                type="button"
+                className="flow-problems-bar"
+                aria-label={`${problemsExpanded ? 'Collapse' : 'Expand'} Problems`}
+                aria-expanded={problemsExpanded}
+                onClick={() => setProblemsExpanded((value) => !value)}
+              >
+                <span className="flow-problems-title">Problems</span>
+                <span className={problemCount ? 'has-errors' : 'is-valid'}>{problemsLabel}</span>
+              </button>
+              {problemsExpanded && (
+                <div className="flow-problems-body">
+                  {problemCount === 0 ? (
+                    <div className="flow-validation-success">No validation errors found.</div>
+                  ) : (
+                    <List
+                      className="flow-validation-list"
+                      dataSource={validationErrors}
+                      renderItem={(item) => <List.Item className="card-muted">{item}</List.Item>}
+                    />
+                  )}
+                </div>
+              )}
+            </section>
+          )}
         </section>
 
-        {(isPanelVisible('inspector') || isPanelVisible('validation')) && (
+        {isPanelVisible('inspector') && (
           <aside className="flow-editor-right-column">
-            {isPanelVisible('inspector') && (
-              <FlowWorkspacePanel
-                title="Inspector"
-                className="flow-workspace-panel--inspector"
-                onHide={() => togglePanel('inspector')}
-              >
-                {!selectedNode ? (
-                  <FlowMetaPanel editor={editor} />
-                ) : (
-                  <NodeEditPanel editor={editor} />
-                )}
-              </FlowWorkspacePanel>
-            )}
-            {isPanelVisible('validation') && (
-              <FlowWorkspacePanel
-                title="Validation"
-                className="flow-workspace-panel--validation"
-                onHide={() => togglePanel('validation')}
-              >
-                {validationErrors.length === 0 ? (
-                  <div className="flow-validation-success">No validation errors found.</div>
-                ) : (
-                  <List
-                    className="flow-validation-list"
-                    dataSource={validationErrors}
-                    renderItem={(item) => <List.Item className="card-muted">{item}</List.Item>}
-                  />
-                )}
-              </FlowWorkspacePanel>
-            )}
+            <FlowWorkspacePanel
+              title="Inspector"
+              className="flow-workspace-panel--inspector"
+              onHide={() => togglePanel('inspector')}
+            >
+              {!selectedNode ? (
+                <div className="flow-panel-empty">Select a node to inspect its configuration.</div>
+              ) : (
+                <NodeEditPanel editor={editor} />
+              )}
+            </FlowWorkspacePanel>
           </aside>
         )}
       </div>
