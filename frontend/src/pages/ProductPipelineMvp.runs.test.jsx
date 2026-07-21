@@ -2,8 +2,9 @@ import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
 import {
-  render, screen,
+  render, screen, waitFor, within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ProductPipeline from './ProductPipelineMvp.jsx';
 import { apiRequest } from '../api/request.js';
@@ -33,6 +34,25 @@ function renderPage(route = '/product-pipeline') {
     </MemoryRouter>,
   );
 }
+
+const productProject = {
+  id: 'project-1',
+  name: 'Roadmap',
+  repositories: [
+    {
+      id: 'repo-main',
+      alias: 'main',
+      repo_url: 'https://example.com/roadmap.git',
+      default_branch: 'main',
+    },
+    {
+      id: 'repo-api',
+      alias: 'api',
+      repo_url: 'https://example.com/api.git',
+      default_branch: 'develop',
+    },
+  ],
+};
 
 function buildRunResponse({
   runId = 'run-1',
@@ -86,12 +106,9 @@ describe('ProductPipeline layout', () => {
     window.getComputedStyle = (element) => originalGetComputedStyle(element);
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
-        return [{ id: 'project-1', name: 'Roadmap', default_branch: 'main' }];
+        return [productProject];
       }
-      if (path === '/settings/runtime') {
-        return { coding_agent: 'qwen' };
-      }
-      if (path === '/flows') {
+      if (path === '/product-pipeline/flows') {
         return [{
           flow_id: 'flow-1',
           canonical_name: 'idea-to-dev',
@@ -118,33 +135,20 @@ describe('ProductPipeline layout', () => {
     expect(screen.queryByText('Team Runs')).not.toBeInTheDocument();
   });
 
-  it('filters product pipeline flows by runtime coding agent', async () => {
+  it('loads launchable product pipeline flows from the dedicated endpoint', async () => {
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
-        return [{ id: 'project-1', name: 'Roadmap', default_branch: 'main' }];
+        return [productProject];
       }
-      if (path === '/settings/runtime') {
-        return { coding_agent: 'qwen' };
-      }
-      if (path === '/flows') {
-        return [
-          {
-            flow_id: 'flow-claude',
-            canonical_name: 'claude-flow',
-            title: 'Claude Flow',
-            status: 'published',
-            lifecycle_status: 'active',
-            coding_agent: 'claude',
-          },
-          {
-            flow_id: 'flow-qwen',
-            canonical_name: 'qwen-flow',
-            title: 'Qwen Flow',
-            status: 'published',
-            lifecycle_status: 'active',
-            coding_agent: 'qwen',
-          },
-        ];
+      if (path === '/product-pipeline/flows') {
+        return [{
+          flow_id: 'flow-qwen',
+          canonical_name: 'qwen-flow',
+          title: 'Qwen Flow',
+          status: 'published',
+          lifecycle_status: 'active',
+          coding_agent: 'qwen',
+        }];
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
@@ -152,15 +156,91 @@ describe('ProductPipeline layout', () => {
     renderPage();
 
     expect(await screen.findByText('Qwen Flow')).toBeInTheDocument();
-    expect(screen.queryByText('Claude Flow')).not.toBeInTheDocument();
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/product-pipeline/flows'), { timeout: 1000 });
+    expect(apiRequest).not.toHaveBeenCalledWith('/flows');
+  });
+
+  it('shows a read-only launch confirmation and starts with product pipeline defaults', async () => {
+    const user = userEvent.setup();
+    apiRequest.mockImplementation(async (path, options) => {
+      if (path === '/projects') {
+        return [productProject];
+      }
+      if (path === '/product-pipeline/flows') {
+        return [{
+          flow_id: 'flow-1',
+          canonical_name: 'idea-to-dev@1.0',
+          title: 'Idea to Dev',
+          status: 'published',
+        }];
+      }
+      if (path === '/flows/flow-1') {
+        return {
+          flow_id: 'flow-1',
+          canonical_name: 'idea-to-dev@1.0',
+          title: 'Idea to Dev',
+          flow_yaml: `
+nodes:
+  - id: ai
+    title: AI
+`,
+        };
+      }
+      if (path === '/projects/project-1/runs' && options?.method === 'POST') {
+        return { run_id: 'run-1' };
+      }
+      if (path === '/runs/run-1') {
+        return buildRunResponse({ status: 'running', currentNodeId: 'ai' });
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [{ node_id: 'ai', node_title: 'AI', status: 'running' }];
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    renderPage();
+
+    await user.type(await screen.findByPlaceholderText('Ask anything'), 'Add onboarding report');
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+
+    await waitFor(
+      () => expect(screen.getByRole('dialog', { name: 'Start product pipeline run?' })).toBeInTheDocument(),
+      { timeout: 1000 }
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Start product pipeline run?' });
+    expect(within(dialog).getByText('Roadmap')).toBeInTheDocument();
+    expect(within(dialog).getByText('Idea to Dev')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('main')).toHaveLength(2);
+    expect(within(dialog).getByText('Branch')).toBeInTheDocument();
+    expect(within(dialog).getByText('Product owner gates only')).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith('/projects/project-1/runs', expect.objectContaining({
+        method: 'POST',
+        body: expect.any(String),
+      }));
+    });
+    const createCall = apiRequest.mock.calls.find(([path]) => path === '/projects/project-1/runs');
+    const payload = JSON.parse(createCall[1].body);
+    expect(payload).toMatchObject({
+      flow_canonical_name: 'idea-to-dev@1.0',
+      feature_request: 'Add onboarding report',
+      ai_session_mode: 'isolated_attempt_sessions',
+      publish_mode: 'branch',
+      gate_mode: 'require_po_gates_only',
+      repository_aliases: ['main'],
+    });
+    expect(payload.repository_alias_mapping).toBeUndefined();
+    expect(payload.repository_branch_overrides).toBeUndefined();
   });
 
   it('shows waiting copy instead of a gate form when approval is assigned to another role', async () => {
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
-        return [{ id: 'project-1', name: 'Roadmap', default_branch: 'main' }];
+        return [productProject];
       }
-      if (path === '/flows') {
+      if (path === '/product-pipeline/flows') {
         return [{
           flow_id: 'flow-1',
           canonical_name: 'idea-to-dev',
@@ -191,9 +271,9 @@ describe('ProductPipeline layout', () => {
   it('keeps product owner gate controls for product owner approval gates', async () => {
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
-        return [{ id: 'project-1', name: 'Roadmap', default_branch: 'main' }];
+        return [productProject];
       }
-      if (path === '/flows') {
+      if (path === '/product-pipeline/flows') {
         return [{
           flow_id: 'flow-1',
           canonical_name: 'idea-to-dev',
@@ -222,9 +302,9 @@ describe('ProductPipeline layout', () => {
   it('computes running step from flow snapshot when opening an existing run', async () => {
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
-        return [{ id: 'project-1', name: 'Roadmap', default_branch: 'main' }];
+        return [productProject];
       }
-      if (path === '/flows') {
+      if (path === '/product-pipeline/flows') {
         return [{
           flow_id: 'flow-1',
           canonical_name: 'idea-to-dev',
@@ -266,12 +346,9 @@ describe('ProductPipeline layout', () => {
 
     apiRequest.mockImplementation(async (path) => {
       if (path === '/projects') {
-        return [{ id: 'project-1', name: 'Roadmap', default_branch: 'main' }];
+        return [productProject];
       }
-      if (path === '/settings/runtime') {
-        return { coding_agent: 'qwen' };
-      }
-      if (path === '/flows') {
+      if (path === '/product-pipeline/flows') {
         return [{
           flow_id: 'flow-1',
           canonical_name: 'idea-to-dev',

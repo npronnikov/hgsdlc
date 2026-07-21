@@ -9,10 +9,8 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { isPlatformOperator } from '../auth/roleModel.js';
 import HumanFormViewer, { isHumanForm, validateHumanForm } from '../components/HumanFormViewer.jsx';
 import { v4 as uuidv4 } from 'uuid';
-import { filterScheduleFlowsByRuntimeAgent, normalizeCodingAgent } from '../utils/scheduleFlows.js';
 import { writeLastRunId } from '../utils/lastRunStorage.js';
-import { getFirstEnabledPublishMode, usePublishModes } from '../hooks/usePublishModes.js';
-import { buildRepositoryLaunchPayload } from '../utils/repositoryLaunch.js';
+import { projectRepositories } from '../utils/repositoryLaunch.js';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -325,9 +323,9 @@ export default function ProductPipeline() {
   const [flowNodeOrder, setFlowNodeOrder] = useState([]);
   const [progressMessageIndex, setProgressMessageIndex] = useState(0);
   const [elapsedNowMs, setElapsedNowMs] = useState(() => Date.now());
-  const publishModeOptions = usePublishModes('run_launch');
 
   const [launching, setLaunching] = useState(false);
+  const [launchConfirmOpen, setLaunchConfirmOpen] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [composerDocked, setComposerDocked] = useState(false);
   const [revealHeadlineOnStop, setRevealHeadlineOnStop] = useState(false);
@@ -352,6 +350,21 @@ export default function ProductPipeline() {
       };
     }),
     [flows]
+  );
+
+  const selectedProjectRecord = useMemo(
+    () => projects.find((item) => item.id === selectedProject) || null,
+    [projects, selectedProject]
+  );
+
+  const selectedFlowRecord = useMemo(
+    () => flows.find((item) => item.flow_id === selectedFlow) || null,
+    [flows, selectedFlow]
+  );
+
+  const launchRepository = useMemo(
+    () => projectRepositories(selectedProjectRecord)[0] || null,
+    [selectedProjectRecord]
   );
 
   const clearTimers = useCallback(() => {
@@ -383,10 +396,9 @@ export default function ProductPipeline() {
     let active = true;
     const loadProjectAndFlowOptions = async () => {
       try {
-        const [projectResult, flowResult, runtimeSettingsResult] = await Promise.allSettled([
+        const [projectResult, flowResult] = await Promise.allSettled([
           apiRequest('/projects'),
-          apiRequest('/flows'),
-          apiRequest('/settings/runtime').catch(() => null),
+          apiRequest('/product-pipeline/flows'),
         ]);
         if (!active) {
           return;
@@ -394,23 +406,20 @@ export default function ProductPipeline() {
         const projectList = projectResult.status === 'fulfilled' && Array.isArray(projectResult.value)
           ? projectResult.value
           : [];
-        const normalizedRuntimeAgent = normalizeCodingAgent(
-          runtimeSettingsResult.status === 'fulfilled' ? runtimeSettingsResult.value?.coding_agent : null
-        );
-        const publishedFlows = filterScheduleFlowsByRuntimeAgent(((flowResult.status === 'fulfilled' && Array.isArray(flowResult.value))
+        const productPipelineFlows = (flowResult.status === 'fulfilled' && Array.isArray(flowResult.value))
           ? flowResult.value
-          : []), normalizedRuntimeAgent);
+          : [];
         setProjects(projectList);
-        setFlows(publishedFlows);
+        setFlows(productPipelineFlows);
         setSelectedProject((current) => (
           current && projectList.some((item) => item.id === current)
             ? current
             : (projectList[0]?.id || null)
         ));
         setSelectedFlow((current) => (
-          current && publishedFlows.some((item) => item.flow_id === current)
+          current && productPipelineFlows.some((item) => item.flow_id === current)
             ? current
-            : (publishedFlows[0]?.flow_id || null)
+            : (productPipelineFlows[0]?.flow_id || null)
         ));
         if (projectResult.status === 'rejected' || flowResult.status === 'rejected') {
           const error = projectResult.status === 'rejected' ? projectResult.reason : flowResult.reason;
@@ -576,9 +585,13 @@ export default function ProductPipeline() {
       return;
     }
 
-    const flowRecord = flows.find((item) => item.flow_id === selectedFlow);
+    const flowRecord = selectedFlowRecord;
     if (!selectedProject || !selectedFlow || !flowRecord?.canonical_name) {
       message.warning('Select project and flow before launching run');
+      return;
+    }
+    if (!launchRepository?.alias) {
+      message.warning('Selected project has no repository configured');
       return;
     }
 
@@ -595,11 +608,6 @@ export default function ProductPipeline() {
     setLaunching(true);
 
     try {
-      const project = projects.find((item) => item.id === selectedProject);
-      const publishMode = getFirstEnabledPublishMode(publishModeOptions);
-      if (!publishMode) {
-        throw new Error('Publish mode options are not available yet');
-      }
       const flowDetails = await apiRequest(`/flows/${selectedFlow}`);
       const idempotencyKey = uuidv4();
       const runResponse = await apiRequest(`/projects/${selectedProject}/runs`, {
@@ -609,11 +617,9 @@ export default function ProductPipeline() {
           flow_canonical_name: flowRecord.canonical_name,
           feature_request: task.trim(),
           ai_session_mode: 'isolated_attempt_sessions',
-          publish_mode: publishMode,
-          ...buildRepositoryLaunchPayload({
-            flow: flowDetails,
-            project,
-          }),
+          publish_mode: 'branch',
+          gate_mode: 'require_po_gates_only',
+          repository_aliases: [launchRepository.alias],
         }),
       });
 
@@ -657,14 +663,34 @@ export default function ProductPipeline() {
   }, [
     clearRunRuntime,
     clearTimers,
-    flows,
+    launchRepository,
     loadRunRuntime,
-    projects,
     setSearchParams,
+    selectedFlowRecord,
     selectedFlow,
     selectedProject,
     task,
   ]);
+
+  const openLaunchConfirmation = useCallback(() => {
+    if (!task.trim()) {
+      return;
+    }
+    if (!selectedProject || !selectedFlow || !selectedFlowRecord?.canonical_name) {
+      message.warning('Select project and flow before launching run');
+      return;
+    }
+    if (!launchRepository?.alias) {
+      message.warning('Selected project has no repository configured');
+      return;
+    }
+    setLaunchConfirmOpen(true);
+  }, [launchRepository, selectedFlow, selectedFlowRecord, selectedProject, task]);
+
+  const confirmLaunch = useCallback(async () => {
+    setLaunchConfirmOpen(false);
+    await startRun();
+  }, [startRun]);
 
   const isFlowFinished = useMemo(
     () => ['completed', 'failed', 'publish_failed', 'crashed'].includes(String(activeRun?.status || '').toLowerCase()),
@@ -731,7 +757,7 @@ export default function ProductPipeline() {
     }
     event.preventDefault();
     if (!isRunningFlow && task.trim() && selectedProject && selectedFlow && !launching) {
-      startRun();
+      openLaunchConfirmation();
     }
   };
 
@@ -928,6 +954,47 @@ export default function ProductPipeline() {
 
   return (
     <div className={`vp-pipeline-shell ${isRunLayoutActive ? 'is-running' : ''}`} ref={shellRef}>
+      <Modal
+        title="Start product pipeline run?"
+        open={launchConfirmOpen}
+        okText="Start run"
+        cancelText="Cancel"
+        onOk={confirmLaunch}
+        onCancel={() => setLaunchConfirmOpen(false)}
+        confirmLoading={launching}
+        destroyOnHidden
+      >
+        <div className="vp-launch-confirm">
+          <div className="vp-launch-confirm-row">
+            <Text type="secondary">Project</Text>
+            <Text>{selectedProjectRecord?.name || selectedProject || '—'}</Text>
+          </div>
+          <div className="vp-launch-confirm-row">
+            <Text type="secondary">Flow</Text>
+            <Text>{selectedFlowRecord?.title || selectedFlowRecord?.canonical_name || selectedFlow || '—'}</Text>
+          </div>
+          <div className="vp-launch-confirm-row">
+            <Text type="secondary">Repository</Text>
+            <Text>{launchRepository?.alias || '—'}</Text>
+          </div>
+          <div className="vp-launch-confirm-row">
+            <Text type="secondary">Target branch</Text>
+            <Text>{launchRepository?.default_branch || 'main'}</Text>
+          </div>
+          <div className="vp-launch-confirm-row">
+            <Text type="secondary">Publish</Text>
+            <Text>Branch</Text>
+          </div>
+          <div className="vp-launch-confirm-row">
+            <Text type="secondary">Gates</Text>
+            <Text>Product owner gates only</Text>
+          </div>
+          <div className="vp-launch-confirm-row">
+            <Text type="secondary">AI session</Text>
+            <Text>Isolated attempt sessions</Text>
+          </div>
+        </div>
+      </Modal>
       <div className="vp-center-zone" ref={centerZoneRef}>
         {shouldRenderHeadline && (
           <div className={`vp-entry-headline ${isHeadlineHidden ? 'is-hidden' : ''} ${keepHeadlineSpaceOnStop ? 'is-return-prepared' : ''}`}>
@@ -1014,8 +1081,8 @@ export default function ProductPipeline() {
                     shape="circle"
                     icon={<CaretRightOutlined />}
                     className="vp-run-icon-btn is-run"
-                    onClick={startRun}
-                    disabled={!task.trim() || !selectedProject || !selectedFlow || launching}
+                    onClick={openLaunchConfirmation}
+                    disabled={!task.trim() || !selectedProject || !selectedFlow || !launchRepository || launching}
                     aria-label="Run"
                   />
                 </div>

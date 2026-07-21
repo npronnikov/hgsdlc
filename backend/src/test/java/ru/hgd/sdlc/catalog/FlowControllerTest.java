@@ -19,10 +19,15 @@ import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -37,6 +42,12 @@ class FlowControllerTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private WorkflowJpaRepository workflowJpaRepository;
+
+    @Autowired
+    private SettingsService settingsService;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -66,6 +77,31 @@ class FlowControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items").isArray())
                 .andExpect(jsonPath("$.data.has_more").isBoolean());
+    }
+
+    @Test
+    void productPipelineFlowsReturnOnlySimpleRuntimeCompatibleFlowsWithoutEnvRequirements() throws Exception {
+        String token = loginAsTestUser();
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String simpleFlowId = "po-simple-" + suffix;
+        String multirepoFlowId = "po-multi-" + suffix;
+        String envFlowId = "po-env-" + suffix;
+        String wrongAgentFlowId = "po-claude-" + suffix;
+        String runtimeAgent = settingsService.getRuntimeSettings().codingAgent();
+        String wrongAgent = "claude".equals(runtimeAgent) ? "qwen" : "claude";
+        workflowJpaRepository.save(flowVersion(simpleFlowId, false, runtimeAgent, null, FlowStatus.PUBLISHED, FlowLifecycleStatus.ACTIVE));
+        workflowJpaRepository.save(flowVersion(multirepoFlowId, true, runtimeAgent, null, FlowStatus.PUBLISHED, FlowLifecycleStatus.ACTIVE));
+        workflowJpaRepository.save(flowVersion(envFlowId, false, runtimeAgent, "Use ${env.ticket}.", FlowStatus.PUBLISHED, FlowLifecycleStatus.ACTIVE));
+        workflowJpaRepository.save(flowVersion(wrongAgentFlowId, false, wrongAgent, null, FlowStatus.PUBLISHED, FlowLifecycleStatus.ACTIVE));
+        workflowJpaRepository.flush();
+
+        mockMvc.perform(get("/api/product-pipeline/flows")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.flow_id == '%s')]".formatted(simpleFlowId)).exists())
+                .andExpect(jsonPath("$.data[?(@.flow_id == '%s')]".formatted(multirepoFlowId)).doesNotExist())
+                .andExpect(jsonPath("$.data[?(@.flow_id == '%s')]".formatted(envFlowId)).doesNotExist())
+                .andExpect(jsonPath("$.data[?(@.flow_id == '%s')]".formatted(wrongAgentFlowId)).doesNotExist());
     }
 
     @Test
@@ -167,6 +203,65 @@ class FlowControllerTest {
                     produced_artifacts: []
                     expected_mutations: []
                 """.formatted(flowId, flowId);
+    }
+
+    private FlowVersion flowVersion(
+            String flowId,
+            boolean multirepository,
+            String codingAgent,
+            String aiInstruction,
+            FlowStatus status,
+            FlowLifecycleStatus lifecycleStatus
+    ) {
+        return FlowVersion.builder()
+                .id(UUID.randomUUID())
+                .flowId(flowId)
+                .version("1.0")
+                .canonicalName(flowId + "@1.0")
+                .status(status)
+                .title("PO Flow " + flowId)
+                .description("Product owner flow test")
+                .startNodeId("ai")
+                .codingAgent(codingAgent)
+                .flowYaml(productFlowYaml(flowId, multirepository, aiInstruction))
+                .lifecycleStatus(lifecycleStatus)
+                .savedBy("test")
+                .savedAt(Instant.now())
+                .build();
+    }
+
+    private String productFlowYaml(String flowId, boolean multirepository, String aiInstruction) {
+        String instruction = aiInstruction == null ? "Do product work." : aiInstruction;
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Product Flow
+                description: Product pipeline flow controller test
+                status: published
+                start_node_id: ai
+                failure_node_id: done
+                multirepository: %s
+                fail_on_missing_declared_output: false
+                fail_on_missing_expected_mutation: false
+
+                nodes:
+                  - id: ai
+                    title: AI
+                    type: ai
+                    routing_type: static
+                    instruction: |
+                      %s
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId, multirepository, instruction);
     }
 
     private String loginAsTestUser() throws Exception {
