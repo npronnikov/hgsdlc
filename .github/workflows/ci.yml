@@ -52,7 +52,7 @@ jobs:
           retention-days: 7
 
   frontend:
-    name: Frontend (lint + test + build)
+    name: Frontend v1 (lint + test + build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -82,8 +82,59 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
+      # Готовый dist переиспользуется job'ом e2e-v2 (vite preview без повторной сборки).
+      # Экономит ~25-30s на каждом прогоне; без этого шага e2e-v2 собирал бы фронт заново.
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 1
+
+  frontend2:
+    name: Frontend v2 (typecheck + test + lint + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend2/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # typecheck есть только во v2 (TS-проект); у v1 нет отдельного шага tsc.
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      # Артефакт переиспользуется e2e-v2 matrix-инстанцией frontend=v2.
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend2-dist
+          path: frontend2/dist
+          retention-days: 1
+
   e2e-v2:
-    name: E2E v2 (regression)
+    name: E2E v2 (${{ matrix.frontend }})
     runs-on: ubuntu-latest
     # Фоновый bootRun + vite preview + Playwright — страхуемся от зависаний (иначе дефолт 6ч).
     timeout-minutes: 30
@@ -95,7 +146,31 @@ jobs:
         || github.event_name == 'pull_request'
         || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)
       }}
-    needs: [backend, frontend]
+    needs: [backend, frontend, frontend2]
+    strategy:
+      # По умолчанию matrix падает с fail-fast: true — одна сломанная инстанция
+      # снимает остальные. Нам нужна полная картина по обоим фронтендам даже при
+      # провале одного, поэтому отключаем.
+      fail-fast: false
+      matrix:
+        # Каждый вариант знает: откуда брать dist, в какой каталог его класть,
+        # из какой директории запускать vite preview, на каком порту поднимать
+        # и какой baseURL отдать Playwright.
+        include:
+          - frontend: v1
+            dist-name: frontend-dist
+            dist-path: frontend/dist
+            workdir: frontend
+            preview-port: '4173'
+            base-url: http://localhost:4173
+          - frontend: v2
+            dist-name: frontend2-dist
+            dist-path: frontend2/dist
+            workdir: frontend2
+            preview-port: '4174'
+            base-url: http://localhost:4174
+    # Стенд: backend поднимается bootRun'ом (профиль e2e → стаб claude-агента);
+    # dist приходит артефактом из соответствующего frontend-job'а — НЕ пересобирается.
     steps:
       - uses: actions/checkout@v4
 
@@ -115,6 +190,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
+            frontend2/package-lock.json
             e2e_v2/package-lock.json
 
       # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
@@ -122,23 +198,34 @@ jobs:
         working-directory: backend
         run: SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
 
-      # Собрать фронт и поднять vite preview в фоне.
-      - name: Build & preview frontend
-        working-directory: frontend
-        # Prod-сборка (monaco/reactflow/antd) не влезает в дефолтный ~2GB heap Node на раннере
-        # (как и в job frontend) — иначе OOM-kill и preview на :4173 не поднимется.
+      # Готовый dist приходит артефактом из соответствующего frontend-job'а (без повторной сборки).
+      # Кладём его по тому же пути, где его ждёт vite.config (frontend/dist или frontend2/dist),
+      # чтобы `vite preview` поднял именно ту сборку, которую мы только что собрали.
+      - name: Download frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.dist-name }}
+          path: ${{ matrix.dist-path }}
+
+      # node_modules нужен: vite preview — это vite-CLI, который запускается из локального
+      # node_modules. npm ci кэшируется через setup-node → быстро. VITE_PREVIEW_PORT
+      # задаёт порт preview-сервера (по умолчанию 4173 во frontend/ и 4174 во frontend2/);
+      # передаём явно для надёжности матрицы. --strictPort — чтобы при коллизии упасть,
+      # а не тихо занять соседний порт (тогда wait-for повиснет на базовом URL).
+      - name: Install frontend deps (for vite preview CLI) & start preview
+        working-directory: ${{ matrix.workdir }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          VITE_PREVIEW_PORT: ${{ matrix.preview-port }}
         run: |
           npm ci
-          npm run build
-          npm run preview > "$GITHUB_WORKSPACE/preview.log" 2>&1 &
+          npx vite preview --strictPort > "$GITHUB_WORKSPACE/preview.log" 2>&1 &
 
       - name: Wait for stand
         run: |
           chmod +x e2e_v2/scripts/wait-for.sh
           e2e_v2/scripts/wait-for.sh http://localhost:8080/api/flows 180
-          e2e_v2/scripts/wait-for.sh http://localhost:4173 60
+          e2e_v2/scripts/wait-for.sh ${{ matrix.base-url }} 60
 
       - name: Install e2e deps + browser
         working-directory: e2e_v2
@@ -148,14 +235,17 @@ jobs:
 
       - name: Run Playwright
         working-directory: e2e_v2
-        # Гоняем все e2e-тесты целиком на каждом триггере.
+        # E2E_BASE_URL переключает playwright.config.js (`baseURL`) на тестируемый фронтенд.
+        env:
+          E2E_BASE_URL: ${{ matrix.base-url }}
         run: npx playwright test
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e_v2-playwright-report
+          # Имя с суффиксом matrix — чтобы отчёты v1 и v2 не перетирали друг друга.
+          name: e2e_v2-playwright-report-${{ matrix.frontend }}
           path: e2e_v2/playwright-report
           retention-days: 7
 
@@ -163,7 +253,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e_v2-stand-logs
+          name: e2e_v2-stand-logs-${{ matrix.frontend }}
           path: |
             backend.log
             preview.log

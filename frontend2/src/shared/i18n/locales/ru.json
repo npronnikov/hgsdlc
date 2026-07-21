@@ -1,0 +1,108 @@
+{
+  "common": {
+    "cancel": "Отмена",
+    "copy": "Копировать",
+    "copied": "Скопировано",
+    "close": "Закрыть",
+    "retry": "Повторить",
+    "yes": "Да",
+    "no": "Нет",
+    "loading": "Загрузка...",
+    "save": "Сохранить"
+  },
+  "brand": {
+    "name": "SDLC",
+    "tagline": "Control Tower",
+    "logoFallback": "HG"
+  },
+  "nav": {
+    "overview": "Обзор",
+    "projects": "Проекты",
+    "flows": "Потоки",
+    "skills": "Навыки",
+    "subagents": "Субагенты",
+    "benchmark": "Бенчмарк",
+    "catalogRequests": "Запросы каталога",
+    "ideaToDev": "Идея → Разработка",
+    "runLaunch": "Запуск",
+    "scheduleRun": "Запуск по расписанию",
+    "runs": "Запуски",
+    "settings": "Настройки",
+    "users": "Пользователи",
+    "debug": "отладка"
+  },
+  "route": {
+    "overview": "Обзор",
+    "projects": "Проекты",
+    "flows": "Потоки",
+    "flowEditor": "Редактор потока",
+    "skills": "Навыки",
+    "skillEditor": "Редактор навыка",
+    "subagents": "Субагенты",
+    "subagentEditor": "Редактор субагента",
+    "benchmark": "Бенчмарк",
+    "benchmarkLab": "Лаборатория бенчмарков",
+    "requests": "Запросы каталога",
+    "productPipeline": "Идея → Разработка",
+    "runLaunch": "Запуск",
+    "schedule": "Запуск по расписанию",
+    "runConsole": "Запуски",
+    "settings": "Настройки",
+    "gatesInbox": "Входящие гейтов",
+    "humanGate": "Человек-гейт",
+    "gateInput": "Гейт ввода",
+    "gateApproval": "Гейт одобрения",
+    "auditRuntime": "Аудит рантайма",
+    "auditAgent": "Аудит агента",
+    "auditReview": "Аудит ревью",
+    "promptPackage": "Пакет промптов",
+    "artifacts": "Артефакты",
+    "autonomy": "Автономность",
+    "autonomyDashboard": "Дашборд автономности",
+    "deltaSummary": "Сводка изменений",
+    "users": "Пользователи",
+    "flowDebug": "Отладка",
+    "projectAutonomy": "Автономность проекта",
+    "projectSettings": "Настройки проекта",
+    "projectFallback": "Проект",
+    "runConsoleBreadcrumb": "Консоль запусков",
+    "humanApprovalGate": "Гейт одобрения",
+    "humanInputGate": "Гейт ввода"
+  },
+  "theme": {
+    "toggleToDark": "Тёмная тема",
+    "toggleToLight": "Светлая тема"
+  },
+  "user": {
+    "fallbackName": "Пользователь",
+    "menu": {
+      "toggleTheme": "тема",
+      "logout": "Выйти",
+      "version": "Версия"
+    }
+  },
+  "version": {
+    "switcherTooltip": "Переключить версию интерфейса (перезагрузит страницу)",
+    "modalTitle": "Версия HG SDLC",
+    "application": "Приложение",
+    "nightly": "Nightly",
+    "buildCommit": "Сборка",
+    "releaseNotesTitle": "Примечания к релизу",
+    "noReleaseNotes": "Примечания к релизу отсутствуют.",
+    "copyCommitHashAria": "Копировать хеш коммита",
+    "commitHashCopied": "Хеш коммита скопирован",
+    "commitCopyFailed": "Не удалось скопировать хеш коммита",
+    "loadFailed": "Не удалось загрузить версию приложения"
+  },
+  "language": {
+    "switcherTooltip": "Сменить язык",
+    "en": "EN",
+    "ru": "RU",
+    "enFull": "English",
+    "ruFull": "Русский"
+  },
+  "shell": {
+    "expandSidebar": "Развернуть боковую панель",
+    "collapseSidebar": "Свернуть боковую панель"
+  }
+}

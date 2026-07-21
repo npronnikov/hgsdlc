@@ -1,0 +1,279 @@
+/**
+ * PublishPipeline — state-less секция publish-tab (run-level панель, не выбран узел).
+ * Хедер + 4 мета-карточки + 3 stage-карточки (publish/push/pr) + diagnostics.
+ *
+ * Источник: frontend/src/components/run/NodeDetailPanel.jsx → run-level publish tab
+ * (строки 929-1047).
+ */
+
+import { type ReactNode } from 'react';
+import { Button, Card, Col, Collapse, Descriptions, Row, Space, Typography } from 'antd';
+import {
+  BranchesOutlined,
+  CheckCircleOutlined,
+  CloudUploadOutlined,
+  CloseCircleOutlined,
+  LinkOutlined,
+  LoadingOutlined,
+  MinusCircleOutlined,
+  SyncOutlined,
+} from '@ant-design/icons';
+import { StatusTag } from '@shared/index';
+import { DIRECT_PUSH_ERROR_HINTS, shortSha, type RunLike, type RunRepositoryLike } from '../model';
+
+const { Text, Title } = Typography;
+
+interface PublishStage {
+  key: string;
+  label: string;
+  status: string | null | undefined;
+  hint: ReactNode;
+}
+
+export interface PublishPipelineProps {
+  run: RunLike | null;
+  primaryRunRepository: RunRepositoryLike | null;
+  publishPhaseVisible: boolean;
+  publishCommitSha: string | null;
+  publishPrUrl: string | null;
+  publishPrNumber: number | null;
+  retryPublishLoading: boolean;
+  onRetryPublish: () => void;
+}
+
+function publishStageClass(status: string | null | undefined): string {
+  if (status === 'succeeded') return 'is-success';
+  if (status === 'failed') return 'is-failed';
+  if (status === 'running' || status === 'pending') return 'is-active';
+  if (status === 'skipped') return 'is-muted';
+  return 'is-default';
+}
+
+function publishStageIcon(stageKey: string, status: string | null | undefined): JSX.Element {
+  if (status === 'running') return <LoadingOutlined />;
+  if (status === 'pending') return <SyncOutlined />;
+  if (status === 'succeeded') return <CheckCircleOutlined />;
+  if (status === 'failed') return <CloseCircleOutlined />;
+  if (status === 'skipped') return <MinusCircleOutlined />;
+  if (stageKey === 'push') return <CloudUploadOutlined />;
+  if (stageKey === 'pr') return <BranchesOutlined />;
+  return <SyncOutlined />;
+}
+
+function publishHeadline(run: RunLike | null): string {
+  if (!run) {
+    return 'Publish pipeline';
+  }
+  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status ?? '')) {
+    return 'Publish not started yet';
+  }
+  if (['failed', 'cancelled', 'crashed'].includes(run.status ?? '')) {
+    return 'Publish skipped';
+  }
+  if (run.publish_status === 'failed') {
+    return 'Publish failed';
+  }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'pr') {
+    return 'Published with Pull Request';
+  }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'branch') {
+    return 'Published to branch';
+  }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'direct_push') {
+    return 'Published directly to target branch';
+  }
+  if (run.publish_status === 'succeeded' && run.publish_mode === 'local') {
+    return 'Published locally';
+  }
+  if (run.publish_status === 'running') {
+    return 'Publishing in progress';
+  }
+  if (run.publish_status === 'pending') {
+    return 'Awaiting publish execution';
+  }
+  return 'Publish pipeline';
+}
+
+function publishSubtitle(run: RunLike | null): string {
+  if (!run) {
+    return 'Publish mode is not set for this run.';
+  }
+  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status ?? '')) {
+    return 'Workflow is still in progress. Publish starts after terminal node.';
+  }
+  if (['failed', 'cancelled', 'crashed'].includes(run.status ?? '')) {
+    return 'Run ended before publish phase, so publish pipeline was skipped.';
+  }
+  if (run.publish_mode === 'branch') {
+    return 'Runtime prepares final commit and pushes work branch without creating pull request.';
+  }
+  if (run.publish_mode === 'direct_push') {
+    return 'Runtime prepares final commit and pushes HEAD directly to target branch without PR.';
+  }
+  if (run.publish_mode === 'local') {
+    return 'Legacy mode: runtime prepares a final local commit without push and without PR.';
+  }
+  if (run.publish_mode === 'pr') {
+    return 'Runtime prepares final commit, pushes work branch and opens pull request.';
+  }
+  return 'Publish mode is not set for this run.';
+}
+
+export function PublishPipeline({
+  run,
+  primaryRunRepository,
+  publishPhaseVisible,
+  publishCommitSha,
+  publishPrUrl,
+  publishPrNumber,
+  retryPublishLoading,
+  onRetryPublish,
+}: PublishPipelineProps): JSX.Element {
+  const directPushErrorHint = run?.publish_mode === 'direct_push'
+    ? DIRECT_PUSH_ERROR_HINTS[run?.error_code ?? ''] || null
+    : null;
+
+  const publishStages: PublishStage[] = [
+    {
+      key: 'publish',
+      label: 'Publish',
+      status: publishPhaseVisible ? run?.publish_status : null,
+      hint: run?.publish_mode === 'pr' ? 'Prepare final release commit' : 'Prepare final branch commit',
+    },
+    {
+      key: 'push',
+      label: 'Push',
+      status: publishPhaseVisible ? primaryRunRepository?.push_status : null,
+      hint: run?.publish_mode === 'direct_push'
+        ? 'Push HEAD directly to target branch'
+        : 'Push work branch to remote',
+    },
+    {
+      key: 'pr',
+      label: 'Pull Request',
+      status: publishPhaseVisible ? primaryRunRepository?.pr_status : null,
+      hint: 'Open pull request to target branch',
+    },
+  ];
+
+  return (
+    <div className="publish-tab-layout">
+      <Card className="publish-hero-card" bordered={false}>
+        <div className="publish-hero-head">
+          <div>
+            <Text className="publish-eyebrow">Delivery</Text>
+            <Title level={4} className="publish-hero-title">{publishHeadline(run)}</Title>
+            <Text type="secondary">{publishSubtitle(run)}</Text>
+          </div>
+          <Space wrap size={[8, 8]} className="publish-hero-tags">
+            <StatusTag value={run?.publish_mode} />
+            {publishPhaseVisible && <StatusTag value={run?.publish_status} />}
+            {run?.status === 'publish_failed' && (
+              <Button type="primary" onClick={onRetryPublish} loading={retryPublishLoading}>
+                Retry publish
+              </Button>
+            )}
+          </Space>
+        </div>
+        <Row gutter={[10, 10]} className="publish-meta-grid">
+          <Col xs={24} md={12} xl={6}>
+            <div className="publish-meta-card">
+              <Text className="publish-meta-label">Work branch</Text>
+              <div className="publish-meta-value mono">{run?.work_branch || '—'}</div>
+            </div>
+          </Col>
+          <Col xs={24} md={12} xl={6}>
+            <div className="publish-meta-card">
+              <Text className="publish-meta-label">PR strategy</Text>
+              <div className="publish-meta-value">{run?.pr_commit_strategy || '—'}</div>
+            </div>
+          </Col>
+          <Col xs={24} md={12} xl={6}>
+            <div className="publish-meta-card">
+              <Text className="publish-meta-label">Final commit</Text>
+              <div className="publish-meta-value mono">{shortSha(publishCommitSha)}</div>
+            </div>
+          </Col>
+          <Col xs={24} md={12} xl={6}>
+            <div className="publish-meta-card">
+              <Text className="publish-meta-label">PR</Text>
+              <div className="publish-meta-value">
+                {publishPrNumber ? `#${publishPrNumber}` : '—'}
+              </div>
+            </div>
+          </Col>
+        </Row>
+      </Card>
+
+      <Row gutter={[10, 10]}>
+        {publishStages.map((stage) => (
+          <Col xs={24} lg={8} key={stage.key}>
+            <div className={`publish-stage-card ${publishStageClass(stage.status)}`}>
+              <div className="publish-stage-head">
+                <span className="publish-stage-icon">{publishStageIcon(stage.key, stage.status)}</span>
+                <div>
+                  <div className="publish-stage-label">{stage.label}</div>
+                  <Text className="publish-stage-hint">{stage.hint}</Text>
+                </div>
+              </div>
+              <div className="publish-stage-footer">
+                {stage.status ? <StatusTag value={stage.status} /> : <Text type="secondary">Not started</Text>}
+              </div>
+            </div>
+          </Col>
+        ))}
+      </Row>
+
+      {publishPrUrl && (
+        <Card size="small" className="publish-link-card">
+          <Space size={8} wrap>
+            <LinkOutlined />
+            <Text strong>Pull request:</Text>
+            <a href={publishPrUrl} target="_blank" rel="noreferrer" className="publish-pr-link">{publishPrUrl}</a>
+          </Space>
+        </Card>
+      )}
+
+      {(run?.publish_error_step || run?.error_message) && (
+        <Card size="small" className="publish-error-card">
+          <Space direction="vertical" size={6} style={{ width: '100%' }}>
+            <Text strong className="publish-error-title">Publish diagnostics</Text>
+            <Text>
+              <Text strong>Step:</Text> {run?.publish_error_step || '—'}
+            </Text>
+            {directPushErrorHint && (
+              <Text type="warning">{directPushErrorHint}</Text>
+            )}
+            <pre className="code-block publish-error-message">{run?.error_message || 'No error message'}</pre>
+          </Space>
+        </Card>
+      )}
+
+      <Collapse
+        size="small"
+        items={[
+          {
+            key: 'technical',
+            label: 'Technical details',
+            children: (
+              <Descriptions bordered size="small" column={1}>
+                <Descriptions.Item label="Work branch">{run?.work_branch || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Repository">{primaryRunRepository?.alias || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Publish mode">{run?.publish_mode || '—'}</Descriptions.Item>
+                <Descriptions.Item label="PR commit strategy">{run?.pr_commit_strategy || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Publish error step">{run?.publish_error_step || '—'}</Descriptions.Item>
+                <Descriptions.Item label="Final commit SHA">{publishCommitSha || '—'}</Descriptions.Item>
+                <Descriptions.Item label="PR URL">
+                  {publishPrUrl ? (
+                    <a href={publishPrUrl} target="_blank" rel="noreferrer">{publishPrUrl}</a>
+                  ) : '—'}
+                </Descriptions.Item>
+                <Descriptions.Item label="PR number">{publishPrNumber ?? '—'}</Descriptions.Item>
+              </Descriptions>
+            ),
+          },
+        ]}
+      />
+    </div>
+  );
+}

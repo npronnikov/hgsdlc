@@ -1,0 +1,108 @@
+{
+  "common": {
+    "cancel": "Cancel",
+    "copy": "Copy",
+    "copied": "Copied",
+    "close": "Close",
+    "retry": "Retry",
+    "yes": "Yes",
+    "no": "No",
+    "loading": "Loading...",
+    "save": "Save"
+  },
+  "brand": {
+    "name": "SDLC",
+    "tagline": "Control Tower",
+    "logoFallback": "HG"
+  },
+  "nav": {
+    "overview": "Overview",
+    "projects": "Projects",
+    "flows": "Flows",
+    "skills": "Skills",
+    "subagents": "Subagents",
+    "benchmark": "Benchmark",
+    "catalogRequests": "Catalog Requests",
+    "ideaToDev": "Idea to Dev",
+    "runLaunch": "Run Launch",
+    "scheduleRun": "Schedule Run",
+    "runs": "Runs",
+    "settings": "Settings",
+    "users": "Users",
+    "debug": "debug"
+  },
+  "route": {
+    "overview": "Overview",
+    "projects": "Projects",
+    "flows": "Flows",
+    "flowEditor": "Flow Editor",
+    "skills": "Skills",
+    "skillEditor": "Skill Editor",
+    "subagents": "Subagents",
+    "subagentEditor": "Subagent Editor",
+    "benchmark": "Benchmark",
+    "benchmarkLab": "Benchmark Lab",
+    "requests": "Catalog Requests",
+    "productPipeline": "Idea to Dev",
+    "runLaunch": "Run Launch",
+    "schedule": "Schedule Run",
+    "runConsole": "Runs",
+    "settings": "Settings",
+    "gatesInbox": "Gates Inbox",
+    "humanGate": "Human Gate",
+    "gateInput": "Human Input Gate",
+    "gateApproval": "Human Approval Gate",
+    "auditRuntime": "Runtime Audit",
+    "auditAgent": "Agent Audit",
+    "auditReview": "Review Audit",
+    "promptPackage": "Prompt Package",
+    "artifacts": "Artifacts",
+    "autonomy": "Autonomy",
+    "autonomyDashboard": "Autonomy Dashboard",
+    "deltaSummary": "Delta Summary",
+    "users": "Users",
+    "flowDebug": "Debug",
+    "projectAutonomy": "Project Autonomy",
+    "projectSettings": "Project Settings",
+    "projectFallback": "Project",
+    "runConsoleBreadcrumb": "Run Console",
+    "humanApprovalGate": "Human Approval Gate",
+    "humanInputGate": "Human Input Gate"
+  },
+  "theme": {
+    "toggleToDark": "Dark theme",
+    "toggleToLight": "Light theme"
+  },
+  "user": {
+    "fallbackName": "User",
+    "menu": {
+      "toggleTheme": "theme",
+      "logout": "Logout",
+      "version": "Version"
+    }
+  },
+  "version": {
+    "switcherTooltip": "Switch UI version (page reload)",
+    "modalTitle": "HG SDLC Version",
+    "application": "Application",
+    "nightly": "Nightly",
+    "buildCommit": "Build commit",
+    "releaseNotesTitle": "Release notes",
+    "noReleaseNotes": "No release notes available.",
+    "copyCommitHashAria": "Copy commit hash",
+    "commitHashCopied": "Commit hash copied",
+    "commitCopyFailed": "Failed to copy commit hash",
+    "loadFailed": "Failed to load application version"
+  },
+  "language": {
+    "switcherTooltip": "Switch language",
+    "en": "EN",
+    "ru": "RU",
+    "enFull": "English",
+    "ruFull": "Русский"
+  },
+  "shell": {
+    "expandSidebar": "Expand sidebar",
+    "collapseSidebar": "Collapse sidebar"
+  }
+}

@@ -10,9 +10,13 @@ import {
   NotificationBootstrap,
   NOTIFICATION_CONFIG,
 } from './ui/notifications.js';
+import { syncUrlWithVersion } from './uiVersion.js';
 
 ensureCryptoRandomUUID();
 configureNotifications(NOTIFICATION_CONFIG);
+// Поднимаем ?ver=v1|v2 в URL из localStorage — чтобы nginx-роутинг и shareable-URL
+// были консистентны. Без reload, чисто history.replaceState.
+syncUrlWithVersion();
 
 function ThemedApp() {
   const { isDark } = useThemeMode();

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { World } from '../fixtures/api-world';
 import { RunConsolePage } from '../pages/RunConsolePage';
 import { GateConsole } from '../pages/GateConsole';
-import { TESTIDS } from '../../frontend/src/testids';
+import { TESTIDS } from '../../frontend2/src/shared/testids/testids';
 
 test('gate-takeover: start переводит ран в human_takeover, continue завершает перехват и ран', async ({ page, request }) => {
   const world = new World(request);
