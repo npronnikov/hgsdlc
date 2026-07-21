@@ -1,0 +1,206 @@
+/**
+ * Контракты данных кластера gate. Перенос неявного JS-контракта
+ * frontend/src/components/run/gate/* в явные TS-типы. Только данные, без React/сети.
+ */
+
+/** Range редактора Monaco (для rework-запросов по выделению). */
+export interface EditorRange {
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+}
+
+/** Объявленный editable-артефакт гейта (payload.human_input_artifacts). */
+export interface GateArtifact {
+  artifact_key: string;
+  path: string;
+  workspace_path?: string;
+  scope?: string;
+  required?: boolean;
+  content?: string;
+  [k: string]: unknown;
+}
+
+/** Запись об изменённом файле (git change / artifact / run-scope). */
+export interface GateChange {
+  path: string;
+  workspace_path?: string;
+  status?: string;
+  added?: number;
+  removed?: number;
+  is_binary?: boolean;
+  is_run_scope?: boolean;
+  is_artifact?: boolean;
+  artifact_key?: string;
+  size_bytes?: number;
+  checksum?: string;
+  [k: string]: unknown;
+}
+
+/** Сводка по git-изменениям. */
+export interface GateChangesSummary {
+  files_changed?: number;
+  added_lines?: number;
+  removed_lines?: number;
+  status_label?: string;
+  [k: string]: unknown;
+}
+
+/** Ответ /gates/{id}/changes (полный). */
+export interface GateChangesResponse {
+  git_changes?: GateChange[];
+  run_scope_changes?: GateChange[];
+  git_summary?: GateChangesSummary;
+  review_base_head_sha?: string;
+  review_head_sha?: string;
+  focus_file_path?: string;
+  status_label?: string;
+  truncated?: boolean;
+  [k: string]: unknown;
+}
+
+/** Payload гейта (свободная структура). */
+export interface GatePayload {
+  human_input_artifacts?: GateArtifact[];
+  rework_keep_changes?: boolean;
+  rework_discard_available?: boolean;
+  rework_discard_unavailable_reason?: string;
+  user_instructions?: string;
+  takeover_mode?: string;
+  takeover_branch?: string;
+  takeover_base_head_sha?: string;
+  [k: string]: unknown;
+}
+
+/** Сам гейт. */
+export interface Gate {
+  gate_id: string;
+  gate_kind?: string;
+  status?: string;
+  resource_version?: number | string;
+  node_id?: string;
+  assignee_role?: string;
+  payload?: GatePayload;
+  [k: string]: unknown;
+}
+
+/** Run, в котором находится гейт. */
+export interface GateRun {
+  run_id?: string;
+  id?: string;
+  status?: string;
+  current_node_id?: string;
+  current_gate?: Gate;
+  ai_session_mode?: string | null;
+  flow_snapshot?: {
+    nodes?: Array<{
+      id: string;
+      produced_artifacts?: GateArtifact[];
+      producedArtifacts?: GateArtifact[];
+      [k: string]: unknown;
+    }>;
+    [k: string]: unknown;
+  };
+  [k: string]: unknown;
+}
+
+/** Одна запись истории чата. */
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'agent' | string;
+  content: string;
+  [k: string]: unknown;
+}
+
+/** Опция списка моделей (chat/models). */
+export interface ChatModelOption {
+  model_id?: string;
+  modelId?: string;
+  value?: string;
+  name?: string;
+  label?: string;
+  description?: string;
+  [k: string]: unknown;
+}
+
+/** Опция списка сессий (chat/models). */
+export interface ChatSessionOption {
+  session_id?: string;
+  sessionId?: string;
+  value?: string;
+  label?: string;
+  node_id?: string;
+  nodeId?: string;
+  attempt_no?: number;
+  attemptNo?: number;
+  [k: string]: unknown;
+}
+
+/** Запись буфера правок (path → edited content), поднимается из workbench. */
+export type EditBufferEntry = Record<string, string>;
+
+/** Takeover-конфигурация drawer'а (start/continue). */
+export interface TakeoverPanelConfig {
+  drawerTitle: string;
+  kicker: string;
+  title: string;
+  description?: string | null;
+  followUp?: string | null;
+  submitText: string;
+  submitAction: string;
+  showExpectedRemoteHeadSha: boolean;
+}
+
+/** Структура rework-запроса (файл / выделение). */
+export interface ReworkRequest {
+  id: string;
+  path: string;
+  scope: 'file' | 'selection' | string;
+  instruction: string;
+  selectedText: string;
+  range: EditorRange | null;
+  createdAt: number;
+}
+
+/** Контекст правого клика по редактору (для rework-меню). */
+export interface GateContextMenuContext {
+  selectedText?: string;
+  range?: EditorRange | null;
+  path?: string;
+  x?: number;
+  y?: number;
+}
+
+/** Takeover-review SHAs. */
+export interface TakeoverReview {
+  baseHeadSha: string;
+  headSha: string;
+}
+
+/** Draft модалки добавления rework-запроса. */
+export interface RequestDraft {
+  scope: 'file' | 'selection';
+  path: string;
+  selectedText: string;
+  range: EditorRange | null;
+  instruction: string;
+}
+
+/** Панель action-drawer. */
+export type ActionPanelKind = 'approve' | 'rework' | null;
+
+/** Режим takeover-drawer. */
+export type TakeoverPanelMode = 'start' | 'continue' | null;
+
+/** Режим начала takeover. */
+export type TakeoverStartMode = 'local' | 'ide';
+
+/** Состояние submitting (какая мутация в полёте). */
+export type SubmittingKind =
+  | 'approve'
+  | 'rework'
+  | 'submit'
+  | 'takeover-start'
+  | 'takeover-continue'
+  | null;

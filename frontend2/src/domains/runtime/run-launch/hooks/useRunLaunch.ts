@@ -1,0 +1,180 @@
+/**
+ * useRunLaunch — композитор состояния страницы RunLaunch.
+ *
+ * Связывает два среза:
+ *   - useRunLaunchForm — antd Form, выбранные project/flow, launchConfig
+ *     (flow details + skills + subagents + flowSnapshot), env-vars, repository
+ *     mapping, derived-маркеры (multirepo, missing-provider, canLaunch, …).
+ *   - useRunLaunchActions — handleLaunch (createRun + Idempotency-Key) и
+ *     handleLaunchShortcut (Cmd/Ctrl+Enter).
+ *
+ * Контракт `useRunLaunch()` сохранён 1:1: UI-компоненты (RunLaunchPage + секции)
+ * не должны ломаться. Машиная граница ui→api: оба среза ходят только через
+ * api/runLaunchApi; Idempotency-Key ставится внутри api/runLaunchApi.createRun
+ * через idempotencyHeader() из @shared/api/idempotency.
+ *
+ * Чистые хелперы (parseFlowSnapshot, mergeRepositoryAliasMappingForSelection, …)
+ * вынесены в runLaunchHelpers, чтобы избежать циклических импортов между
+ * композитором и под-хуками.
+ */
+
+import { useState } from 'react';
+import type { FormInstance } from 'antd';
+import type { toPublishModeSelectOptions } from '@shared/index';
+import type { PipelineProject, PipelineFlow } from '@domains/project/pipeline';
+import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
+import type { RepositoryMappingState } from '@domains/flow-editor/lib';
+import type {
+  LaunchConfig,
+  NamedOption,
+  FlowOption,
+  OutboundHook,
+  RepositoryAliasMapping,
+} from '../model';
+import {
+  useRunLaunchForm,
+  type RepositoryOption,
+} from './useRunLaunchForm';
+import { useRunLaunchActions } from './useRunLaunchActions';
+
+// re-export public surface expected by consumers (hooks/index.ts → ../index.ts)
+export type { RepositoryOption };
+
+export interface UseRunLaunchResult {
+  form: FormInstance;
+  projects: PipelineProject[];
+  flows: PipelineFlow[];
+  projectOptions: NamedOption[];
+  flowOptions: FlowOption[];
+  outboundHooks: OutboundHook[];
+  launchConfig: LaunchConfig;
+  requiredEnvVars: string[];
+  selectedProjectId: string | null;
+  selectedFlowId: string | null;
+  selectedProject: PipelineProject | null;
+  publishModeSelectOptions: ReturnType<typeof toPublishModeSelectOptions>;
+  repositoryAliasMapping: RepositoryAliasMapping;
+  branchOverridesOpen: boolean;
+  repositoryMappingOpen: boolean;
+  launching: boolean;
+  selectedProjectMissingProvider: boolean;
+  selectedProjectIsMultirepo: boolean;
+  selectedFlowIsMultirepository: boolean;
+  selectedFlowIsSingleRepository: boolean;
+  useMultipleRepositorySelection: boolean;
+  selectedFlowRequiresMultirepoProject: boolean;
+  selectedFlowHasTooManyAliases: boolean;
+  selectedProjectRepositoryOptions: RepositoryOption[];
+  selectedProjectRepositories: { alias: string; default_branch: string }[];
+  repositoryMappingState: RepositoryMappingState | null;
+  flowAliasByProjectAlias: Record<string, string>;
+  selectedProjectAliasOptionsForMapping: { value: string; label: string }[];
+  selectedProjectAliasOptionsForArtifacts: { value: string; label: string }[];
+  flowAliasOptionsForMapping: { value: string; label: string }[];
+  showProjectArtifactsRepositorySelect: boolean;
+  showRepositoryAliasSummary: boolean;
+  canLaunch: boolean;
+  prModeEnabled: boolean;
+  projectIdValue: string | null | undefined;
+  featureRequestValue: string | null | undefined;
+  publishModeValue: string | null | undefined;
+  aiSessionModeValue: string | null | undefined;
+  selectedRepositoryAliasesValue: string[] | undefined;
+  flowRepositoryAliasValue: string | null | undefined;
+  repositoryBranchOverridesValue: Record<string, string> | undefined;
+  setBranchOverridesOpen: (updater: (value: boolean) => boolean) => void;
+  setRepositoryMappingOpen: (updater: (value: boolean) => boolean) => void;
+  handleProjectChange: (value: string) => void;
+  handleFlowChange: (value: string) => void;
+  handleRepositoryAliasesChange: (aliases: string[]) => void;
+  handleFlowAliasMappingChange: (projectAlias: string, flowAlias: string) => void;
+  handleLaunch: () => Promise<void>;
+  handleLaunchShortcut: (
+    event: {
+      key: string;
+      metaKey: boolean;
+      ctrlKey: boolean;
+      preventDefault: () => void;
+    },
+  ) => void;
+}
+
+export function useRunLaunch(): UseRunLaunchResult {
+  // shared selection state lives in composer — both form & actions need it
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedFlowId, setSelectedFlowId] = useState<string | null>(null);
+  const [selectedFlowCanonical, setSelectedFlowCanonical] = useState<string | null>(null);
+
+  const form = useRunLaunchForm({
+    selectedProjectId,
+    setSelectedProjectId,
+    selectedFlowId,
+    setSelectedFlowId,
+    setSelectedFlowCanonical,
+  });
+
+  const actions = useRunLaunchActions({
+    form: form.form,
+    launchConfig: form.launchConfig,
+    projects: form.projects,
+    selectedFlowCanonical,
+    repositoryAliasMapping: form.repositoryAliasMapping,
+    setRepositoryMappingOpen: form.setRepositoryMappingOpen,
+    canLaunch: form.canLaunch,
+  });
+
+  return {
+    form: form.form,
+    projects: form.projects,
+    flows: form.flows,
+    projectOptions: form.projectOptions,
+    flowOptions: form.flowOptions,
+    outboundHooks: form.outboundHooks,
+    launchConfig: form.launchConfig,
+    requiredEnvVars: form.requiredEnvVars,
+    selectedProjectId,
+    selectedFlowId,
+    selectedProject: form.selectedProject,
+    publishModeSelectOptions: form.publishModeSelectOptions,
+    repositoryAliasMapping: form.repositoryAliasMapping,
+    branchOverridesOpen: form.branchOverridesOpen,
+    repositoryMappingOpen: form.repositoryMappingOpen,
+    launching: actions.launching,
+    selectedProjectMissingProvider: form.selectedProjectMissingProvider,
+    selectedProjectIsMultirepo: form.selectedProjectIsMultirepo,
+    selectedFlowIsMultirepository: form.selectedFlowIsMultirepository,
+    selectedFlowIsSingleRepository: form.selectedFlowIsSingleRepository,
+    useMultipleRepositorySelection: form.useMultipleRepositorySelection,
+    selectedFlowRequiresMultirepoProject: form.selectedFlowRequiresMultirepoProject,
+    selectedFlowHasTooManyAliases: form.selectedFlowHasTooManyAliases,
+    selectedProjectRepositoryOptions: form.selectedProjectRepositoryOptions,
+    selectedProjectRepositories: form.selectedProjectRepositories,
+    repositoryMappingState: form.repositoryMappingState,
+    flowAliasByProjectAlias: form.flowAliasByProjectAlias,
+    selectedProjectAliasOptionsForMapping: form.selectedProjectAliasOptionsForMapping,
+    selectedProjectAliasOptionsForArtifacts: form.selectedProjectAliasOptionsForArtifacts,
+    flowAliasOptionsForMapping: form.flowAliasOptionsForMapping,
+    showProjectArtifactsRepositorySelect: form.showProjectArtifactsRepositorySelect,
+    showRepositoryAliasSummary: form.showRepositoryAliasSummary,
+    canLaunch: form.canLaunch,
+    prModeEnabled: form.prModeEnabled,
+    projectIdValue: form.projectIdValue,
+    featureRequestValue: form.featureRequestValue,
+    publishModeValue: form.publishModeValue,
+    aiSessionModeValue: form.aiSessionModeValue,
+    selectedRepositoryAliasesValue: form.selectedRepositoryAliasesValue,
+    flowRepositoryAliasValue: form.flowRepositoryAliasValue,
+    repositoryBranchOverridesValue: form.repositoryBranchOverridesValue,
+    setBranchOverridesOpen: form.setBranchOverridesOpen,
+    setRepositoryMappingOpen: form.setRepositoryMappingOpen,
+    handleProjectChange: form.handleProjectChange,
+    handleFlowChange: form.handleFlowChange,
+    handleRepositoryAliasesChange: form.handleRepositoryAliasesChange,
+    handleFlowAliasMappingChange: form.handleFlowAliasMappingChange,
+    handleLaunch: actions.handleLaunch,
+    handleLaunchShortcut: actions.handleLaunchShortcut,
+  };
+}
+
+// re-export shared helper used by sibling UI components (kept for backward compat)
+export { buildRepositoryLaunchPayload };

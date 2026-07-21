@@ -5,6 +5,20 @@ const API_PREFIX = '/api';
 // иначе неверный логин/логаут вызывал бы ложный разлогин-цикл.
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
 
+// Прокидывает ?ver=v1|v2 во все API-запросы (для аналитики/feature-flagов).
+// Бэкенд неизвестный параметр игнорирует — безопасно.
+import { UI_VERSION_QUERY, getUiVersion } from '../uiVersion.js';
+
+function withVerParam(path) {
+  if (typeof path !== 'string' || !path) return path;
+  const version = getUiVersion();
+  if (!version) return path;
+  const sep = path.includes('?') ? '&' : '?';
+  // Если ?ver= уже есть в path — не дублируем.
+  if (path.includes(`${UI_VERSION_QUERY}=`)) return path;
+  return `${path}${sep}${UI_VERSION_QUERY}=${version}`;
+}
+
 function notifyUnauthorized(path) {
   if (typeof window === 'undefined') return;
   if (typeof path === 'string' && path.startsWith('/auth/')) return;
@@ -23,7 +37,7 @@ export async function apiRequest(path, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const response = await fetch(`${API_PREFIX}${withVerParam(path)}`, {
     ...options,
     headers,
   });

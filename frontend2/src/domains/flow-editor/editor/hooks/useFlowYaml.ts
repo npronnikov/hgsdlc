@@ -1,0 +1,408 @@
+/**
+ * useFlowYaml — срез YAML view/импорт/экспорт.
+ *
+ * Владеет rawFlowYaml, showYaml; предоставляет buildFlowYaml (сериализация графа)
+ * и importFlowYaml (парсинг YAML с meta). buildFlowYaml — детерминированная функция
+ * от nodes + flowMeta + flowVersion.
+ *
+ * Срез из useFlowEditor.js (lines 683-904, 1208-1255).
+ */
+
+import { useState } from 'react';
+
+import { message } from '@shared/index';
+
+import {
+  DEFAULT_AI_ROUTING_TYPE,
+  parseFlowYamlWithMeta,
+  buildEdges,
+} from '../../lib';
+import { AI_DYNAMIC_RESERVED_HANDLERS } from '../../lib/flowValidator';
+import type {
+  FlowGraphNode,
+  FlowNodeData,
+  EdgeDirection,
+  FlowMetadata,
+} from '../../lib/types';
+
+export interface UseFlowYamlDeps {
+  nodes: FlowGraphNode[];
+  flowMeta: FlowMetadata;
+  flowVersion: string;
+  graphDirection: EdgeDirection;
+  isCreateMode: boolean;
+  selectedNodeId: string | null;
+  setFlowMeta: (updater: (prev: FlowMetadata) => FlowMetadata) => void;
+  setNodes: (updater: (prev: FlowGraphNode[]) => FlowGraphNode[]) => void;
+  setSelectedNodeId: (id: string | null) => void;
+}
+
+export interface ImportFlowYamlOptions {
+  /** Не показывать message.success/error. */
+  silent?: boolean;
+  /** Сохранить текущую выбранную ноду, если она осталась в импортируемом графе. */
+  preserveSelectedNodeId?: boolean;
+  /**
+   * Сохранить ручную раскладку нод (position), если структура графа
+   * (id+kind нод + рёбра) не изменилась — правились только текстовые поля.
+   * Порт computeGraphStructureSignature из useFlowEditor.js:43-53.
+   */
+  preservePositionsIfStructureUnchanged?: boolean;
+}
+
+export interface UseFlowYamlResult {
+  rawFlowYaml: string;
+  setRawFlowYaml: (value: string) => void;
+  showYaml: boolean;
+  setShowYaml: (value: boolean) => void;
+  buildFlowYaml: () => string;
+  importFlowYaml: (yamlString: string, options?: ImportFlowYamlOptions) => boolean;
+}
+
+/**
+ * Сигнатура структуры графа (id+kind нод + рёбра) для сравнения «изменилась ли
+ * структура при правке YAML». Порт 1:1 из frontend/src/hooks/useFlowEditor.js:43-53.
+ */
+function computeGraphStructureSignature(nodes: FlowGraphNode[]): string {
+  const nodeSignature = nodes
+    .map((node) => `${node.id}:${node.data?.nodeKind || node.data?.type || ''}`)
+    .sort()
+    .join('|');
+  const edgeSignature = buildEdges(nodes)
+    .map((edge) => `${edge.source}>${edge.target}:${edge.label || ''}`)
+    .sort()
+    .join('|');
+  return `${nodeSignature}##${edgeSignature}`;
+}
+
+export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
+  const {
+    nodes, flowMeta, flowVersion, graphDirection,
+    isCreateMode, selectedNodeId, setFlowMeta, setNodes, setSelectedNodeId,
+  } = deps;
+
+  const [rawFlowYaml, setRawFlowYaml] = useState<string>('');
+  const [showYaml, setShowYaml] = useState<boolean>(false);
+
+  const buildFlowYaml = (): string => {
+    const version = flowVersion || '0.1';
+    const canonicalName = `${flowMeta.flowId}@${version}`;
+    const lines = [
+      `id: ${flowMeta.flowId}`,
+      `version: "${version}"`,
+      `canonical_name: ${canonicalName}`,
+      `title: ${flowMeta.title}`,
+    ];
+    const desc = flowMeta.description || '';
+    if (desc.includes('\n')) {
+      lines.push('description: |');
+      desc.split('\n').forEach((line) => lines.push(`  ${line}`));
+    } else {
+      lines.push(`description: ${desc}`);
+    }
+    lines.push(`start_node_id: ${flowMeta.startNodeId}`);
+    lines.push(`failure_node_id: ${flowMeta.failureNodeId}`);
+    lines.push(`fail_on_missing_declared_output: ${!!flowMeta.failOnMissingDeclaredOutput}`);
+    lines.push(`fail_on_missing_expected_mutation: ${!!flowMeta.failOnMissingExpectedMutation}`);
+    lines.push(`multirepository: ${!!flowMeta.multirepository}`);
+    if (flowMeta.responseSchema && flowMeta.responseSchema.trim()) {
+      lines.push('response_schema:');
+      flowMeta.responseSchema.trim().split('\n').forEach((line) => lines.push(`  ${line}`));
+    }
+    lines.push('');
+    lines.push('nodes:');
+    nodes.forEach((node) => {
+      const data = (node.data ?? {}) as FlowNodeData;
+      lines.push(`  - id: ${node.id}`);
+      if (data.title) {
+        lines.push(`    title: ${data.title}`);
+      }
+      if (data.description) {
+        if (data.description.includes('\n')) {
+          lines.push('    description: |');
+          data.description.split('\n').forEach((line) => lines.push(`      ${line}`));
+        } else {
+          lines.push(`    description: ${data.description}`);
+        }
+      }
+      lines.push(`    type: ${data.nodeKind || data.type || ''}`);
+      const nodeKind = (data.nodeKind || data.type || '') as string;
+      const aiRoutingType = nodeKind === 'ai'
+        ? ((data.routingType || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
+        : null;
+      if (nodeKind !== 'command') {
+        if (data.executionContext && data.executionContext.length > 0) {
+          lines.push('    execution_context:');
+          data.executionContext.forEach((entry) => {
+            lines.push(`      - type: ${entry.type}`);
+            lines.push(`        required: ${!!entry.required}`);
+            if (entry.scope) {
+              lines.push(`        scope: ${entry.scope}`);
+            }
+            if (entry.transfer_mode) {
+              lines.push(`        transfer_mode: ${entry.transfer_mode}`);
+            }
+            if (entry.node_id) {
+              lines.push(`        node_id: ${entry.node_id}`);
+            }
+            if (entry.path) {
+              lines.push(`        path: ${entry.path}`);
+            }
+            if (nodeKind === 'human_input' && entry.type === 'artifact_ref') {
+              lines.push(`        modifiable: ${entry.modifiable === true}`);
+            }
+          });
+        } else {
+          lines.push('    execution_context: []');
+        }
+      }
+      if (data.instruction) {
+        lines.push('    instruction: |');
+        data.instruction.split('\n').forEach((line) => lines.push(`      ${line}`));
+      }
+      if (nodeKind === 'ai' && data.model && String(data.model).trim()) {
+        lines.push(`    model: ${String(data.model).trim()}`);
+      }
+      const normalizedAllowedRoles = (data.allowedRoles || [])
+        .filter((role) => typeof role === 'string' && role.trim())
+        .map((role) => role.trim());
+      if (normalizedAllowedRoles.length > 0) {
+        lines.push('    allowed_roles:');
+        normalizedAllowedRoles.forEach((role) => lines.push(`      - ${role}`));
+      }
+      const hasDynamicHandlers = nodeKind === 'ai'
+        && Array.isArray(data.customHandlers)
+        && data.customHandlers.some((handler) => {
+          const name = String(handler?.name || '').trim();
+          return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
+        });
+      if (nodeKind === 'ai') {
+        lines.push(`    routing_type: ${aiRoutingType}`);
+      }
+      if (nodeKind === 'ai' && data.retryPolicy) {
+        const attempts = Number.parseInt(String(data.retryPolicy.attempts), 10);
+        const onErrors = Array.isArray(data.retryPolicy.onErrors)
+          ? data.retryPolicy.onErrors
+            .map((item) => String(item || '').trim())
+            .filter((item) => item.length > 0)
+          : [];
+        if (Number.isInteger(attempts) && attempts >= 1 && onErrors.length > 0) {
+          lines.push('    retry_policy:');
+          lines.push('      on_errors:');
+          onErrors.forEach((item) => lines.push(`        - ${item}`));
+          lines.push(`      attempts: ${attempts}`);
+        }
+      }
+      if (data.skillRefs && data.skillRefs.length > 0) {
+        lines.push('    skill_refs:');
+        data.skillRefs.forEach((ref) => lines.push(`      - ${ref}`));
+      }
+      if (data.subagentRefs && data.subagentRefs.length > 0) {
+        lines.push('    subagent_refs:');
+        data.subagentRefs.forEach((ref) => lines.push(`      - ${ref}`));
+      }
+      if (nodeKind !== 'command' && data.responseSchema && data.responseSchema.trim()) {
+        lines.push('    response_schema:');
+        data.responseSchema.trim().split('\n').forEach((line) => lines.push(`      ${line}`));
+      }
+      if (data.producedArtifacts && data.producedArtifacts.length > 0) {
+        lines.push('    produced_artifacts:');
+        data.producedArtifacts.forEach((artifact) => {
+          lines.push('      -');
+          const artifactScope = artifact.scope;
+          if (artifactScope) {
+            lines.push(`        scope: ${artifactScope}`);
+          }
+          lines.push(`        path: ${artifact.path}`);
+          lines.push(`        required: ${!!artifact.required}`);
+        });
+      } else {
+        lines.push('    produced_artifacts: []');
+      }
+      if (data.expectedMutations && data.expectedMutations.length > 0) {
+        lines.push('    expected_mutations:');
+        data.expectedMutations.forEach((mutation) => {
+          lines.push('      -');
+          if (mutation.scope) {
+            lines.push(`        scope: ${mutation.scope}`);
+          }
+          lines.push(`        path: ${mutation.path}`);
+          if (mutation.node_id) {
+            lines.push(`        node_id: ${mutation.node_id}`);
+          }
+          lines.push(`        required: ${!!mutation.required}`);
+        });
+      } else {
+        lines.push('    expected_mutations: []');
+      }
+      if ((nodeKind === 'command' || (nodeKind === 'ai' && aiRoutingType === 'static')) && data.onSuccess) {
+        lines.push('    on_success:');
+        lines.push(`      transition: ${data.onSuccess}`);
+        if ((data.onSuccessMaxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onSuccessMaxLoopCount}`);
+        }
+      }
+      if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && data.onSuccess) {
+        lines.push('    on_success:');
+        lines.push(`      transition: ${data.onSuccess}`);
+        if ((data.onSuccessMaxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onSuccessMaxLoopCount}`);
+        }
+      }
+      if (data.onSubmit) {
+        lines.push('    on_submit:');
+        lines.push(`      transition: ${data.onSubmit}`);
+      }
+      if (data.onApprove) {
+        lines.push('    on_approve:');
+        lines.push(`      transition: ${data.onApprove}`);
+      }
+      if (data.onRework?.transition
+        && (nodeKind === 'human_approval' || nodeKind === 'human_input')) {
+        lines.push('    on_rework:');
+        lines.push(`      transition: ${data.onRework.transition}`);
+      }
+      if (data.onRework?.transition && nodeKind === 'command') {
+        lines.push('    on_rework:');
+        lines.push(`      transition: ${data.onRework.transition}`);
+        if ((data.onRework.maxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
+        }
+        lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
+        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
+      }
+      if (data.onRework?.transition
+        && nodeKind === 'ai'
+        && aiRoutingType === 'dynamic') {
+        lines.push('    on_rework:');
+        lines.push(`      transition: ${data.onRework.transition}`);
+        if ((data.onRework.maxLoopCount ?? 0) > 0) {
+          lines.push(`      max_loop_count: ${data.onRework.maxLoopCount}`);
+        }
+        lines.push(`      keep_changes: ${data.onRework.keepChanges ?? true}`);
+        lines.push(`      session_policy: ${data.onRework.sessionPolicy || 'resume_previous_session'}`);
+      }
+      if (nodeKind === 'ai' && aiRoutingType === 'dynamic' && hasDynamicHandlers) {
+        (data.customHandlers || [])
+          .filter((handler) => {
+            const name = String(handler?.name || '').trim();
+            return name.startsWith('on_') && !AI_DYNAMIC_RESERVED_HANDLERS.has(name);
+          })
+          .forEach((handler) => {
+            const name = String(handler.name).trim();
+            lines.push(`    ${name}:`);
+            lines.push(`      transition: ${handler.transition || ''}`);
+            if ((handler.maxLoopCount ?? 0) > 0) {
+              lines.push(`      max_loop_count: ${handler.maxLoopCount}`);
+            }
+            if (handler.sessionPolicy) {
+              lines.push(`      session_policy: ${handler.sessionPolicy}`);
+            }
+            if (handler.keepChanges !== null && handler.keepChanges !== undefined) {
+              lines.push(`      keep_changes: ${handler.keepChanges}`);
+            }
+          });
+      }
+    });
+    return lines.join('\n');
+  };
+
+  const importFlowYaml = (
+    yamlString: string,
+    options: ImportFlowYamlOptions = {},
+  ): boolean => {
+    const {
+      silent = false,
+      preserveSelectedNodeId = false,
+      preservePositionsIfStructureUnchanged = false,
+    } = options;
+    const failImport = (errorMessage: string): boolean => {
+      if (!silent) {
+        message.error(errorMessage);
+      }
+      return false;
+    };
+    let result: ReturnType<typeof parseFlowYamlWithMeta>;
+    try {
+      result = parseFlowYamlWithMeta(yamlString, graphDirection);
+    } catch (err) {
+      return failImport(`YAML parse error: ${(err as Error).message}`);
+    }
+    if (!result) {
+      return failImport('Invalid YAML: expected a mapping at the root');
+    }
+    const { meta: parsed, nodes: parsedNodes } = result;
+    const parsedNodesArr = Array.isArray((parsed as { nodes?: unknown[] }).nodes)
+      ? (parsed as { nodes: unknown[] }).nodes
+      : [];
+    if (parsedNodesArr.length === 0) {
+      return failImport('Invalid flow YAML: "nodes" array is missing or empty');
+    }
+    if (parsedNodes.length === 0) {
+      return failImport('Failed to parse nodes from YAML');
+    }
+
+    let importedNodes = parsedNodes;
+    if (preservePositionsIfStructureUnchanged) {
+      const startFailureUnchanged = (String((parsed as { start_node_id?: string }).start_node_id ?? ''))
+        === (flowMeta.startNodeId ?? '')
+        && (String((parsed as { failure_node_id?: string }).failure_node_id ?? ''))
+          === (flowMeta.failureNodeId ?? '');
+      if (
+        startFailureUnchanged
+        && computeGraphStructureSignature(parsedNodes) === computeGraphStructureSignature(nodes)
+      ) {
+        // Only node text fields (title/description/instruction/...) changed — keep the
+        // current, possibly hand-arranged positions instead of the fresh dagre relayout
+        // parseFlowYamlWithMeta always computes, while still applying the text edits.
+        const positionById = new Map(nodes.map((node) => [node.id, node.position]));
+        importedNodes = parsedNodes.map((node) => (
+          positionById.has(node.id)
+            ? { ...node, position: positionById.get(node.id) as { x: number; y: number } }
+            : node
+        ));
+      }
+    }
+
+    setFlowMeta((prev) => ({
+      ...prev,
+      flowId: isCreateMode ? (String((parsed as { id?: string }).id ?? prev.flowId)) : prev.flowId,
+      title: String((parsed as { title?: string }).title ?? prev.title),
+      description: String((parsed as { description?: string }).description ?? prev.description),
+      startNodeId: String((parsed as { start_node_id?: string }).start_node_id ?? prev.startNodeId),
+      failureNodeId: String((parsed as { failure_node_id?: string }).failure_node_id ?? prev.failureNodeId),
+      codingAgent: String((parsed as { coding_agent?: string }).coding_agent ?? prev.codingAgent),
+      platformCode: String((parsed as { platform_code?: string }).platform_code ?? prev.platformCode),
+      scope: String((parsed as { scope?: string }).scope ?? prev.scope),
+      flowKind: String((parsed as { flow_kind?: string }).flow_kind ?? prev.flowKind),
+      riskLevel: String((parsed as { risk_level?: string }).risk_level ?? prev.riskLevel),
+      failOnMissingDeclaredOutput: Boolean((parsed as { fail_on_missing_declared_output?: boolean }).fail_on_missing_declared_output ?? prev.failOnMissingDeclaredOutput),
+      failOnMissingExpectedMutation: Boolean((parsed as { fail_on_missing_expected_mutation?: boolean }).fail_on_missing_expected_mutation ?? prev.failOnMissingExpectedMutation),
+      multirepository: Boolean((parsed as { multirepository?: boolean }).multirepository ?? prev.multirepository),
+      responseSchema: (parsed as { response_schema?: unknown }).response_schema
+        ? JSON.stringify((parsed as { response_schema?: unknown }).response_schema, null, 2)
+        : prev.responseSchema,
+    }));
+    setNodes(() => importedNodes);
+    if (preserveSelectedNodeId && selectedNodeId && importedNodes.some((node) => node.id === selectedNodeId)) {
+      // оставить как есть
+    } else {
+      setSelectedNodeId(importedNodes[0]?.id ?? null);
+    }
+    setRawFlowYaml(yamlString);
+
+    if (!silent) {
+      message.success(`Imported ${importedNodes.length} nodes from YAML`);
+    }
+    return true;
+  };
+
+  return {
+    rawFlowYaml,
+    setRawFlowYaml,
+    showYaml,
+    setShowYaml,
+    buildFlowYaml,
+    importFlowYaml,
+  };
+}

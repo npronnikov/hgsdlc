@@ -1,0 +1,136 @@
+/**
+ * useProjectRules — состояние и actions для редактора project rules
+ * (bootstrap markdown + OCC resource_version + load-template).
+ *
+ * Порт из frontend/src/pages/ProjectRules.jsx:38-105 (loadProjectRules /
+ * saveProjectRules / loadRulesTemplate). UI живёт в ProjectRulesSection.tsx.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+
+import { message } from '@shared/index';
+
+import {
+  getProjectRules,
+  updateProjectRules,
+  getProjectRulesTemplate,
+  type ProjectRulesState,
+} from '../api';
+
+export interface ProjectRulesTemplateOption {
+  key: string;
+  label: string;
+}
+
+export const PROJECT_RULES_TEMPLATE_OPTIONS: ProjectRulesTemplateOption[] = [
+  { key: 'claude', label: 'Claude bootstrap template' },
+  { key: 'qwen', label: 'Qwen bootstrap template' },
+  { key: 'gigacode', label: 'Gigacode bootstrap template' },
+  { key: 'codex', label: 'Codex bootstrap template' },
+  { key: 'opencode', label: 'OpenCode bootstrap template' },
+];
+
+export interface UseProjectRulesResult {
+  loading: boolean;
+  saving: boolean;
+  templateLoading: boolean;
+  rulesBootstrapMarkdown: string;
+  generatedRepositoryRulesMarkdown: string;
+  resourceVersion: number;
+  loadedTemplateLabel: string;
+  loadedTemplateTargetFile: string;
+  setRulesBootstrapMarkdown: (value: string) => void;
+  saveProjectRules: () => Promise<void>;
+  loadRulesTemplate: (provider: string) => Promise<void>;
+}
+
+export function useProjectRules(projectId: string | undefined): UseProjectRulesResult {
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [templateLoading, setTemplateLoading] = useState<boolean>(false);
+  const [resourceVersion, setResourceVersion] = useState<number>(0);
+  const [rulesBootstrapMarkdown, setRulesBootstrapMarkdown] = useState<string>('');
+  const [generatedRepositoryRulesMarkdown, setGeneratedRepositoryRulesMarkdown] = useState<string>('');
+  const [loadedTemplateLabel, setLoadedTemplateLabel] = useState<string>('');
+  const [loadedTemplateTargetFile, setLoadedTemplateTargetFile] = useState<string>('');
+
+  useEffect(() => {
+    if (!projectId) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    const load = async (): Promise<void> => {
+      setLoading(true);
+      try {
+        const state: ProjectRulesState = await getProjectRules(projectId);
+        if (!active) return;
+        setRulesBootstrapMarkdown(state.rules_bootstrap_markdown);
+        setGeneratedRepositoryRulesMarkdown(state.generated_repository_rules_markdown);
+        setResourceVersion(state.resource_version);
+        setLoadedTemplateLabel('');
+        setLoadedTemplateTargetFile('');
+      } catch (err) {
+        if (!active) return;
+        message.errorFrom(err, 'Failed to load project rules');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  const saveProjectRules = useCallback(async (): Promise<void> => {
+    if (!projectId) return;
+    setSaving(true);
+    try {
+      const state = await updateProjectRules(projectId, {
+        rules_bootstrap_markdown: rulesBootstrapMarkdown,
+        resource_version: resourceVersion,
+      });
+      setRulesBootstrapMarkdown(state.rules_bootstrap_markdown);
+      setGeneratedRepositoryRulesMarkdown(state.generated_repository_rules_markdown || generatedRepositoryRulesMarkdown);
+      setResourceVersion(state.resource_version);
+      message.success('Project rules saved');
+    } catch (err) {
+      message.errorFrom(err, 'Failed to save project rules');
+    } finally {
+      setSaving(false);
+    }
+  }, [projectId, rulesBootstrapMarkdown, resourceVersion, generatedRepositoryRulesMarkdown]);
+
+  const loadRulesTemplate = useCallback(async (provider: string): Promise<void> => {
+    if (!projectId) return;
+    setTemplateLoading(true);
+    try {
+      const tpl = await getProjectRulesTemplate(projectId, provider);
+      setRulesBootstrapMarkdown(tpl.template);
+      setLoadedTemplateLabel(
+        PROJECT_RULES_TEMPLATE_OPTIONS.find((item) => item.key === provider)?.label ?? '',
+      );
+      setLoadedTemplateTargetFile(tpl.target_file ?? '');
+      message.success('Bootstrap template loaded');
+    } catch (err) {
+      message.errorFrom(err, 'Failed to load rules template');
+    } finally {
+      setTemplateLoading(false);
+    }
+  }, [projectId]);
+
+  return {
+    loading,
+    saving,
+    templateLoading,
+    rulesBootstrapMarkdown,
+    generatedRepositoryRulesMarkdown,
+    resourceVersion,
+    loadedTemplateLabel,
+    loadedTemplateTargetFile,
+    setRulesBootstrapMarkdown,
+    saveProjectRules,
+    loadRulesTemplate,
+  };
+}

@@ -1,0 +1,33 @@
+/*
+ * Минимальные токены темы. Полный styles.css (192КБ) не переносится — здесь только то,
+ * что нужно для рендера вне AntD-токенов: фон страницы под ConfigProvider и базовый текст.
+ * Темизация AntD идёт через buildAntdTheme (src/shared/theme/tokens.ts);
+ * ThemeContext выставляет атрибут data-theme на <html>.
+ */
+
+:root {
+  --hg-bg-layout: #f7f8fa;
+  --hg-bg-container: #ffffff;
+  --hg-text: #0d1117;
+  --hg-text-secondary: #4b5260;
+  --hg-border: #e3e6ec;
+}
+
+[data-theme='dark'] {
+  --hg-bg-layout: #0a0c10;
+  --hg-bg-container: #0f1218;
+  --hg-text: #e6e9ef;
+  --hg-text-secondary: #a8b0bd;
+  --hg-border: #1f2532;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background: var(--hg-bg-layout);
+  color: var(--hg-text);
+  font-family: Inter, 'Segoe UI', sans-serif;
+}
