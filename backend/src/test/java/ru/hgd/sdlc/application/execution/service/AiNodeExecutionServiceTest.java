@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
+import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -55,6 +56,7 @@ class AiNodeExecutionServiceTest {
     private TokenUsageCaptureService tokenUsageCaptureService;
     private CodingAgentPort codingAgentPort;
     private RunWorkspaceBootstrap runWorkspaceBootstrap;
+    private McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private AiNodeExecutionService service;
 
     @BeforeEach
@@ -75,6 +77,7 @@ class AiNodeExecutionServiceTest {
         tokenUsageCaptureService = Mockito.mock(TokenUsageCaptureService.class);
         codingAgentPort = Mockito.mock(CodingAgentPort.class);
         runWorkspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
+        mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
         Mockito.when(codingAgentPort.codingAgent()).thenReturn("codex");
 
         service = new AiNodeExecutionService(
@@ -94,6 +97,7 @@ class AiNodeExecutionServiceTest {
                 revisitOrchestrationService,
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
+                mcpWorkspaceMaterializer,
                 List.of(codingAgentPort)
         );
     }
@@ -188,6 +192,13 @@ class AiNodeExecutionServiceTest {
         ArgumentCaptor<CodingAgentPort.MaterializationRequest> captor =
                 ArgumentCaptor.forClass(CodingAgentPort.MaterializationRequest.class);
         Mockito.verify(codingAgentPort).materializeWorkspace(captor.capture());
+        Mockito.verify(mcpWorkspaceMaterializer).materialize(
+                Mockito.eq(run),
+                Mockito.any(),
+                Mockito.eq(node),
+                Mockito.eq(projectRoot),
+                Mockito.eq(workingRoot)
+        );
         Assertions.assertEquals("o4-mini", captor.getValue().model());
         Assertions.assertEquals(projectRoot, captor.getValue().projectRoot());
         Assertions.assertEquals(workingRoot, captor.getValue().workingRoot());

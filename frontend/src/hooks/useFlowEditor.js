@@ -137,6 +137,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   const [versionOptions, setVersionOptions] = useState([]);
   const [skillsCatalog, setSkillsCatalog] = useState([]);
   const [subagentsCatalog, setSubagentsCatalog] = useState([]);
+  const [mcpServersCatalog, setMcpServersCatalog] = useState([]);
   const [flowInstance, setFlowInstance] = useState(null);
   const flowWrapperRef = useRef(null);
   const [rawFlowYaml, setRawFlowYaml] = useState('');
@@ -200,6 +201,12 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     label: `${subagent.name} · ${subagent.version}${subagent.scope === 'team' ? ' (team)' : ''}`,
     disabled: subagent.status !== 'published',
   }));
+  const mcpServerOptions = mcpServersCatalog
+    .filter((server) => server.enabled)
+    .map((server) => ({
+      value: server.canonical,
+      label: `${server.canonical} · ${server.transport}`,
+    }));
 
   const publicationStatusValue = (flowMeta.publicationStatus || '').toLowerCase();
   const hasPublicationRequest = currentStatus === 'draft'
@@ -578,6 +585,24 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     }
   };
 
+  const loadMcpServersCatalog = async () => {
+    try {
+      const data = await apiRequest('/settings/mcp-servers');
+      const mapped = (Array.isArray(data) ? data : []).map((server) => ({
+        key: server.id,
+        id: server.id,
+        canonical: server.canonical_name,
+        description: server.description || '',
+        enabled: Boolean(server.enabled),
+        transport: server.transport || 'STDIO',
+        requiredEnv: Array.isArray(server.required_env) ? server.required_env : [],
+      })).filter((server) => server.canonical);
+      setMcpServersCatalog(mapped);
+    } catch (err) {
+      message.errorFrom(err, 'Failed to load MCP servers');
+    }
+  };
+
   const loadFlowVersions = async (id) => {
     try {
       const versions = await apiRequest(`/flows/${id}/versions`);
@@ -840,6 +865,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
       if (data.subagentRefs && data.subagentRefs.length > 0) {
         lines.push('    subagent_refs:');
         data.subagentRefs.forEach((ref) => lines.push(`      - ${ref}`));
+      }
+      if (data.mcpRefs && data.mcpRefs.length > 0) {
+        lines.push('    mcp_refs:');
+        data.mcpRefs.forEach((ref) => lines.push(`      - ${ref}`));
       }
       if (nodeKind !== 'command' && data.responseSchema && data.responseSchema.trim()) {
         lines.push('    response_schema:');
@@ -1169,6 +1198,7 @@ export function useFlowEditor({ flowId, isCreateMode }) {
   useEffect(() => {
     loadSkillsCatalog();
     loadSubagentsCatalog();
+    loadMcpServersCatalog();
   }, []);
 
   useEffect(() => {
@@ -1431,8 +1461,10 @@ export function useFlowEditor({ flowId, isCreateMode }) {
     canEditNodeId,
     skillOptions,
     subagentOptions,
+    mcpServerOptions,
     skillsCatalog,
     subagentsCatalog,
+    mcpServersCatalog,
     monacoTheme,
     isCreateMode,
     canManageCatalog,

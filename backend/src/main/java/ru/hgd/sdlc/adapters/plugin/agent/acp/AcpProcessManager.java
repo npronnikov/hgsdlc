@@ -24,6 +24,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -103,8 +104,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             Files.createDirectories(workspaceRoot);
             ProcessBuilder builder = new ProcessBuilder("bash", "-lc", command);
             builder.directory(workspaceRoot.toFile());
-            builder.environment().put("HGSDLC_ACP_RUN_ID", run.getId().toString());
-            builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
+            configureProcessEnvironment(builder, run, codingAgent, workspaceRoot);
             Process process = builder.start();
             AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
             connection.initialize();
@@ -130,6 +130,39 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                     ? ex
                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
         }
+    }
+
+    void configureProcessEnvironment(ProcessBuilder builder, RunEntity run, String codingAgent, Path workspaceRoot) {
+        builder.environment().put("HGSDLC_ACP_RUN_ID", run.getId().toString());
+        builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
+        if ("codex".equals(TextUtil.normalize(codingAgent))) {
+            Path codexHome = workspaceRoot.resolve(".codex-home");
+            inheritCodexAuth(builder.environment(), codexHome);
+            builder.environment().put("CODEX_HOME", codexHome.toString());
+        }
+    }
+
+    private void inheritCodexAuth(Map<String, String> environment, Path targetCodexHome) {
+        Path sourceCodexHome = sourceCodexHome(environment);
+        Path sourceAuth = sourceCodexHome.resolve("auth.json");
+        Path targetAuth = targetCodexHome.resolve("auth.json");
+        if (!Files.exists(sourceAuth) || sourceAuth.normalize().equals(targetAuth.normalize()) || Files.exists(targetAuth)) {
+            return;
+        }
+        try {
+            Files.createDirectories(targetCodexHome);
+            Files.copy(sourceAuth, targetAuth, StandardCopyOption.COPY_ATTRIBUTES);
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to prepare Codex auth: " + ex.getMessage());
+        }
+    }
+
+    private Path sourceCodexHome(Map<String, String> environment) {
+        String configuredHome = TextUtil.trimToNull(environment.get("CODEX_HOME"));
+        if (configuredHome != null) {
+            return Path.of(configuredHome);
+        }
+        return Path.of(System.getProperty("user.home")).resolve(".codex");
     }
 
     @Override

@@ -291,6 +291,7 @@ export function toNodeData(node, isStart) {
     customHandlers,
     skillRefs: node.skill_refs || node.skillRefs || [],
     subagentRefs: node.subagent_refs || node.subagentRefs || [],
+    mcpRefs: node.mcp_refs || node.mcpRefs || [],
     allowedRoles: node.allowed_roles || node.allowedRoles || [],
     responseSchema: node.response_schema ? JSON.stringify(node.response_schema, null, 2) : '',
     producedArtifacts,

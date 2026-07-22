@@ -62,7 +62,8 @@ public class RuntimeRestMapper {
                 run.getFlowCanonicalName(),
                 run.getAiSessionMode() == null ? null : run.getAiSessionMode().apiValue(),
                 run.getRunSessionId(),
-                run.getResourceVersion()
+                run.getResourceVersion(),
+                mcpWarnings(run.getMcpSnapshotJson())
         );
     }
 
@@ -82,6 +83,7 @@ public class RuntimeRestMapper {
                 teamId,
                 teamName,
                 runRepositories(repositories),
+                mcpWarnings(run.getMcpSnapshotJson()),
                 includeAcpProcessMetadata
         );
     }
@@ -102,6 +104,7 @@ public class RuntimeRestMapper {
                 teamId,
                 teamName,
                 runRepositories(repositories),
+                mcpWarnings(run.getMcpSnapshotJson()),
                 includeAcpProcessMetadata
         );
     }
@@ -364,5 +367,13 @@ public class RuntimeRestMapper {
         } catch (Exception ex) {
             return rawJson;
         }
+    }
+
+    private Object mcpWarnings(String rawJson) {
+        Object parsed = parseJson(rawJson);
+        if (parsed instanceof java.util.Map<?, ?> map && map.get("warnings") instanceof List<?> warnings) {
+            return warnings;
+        }
+        return List.of();
     }
 }

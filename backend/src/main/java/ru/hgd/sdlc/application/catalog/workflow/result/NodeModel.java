@@ -45,6 +45,10 @@ public class NodeModel {
     @JsonProperty("subagent_refs")
     private List<String> subagentRefs;
 
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @JsonProperty("mcp_refs")
+    private List<String> mcpRefs;
+
     @JsonProperty("response_schema")
     private JsonNode responseSchema;
 

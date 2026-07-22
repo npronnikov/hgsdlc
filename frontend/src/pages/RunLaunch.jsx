@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Col, Form, Input, Row, Select, Tag } from 'antd';
+import { Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Tag } from 'antd';
 import { message } from '../ui/notifications.js';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -101,6 +101,61 @@ function defaultRepositoryAliasesForFlow(project) {
   return aliases;
 }
 
+function formatMcpWarning(warning) {
+  const node = warning?.node_id ? `node ${warning.node_id}` : 'flow';
+  const ref = warning?.mcp_ref ? `, ref ${warning.mcp_ref}` : '';
+  const code = warning?.code || 'MCP_WARNING';
+  const text = warning?.message && warning.message !== code ? `${code}: ${warning.message}` : code;
+  return `${node}${ref}: ${text}`;
+}
+
+function normalizeMcpRef(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function collectMcpRefsFromNodes(rawNodes) {
+  const result = [];
+  for (const node of Array.isArray(rawNodes) ? rawNodes : []) {
+    const kind = String(node?.type || node?.node_kind || node?.nodeKind || '').trim().toLowerCase().replace('-', '_');
+    if (kind !== 'ai') continue;
+    const refs = Array.isArray(node?.mcp_refs) ? node.mcp_refs : (Array.isArray(node?.mcpRefs) ? node.mcpRefs : []);
+    for (const ref of refs) {
+      const normalized = normalizeMcpRef(ref);
+      if (normalized) {
+        result.push({ nodeId: node?.id || 'unknown', ref: normalized });
+      }
+    }
+  }
+  return result;
+}
+
+function buildMcpPreflightWarnings(rawNodes, mcpServers) {
+  const enabled = new Set();
+  const disabled = new Set();
+  for (const server of Array.isArray(mcpServers) ? mcpServers : []) {
+    const name = normalizeMcpRef(server?.canonical_name || server?.canonicalName || server?.canonical);
+    if (!name) continue;
+    if (server?.enabled === false) {
+      disabled.add(name);
+    } else {
+      enabled.add(name);
+    }
+  }
+  return collectMcpRefsFromNodes(rawNodes)
+    .filter(({ ref }) => !enabled.has(ref))
+    .map(({ nodeId, ref }) => {
+      const code = disabled.has(ref) ? 'MCP_REF_DISABLED' : 'MCP_REF_NOT_FOUND';
+      return {
+        node_id: nodeId,
+        mcp_ref: ref,
+        code,
+        message: code === 'MCP_REF_DISABLED'
+          ? `MCP ref '${ref}' is disabled in system settings`
+          : `MCP ref '${ref}' is not configured in system settings`,
+      };
+    });
+}
+
 export default function RunLaunch() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -117,6 +172,7 @@ export default function RunLaunch() {
   const [branchOverridesOpen, setBranchOverridesOpen] = useState(false);
   const [repositoryMappingOpen, setRepositoryMappingOpen] = useState(false);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState({});
+  const [mcpServers, setMcpServers] = useState([]);
   const projectIdValue = Form.useWatch('project_id', form);
   const featureRequestValue = Form.useWatch('feature_request', form);
   const publishModeValue = Form.useWatch('publish_mode', form);
@@ -133,12 +189,14 @@ export default function RunLaunch() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [projectData, flowData, runtimeSettingsData, outboundHooksData] = await Promise.all([
+        const [projectData, flowData, runtimeSettingsData, outboundHooksData, mcpServersData] = await Promise.all([
           apiRequest('/projects'),
           apiRequest('/flows'),
           apiRequest('/settings/runtime').catch(() => null),
           apiRequest('/webhooks/outbound').catch(() => []),
+          apiRequest('/settings/mcp-servers').catch(() => []),
         ]);
+        setMcpServers(Array.isArray(mcpServersData) ? mcpServersData : []);
         setOutboundHooks(Array.isArray(outboundHooksData) ? outboundHooksData : []);
         const activeProjects = (projectData || []).filter(
           (project) => (project?.status || '').toLowerCase() === 'active'
@@ -256,6 +314,7 @@ export default function RunLaunch() {
           skills,
           subagents,
           flowSnapshot: snapshot,
+          rawNodes,
         });
       } catch (err) {
         message.errorFrom(err, 'Failed to load launch configuration');
@@ -266,6 +325,11 @@ export default function RunLaunch() {
     };
     loadLaunchConfig();
   }, [form, selectedFlowId, flows, projects]);
+
+  const mcpPreflightWarnings = useMemo(
+    () => buildMcpPreflightWarnings(launchConfig?.rawNodes || [], mcpServers),
+    [launchConfig?.rawNodes, mcpServers]
+  );
 
   const createRun = async (values, aliasMapping) => {
     const idempotencyKey = uuidv4();
@@ -295,8 +359,29 @@ export default function RunLaunch() {
       }),
     });
     writeLastRunId(response.run_id);
+    const warnings = Array.isArray(response.warnings) ? response.warnings : [];
+    if (warnings.length > 0) {
+      Modal.warning({
+        title: 'Run started with MCP warnings',
+        content: (
+          <div>
+            <p style={{ marginTop: 0 }}>Run {response.run_id} was created, but some MCP refs were skipped.</p>
+            <ul style={{ marginBottom: 0, paddingLeft: 18 }}>
+              {warnings.map((warning, index) => (
+                <li key={`${warning?.code || 'MCP_WARNING'}-${index}`} className="mono">
+                  {formatMcpWarning(warning)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ),
+        okText: 'Open run',
+        onOk: () => navigate(`/run-console?runId=${response.run_id}`),
+      });
+    } else {
+      navigate(`/run-console?runId=${response.run_id}`);
+    }
     message.success(`Flow started: ${response.run_id}`);
-    navigate(`/run-console?runId=${response.run_id}`);
   };
 
   const prepareRepositoryMapping = (values) => {
@@ -705,6 +790,23 @@ export default function RunLaunch() {
                       </Button>
                     )}
                   </div>
+                  {mcpPreflightWarnings.length > 0 && (
+                    <Alert
+                      className="run-launch-mcp-warning"
+                      type="warning"
+                      showIcon
+                      message="MCP warnings"
+                      description={(
+                        <ul style={{ margin: 0, paddingLeft: 18 }}>
+                          {mcpPreflightWarnings.map((warning, index) => (
+                            <li key={`${warning.code}-${warning.node_id}-${warning.mcp_ref}-${index}`} className="mono">
+                              {formatMcpWarning(warning)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    />
+                  )}
                   {repositoryMappingOpen && selectedProjectAliasOptionsForMapping.length > 0 && (
                     <div className="run-launch-alias-mapping-fields">
                       {selectedProjectAliasOptionsForMapping.map((projectAliasOption) => (

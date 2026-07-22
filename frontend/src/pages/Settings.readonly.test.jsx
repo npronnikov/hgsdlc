@@ -113,6 +113,8 @@ describe('Settings read-only mode for non-admin users', () => {
     expect(screen.getByDisplayValue('/tmp/workspace')).toBeDisabled();
     expect(screen.queryByText('Init command')).not.toBeInTheDocument();
     expect(screen.queryByText('Rules policy')).not.toBeInTheDocument();
+    expect(screen.queryByText('Agent Settings JSON')).not.toBeInTheDocument();
+    expect(screen.queryByText('Enable settings.json initialization')).not.toBeInTheDocument();
 
     await user.click(screen.getByText('API Keys Settings'));
     expect(await screen.findByRole('button', { name: 'Generate API Key' })).toBeDisabled();

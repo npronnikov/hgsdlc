@@ -185,6 +185,9 @@ public class FlowValidator {
         if (node.getSubagentRefs() != null && !node.getSubagentRefs().isEmpty() && !NodeKind.AI.equals(nodeKind)) {
             errors.add("subagent_refs only allowed for AI nodes: " + node.getId());
         }
+        if (node.getMcpRefs() != null && !node.getMcpRefs().isEmpty() && !NodeKind.AI.equals(nodeKind)) {
+            errors.add("mcp_refs only allowed for AI nodes: " + node.getId());
+        }
 
         if (NodeKind.TERMINAL.equals(nodeKind)) {
             validateTerminal(node, errors);
@@ -206,6 +209,9 @@ public class FlowValidator {
         }
         if (node.getSubagentRefs() != null && !node.getSubagentRefs().isEmpty()) {
             errors.add("subagent_refs not allowed for terminal node: " + node.getId());
+        }
+        if (node.getMcpRefs() != null && !node.getMcpRefs().isEmpty()) {
+            errors.add("mcp_refs not allowed for terminal node: " + node.getId());
         }
     }
 

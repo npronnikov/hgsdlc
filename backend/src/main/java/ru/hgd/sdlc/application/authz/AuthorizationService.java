@@ -72,6 +72,10 @@ public class AuthorizationService {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can edit settings");
     }
 
+    public void requireMcpSettingsEdit(User user) {
+        requireGlobalRole(user, GlobalRole.ADMIN, "MCP settings require admin access");
+    }
+
     public void requireCatalogEdit(User user) {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can edit catalog");
     }

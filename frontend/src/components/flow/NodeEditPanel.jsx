@@ -78,6 +78,7 @@ export function NodeEditPanel({ editor }) {
     nodeIdDraft, setNodeIdDraft, canEditNodeId,
     nodes,
     isReadOnly, nodeIdOptions, skillOptions, skillsCatalog, subagentOptions, subagentsCatalog,
+    mcpServerOptions, mcpServersCatalog,
     monacoTheme,
     flowMeta,
     updateSelectedNode, renameSelectedNodeId,
@@ -284,6 +285,7 @@ export function NodeEditPanel({ editor }) {
                   retryPolicy: value === 'ai' ? selectedNode.data.retryPolicy || null : null,
                   skillRefs: value === 'ai' ? selectedNode.data.skillRefs || [] : [],
                   subagentRefs: value === 'ai' ? selectedNode.data.subagentRefs || [] : [],
+                  mcpRefs: value === 'ai' ? selectedNode.data.mcpRefs || [] : [],
                   allowedRoles: value === 'human_input' || value === 'human_approval'
                     ? selectedNode.data.allowedRoles || []
                     : [],
@@ -1102,6 +1104,42 @@ export function NodeEditPanel({ editor }) {
                     {snippet && (
                       <Text type="secondary" className="linked-rule-description">
                         {snippet}
+                      </Text>
+                    )}
+                  </List.Item>
+                );
+              }}
+            />
+          </div>
+        )}
+        {selectedNodeKind === 'ai' && (
+          <div className="flow-section linked-block" data-inspector-tab-section="runtime">
+            <div className="linked-header">
+              <Title level={5}>MCP refs</Title>
+              <Text className="muted">AI only</Text>
+            </div>
+            <Select
+              mode="tags"
+              options={mcpServerOptions || []}
+              value={selectedNode.data.mcpRefs || []}
+              disabled={isReadOnly}
+              onChange={(value) => updateSelectedNode({ mcpRefs: value })}
+              placeholder="Select or enter MCP server names"
+            />
+            <List
+              dataSource={selectedNode.data.mcpRefs || []}
+              locale={{ emptyText: 'No MCP refs' }}
+              renderItem={(ref) => {
+                const server = (mcpServersCatalog || []).find((item) => item.canonical === ref);
+                return (
+                  <List.Item className="linked-item">
+                    <div className="linked-rule-row">
+                      <span className="mono linked-rule-name">{ref}</span>
+                      {server && !server.enabled ? <Text type="secondary">disabled</Text> : null}
+                    </div>
+                    {server?.description && (
+                      <Text type="secondary" className="linked-rule-description">
+                        {server.description}
                       </Text>
                     )}
                   </List.Item>

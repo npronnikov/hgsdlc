@@ -26,6 +26,7 @@ const SETTINGS_SECTIONS = [
   { key: 'Runtime Settings', desc: 'Coding agent, workspace, timeouts and run-level policies.' },
   { key: 'Catalog Settings', desc: 'Remote repository, branch and checksum settings.' },
   { key: 'Git Settings', desc: 'SCM provider credentials and local git identity.' },
+  { key: 'MCP Servers', desc: 'Global Model Context Protocol server definitions for AI nodes.' },
   { key: 'API Keys Settings', desc: 'Keys that allow external systems and CI pipelines to launch flows via the API.' },
   { key: 'Webhooks Settings', desc: 'Outbound event notifications to external services.' },
   { key: 'System Cleanup', desc: 'Destructive maintenance actions for runtime data and old workspaces.' },
@@ -46,15 +47,6 @@ export function defaultAgentLaunchCommand(agent) {
   if (n === 'codex') return 'npx -y @agentclientprotocol/codex-acp';
   if (n === 'opencode') return 'opencode acp';
   return 'qwen --acp';
-}
-
-function defaultAgentSettingsJsonTemplate(agent) {
-  const n = String(agent || '').trim().toLowerCase();
-  if (n === 'claude') return '{\n  "agent": "claude",\n  "dangerously_skip_permissions": true,\n  "output_format": "stream-json"\n}\n';
-  if (n === 'gigacode') return '{\n  "agent": "gigacode",\n  "approval_mode": "auto-edit",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
-  if (n === 'codex') return '{\n  "env": {\n    "OPENAI_API_KEY": "${OPENAI_API_KEY}",\n    "CODEX_MODEL": "o4-mini"\n  }\n}\n';
-  if (n === 'opencode') return '{\n  "$schema": "https://opencode.ai/config.json",\n  "permission": {\n    "edit": "allow",\n    "bash": "allow",\n    "skill": {\n      "*": "allow"\n    }\n  }\n}\n';
-  return '{\n  "agent": "qwen",\n  "approval_mode": "yolo",\n  "channel": "CI",\n  "output_format": "stream-json",\n  "include_partial_messages": true\n}\n';
 }
 
 function SettingSection({ title, desc, children, last, extra }) {
@@ -99,6 +91,263 @@ function SettingRowExpanded({ label, hint, action, children }) {
       </div>
       {children}
     </div>
+  );
+}
+
+function defaultMcpConfigTemplate(transport = 'STDIO') {
+  if (transport === 'HTTP') {
+    return '{\n  "url": "https://mcp.example.com",\n  "headers": {},\n  "env_vars": []\n}\n';
+  }
+  return '{\n  "command": "npx",\n  "args": ["-y", "@modelcontextprotocol/server-github"],\n  "cwd": "${PROJECT_ROOT}",\n  "env_vars": ["GITHUB_TOKEN"]\n}\n';
+}
+
+function formatJson(value, fallbackTransport = 'STDIO') {
+  if (!value) {
+    return defaultMcpConfigTemplate(fallbackTransport);
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  try {
+    return `${JSON.stringify(value, null, 2)}\n`;
+  } catch {
+    return defaultMcpConfigTemplate(fallbackTransport);
+  }
+}
+
+function McpServersSection({ readOnly, monacoTheme }) {
+  const [servers, setServers] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form] = Form.useForm();
+  const transportValue = Form.useWatch('transport', form) || 'STDIO';
+
+  const loadServers = async () => {
+    setLoading(true);
+    try {
+      const data = await apiRequest('/settings/mcp-servers');
+      setServers(Array.isArray(data) ? data : []);
+    } catch (err) {
+      message.errorFrom(err, 'Failed to load MCP servers');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadServers();
+  }, []);
+
+  const openModal = (server = null) => {
+    setEditing(server);
+    form.setFieldsValue({
+      canonical_name: server?.canonical_name || '',
+      description: server?.description || '',
+      enabled: server?.enabled ?? true,
+      transport: server?.transport || 'STDIO',
+      config_json: formatJson(server?.config, server?.transport || 'STDIO'),
+    });
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setEditing(null);
+    form.resetFields();
+  };
+
+  const submit = async () => {
+    try {
+      const values = await form.validateFields();
+      const body = {
+        canonical_name: values.canonical_name,
+        description: values.description || null,
+        enabled: values.enabled ?? true,
+        transport: values.transport,
+        config: JSON.parse(values.config_json || '{}'),
+        resource_version: editing?.resource_version,
+      };
+      setSaving(true);
+      const saved = await apiRequest(
+        editing ? `/settings/mcp-servers/${editing.id}` : '/settings/mcp-servers',
+        { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) },
+      );
+      setServers((current) => {
+        if (!editing) {
+          return [...current, saved].sort((a, b) => String(a.canonical_name).localeCompare(String(b.canonical_name)));
+        }
+        return current.map((item) => (item.id === saved.id ? saved : item));
+      });
+      message.success(editing ? 'MCP server saved' : 'MCP server added');
+      closeModal();
+    } catch (err) {
+      if (err?.errorFields) return;
+      message.errorFrom(err, 'Failed to save MCP server');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleEnabled = async (server, enabled) => {
+    try {
+      const saved = await apiRequest(`/settings/mcp-servers/${server.id}/enabled`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      });
+      setServers((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    } catch (err) {
+      message.errorFrom(err, 'Failed to update MCP server');
+    }
+  };
+
+  const deleteServer = (server) => {
+    Modal.confirm({
+      title: 'Delete MCP server?',
+      content: server.canonical_name,
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await apiRequest(`/settings/mcp-servers/${server.id}`, { method: 'DELETE' });
+          setServers((current) => current.filter((item) => item.id !== server.id));
+          message.success('MCP server deleted');
+        } catch (err) {
+          message.errorFrom(err, 'Failed to delete MCP server');
+        }
+      },
+    });
+  };
+
+  return (
+    <>
+      <SettingSection
+        title="Server Definitions"
+        desc="Each AI node may reference these by canonical name through mcp_refs."
+        last
+        extra={<Button type="primary" onClick={() => openModal()} disabled={readOnly}>Add MCP server</Button>}
+      >
+        <Table
+          rowKey="id"
+          size="small"
+          loading={loading}
+          dataSource={servers}
+          pagination={false}
+          columns={[
+            {
+              title: 'Name',
+              dataIndex: 'canonical_name',
+              render: (value, row) => (
+                <Space direction="vertical" size={0}>
+                  <Text strong>{value}</Text>
+                  {row.description ? <Text type="secondary">{row.description}</Text> : null}
+                </Space>
+              ),
+            },
+            { title: 'Transport', dataIndex: 'transport', width: 110, render: (value) => <Tag>{value}</Tag> },
+            {
+              title: 'Required env',
+              dataIndex: 'required_env',
+              render: (items = []) => (
+                <Space size={[4, 4]} wrap>
+                  {items.length === 0 ? <Text type="secondary">None</Text> : items.map((item) => <Tag key={item}>{item}</Tag>)}
+                </Space>
+              ),
+            },
+            {
+              title: 'Enabled',
+              dataIndex: 'enabled',
+              width: 100,
+              render: (enabled, row) => (
+                <Switch checked={enabled} onChange={(checked) => toggleEnabled(row, checked)} disabled={readOnly} />
+              ),
+            },
+            {
+              title: '',
+              width: 150,
+              render: (_, row) => (
+                <Space size={6}>
+                  <Button size="small" onClick={() => openModal(row)} disabled={readOnly}>Edit</Button>
+                  <Button size="small" danger onClick={() => deleteServer(row)} disabled={readOnly}>Delete</Button>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </SettingSection>
+
+      <Modal
+        title={editing ? 'Edit MCP server' : 'Add MCP server'}
+        open={modalOpen}
+        onCancel={closeModal}
+        onOk={submit}
+        okText={editing ? 'Save' : 'Add'}
+        confirmLoading={saving}
+        okButtonProps={{ disabled: readOnly }}
+        width={760}
+      >
+        <Form form={form} layout="vertical" disabled={readOnly} initialValues={{ enabled: true, transport: 'STDIO', config_json: defaultMcpConfigTemplate('STDIO') }}>
+          <Row gutter={16}>
+            <Col xs={24} md={12}>
+              <Form.Item
+                label="Canonical name"
+                name="canonical_name"
+                rules={[
+                  { required: true, message: 'Enter canonical name' },
+                  { pattern: /^[a-z0-9][a-z0-9_-]*[a-z0-9]$/, message: 'Use lowercase letters, digits, "-" or "_"' },
+                ]}
+              >
+                <Input placeholder="github" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item label="Transport" name="transport" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { value: 'STDIO', label: 'STDIO' },
+                    { value: 'HTTP', label: 'HTTP' },
+                  ]}
+                  onChange={(value) => {
+                    if (!editing) {
+                      form.setFieldValue('config_json', defaultMcpConfigTemplate(value));
+                    }
+                  }}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item label="Description" name="description">
+            <Input placeholder="Repository and issue context" />
+          </Form.Item>
+          <Form.Item label="Enabled" name="enabled" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            label="Config JSON"
+            name="config_json"
+            trigger="onChange"
+            getValueFromEvent={(value) => value ?? ''}
+            getValueProps={(value) => ({ value: value ?? defaultMcpConfigTemplate(transportValue) })}
+            rules={[
+              { required: true, message: 'Enter config JSON' },
+              {
+                validator: (_, value) => {
+                  try {
+                    JSON.parse(value || '{}');
+                    return Promise.resolve();
+                  } catch {
+                    return Promise.reject(new Error('Config must be valid JSON'));
+                  }
+                },
+              },
+            ]}
+          >
+            <Editor height="240px" language="json" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly }} />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </>
   );
 }
 
@@ -880,7 +1129,8 @@ export default function Settings() {
   const [deleteProviderLoading, setDeleteProviderLoading] = useState(false);
   const [repairModalOpen, setRepairModalOpen] = useState(false);
   const [commandAgent, setCommandAgent] = useState(null);
-  const [agentSettingsDefaults, setAgentSettingsDefaults] = useState(defaultAgentSettingsJsonTemplate('qwen'));
+  const [agentSettingsJsonValue, setAgentSettingsJsonValue] = useState('');
+  const [agentSettingsJsonEnabledValue, setAgentSettingsJsonEnabledValue] = useState(false);
   const [codingAgentValue, setCodingAgentValue] = useState('qwen');
   const [acpStatus, setAcpStatus] = useState(null);
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
@@ -899,6 +1149,8 @@ export default function Settings() {
         || providers.find((provider) => provider.default_provider)
         || providers[0]
         || null;
+      const nextAgentSettingsJson = typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '';
+      const nextAgentSettingsJsonEnabled = Boolean(data?.agent_settings_json_enabled);
       const values = {
         workspace_root: data?.workspace_root || '/tmp/workspace',
         coding_agent: data?.coding_agent || 'qwen',
@@ -909,8 +1161,8 @@ export default function Settings() {
         allow_parallel_runs: Boolean(data?.allow_parallel_runs),
         prompt_language: data?.prompt_language || 'en',
         agent_launch_command: data?.agent_launch_command || defaultAgentLaunchCommand(data?.coding_agent || 'qwen'),
-        agent_settings_json: typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '',
-        agent_settings_json_enabled: Boolean(data?.agent_settings_json_enabled),
+        agent_settings_json: nextAgentSettingsJson,
+        agent_settings_json_enabled: nextAgentSettingsJsonEnabled,
         agent_login_shell_enabled: data?.agent_login_shell_enabled ?? true,
         catalog_repo_url: data?.catalog_repo_url || DEFAULT_CATALOG_REPO_URL,
         catalog_default_branch: data?.catalog_default_branch || 'main',
@@ -928,7 +1180,8 @@ export default function Settings() {
       setScmProviderConfigs(Array.isArray(configuredProviders) ? configuredProviders : []);
       setCommandAgent(values.coding_agent);
       setCodingAgentValue(values.coding_agent);
-      setAgentSettingsDefaults(data?.agent_settings_json_template || defaultAgentSettingsJsonTemplate(values.coding_agent));
+      setAgentSettingsJsonValue(nextAgentSettingsJson);
+      setAgentSettingsJsonEnabledValue(nextAgentSettingsJsonEnabled);
       form.setFieldsValue(values);
     } catch (err) {
       message.errorFrom(err, 'Failed to load settings');
@@ -961,7 +1214,8 @@ export default function Settings() {
       setScmProviderConfigs([]);
       setCommandAgent('qwen');
       setCodingAgentValue('qwen');
-      setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate('qwen'));
+      setAgentSettingsJsonValue('');
+      setAgentSettingsJsonEnabledValue(false);
       form.setFieldsValue(fallback);
     } finally {
       setLoading(false);
@@ -978,17 +1232,21 @@ export default function Settings() {
       try {
         const data = await apiRequest(`/settings/runtime/agent-command?coding_agent=${encodeURIComponent(codingAgentValue)}`);
         if (!active) return;
+        const nextAgentSettingsJson = typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '';
+        const nextAgentSettingsJsonEnabled = Boolean(data?.agent_settings_json_enabled);
         form.setFieldValue('agent_launch_command', data?.agent_launch_command || defaultAgentLaunchCommand(codingAgentValue));
-        form.setFieldValue('agent_settings_json', typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '');
-        form.setFieldValue('agent_settings_json_enabled', Boolean(data?.agent_settings_json_enabled));
-        setAgentSettingsDefaults(data?.agent_settings_json_template || defaultAgentSettingsJsonTemplate(codingAgentValue));
+        form.setFieldValue('agent_settings_json', nextAgentSettingsJson);
+        form.setFieldValue('agent_settings_json_enabled', nextAgentSettingsJsonEnabled);
+        setAgentSettingsJsonValue(nextAgentSettingsJson);
+        setAgentSettingsJsonEnabledValue(nextAgentSettingsJsonEnabled);
         setCommandAgent(String(data?.coding_agent || codingAgentValue).trim().toLowerCase());
       } catch (err) {
         if (!active) return;
         form.setFieldValue('agent_launch_command', defaultAgentLaunchCommand(codingAgentValue));
         form.setFieldValue('agent_settings_json', '');
         form.setFieldValue('agent_settings_json_enabled', false);
-        setAgentSettingsDefaults(defaultAgentSettingsJsonTemplate(codingAgentValue));
+        setAgentSettingsJsonValue('');
+        setAgentSettingsJsonEnabledValue(false);
         setCommandAgent(String(codingAgentValue).trim().toLowerCase());
         message.errorFrom(err, 'Failed to load agent commands');
       }
@@ -1018,8 +1276,8 @@ export default function Settings() {
             allow_parallel_runs: values.allow_parallel_runs ?? false,
             prompt_language: values.prompt_language,
             agent_launch_command: values.agent_launch_command ?? defaultAgentLaunchCommand(agent),
-            agent_settings_json: values.agent_settings_json,
-            agent_settings_json_enabled: values.agent_settings_json_enabled ?? null,
+            agent_settings_json: agentSettingsJsonValue,
+            agent_settings_json_enabled: agentSettingsJsonEnabledValue,
             agent_login_shell_enabled: values.agent_login_shell_enabled ?? true,
           }),
         });
@@ -1350,35 +1608,6 @@ export default function Settings() {
                           </SettingRowExpanded>
                         </div>
                       </div>
-
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                          <div>
-                            <div style={{ fontSize: 13, fontWeight: 600 }}>Agent Settings JSON</div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>Written to .qwen/settings.json, .claude/settings.json, .gigacode/settings.json, .codex/settings.json, or opencode.json inside the run workspace</div>
-                          </div>
-                          <Button
-                            type="primary"
-                            size="small"
-                            disabled={isReadOnlySettings}
-                            onClick={() => form.setFieldValue('agent_settings_json', agentSettingsDefaults || '')}
-                          >
-                            Load Defaults
-                          </Button>
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                          <div style={{ border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden' }}>
-                            <Form.Item name="agent_settings_json" noStyle trigger="onChange" getValueFromEvent={(v) => v ?? ''} getValueProps={(v) => ({ value: v ?? '' })}>
-                              <Editor height="260px" language="json" beforeMount={configureMonacoThemes} theme={monacoTheme} options={{ ...BASE_EDITOR_OPTIONS, readOnly: isReadOnlySettings }} />
-                            </Form.Item>
-                          </div>
-                          <SettingRow label="Enable settings.json initialization" hint="Copies agent settings to the run workspace on startup">
-                            <Form.Item name="agent_settings_json_enabled" noStyle valuePropName="checked">
-                              <Switch />
-                            </Form.Item>
-                          </SettingRow>
-                        </div>
-                      </div>
                     </div>
                   </div>
                 </>
@@ -1513,7 +1742,11 @@ export default function Settings() {
             <WebhooksSection readOnly={isReadOnlySettings} />
           )}
 
-          {!isFormSection && !loading && activeSection !== 'API Keys Settings' && activeSection !== 'System Cleanup' && activeSection !== 'Webhooks Settings' && (
+          {!isFormSection && !loading && activeSection === 'MCP Servers' && (
+            <McpServersSection readOnly={isReadOnlySettings} monacoTheme={monacoTheme} />
+          )}
+
+          {!isFormSection && !loading && activeSection !== 'API Keys Settings' && activeSection !== 'System Cleanup' && activeSection !== 'Webhooks Settings' && activeSection !== 'MCP Servers' && (
             <div className="settings-stub">{activeSection} · coming soon</div>
           )}
         </div>

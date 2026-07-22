@@ -202,6 +202,28 @@ describe('useFlowEditor', () => {
     expect(outputYaml).toContain('multirepository: true');
   });
 
+  it('round-trips ai node mcp refs into generated YAML', async () => {
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.nodes.length).toBe(2));
+
+    act(() => {
+      const applied = result.current.importFlowYaml(FLOW_YAML.replace(
+        '    execution_context: []',
+        '    execution_context: []\n    mcp_refs:\n      - github\n      - docs',
+      ), { silent: true });
+      expect(applied).toBe(true);
+    });
+
+    const aiNode = result.current.nodes.find((node) => node.id === 'ai-1');
+    expect(aiNode.data.mcpRefs).toEqual(['github', 'docs']);
+    expect(result.current.buildFlowYaml()).toContain('    mcp_refs:\n      - github\n      - docs');
+  });
+
   it('applies text-only YAML edits without relayout when preservePositionsIfStructureUnchanged is set', async () => {
     const { result } = renderHook(
       () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),

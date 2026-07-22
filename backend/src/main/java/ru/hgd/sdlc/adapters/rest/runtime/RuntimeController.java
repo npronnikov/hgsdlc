@@ -661,7 +661,8 @@ public class RuntimeController {
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
             @JsonProperty("ai_session_mode") String aiSessionMode,
             @JsonProperty("run_session_id") String runSessionId,
-            @JsonProperty("resource_version") long resourceVersion
+            @JsonProperty("resource_version") long resourceVersion,
+            @JsonProperty("warnings") Object warnings
     ) {}
 
     public record RunPurgeResponse(
@@ -718,14 +719,15 @@ public class RuntimeController {
             @JsonProperty("debug_mode") boolean debugMode,
             @JsonProperty("flow_snapshot") Object flowSnapshot,
             @JsonProperty("token_usage") Object tokenUsage,
+            @JsonProperty("mcp_warnings") Object mcpWarnings,
             @JsonProperty("repositories") List<RunRepositoryResponse> repositories
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null, null, null, null, List.of(), false);
+            return from(run, currentGate, null, null, null, null, List.of(), List.of(), false);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
-            return from(run, currentGate, flowSnapshot, null, null, null, List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, null, null, List.of(), List.of(), false);
         }
 
         static RunResponse from(
@@ -736,7 +738,7 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName
         ) {
-            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of(), false);
+            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of(), List.of(), false);
         }
 
         static RunResponse from(
@@ -747,6 +749,7 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName,
                 List<RunRepositoryResponse> repositories,
+                Object mcpWarnings,
                 boolean includeAcpProcessMetadata
         ) {
             return new RunResponse(
@@ -785,6 +788,7 @@ public class RuntimeController {
                     run.isDebugMode(),
                     flowSnapshot,
                     tokenUsage,
+                    mcpWarnings == null ? List.of() : mcpWarnings,
                     repositories == null ? List.of() : repositories
             );
         }
