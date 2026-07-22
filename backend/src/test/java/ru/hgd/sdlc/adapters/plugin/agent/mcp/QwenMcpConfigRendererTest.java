@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.plugin.agent.mcp;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -18,26 +17,31 @@ class QwenMcpConfigRendererTest {
     private final QwenMcpConfigRenderer renderer = new QwenMcpConfigRenderer();
 
     @Test
-    void qwenSettingsContainsOnlySelectedServersAndAllowlist() throws Exception {
+    void qwenSettingsRenderHttpServerWithoutCommand() throws Exception {
         RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
                 "qwen",
                 Path.of("/tmp/project"),
-                Path.of("/tmp/project"),
-                Map.of("github", setting("npx"), "docs", setting("docs-mcp")),
-                List.of("github")
+                Path.of("/tmp/run"),
+                Map.of("docs", new McpRunSnapshot.Setting(
+                        McpTransport.HTTP,
+                        objectMapper.readTree("""
+                                {
+                                  "url": "https://mcp.example.com",
+                                  "bearer_token_env_var": "MCP_TOKEN",
+                                  "static_headers": { "X-Mode": "readonly" },
+                                  "env_headers": { "X-Api-Key": "MCP_API_KEY" }
+                                }
+                                """),
+                        List.of("MCP_TOKEN", "MCP_API_KEY")
+                )),
+                List.of("docs")
         ));
 
-        JsonNode root = objectMapper.readTree(rendered.filesToWrite().get(Path.of(".qwen/settings.json")));
-        Assertions.assertTrue(root.path("mcpServers").has("github"));
-        Assertions.assertFalse(root.path("mcpServers").has("docs"));
-        Assertions.assertEquals("github", root.path("mcp").path("allowed").get(0).asText());
-    }
-
-    private McpRunSnapshot.Setting setting(String command) throws Exception {
-        return new McpRunSnapshot.Setting(
-                McpTransport.STDIO,
-                objectMapper.readTree("{\"command\":\"" + command + "\"}"),
-                List.of()
-        );
+        String json = rendered.filesToWrite().get(Path.of(".qwen/settings.json"));
+        Assertions.assertTrue(json.contains("\"httpUrl\":\"https://mcp.example.com\""));
+        Assertions.assertTrue(json.contains("\"Authorization\":\"Bearer ${MCP_TOKEN}\""));
+        Assertions.assertTrue(json.contains("\"X-Mode\":\"readonly\""));
+        Assertions.assertTrue(json.contains("\"X-Api-Key\":\"${MCP_API_KEY}\""));
+        Assertions.assertFalse(json.contains("\"command\":\"\""));
     }
 }

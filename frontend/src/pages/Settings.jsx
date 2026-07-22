@@ -94,9 +94,9 @@ function SettingRowExpanded({ label, hint, action, children }) {
   );
 }
 
-function defaultMcpConfigTemplate(transport = 'STDIO') {
+export function defaultMcpConfigTemplate(transport = 'STDIO') {
   if (transport === 'HTTP') {
-    return '{\n  "url": "https://mcp.example.com",\n  "headers": {},\n  "env_vars": []\n}\n';
+    return '{\n  "url": "https://mcp.example.com",\n  "bearer_token_env_var": "MCP_TOKEN",\n  "static_headers": {},\n  "env_headers": {}\n}\n';
   }
   return '{\n  "command": "npx",\n  "args": ["-y", "@modelcontextprotocol/server-github"],\n  "cwd": "${PROJECT_ROOT}",\n  "env_vars": ["GITHUB_TOKEN"]\n}\n';
 }

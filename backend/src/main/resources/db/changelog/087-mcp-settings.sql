@@ -1,3 +1,4 @@
+--liquibase formatted sql
 -- changeset hgd:087-mcp-settings
 
 CREATE TABLE IF NOT EXISTS mcp_server_settings (

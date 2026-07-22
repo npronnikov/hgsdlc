@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import Settings from './Settings.jsx';
+import Settings, { defaultMcpConfigTemplate } from './Settings.jsx';
 import { apiRequest } from '../api/request.js';
 
 vi.mock('../api/request.js', () => ({ apiRequest: vi.fn() }));
@@ -80,5 +80,18 @@ describe('Settings MCP servers', () => {
     expect(await screen.findByText('github')).toBeInTheDocument();
     expect(screen.getByText('Repository context')).toBeInTheDocument();
     expect(screen.getByText('GITHUB_TOKEN')).toBeInTheDocument();
+  });
+
+  it('uses backend-compatible HTTP config template', () => {
+    const config = JSON.parse(defaultMcpConfigTemplate('HTTP'));
+
+    expect(config).toEqual({
+      url: 'https://mcp.example.com',
+      bearer_token_env_var: 'MCP_TOKEN',
+      static_headers: {},
+      env_headers: {},
+    });
+    expect(config).not.toHaveProperty('headers');
+    expect(config).not.toHaveProperty('env_vars');
   });
 });

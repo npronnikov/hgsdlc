@@ -51,6 +51,56 @@ class CodexMcpConfigRendererTest {
         Assertions.assertFalse(toml.contains("${PROJECT_ROOT}"));
     }
 
+    @Test
+    void codexTomlIncludesStdioEnvironment() throws Exception {
+        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+                "codex",
+                Path.of("/tmp/project"),
+                Path.of("/tmp/run"),
+                Map.of("github", new McpRunSnapshot.Setting(
+                        McpTransport.STDIO,
+                        objectMapper.readTree("{\"command\":\"npx\",\"env_vars\":[\"GITHUB_TOKEN\"],\"env\":{\"MODE\":\"readonly\"}}"),
+                        List.of("GITHUB_TOKEN")
+                )),
+                List.of("github")
+        ));
+
+        String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
+        Assertions.assertTrue(toml.contains("[mcp_servers.github.env]"));
+        Assertions.assertTrue(toml.contains("\"GITHUB_TOKEN\" = \"${GITHUB_TOKEN}\""));
+        Assertions.assertTrue(toml.contains("\"MODE\" = \"readonly\""));
+    }
+
+    @Test
+    void codexTomlRendersHttpServerWithoutCommand() throws Exception {
+        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+                "codex",
+                Path.of("/tmp/project"),
+                Path.of("/tmp/run"),
+                Map.of("docs", new McpRunSnapshot.Setting(
+                        McpTransport.HTTP,
+                        objectMapper.readTree("""
+                                {
+                                  "url": "https://mcp.example.com",
+                                  "bearer_token_env_var": "MCP_TOKEN",
+                                  "static_headers": { "X-Mode": "readonly" },
+                                  "env_headers": { "X-Api-Key": "MCP_API_KEY" }
+                                }
+                                """),
+                        List.of("MCP_TOKEN", "MCP_API_KEY")
+                )),
+                List.of("docs")
+        ));
+
+        String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
+        Assertions.assertTrue(toml.contains("[mcp_servers.docs]"));
+        Assertions.assertTrue(toml.contains("url = \"https://mcp.example.com\""));
+        Assertions.assertTrue(toml.contains("bearer_token_env_var = \"MCP_TOKEN\""));
+        Assertions.assertTrue(toml.contains("http_headers = { \"X-Mode\" = \"readonly\" }"));
+        Assertions.assertTrue(toml.contains("env_http_headers = { \"X-Api-Key\" = \"MCP_API_KEY\" }"));
+        Assertions.assertFalse(toml.contains("command = \"\""));
+    }
+
     private McpRunSnapshot.Setting setting(String command) throws Exception {
         return setting(command, null);
     }

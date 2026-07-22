@@ -25,7 +25,7 @@ abstract class QwenCompatibleMcpConfigRenderer implements AgentMcpConfigRenderer
             if (setting == null) {
                 continue;
             }
-            servers.set(ref, AgentMcpJson.toClaudeServer(objectMapper, setting));
+            servers.set(ref, AgentMcpJson.toQwenServer(objectMapper, setting));
             allowed.add(ref);
         }
         Path settingsPath = settingsPath();

@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -93,6 +94,9 @@ public class McpSettingsService {
     public McpServerSettingRecord update(UUID id, UpdateMcpServerSettingCommand command, User actor) {
         McpServerSettingEntity entity = repository.findById(id)
                 .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
+        if (command.resourceVersion() == null || !command.resourceVersion().equals(entity.getResourceVersion())) {
+            throw new ConflictException("resource_version mismatch");
+        }
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
         validator.validate(canonicalName, command.transport(), command.config());
         repository.findByCanonicalName(canonicalName)
