@@ -14,6 +14,10 @@ public class SettingsNormalizer {
     private static final String DEFAULT_CATALOG_GITHUB_API_BASE_URL = "https://api.github.com";
     public static final String DEFAULT_LOCAL_GIT_USERNAME = "hgsdlc";
     public static final String DEFAULT_LOCAL_GIT_EMAIL = "hgsdlc@sdlc.com";
+    private static final int DEFAULT_ACP_IDLE_TIMEOUT_SECONDS = 1800;
+    private static final int DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS = 180;
+    private static final int MIN_ACP_IDLE_TIMEOUT_SECONDS = 30;
+    private static final int MAX_ACP_IDLE_TIMEOUT_SECONDS = 86400;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
 
     public String normalizeBranch(String branch) {
@@ -101,21 +105,46 @@ public class SettingsNormalizer {
     }
 
     public int normalizeAcpIdleTimeoutSeconds(int idleTimeoutSeconds) {
-        if (idleTimeoutSeconds < 30) {
-            throw new ValidationException("acp_idle_timeout_seconds must be at least 30");
-        }
-        if (idleTimeoutSeconds > 86400) {
-            throw new ValidationException("acp_idle_timeout_seconds must not exceed 86400");
-        }
-        return idleTimeoutSeconds;
+        return normalizeAcpTimeoutSeconds("acp_idle_timeout_seconds", idleTimeoutSeconds);
     }
 
     public int normalizeAcpGateIdleTimeoutSeconds(int idleTimeoutSeconds) {
-        if (idleTimeoutSeconds < 30) {
-            throw new ValidationException("acp_gate_idle_timeout_seconds must be at least 30");
+        return normalizeAcpTimeoutSeconds("acp_gate_idle_timeout_seconds", idleTimeoutSeconds);
+    }
+
+    public int resolveAcpIdleTimeoutSeconds(String idleTimeoutSeconds) {
+        return resolveAcpTimeoutSeconds(
+                "acp_idle_timeout_seconds",
+                idleTimeoutSeconds,
+                DEFAULT_ACP_IDLE_TIMEOUT_SECONDS
+        );
+    }
+
+    public int resolveAcpGateIdleTimeoutSeconds(String idleTimeoutSeconds) {
+        return resolveAcpTimeoutSeconds(
+                "acp_gate_idle_timeout_seconds",
+                idleTimeoutSeconds,
+                DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS
+        );
+    }
+
+    private int resolveAcpTimeoutSeconds(String fieldName, String idleTimeoutSeconds, int defaultValue) {
+        if (idleTimeoutSeconds == null || idleTimeoutSeconds.isBlank()) {
+            return defaultValue;
         }
-        if (idleTimeoutSeconds > 86400) {
-            throw new ValidationException("acp_gate_idle_timeout_seconds must not exceed 86400");
+        try {
+            return normalizeAcpTimeoutSeconds(fieldName, Integer.parseInt(idleTimeoutSeconds.trim()));
+        } catch (NumberFormatException ex) {
+            throw new ValidationException(fieldName + " must be an integer");
+        }
+    }
+
+    private int normalizeAcpTimeoutSeconds(String fieldName, int idleTimeoutSeconds) {
+        if (idleTimeoutSeconds < MIN_ACP_IDLE_TIMEOUT_SECONDS) {
+            throw new ValidationException(fieldName + " must be at least " + MIN_ACP_IDLE_TIMEOUT_SECONDS);
+        }
+        if (idleTimeoutSeconds > MAX_ACP_IDLE_TIMEOUT_SECONDS) {
+            throw new ValidationException(fieldName + " must not exceed " + MAX_ACP_IDLE_TIMEOUT_SECONDS);
         }
         return idleTimeoutSeconds;
     }

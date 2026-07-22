@@ -171,6 +171,31 @@ class SettingsServiceTest {
     }
 
     @Test
+    void acpGateIdleTimeoutReadPathsUseNormalizerValidation() {
+        Map<String, SystemSetting> storage = new HashMap<>();
+        storage.put(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, SystemSetting.builder()
+                .settingKey(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY)
+                .settingValue("10")
+                .build());
+        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
+        Mockito.when(repository.findById(Mockito.anyString()))
+                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
+        Mockito.when(repository.findAll())
+                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
+
+        SettingsService service = newService(repository);
+
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                service::getAcpGateIdleTimeoutSeconds
+        );
+        Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                service::getRuntimeSettings
+        );
+    }
+
+    @Test
     void aiTimeoutAllowsFourHoursButRejectsAnythingHigher() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);

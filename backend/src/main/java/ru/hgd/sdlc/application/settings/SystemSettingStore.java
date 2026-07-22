@@ -17,8 +17,6 @@ public class SystemSettingStore {
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
-    private static final int DEFAULT_ACP_IDLE_TIMEOUT_SECONDS = 1800;
-    private static final int DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS = 180;
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
@@ -123,11 +121,11 @@ public class SystemSettingStore {
     }
 
     public int getAcpIdleTimeoutSeconds() {
-        return repository.findById(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> !value.isBlank())
-                .map(Integer::parseInt)
-                .orElse(DEFAULT_ACP_IDLE_TIMEOUT_SECONDS);
+        return normalizer.resolveAcpIdleTimeoutSeconds(
+                repository.findById(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
     }
 
     public Optional<SystemSetting> getAcpIdleTimeoutSecondsSetting() {
@@ -135,11 +133,11 @@ public class SystemSettingStore {
     }
 
     public int getAcpGateIdleTimeoutSeconds() {
-        return repository.findById(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> !value.isBlank())
-                .map(Integer::parseInt)
-                .orElse(DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS);
+        return normalizer.resolveAcpGateIdleTimeoutSeconds(
+                repository.findById(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY)
+                        .map(SystemSetting::getSettingValue)
+                        .orElse(null)
+        );
     }
 
     public Optional<SystemSetting> getAcpGateIdleTimeoutSecondsSetting() {
