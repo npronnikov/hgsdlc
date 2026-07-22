@@ -414,6 +414,31 @@ describe('useGate', () => {
     });
   });
 
+  it('sendChatMessage keeps optimistic user message on non-capacity errors', async () => {
+    const errorSpy = vi.spyOn(message, 'errorFrom').mockImplementation(() => {});
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: APPROVAL_GATE };
+      if (path === '/gates/gate-1/changes') return { git_changes: [], git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0 } };
+      if (path === '/gates/gate-1/ask') throw new Error('backend saved the question but failed to answer');
+      if (path === '/gates/gate-1/chat') return [];
+      if (path.startsWith('/gates/gate-1/chat/models')) return { current_model_id: '', available_models: [], available_sessions: [] };
+      throw new Error(`unexpected ${path}`);
+    });
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate).toBeTruthy());
+
+    act(() => { result.current.setChatInput('why normal failure?'); });
+    await act(async () => { await result.current.sendChatMessage(); });
+
+    expect(result.current.chatInput).toBe('');
+    expect(result.current.chatCapacityNotice).toBe('');
+    expect(result.current.chatHistory).toEqual([
+      expect.objectContaining({ role: 'user', content: 'why normal failure?' }),
+    ]);
+    expect(errorSpy).toHaveBeenCalledWith(expect.any(Error), 'Failed to get answer');
+    errorSpy.mockRestore();
+  });
+
   it('sendChatMessage restores draft and shows retry notice on capacity 503', async () => {
     const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
     mockApi();

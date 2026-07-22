@@ -392,8 +392,8 @@ export function useGate({ runId, gateId, onResolved }) {
       setChatCapacityNotice('');
       setChatHistory((prev) => [...prev, { id: `tmp-agent-${Date.now()}`, role: 'agent', content: data.answer }]);
     } catch (err) {
-      setChatHistory((prev) => prev.filter((m) => m.id !== tmpId));
       if (String(err?.message || '').includes('ACP_CAPACITY_UNAVAILABLE')) {
+        setChatHistory((prev) => prev.filter((m) => m.id !== tmpId));
         setChatInput(question);
         setChatCapacityNotice('Agent is busy. Try again in a few seconds.');
         message.warning('Agent is busy. Try again in a few seconds.');
