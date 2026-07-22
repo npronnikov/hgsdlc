@@ -155,25 +155,29 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     @Override
-    public synchronized void stop(UUID runId, String reason) {
-        AcpRunProcess process = processes.remove(runId);
+    public void stop(UUID runId, String reason) {
+        AcpRunProcess process = removeAndDestroy(runId, AcpProcessStatus.STOPPED, reason);
         if (process != null) {
-            destroy(process);
-            persistStopped(runId, AcpProcessStatus.STOPPED);
-            markProcessMarkerStopped(process, AcpProcessStatus.STOPPED, reason);
             publishSlotFreed();
         }
     }
 
     @Override
-    public synchronized void suspendIdle(UUID runId) {
+    public void suspendIdle(UUID runId) {
+        AcpRunProcess process = removeAndDestroy(runId, AcpProcessStatus.SUSPENDED, "idle timeout");
+        if (process != null) {
+            publishSlotFreed();
+        }
+    }
+
+    private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
         AcpRunProcess process = processes.remove(runId);
         if (process != null) {
             destroy(process);
-            persistStopped(runId, AcpProcessStatus.SUSPENDED);
-            markProcessMarkerStopped(process, AcpProcessStatus.SUSPENDED, "idle timeout");
-            publishSlotFreed();
+            persistStopped(runId, status);
+            markProcessMarkerStopped(process, status, reason);
         }
+        return process;
     }
 
     public synchronized void cancelTurn(UUID runId, String sessionId) {
