@@ -10,13 +10,18 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
 import { getCatalogScopeCardClass } from '../utils/catalogScope.js';
+import {
+  appendCatalogScopeParams,
+  areCatalogScopesEqual,
+  CATALOG_SCOPE_OPTIONS,
+  normalizeCatalogScopes,
+} from '../utils/catalogScopeFilters.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
 const { Text } = Typography;
 const PAGE_LIMIT_DEFAULT = 12;
 const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex', 'opencode'];
-const STATUS_OPTIONS = ['published', 'draft'];
 const TEAM_SCOPE_TOOLTIP = 'This skill has team scope.';
 
 const truncateCardName = (value, max = 25) => {
@@ -37,20 +42,20 @@ const normalizeAgent = (value) => {
 const parseFiltersFromSearchParams = (params) => ({
   search: params.get('search') || '',
   codingAgent: normalizeAgent(params.get('codingAgent')),
-  status: normalizeOptional(params.get('status')),
+  scopes: normalizeCatalogScopes(params.getAll('scope')),
 });
 
 const areFiltersEqual = (left, right) => (
   left.search === right.search
   && left.codingAgent === right.codingAgent
-  && left.status === right.status
+  && areCatalogScopesEqual(left.scopes, right.scopes)
 );
 
 const buildSearchParams = (filters) => {
   const params = new URLSearchParams();
   if (filters.search.trim()) params.set('search', filters.search.trim());
   if (filters.codingAgent) params.set('codingAgent', filters.codingAgent);
-  if (filters.status) params.set('status', filters.status);
+  appendCatalogScopeParams(params, filters.scopes);
   return params;
 };
 
@@ -130,7 +135,7 @@ export default function Skills() {
       if (cursor) params.set('cursor', cursor);
       if (filters.search.trim()) params.set('search', filters.search.trim());
       if (filters.codingAgent) params.set('codingAgent', filters.codingAgent);
-      if (filters.status) params.set('status', filters.status);
+      appendCatalogScopeParams(params, filters.scopes);
       params.set('lifecycleStatus', 'active');
 
       const data = await apiRequest(`/skills/query?${params.toString()}`, signal ? { signal } : undefined);
@@ -185,7 +190,7 @@ export default function Skills() {
   }, [
     filters.search,
     filters.codingAgent,
-    filters.status,
+    filters.scopes,
   ]);
 
   const codingAgents = useMemo(() => {
@@ -198,7 +203,6 @@ export default function Skills() {
     return Array.from(merged).sort();
   }, [runtimeCodingAgent, skills]);
 
-  const statuses = useMemo(() => STATUS_OPTIONS, []);
   const canDeprecate = (skill) => (
     canManageCatalog
     && skill?.status === 'published'
@@ -268,12 +272,13 @@ export default function Skills() {
                 className="catalog-toolbar-search"
               />
               <Select
-                allowClear
-                value={filters.status}
-                onChange={(value) => setFilters((prev) => ({ ...prev, status: value || null }))}
-                options={statuses.map((value) => ({ value, label: formatStatusLabel(value) }))}
-                placeholder="Status"
-                className="catalog-toolbar-select"
+                mode="multiple"
+                value={filters.scopes}
+                onChange={(value) => setFilters((prev) => ({ ...prev, scopes: normalizeCatalogScopes(value) }))}
+                options={CATALOG_SCOPE_OPTIONS}
+                placeholder="Scope"
+                aria-label="Scope"
+                className="catalog-toolbar-select catalog-scope-filter"
               />
               <Select
                 allowClear

@@ -3060,6 +3060,10 @@ body {
   flex: 0 0 auto;
 }
 
+.catalog-toolbar-select.catalog-scope-filter {
+  min-width: 220px;
+}
+
 .catalog-toolbar-size {
   min-width: 130px;
   flex: 0 0 auto;
@@ -3619,6 +3623,10 @@ body {
     flex: 1 1 100%;
     width: 100%;
     max-width: 100%;
+  }
+
+  .catalog-toolbar-select.catalog-scope-filter {
+    min-width: 0;
   }
 }
 
