@@ -9,6 +9,7 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
+import { getCatalogScopeCardClass } from '../utils/catalogScope.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -310,7 +311,7 @@ export default function Flows() {
               const card = (
                 <Card
                   key={flow.key}
-                  className={`resource-card flow-card status-${(flow.status || 'unknown').toLowerCase()}${flow.scope === 'team' ? ' team-scope-corner' : ''}`}
+                  className={`resource-card flow-card status-${(flow.status || 'unknown').toLowerCase()} ${getCatalogScopeCardClass(flow.scope)}`}
                   hoverable
                   onClick={() => navigate(`/flows/${flow.flowId}`)}
                 >

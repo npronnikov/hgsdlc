@@ -9,6 +9,7 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
+import { getCatalogScopeCardClass } from '../utils/catalogScope.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -307,7 +308,7 @@ export default function Subagents() {
               const card = (
                 <Card
                   key={subagent.key}
-                  className={`resource-card subagent-card status-${(subagent.status || 'unknown').toLowerCase()}${subagent.scope === 'team' ? ' team-scope-corner' : ''}`}
+                  className={`resource-card subagent-card status-${(subagent.status || 'unknown').toLowerCase()} ${getCatalogScopeCardClass(subagent.scope)}`}
                   hoverable
                   onClick={() => navigate(`/subagents/${subagent.subagentId}`)}
                   data-testid={`catalog-rule-card-${subagent.subagentId}`}

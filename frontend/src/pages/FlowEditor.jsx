@@ -128,6 +128,9 @@ export default function FlowEditor() {
   });
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const normalizedCurrentStatus = String(currentStatus || '').toLowerCase();
+  const publishActionLabel = flowMeta.scope === 'organization'
+    ? 'Publish to remote git'
+    : 'Publish to local catalog';
   const problemCount = validationErrors.length;
   const problemsLabel = `${problemCount} ${problemCount === 1 ? 'problem' : 'problems'}`;
   const canShowDebugRun = debugFlowTarget
@@ -338,11 +341,11 @@ export default function FlowEditor() {
                         if (ok) setIsEditing(false);
                       }}
                     >
-                      Publish
+                      {publishActionLabel}
                     </Button>
                   ) : (
                     <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
-                      Request publication
+                      {publishActionLabel}
                     </Button>
                   )}
                 </>

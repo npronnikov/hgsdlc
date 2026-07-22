@@ -772,6 +772,9 @@ export default function SkillEditor() {
   const releaseMajor = maxPublishedMajor === null ? 1 : maxPublishedMajor + 1;
   const releaseVersion = `${releaseMajor}.0`;
   const releaseLabel = `Breaking update (major) -> ${releaseVersion}`;
+  const publishActionLabel = scope === 'organization'
+    ? 'Publish to remote git'
+    : 'Publish to local catalog';
   const publicationStatusValue = (publicationStatus || '').toLowerCase();
   const hasPublicationRequest = LOCKED_PUBLICATION_STATUSES.has(publicationStatusValue);
   const canEditCurrentDraft = canManageCatalog && currentStatus === 'draft' && !hasPublicationRequest;
@@ -874,10 +877,10 @@ export default function SkillEditor() {
                       }}
                       disabled={!canEditCurrentDraft}
                     >
-                      Publish
+                      {publishActionLabel}
                     </Button>
                   ) : (
-                    <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>Request publication</Button>
+                    <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>{publishActionLabel}</Button>
                   )}
                   {canDeleteDraft && (
                     <Button danger type="default" onClick={deleteCurrentDraft}>Delete draft</Button>

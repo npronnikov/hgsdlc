@@ -158,9 +158,17 @@ export default function SubagentEditor() {
   const publishVersion = draftForMajor ? draftForMajor.value : nextDraftVersion;
   const maxPublishedMajor = getMaxPublishedMajor(versionOptions);
   const releaseVersion = `${maxPublishedMajor === null ? 1 : maxPublishedMajor + 1}.0`;
+  const publishActionLabel = scope === 'organization'
+    ? 'Publish to remote git'
+    : 'Publish to local catalog';
   const publicationStatusValue = (publicationStatus || '').toLowerCase();
   const hasPublicationRequest = LOCKED_PUBLICATION_STATUSES.has(publicationStatusValue);
   const canEditCurrentDraft = canManageCatalog && currentStatus === 'draft' && !hasPublicationRequest;
+  const canDeleteDraft = canManageCatalog
+    && !!selectedSubagentId
+    && !!subagentVersion
+    && currentStatus === 'draft'
+    && !hasPublicationRequest;
   const isReadOnly = !isEditing || !canManageCatalog;
   const editorLanguage = codingAgent === 'codex' ? 'toml' : 'markdown';
 
@@ -358,6 +366,34 @@ export default function SubagentEditor() {
     setSubagentVersion(nextDraftVersion);
   };
 
+  const deleteCurrentDraft = async () => {
+    if (!canDeleteDraft) {
+      return;
+    }
+    Modal.confirm({
+      title: 'Delete draft subagent?',
+      content: `Subagent ${selectedSubagentId}@${subagentVersion} will be removed.`,
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      cancelText: 'Cancel',
+      onOk: async () => {
+        try {
+          await apiRequest(`/subagents/${selectedSubagentId}/versions/${subagentVersion}/draft`, {
+            method: 'DELETE',
+          });
+          message.success('Draft deleted');
+          if (selectedSubagentId) {
+            await loadSubagent(selectedSubagentId);
+          } else {
+            startCreate();
+          }
+        } catch (err) {
+          message.errorFrom(err, 'Failed to delete subagent draft');
+        }
+      },
+    });
+  };
+
   const openPublishDialog = () => {
     setPublishVariant('minor');
     setPublishDialogOpen(true);
@@ -414,7 +450,7 @@ export default function SubagentEditor() {
                         if (ok) setIsEditing(false);
                       }}
                     >
-                      Publish
+                      {publishActionLabel}
                     </Button>
                   ) : (
                     <Button
@@ -423,8 +459,11 @@ export default function SubagentEditor() {
                       onClick={openPublishDialog}
                       disabled={!canEditCurrentDraft}
                     >
-                      Request publication
+                      {publishActionLabel}
                     </Button>
+                  )}
+                  {canDeleteDraft && (
+                    <Button danger type="default" onClick={deleteCurrentDraft}>Delete draft</Button>
                   )}
                 </>
               ) : (

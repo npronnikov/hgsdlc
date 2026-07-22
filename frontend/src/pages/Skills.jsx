@@ -9,6 +9,7 @@ import {
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { formatStatusLabel } from '../components/StatusTag.jsx';
+import { getCatalogScopeCardClass } from '../utils/catalogScope.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { apiRequest } from '../api/request.js';
 
@@ -307,7 +308,7 @@ export default function Skills() {
               const card = (
                 <Card
                   key={skill.key}
-                  className={`resource-card skill-card status-${(skill.status || 'unknown').toLowerCase()}${skill.scope === 'team' ? ' team-scope-corner' : ''}`}
+                  className={`resource-card skill-card status-${(skill.status || 'unknown').toLowerCase()} ${getCatalogScopeCardClass(skill.scope)}`}
                   hoverable
                   onClick={() => navigate(`/skills/${skill.skillId}`)}
                 >
