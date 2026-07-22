@@ -367,7 +367,7 @@ public class CommandNodeExecutionService {
     private ReworkSessionPolicy resolveReworkSessionPolicy(HandlerConfig handler, String nodeId, String handlerName) {
         String rawPolicy = TextUtil.trimToNull(handler.getSessionPolicy());
         if (rawPolicy == null) {
-            return ReworkSessionPolicy.RESUME_PREVIOUS_SESSION;
+            return ReworkSessionPolicy.NEW_SESSION;
         }
         try {
             return ReworkSessionPolicy.fromApiValue(rawPolicy);

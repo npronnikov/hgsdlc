@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
@@ -18,6 +19,8 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.io.IOException;
@@ -200,6 +203,53 @@ class CommandNodeExecutionServiceTest {
                 requestCaptor.getValue().command()
         );
         Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
+    }
+
+    @Test
+    void customHandlerWithoutSessionPolicyDefaultsRevisitToNewSession() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowCanonicalName("flow/test@1.0")
+                .flowSnapshotJson("""
+                        {"nodes":[{"id":"route-command","node_kind":"command"}]}
+                        """)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("route-command")
+                .nodeKind("command")
+                .instruction("true")
+                .handlers(Map.of(
+                        "on_branch", HandlerConfig.builder()
+                                .transition("next")
+                                .keepChanges(true)
+                                .build()
+                ))
+                .build();
+        NodeExecutionEntity execution = commandExecution(runId, "route-command");
+        String stepSummaryJson = "{\"route\":\"on_branch\"}";
+
+        stubSharedExecutionSetup(run, node, execution);
+        Mockito.when(processExecutionPort.execute(Mockito.any()))
+                .thenReturn(new ProcessExecutionPort.ProcessExecutionResult(0, "", "", "stdout.log", "stderr.log"));
+        Mockito.when(nodeExecutionSupportService.extractStepSummary(run, execution, ""))
+                .thenReturn(stepSummaryJson);
+        Mockito.when(nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson))
+                .thenReturn("on_branch");
+        RunStepService stepService = Mockito.mock(RunStepService.class);
+        Mockito.when(stepService.isRunCancelled(runId)).thenReturn(false);
+        ArgumentCaptor<RevisitDecision> decisionCaptor = ArgumentCaptor.forClass(RevisitDecision.class);
+
+        boolean continueLoop = service.execute(stepService, run, node, execution);
+
+        Assertions.assertTrue(continueLoop);
+        Mockito.verify(revisitOrchestrationService).revisit(
+                Mockito.eq(run),
+                Mockito.eq(execution.getId()),
+                Mockito.isNull(),
+                decisionCaptor.capture()
+        );
+        Assertions.assertEquals(ReworkSessionPolicy.NEW_SESSION, decisionCaptor.getValue().sessionPolicy());
     }
 
     private void stubSharedExecutionSetup(RunEntity run, NodeModel node, NodeExecutionEntity execution) {

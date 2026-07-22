@@ -503,7 +503,7 @@ public class AiNodeExecutionService {
 
                 String sessionPolicy = TextUtil.trimToNull(entry.getValue().getSessionPolicy());
                 if (sessionPolicy == null) {
-                    sessionPolicy = "resume_previous_session";
+                    sessionPolicy = "new_session";
                 }
                 return new ReworkContext(sessionPolicy);
             }
@@ -679,7 +679,7 @@ public class AiNodeExecutionService {
     private ReworkSessionPolicy resolveReworkSessionPolicy(HandlerConfig handler, String nodeId, String handlerName) {
         String rawPolicy = TextUtil.trimToNull(handler.getSessionPolicy());
         if (rawPolicy == null) {
-            return ReworkSessionPolicy.RESUME_PREVIOUS_SESSION;
+            return ReworkSessionPolicy.NEW_SESSION;
         }
         try {
             return ReworkSessionPolicy.fromApiValue(rawPolicy);
