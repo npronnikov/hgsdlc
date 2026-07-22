@@ -6,6 +6,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 public interface AcpProcessLifecyclePort {
+    boolean hasCapacity(UUID runId);
+
     void ensureProcess(RunEntity run, String codingAgent);
 
     void stop(UUID runId, String reason);

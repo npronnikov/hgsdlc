@@ -159,3 +159,7 @@ databaseChangeLog:
       file: db/changelog/083-scm-providers.sql
   - include:
       file: db/changelog/084-project-catalog-scm-provider-refs.sql
+  - include:
+      file: db/changelog/085-run-queued-capacity.sql
+  - include:
+      file: db/changelog/086-runs-queued-order-index.sql

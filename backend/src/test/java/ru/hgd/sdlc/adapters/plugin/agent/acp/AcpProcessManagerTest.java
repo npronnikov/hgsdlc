@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.context.ApplicationEventPublisher;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -25,15 +27,63 @@ import java.util.stream.Stream;
 class AcpProcessManagerTest {
 
     @Test
-    void ensureRunProcessFailsFastWhenLiveProcessLimitIsReached() throws Exception {
+    void hasCapacitySuspendsLeastRecentlySeenIdleGateProcessWhenLimitIsReached() throws Exception {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
-                new ObjectMapper()
+                new ObjectMapper(),
+                eventPublisher
+        );
+        UUID idleGateRunId = UUID.randomUUID();
+        Process idleProcess = Mockito.mock(Process.class);
+        ProcessHandle parent = Mockito.mock(ProcessHandle.class);
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        stubTrackedProcess(idleProcess, parent, 9001L);
+        putProcess(manager, new AcpRunProcess(
+                idleGateRunId,
+                "qwen",
+                "qwen --acp",
+                idleProcess,
+                connection,
+                Path.of("/tmp/run-idle-gate"),
+                Instant.parse("2026-07-15T00:00:00Z"),
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-15T00:00:01Z"))
+        ));
+        RunEntity idleGateRun = RunEntity.builder()
+                .id(idleGateRunId)
+                .status(RunStatus.WAITING_GATE)
+                .acpProcessPid(9001L)
+                .acpProcessStatus(AcpProcessStatus.IDLE)
+                .build();
+        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.when(runRepository.findById(idleGateRunId)).thenReturn(java.util.Optional.of(idleGateRun));
+
+        boolean hasCapacity = manager.hasCapacity(UUID.randomUUID());
+
+        Assertions.assertTrue(hasCapacity);
+        Assertions.assertEquals(AcpProcessStatus.SUSPENDED, idleGateRun.getAcpProcessStatus());
+        Assertions.assertNull(idleGateRun.getAcpProcessPid());
+        Mockito.verify(connection).close();
+        Mockito.verify(eventPublisher).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
+    }
+
+    @Test
+    void ensureRunProcessFailsFastWhenLiveProcessLimitIsReached() throws Exception {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        AcpProcessManager manager = new AcpProcessManager(
+                settingsService,
+                runWorkspacePaths,
+                runRepository,
+                new ObjectMapper(),
+                eventPublisher
         );
         UUID liveRunId = UUID.randomUUID();
         Process liveProcess = Mockito.mock(Process.class);
@@ -63,7 +113,8 @@ class AcpProcessManagerTest {
         Assertions.assertEquals(secondRun.getId().toString(), ex.getDetails().get("run_id"));
         Assertions.assertEquals("codex", ex.getDetails().get("coding_agent"));
         Mockito.verify(settingsService, Mockito.never()).getRuntimeAgentLaunchCommand(Mockito.anyString());
-        Mockito.verifyNoInteractions(runWorkspacePaths, runRepository);
+        Mockito.verifyNoInteractions(runWorkspacePaths);
+        Mockito.verify(runRepository).findById(liveRunId);
     }
 
     @Test
@@ -103,7 +154,7 @@ class AcpProcessManagerTest {
                 .acpProcessPid(1001L)
                 .acpProcessStatus(AcpProcessStatus.IDLE)
                 .build();
-        Mockito.when(settingsService.getAcpIdleTimeoutSeconds()).thenReturn(30);
+        Mockito.when(settingsService.getAcpGateIdleTimeoutSeconds()).thenReturn(30);
         Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
         AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, runRepository, settingsService);
 
@@ -166,11 +217,13 @@ class AcpProcessManagerTest {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ApplicationEventPublisher eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
         AcpProcessManager manager = new AcpProcessManager(
                 settingsService,
                 runWorkspacePaths,
                 runRepository,
-                new ObjectMapper()
+                new ObjectMapper(),
+                eventPublisher
         );
         UUID idleRunId = UUID.randomUUID();
         UUID activeRunId = UUID.randomUUID();
@@ -229,6 +282,7 @@ class AcpProcessManagerTest {
         Assertions.assertNull(activeRun.getAcpProcessPid());
         Mockito.verify(runRepository).save(idleRun);
         Mockito.verify(runRepository).save(activeRun);
+        Mockito.verify(eventPublisher, Mockito.never()).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
     }
 
     @Test

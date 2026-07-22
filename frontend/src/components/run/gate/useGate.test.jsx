@@ -414,6 +414,30 @@ describe('useGate', () => {
     });
   });
 
+  it('sendChatMessage restores draft and shows retry notice on capacity 503', async () => {
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => {});
+    mockApi();
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session', current_gate: APPROVAL_GATE };
+      if (path === '/gates/gate-1/changes') return { git_changes: [], git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0 } };
+      if (path === '/gates/gate-1/ask') throw new Error('ACP_CAPACITY_UNAVAILABLE: ACP process limit reached');
+      if (path === '/gates/gate-1/chat') return [];
+      if (path.startsWith('/gates/gate-1/chat/models')) return { current_model_id: '', available_models: [], available_sessions: [] };
+      throw new Error(`unexpected ${path}`);
+    });
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));
+    await waitFor(() => expect(result.current.gate).toBeTruthy());
+
+    act(() => { result.current.setChatInput('why now?'); });
+    await act(async () => { await result.current.sendChatMessage(); });
+
+    expect(result.current.chatInput).toBe('why now?');
+    expect(result.current.chatCapacityNotice).toContain('Agent is busy');
+    expect(result.current.chatHistory).toEqual([]);
+    expect(warnSpy).toHaveBeenCalledWith('Agent is busy. Try again in a few seconds.');
+    warnSpy.mockRestore();
+  });
+
   it('changeChatSession перечитывает models для выбранной session', async () => {
     mockApi();
     const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved: vi.fn() }));

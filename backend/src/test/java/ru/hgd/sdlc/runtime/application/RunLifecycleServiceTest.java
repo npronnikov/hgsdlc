@@ -1367,7 +1367,7 @@ class RunLifecycleServiceTest {
                 .build();
 
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
-                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+                RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(runningRun));
 
         service.recoverActiveRuns();
@@ -1391,7 +1391,7 @@ class RunLifecycleServiceTest {
                 .build();
 
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
-                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+                RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(waitingGateRun, waitingPublishRun));
 
         service.recoverActiveRuns();
@@ -1419,7 +1419,7 @@ class RunLifecycleServiceTest {
                 List.of(AcpProcessStatus.ACTIVE, AcpProcessStatus.IDLE)
         )).thenReturn(List.of(waitingGateRun));
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
-                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+                RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(waitingGateRun));
         Mockito.when(acpProcessLifecyclePort.cleanupOrphan(runId, 1234L, startedAt, "qwen --acp"))
                 .thenReturn(AcpProcessLifecyclePort.CleanupResult.CLEANED);
@@ -1450,7 +1450,7 @@ class RunLifecycleServiceTest {
                 List.of(AcpProcessStatus.ACTIVE, AcpProcessStatus.IDLE)
         )).thenReturn(List.of(runningRun));
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(
-                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+                RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(runningRun));
         Mockito.when(acpProcessLifecyclePort.cleanupOrphan(runId, 1234L, startedAt, "qwen --acp"))
                 .thenReturn(AcpProcessLifecyclePort.CleanupResult.CLEANED);

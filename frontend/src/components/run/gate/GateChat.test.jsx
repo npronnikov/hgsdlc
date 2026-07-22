@@ -58,6 +58,15 @@ describe('GateChat', () => {
     expect(onSend).toHaveBeenCalled();
   });
 
+  it('показывает capacity notice с retry-кнопкой', () => {
+    const onRetry = vi.fn();
+    render(<GateChat {...base} input="hi" capacityNotice="Agent is busy. Try again in a few seconds." onRetry={onRetry} />);
+
+    expect(screen.getByText('Agent is busy. Try again in a few seconds.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
   it('показывает модели, пришедшие из ACP runtime', () => {
     render(<GateChat
       {...base}

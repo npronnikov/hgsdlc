@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 
 import java.util.Map;
 
@@ -49,6 +50,24 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
         assertNotNull(response.getBody());
         assertEquals("ACP_PROCESS_LIMIT_REACHED", response.getBody().error().code());
+        assertEquals("ACP process limit reached", response.getBody().error().message());
+        assertEquals(1, response.getBody().error().details().get("max_live_processes"));
+    }
+
+    @Test
+    void handleCapacityUnavailableReturnsServiceUnavailableWithDetails() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+        ResponseEntity<ApiError> response = handler.handleCapacityUnavailable(
+                new CapacityUnavailableException(
+                        "ACP process limit reached",
+                        Map.of("max_live_processes", 1, "live_processes", 1)
+                )
+        );
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("ACP_CAPACITY_UNAVAILABLE", response.getBody().error().code());
         assertEquals("ACP process limit reached", response.getBody().error().message());
         assertEquals(1, response.getBody().error().details().get("max_live_processes"));
     }

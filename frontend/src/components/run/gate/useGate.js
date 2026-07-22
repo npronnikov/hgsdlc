@@ -60,6 +60,7 @@ export function useGate({ runId, gateId, onResolved }) {
   const [chatSession, setChatSession] = useState('');
   const [chatSessionOptions, setChatSessionOptions] = useState([]);
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatCapacityNotice, setChatCapacityNotice] = useState('');
   const chatBottomRef = useRef(null);
   const [reworkRequests, setReworkRequests] = useState([]);
   const [addRequestModalOpen, setAddRequestModalOpen] = useState(false);
@@ -374,9 +375,11 @@ export function useGate({ runId, gateId, onResolved }) {
   const sendChatMessage = async () => {
     const question = chatInput.trim();
     if (!question || !gateId) return;
+    const tmpId = `tmp-${Date.now()}`;
     setChatInput('');
+    setChatCapacityNotice('');
     setChatLoading(true);
-    setChatHistory((prev) => [...prev, { id: `tmp-${Date.now()}`, role: 'user', content: question }]);
+    setChatHistory((prev) => [...prev, { id: tmpId, role: 'user', content: question }]);
     try {
       const data = await apiRequest(`/gates/${gateId}/ask`, {
         method: 'POST',
@@ -386,10 +389,17 @@ export function useGate({ runId, gateId, onResolved }) {
           ...(chatSession ? { session_id: chatSession } : {}),
         }),
       });
+      setChatCapacityNotice('');
       setChatHistory((prev) => [...prev, { id: `tmp-agent-${Date.now()}`, role: 'agent', content: data.answer }]);
     } catch (err) {
+      setChatHistory((prev) => prev.filter((m) => m.id !== tmpId));
+      if (String(err?.message || '').includes('ACP_CAPACITY_UNAVAILABLE')) {
+        setChatInput(question);
+        setChatCapacityNotice('Agent is busy. Try again in a few seconds.');
+        message.warning('Agent is busy. Try again in a few seconds.');
+        return;
+      }
       message.errorFrom(err, 'Failed to get answer');
-      setChatHistory((prev) => prev.filter((m) => m.id !== `tmp-${Date.now()}`));
     } finally {
       setChatLoading(false);
     }
@@ -765,6 +775,7 @@ export function useGate({ runId, gateId, onResolved }) {
     changeChatSession,
     chatSessionOptions,
     chatLoading,
+    chatCapacityNotice,
     openChat,
     sendChatMessage,
     chatBottomRef,

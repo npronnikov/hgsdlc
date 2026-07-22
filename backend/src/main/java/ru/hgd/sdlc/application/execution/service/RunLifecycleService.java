@@ -44,14 +44,6 @@ import java.util.*;
 @Service
 public class RunLifecycleService {
     private static final Logger log = LoggerFactory.getLogger(RunLifecycleService.class);
-    private static final List<RunStatus> ACTIVE_RUN_STATUSES = List.of(
-            RunStatus.CREATED,
-            RunStatus.RUNNING,
-            RunStatus.WAITING_GATE,
-            RunStatus.HUMAN_TAKEOVER,
-            RunStatus.WAITING_PUBLISH,
-            RunStatus.PUBLISH_FAILED
-    );
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -213,7 +205,7 @@ public class RunLifecycleService {
         }
         if (!debugMode && !settingsService.isAllowParallelRuns()) {
             boolean activeRunExists = runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
-                    project.getId(), normalizedBranch, ACTIVE_RUN_STATUSES
+                    project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses()
             );
             if (activeRunExists) {
                 throw new ConflictException("Active run already exists for project and target branch");
@@ -435,7 +427,7 @@ public class RunLifecycleService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void recoverActiveRuns() {
         List<RunEntity> activeRuns = runRepository.findByStatusInOrderByCreatedAtAsc(
-                List.of(RunStatus.RUNNING, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH)
+                RunStatus.restartRecoveryStatuses()
         );
         for (RunEntity run : activeRuns) {
             if (run.getStatus() == RunStatus.RUNNING) {
@@ -462,18 +454,11 @@ public class RunLifecycleService {
                 continue;
             }
             run.setAcpProcessPid(null);
-            run.setAcpProcessStatus(isTerminal(run.getStatus())
+            run.setAcpProcessStatus(run.getStatus().isTerminal()
                     ? AcpProcessStatus.STOPPED
                     : AcpProcessStatus.SUSPENDED);
             runRepository.save(run);
         }
-    }
-
-    private boolean isTerminal(RunStatus status) {
-        return status == RunStatus.COMPLETED
-                || status == RunStatus.FAILED
-                || status == RunStatus.CANCELLED
-                || status == RunStatus.CRASHED;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

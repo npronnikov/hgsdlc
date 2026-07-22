@@ -25,17 +25,6 @@ import java.util.stream.Collectors;
 @Service
 public class OverviewService implements OverviewQueryUseCase {
     private static final int OVERVIEW_LIST_LIMIT = 5;
-    private static final List<RunStatus> ACTIVE_RUN_STATUSES = List.of(
-            RunStatus.CREATED,
-            RunStatus.RUNNING,
-            RunStatus.WAITING_GATE,
-            RunStatus.WAITING_PUBLISH,
-            RunStatus.PUBLISH_FAILED
-    );
-    private static final List<RunStatus> FAILED_RUN_STATUSES = List.of(
-            RunStatus.FAILED,
-            RunStatus.PUBLISH_FAILED
-    );
     private static final long BLOCKED_GATE_WAIT_THRESHOLD_MINUTES = 120;
 
     private final AuthorizationService authorizationService;
@@ -62,7 +51,7 @@ public class OverviewService implements OverviewQueryUseCase {
         List<FlowVersion> latestFlows = flowQueryUseCase.listLatest();
         List<GateInstanceEntity> scopedGateInbox = executionListUseCase.findGateInbox(user);
 
-        long activeRuns = authorizationService.countAccessibleRunsByStatuses(user, ACTIVE_RUN_STATUSES);
+        long activeRuns = authorizationService.countAccessibleRunsByStatuses(user, RunStatus.activeStatuses());
         long waitingGates = scopedGateInbox.size();
         long awaitingDecisionGates = scopedGateInbox.stream()
                 .filter((gate) -> gate.getStatus() == GateStatus.AWAITING_DECISION)
@@ -72,7 +61,7 @@ public class OverviewService implements OverviewQueryUseCase {
         long auditEvents24h = authorizationService.countAccessibleAuditEventsSince(user, now.minus(24, ChronoUnit.HOURS));
         long failedRuns24h = authorizationService.countAccessibleRunsByStatusesSince(
                 user,
-                FAILED_RUN_STATUSES,
+                RunStatus.failedStatuses(),
                 now.minus(24, ChronoUnit.HOURS)
         );
         long medianGateWaitMinutes = medianGateWaitMinutes(scopedGateInbox, now);

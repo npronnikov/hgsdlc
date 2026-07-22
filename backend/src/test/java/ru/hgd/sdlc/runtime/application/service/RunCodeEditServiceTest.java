@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,31 @@ class RunCodeEditServiceTest {
 
         assertThrows(NotFoundException.class,
                 () -> service.saveFile(run.getId(), hiddenPath, "edited\n", currentHash));
+        verify(workspacePort, never()).writeString(Mockito.eq(resolved), Mockito.anyString(),
+                Mockito.eq(StandardCharsets.UTF_8), Mockito.any());
+    }
+
+    @Test
+    void saveFileRejectsQueuedRunAsWorkspaceBusy() throws Exception {
+        Path projectRoot = Path.of("/ws").toAbsolutePath();
+        String path = "README.md";
+        Path resolved = projectRoot.resolve(path);
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .status(RunStatus.QUEUED)
+                .build();
+        String currentContent = "readme\n";
+        String currentHash = ContentHashing.sha256Hex(currentContent);
+        when(runRepository.findById(run.getId())).thenReturn(Optional.of(run));
+        when(gitReviewCore.sanitizePath(path)).thenReturn(path);
+        when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(projectRoot);
+        when(workspacePort.exists(resolved)).thenReturn(true);
+        when(workspacePort.isDirectory(resolved)).thenReturn(false);
+        when(workspacePort.readString(resolved, StandardCharsets.UTF_8)).thenReturn(currentContent);
+
+        assertThrows(ConflictException.class,
+                () -> service.saveFile(run.getId(), path, "edited\n", currentHash));
         verify(workspacePort, never()).writeString(Mockito.eq(resolved), Mockito.anyString(),
                 Mockito.eq(StandardCharsets.UTF_8), Mockito.any());
     }

@@ -17,7 +17,9 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -444,7 +446,7 @@ class GateAskServiceTest {
     }
 
     @Test
-    void askPropagatesAcpProcessLimitReachedWithoutWrappingAsUnprocessableEntity() {
+    void askMapsAcpProcessLimitToCapacityAndPersistsUserMessage() {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         UUID gateExecutionId = UUID.randomUUID();
@@ -468,12 +470,54 @@ class GateAskServiceTest {
                         java.util.Map.of("max_live_processes", 1)
                 ));
 
-        AcpProcessLimitReachedException ex = Assertions.assertThrows(
-                AcpProcessLimitReachedException.class,
+        CapacityUnavailableException ex = Assertions.assertThrows(
+                CapacityUnavailableException.class,
                 () -> fixture.service().ask(gateId, "Question", null)
         );
 
-        Assertions.assertEquals("ACP_PROCESS_LIMIT_REACHED", ex.getErrorCode());
+        Assertions.assertEquals("ACP_CAPACITY_UNAVAILABLE", ex.getErrorCode());
+        ArgumentCaptor<GateChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(GateChatMessageEntity.class);
+        Mockito.verify(fixture.chatRepository, Mockito.times(1)).save(messageCaptor.capture());
+        Assertions.assertEquals(gateId, messageCaptor.getValue().getGateId());
+        Assertions.assertEquals("user", messageCaptor.getValue().getRole());
+        Assertions.assertEquals("Question", messageCaptor.getValue().getContent());
+    }
+
+    @Test
+    void streamAskEmitsCapacityEventAndPersistsUserMessage() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID gateExecutionId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+        NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("ai-propose")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("session-1")
+                .startedAt(Instant.parse("2026-07-16T10:00:00Z"))
+                .build();
+        Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(aiExecution, fixture.gateExecution()));
+        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
+        Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any()))
+                .thenThrow(new AcpProcessLimitReachedException(
+                        "ACP process limit reached",
+                        java.util.Map.of("max_live_processes", 1)
+                ));
+        java.util.ArrayList<GateAskStreamEvent> events = new java.util.ArrayList<>();
+
+        fixture.service().streamAsk(gateId, "Question", null, null, events::add);
+
+        Assertions.assertEquals(1, events.size());
+        Assertions.assertEquals("capacity", events.get(0).type());
+        ArgumentCaptor<GateChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(GateChatMessageEntity.class);
+        Mockito.verify(fixture.chatRepository, Mockito.times(1)).save(messageCaptor.capture());
+        Assertions.assertEquals(gateId, messageCaptor.getValue().getGateId());
+        Assertions.assertEquals("user", messageCaptor.getValue().getRole());
+        Assertions.assertEquals("Question", messageCaptor.getValue().getContent());
     }
 
     private TestFixture fixture(UUID gateId, UUID runId, UUID gateExecutionId) {

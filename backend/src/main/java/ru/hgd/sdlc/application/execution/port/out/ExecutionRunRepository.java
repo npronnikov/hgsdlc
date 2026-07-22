@@ -52,6 +52,8 @@ public interface ExecutionRunRepository {
             Collection<RunStatus> statuses
     );
 
+    List<UUID> findOldestQueuedRunIds(int limit);
+
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 
     List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);

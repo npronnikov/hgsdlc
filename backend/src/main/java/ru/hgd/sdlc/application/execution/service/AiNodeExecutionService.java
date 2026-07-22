@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -206,20 +207,7 @@ public class AiNodeExecutionService {
                     agentSessionSelection.sessionLookup()
             ));
         } catch (AcpProcessLimitReachedException ex) {
-            tokenUsageCaptureService.captureAfterAiInvocation(
-                    run,
-                    execution,
-                    strategy.codingAgent(),
-                    agentInvocationContext.stdoutPath(),
-                    agentInvocationContext.stderrPath(),
-                    null
-            );
-            throw new RunStepService.NodeFailureException(
-                    ex.getErrorCode(),
-                    ex.getMessage(),
-                    false,
-                    ex.getDetails()
-            );
+            throw new CapacityUnavailableException(ex.getMessage(), ex.getDetails());
         } catch (AcpRuntimeException ex) {
             tokenUsageCaptureService.captureAfterAiInvocation(
                     run,

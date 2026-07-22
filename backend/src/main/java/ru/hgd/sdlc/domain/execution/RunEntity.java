@@ -87,6 +87,12 @@ public class RunEntity {
     @Column(nullable = false, length = 32)
     private RunStatus status;
 
+    @Column(name = "queued_reason", length = 64)
+    private String queuedReason;
+
+    @Column(name = "queued_at")
+    private Instant queuedAt;
+
     @Column(name = "current_node_id", nullable = false, length = 255)
     private String currentNodeId;
 

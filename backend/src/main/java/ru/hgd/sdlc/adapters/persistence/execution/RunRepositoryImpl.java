@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -92,6 +93,12 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     ) {
         return repository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(projectId, targetBranch, statuses);
     }
+
+    @Override
+    public List<UUID> findOldestQueuedRunIds(int limit) {
+        return repository.findOldestQueuedRunIds(PageRequest.of(0, limit));
+    }
+
     @Override
     public List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses) {
         return repository.findByStatusInOrderByCreatedAtAsc(statuses);

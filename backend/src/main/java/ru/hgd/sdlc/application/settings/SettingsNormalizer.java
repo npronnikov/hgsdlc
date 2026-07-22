@@ -110,6 +110,16 @@ public class SettingsNormalizer {
         return idleTimeoutSeconds;
     }
 
+    public int normalizeAcpGateIdleTimeoutSeconds(int idleTimeoutSeconds) {
+        if (idleTimeoutSeconds < 30) {
+            throw new ValidationException("acp_gate_idle_timeout_seconds must be at least 30");
+        }
+        if (idleTimeoutSeconds > 86400) {
+            throw new ValidationException("acp_gate_idle_timeout_seconds must not exceed 86400");
+        }
+        return idleTimeoutSeconds;
+    }
+
     public int normalizeAcpMaxLiveProcesses(int maxLiveProcesses) {
         if (maxLiveProcesses < 1) {
             throw new ValidationException("acp_max_live_processes must be at least 1");

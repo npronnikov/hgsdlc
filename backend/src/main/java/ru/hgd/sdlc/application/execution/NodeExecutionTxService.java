@@ -27,6 +27,7 @@ import java.util.UUID;
 @Service
 public class NodeExecutionTxService {
     private static final Logger log = LoggerFactory.getLogger(NodeExecutionTxService.class);
+    private static final String CAPACITY_REQUEUE_REASON = "capacity_requeue";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -165,7 +166,12 @@ public class NodeExecutionTxService {
         if (execution.getStatus() == NodeExecutionStatus.CANCELLED) {
             return execution;
         }
+        String trimmedReason = TextUtil.trimToNull(reason);
         execution.setStatus(NodeExecutionStatus.CANCELLED);
+        if (CAPACITY_REQUEUE_REASON.equals(TextUtil.normalize(trimmedReason))) {
+            execution.setErrorCode(CAPACITY_REQUEUE_REASON);
+            execution.setErrorMessage(trimmedReason);
+        }
         execution.setFinishedAt(Instant.now());
         nodeExecutionRepository.save(execution);
         appendAuditInternal(
@@ -175,7 +181,7 @@ public class NodeExecutionTxService {
                 "node_execution_cancelled",
                 ActorType.SYSTEM,
                 "runtime",
-                jsonPayloads.mapOf("reason", TextUtil.trimToNull(reason))
+                jsonPayloads.mapOf("reason", trimmedReason)
         );
         return execution;
     }

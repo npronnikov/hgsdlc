@@ -10,6 +10,7 @@ const toneMap = {
   produced: 'ok',
   healthy: 'ok',
   pending_approval: 'warn',
+  queued: 'warn',
   waiting_gate: 'warn',
   human_takeover: 'warn',
   awaiting_input: 'warn',
@@ -48,6 +49,9 @@ const toneMap = {
 export function formatStatusLabel(value) {
   if (!value) {
     return 'Unknown';
+  }
+  if (value === 'queued') {
+    return 'Queued - Waiting For Capacity';
   }
   return String(value)
     .replace(/_/g, ' ')

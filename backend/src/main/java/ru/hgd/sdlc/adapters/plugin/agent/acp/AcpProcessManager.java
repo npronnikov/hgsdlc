@@ -3,11 +3,14 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
@@ -15,6 +18,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -41,18 +45,33 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final RunWorkspacePaths runWorkspacePaths;
     private final ExecutionRunRepository runRepository;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
     private final ConcurrentHashMap<UUID, AcpRunProcess> processes = new ConcurrentHashMap<>();
+    private volatile boolean shuttingDown;
 
+    @Autowired
     public AcpProcessManager(
             SettingsService settingsService,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionRunRepository runRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.settingsService = settingsService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.runRepository = runRepository;
         this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
+    }
+
+    AcpProcessManager(
+            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
+            ExecutionRunRepository runRepository,
+            ObjectMapper objectMapper
+    ) {
+        this(settingsService, runWorkspacePaths, runRepository, objectMapper, event -> {
+        });
     }
 
     public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
@@ -64,6 +83,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         }
         processes.remove(run.getId());
         int maxLive = settingsService.getAcpMaxLiveProcesses();
+        tryEvictLeastRecentlySeenIdleGateProcess(maxLive);
         int live = liveCount();
         if (live >= maxLive) {
             throw new AcpProcessLimitReachedException(
@@ -113,6 +133,23 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     @Override
+    public synchronized boolean hasCapacity(UUID runId) {
+        AcpRunProcess existing = processes.get(runId);
+        if (existing != null && existing.process().isAlive()) {
+            return true;
+        }
+        if (existing != null) {
+            processes.remove(runId);
+        }
+        int maxLive = settingsService.getAcpMaxLiveProcesses();
+        if (liveCount() < maxLive) {
+            return true;
+        }
+        tryEvictLeastRecentlySeenIdleGateProcess(maxLive);
+        return liveCount() < maxLive;
+    }
+
+    @Override
     public void ensureProcess(RunEntity run, String codingAgent) {
         ensureRunProcess(run, codingAgent);
     }
@@ -124,6 +161,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             destroy(process);
             persistStopped(runId, AcpProcessStatus.STOPPED);
             markProcessMarkerStopped(process, AcpProcessStatus.STOPPED, reason);
+            publishSlotFreed();
         }
     }
 
@@ -134,6 +172,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             destroy(process);
             persistStopped(runId, AcpProcessStatus.SUSPENDED);
             markProcessMarkerStopped(process, AcpProcessStatus.SUSPENDED, "idle timeout");
+            publishSlotFreed();
         }
     }
 
@@ -213,10 +252,36 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         persistProcessState(runId, process, status, process.process().pid());
     }
 
-    private int liveCount() {
+    synchronized int liveCount() {
         return (int) processes.values().stream()
                 .filter(process -> process.process().isAlive())
                 .count();
+    }
+
+    private void tryEvictLeastRecentlySeenIdleGateProcess(int maxLive) {
+        if (liveCount() < maxLive) {
+            return;
+        }
+        processes.values().stream()
+                .filter(process -> process.process().isAlive())
+                .filter(process -> process.status() == AcpProcessStatus.IDLE)
+                .sorted(Comparator.comparing(AcpRunProcess::lastSeenAt))
+                .filter(this::isGateWaitProcess)
+                .findFirst()
+                .ifPresent(process -> suspendIdle(process.runId()));
+    }
+
+    private boolean isGateWaitProcess(AcpRunProcess process) {
+        return runRepository.findById(process.runId())
+                .map(run -> RunStatus.gateWaitStatuses().contains(run.getStatus()))
+                .orElse(false);
+    }
+
+    private void publishSlotFreed() {
+        if (shuttingDown) {
+            return;
+        }
+        eventPublisher.publishEvent(new AcpSlotFreedEvent());
     }
 
     private void persistProcessState(UUID runId, AcpRunProcess process, AcpProcessStatus status, Long pid) {
@@ -340,6 +405,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     @PreDestroy
     void shutdown() {
+        shuttingDown = true;
         List<UUID> runIds = List.copyOf(processes.keySet());
         for (UUID runId : runIds) {
             stop(runId, "backend shutdown");

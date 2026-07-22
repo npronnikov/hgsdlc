@@ -1,0 +1,117 @@
+package ru.hgd.sdlc.runtime.application;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
+import ru.hgd.sdlc.domain.execution.AuditEventEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+class RunStateTxServiceQueueTest {
+
+    @Test
+    void markRunQueuedTransitionsOnlyRunningRunAndRecordsReason() {
+        UUID runId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-07-16T10:00:00Z");
+        Fixture fixture = newFixture(now);
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .build();
+        Mockito.when(fixture.runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        RunEntity result = fixture.service.markRunQueued(runId, "acp_capacity");
+
+        Assertions.assertEquals(RunStatus.QUEUED, result.getStatus());
+        Assertions.assertEquals("acp_capacity", result.getQueuedReason());
+        Assertions.assertEquals(now, result.getQueuedAt());
+        Mockito.verify(fixture.runRepository).save(run);
+        Mockito.verify(fixture.auditRepository).save(Mockito.argThat(event ->
+                AuditEvent.RUN_QUEUED.equals(event.getEventType())
+        ));
+    }
+
+    @Test
+    void markRunResumedTransitionsQueuedRunOnceAndClearsQueueFields() {
+        UUID runId = UUID.randomUUID();
+        Fixture fixture = newFixture(Instant.parse("2026-07-16T10:00:00Z"));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.QUEUED)
+                .queuedReason("acp_capacity")
+                .queuedAt(Instant.parse("2026-07-16T09:55:00Z"))
+                .build();
+        Mockito.when(fixture.runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        boolean resumed = fixture.service.markRunResumed(runId);
+
+        Assertions.assertTrue(resumed);
+        Assertions.assertEquals(RunStatus.RUNNING, run.getStatus());
+        Assertions.assertNull(run.getQueuedReason());
+        Assertions.assertNull(run.getQueuedAt());
+        Mockito.verify(fixture.runRepository).save(run);
+        Mockito.verify(fixture.auditRepository).save(Mockito.argThat(event ->
+                AuditEvent.RUN_RESUMED.equals(event.getEventType())
+        ));
+    }
+
+    @Test
+    void markRunResumedReturnsFalseWhenRunWasAlreadyPromoted() {
+        UUID runId = UUID.randomUUID();
+        Fixture fixture = newFixture(Instant.parse("2026-07-16T10:00:00Z"));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .build();
+        Mockito.when(fixture.runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        boolean resumed = fixture.service.markRunResumed(runId);
+
+        Assertions.assertFalse(resumed);
+        Mockito.verify(fixture.runRepository, Mockito.never()).save(Mockito.any());
+        Mockito.verify(fixture.auditRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    private Fixture newFixture(Instant now) {
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ExecutionAuditEventRepository auditRepository = Mockito.mock(ExecutionAuditEventRepository.class);
+        ClockPort clockPort = Mockito.mock(ClockPort.class);
+        Mockito.when(clockPort.now()).thenReturn(now);
+        Mockito.when(auditRepository.findFirstByRunIdOrderBySequenceNoDesc(Mockito.any()))
+                .thenReturn(Optional.empty());
+        Mockito.when(auditRepository.save(Mockito.any())).thenAnswer(invocation -> invocation.getArgument(0));
+        RunStateTxService service = new RunStateTxService(
+                runRepository,
+                Mockito.mock(ExecutionRunScheduleRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class),
+                Mockito.mock(ExecutionGateInstanceRepository.class),
+                auditRepository,
+                new JsonPayloads(new ObjectMapper()),
+                clockPort,
+                Mockito.mock(HookDispatchService.class)
+        );
+        return new Fixture(service, runRepository, auditRepository);
+    }
+
+    private record Fixture(
+            RunStateTxService service,
+            ExecutionRunRepository runRepository,
+            ExecutionAuditEventRepository auditRepository
+    ) {
+    }
+}

@@ -7,11 +7,15 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.AgentInvocationContext;
+import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
@@ -334,5 +338,80 @@ class AiNodeExecutionServiceTest {
 
         Assertions.assertEquals("TEST_STOP", ex.getErrorCode());
         Mockito.verify(runWorkspaceBootstrap).materializeAgentSettingsJson(run, Path.of("/tmp/run-root"));
+    }
+
+    @Test
+    void executeConvertsAcpProcessLimitToCapacityUnavailableWithoutTokenCapture() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .status(RunStatus.RUNNING)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("ai")
+                .handlers(java.util.Map.of())
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path runRoot = Path.of("/tmp/run-root");
+        AgentInvocationContext context = new AgentInvocationContext(
+                runRoot,
+                runRoot.resolve("prompt.md"),
+                runRoot.resolve("skills"),
+                runRoot.resolve("stdout.log"),
+                runRoot.resolve("stderr.log"),
+                new AgentPromptBuilder.AgentPromptPackage(new AgentPromptBuilder.AgentInput(
+                        true,
+                        "task",
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        false,
+                        false,
+                        List.of(),
+                        List.of(),
+                        List.of(),
+                        "draft",
+                        1
+                ), "prompt", "checksum")
+        );
+
+        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(Mockito.any())).thenReturn(false);
+        Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution))
+                .thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
+                runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(runRoot.resolve("project"));
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(runRoot);
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(runRoot.resolve("node"));
+        Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any())).thenReturn(context);
+        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpProcessLimitReachedException(
+                "ACP process limit reached",
+                java.util.Map.of("max_live_processes", 1)
+        ));
+
+        CapacityUnavailableException ex = Assertions.assertThrows(
+                CapacityUnavailableException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("ACP_CAPACITY_UNAVAILABLE", ex.getErrorCode());
+        Mockito.verify(tokenUsageCaptureService, Mockito.never()).captureAfterAiInvocation(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
+        );
     }
 }

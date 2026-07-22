@@ -50,9 +50,9 @@ import {
   readStoredInfoPanelHeight,
   storeInfoPanelHeight,
 } from '../utils/infoPanelHeight.js';
+import { ACTIVE_RUN_STATUSES } from '../utils/runStatus.js';
 
 const { Text } = Typography;
-const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
 const DEBUG_VIEW_PANELS = [
   { key: 'versions', label: 'Versions' },
   { key: 'runs', label: 'Runs' },
@@ -82,7 +82,7 @@ function runStatusColor(status) {
   if (status === 'completed') return 'success';
   if (status === 'failed' || status === 'crashed') return 'error';
   if (['running', 'created'].includes(status)) return 'processing';
-  if (['waiting_gate', 'human_takeover', 'waiting_publish'].includes(status)) return 'warning';
+  if (['queued', 'waiting_gate', 'human_takeover', 'waiting_publish'].includes(status)) return 'warning';
   if (status === 'cancelled') return 'default';
   return 'default';
 }

@@ -8,15 +8,9 @@ import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Instant;
-import java.util.Set;
 
 @Component
 public class AcpProcessSweeper {
-    private static final Set<RunStatus> GATE_WAIT_STATUSES = Set.of(
-            RunStatus.WAITING_GATE,
-            RunStatus.HUMAN_TAKEOVER
-    );
-
     private final AcpProcessManager processManager;
     private final ExecutionRunRepository runRepository;
     private final SettingsService settingsService;
@@ -33,13 +27,13 @@ public class AcpProcessSweeper {
 
     @Scheduled(fixedDelay = 60_000L)
     void sweepIdleGateProcesses() {
-        Instant cutoff = Instant.now().minusSeconds(settingsService.getAcpIdleTimeoutSeconds());
+        Instant cutoff = Instant.now().minusSeconds(settingsService.getAcpGateIdleTimeoutSeconds());
         for (AcpRunProcess process : processManager.liveProcesses()) {
             if (process.status() != AcpProcessStatus.IDLE || !process.lastSeenAt().isBefore(cutoff)) {
                 continue;
             }
             runRepository.findById(process.runId())
-                    .filter(run -> GATE_WAIT_STATUSES.contains(run.getStatus()))
+                    .filter(run -> RunStatus.gateWaitStatuses().contains(run.getStatus()))
                     .ifPresent(run -> processManager.suspendIdle(run.getId()));
         }
     }

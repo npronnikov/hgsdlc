@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../api/request.js';
-
-const ACTIVE_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
+import { ACTIVE_RUN_STATUSES } from '../utils/runStatus.js';
 
 export function useRunPolling(runId) {
   const [run, setRun] = useState(null);
@@ -47,7 +46,7 @@ export function useRunPolling(runId) {
     const tick = async () => {
       const runData = await load();
       if (cancelled) return;
-      const isActive = runData && ACTIVE_STATUSES.includes(runData.status);
+      const isActive = runData && ACTIVE_RUN_STATUSES.includes(runData.status);
       const delay = isActive ? 2000 : 10000;
       if (intervalRef.current) clearTimeout(intervalRef.current);
       intervalRef.current = setTimeout(tick, delay);
@@ -64,7 +63,7 @@ export function useRunPolling(runId) {
     };
   }, [runId, load]);
 
-  const isActive = run ? ACTIVE_STATUSES.includes(run.status) : false;
+  const isActive = run ? ACTIVE_RUN_STATUSES.includes(run.status) : false;
 
   return { run, nodeExecutions, gates, isActive, loading, error, refresh };
 }

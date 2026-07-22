@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -26,6 +27,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -246,6 +248,7 @@ class RunStepServiceTest {
         NodeExecutionEntity nodeExec = nodeExecFor(runId, "step", "ai");
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRunWithAiFlow(runId, "step")));
+        Mockito.when(acpProcessLifecyclePort.hasCapacity(runId)).thenReturn(true);
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
                 .thenReturn(Optional.empty());
         Mockito.when(nodeExecutionTxService.createNodeExecution(
@@ -268,6 +271,112 @@ class RunStepServiceTest {
         Mockito.verify(runStateTxService).failRun(runId, "CHECKPOINT_CREATION_FAILED", "quarantine dirty");
         Mockito.verify(nodeExecutionRouter, Mockito.never()).execute(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
+        );
+    }
+
+    @Test
+    void processRunStepQueuesAiRunBeforeCreatingNodeExecutionWhenAcpCapacityUnavailable() {
+        UUID runId = UUID.randomUUID();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRunWithAiFlow(runId, "step")));
+        Mockito.when(acpProcessLifecyclePort.hasCapacity(runId)).thenReturn(false);
+
+        service.processRunStep(runId);
+
+        Mockito.verify(runStateTxService).markRunQueued(runId, "acp_capacity");
+        Mockito.verify(nodeExecutionTxService, Mockito.never()).createNodeExecution(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyInt()
+        );
+        Mockito.verify(nodeExecutionRouter, Mockito.never()).execute(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
+        );
+    }
+
+    @Test
+    void processRunStepCancelsCurrentAttemptAndQueuesRunWhenCapacityBackstopTrips() {
+        UUID runId = UUID.randomUUID();
+        NodeExecutionEntity nodeExec = nodeExecFor(runId, "step", "ai");
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRunWithAiFlow(runId, "step")));
+        Mockito.when(acpProcessLifecyclePort.hasCapacity(runId)).thenReturn(true);
+        Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
+                .thenReturn(Optional.empty());
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
+                Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("ai"), Mockito.anyInt()
+        )).thenReturn(nodeExec);
+        Mockito.when(nodeExecutionRouter.execute(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
+        )).thenThrow(new CapacityUnavailableException(
+                "ACP capacity unavailable",
+                java.util.Map.of("max_live_processes", 1)
+        ));
+
+        service.processRunStep(runId);
+
+        Mockito.verify(nodeExecutionTxService).markNodeExecutionCancelled(
+                runId,
+                nodeExec.getId(),
+                "capacity_requeue"
+        );
+        Mockito.verify(runStateTxService).markRunQueued(runId, "acp_capacity");
+        Mockito.verify(runStateTxService, Mockito.never()).failRun(Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void processRunStepDoesNotResetRetryBudgetAfterCapacityRequeueCancellation() {
+        UUID runId = UUID.randomUUID();
+        NodeExecutionEntity current = nodeExecFor(runId, "step", "ai");
+        current.setAttemptNo(4);
+        NodeExecutionEntity capacityRequeue = nodeExecFor(runId, "step", "ai");
+        capacityRequeue.setAttemptNo(3);
+        capacityRequeue.setStatus(NodeExecutionStatus.CANCELLED);
+        capacityRequeue.setErrorCode("capacity_requeue");
+        NodeExecutionEntity previousFailure = failedNodeExecFor(runId, "step", 2, "AGENT_EXECUTION_FAILED");
+        NodeExecutionEntity firstFailure = failedNodeExecFor(runId, "step", 1, "AGENT_EXECUTION_FAILED");
+
+        Mockito.when(runRepository.findById(runId))
+                .thenReturn(Optional.of(runningRunWithAiRetryFlow(runId, "step", 2)));
+        Mockito.when(acpProcessLifecyclePort.hasCapacity(runId)).thenReturn(true);
+        Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
+                .thenReturn(Optional.of(capacityRequeue));
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
+                Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("ai"), Mockito.eq(4)
+        )).thenReturn(current);
+        Mockito.when(nodeExecutionRouter.execute(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
+        )).thenThrow(new RunStepService.NodeFailureException(
+                "AGENT_EXECUTION_FAILED",
+                "agent failed",
+                false
+        ));
+        Mockito.when(nodeExecutionTxService.markNodeExecutionFailed(
+                Mockito.eq(runId),
+                Mockito.eq(current.getId()),
+                Mockito.eq("AGENT_EXECUTION_FAILED"),
+                Mockito.eq("agent failed"),
+                Mockito.eq("node_execution_failed"),
+                Mockito.anyMap()
+        )).thenAnswer(invocation -> {
+            current.setStatus(NodeExecutionStatus.FAILED);
+            current.setErrorCode("AGENT_EXECUTION_FAILED");
+            return current;
+        });
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
+                .thenReturn(List.of(current, capacityRequeue, previousFailure, firstFailure));
+
+        service.processRunStep(runId);
+
+        Mockito.verify(auditTxService).appendAudit(
+                Mockito.eq(runId),
+                Mockito.eq(current.getId()),
+                Mockito.isNull(),
+                Mockito.eq("node_auto_retry_exhausted"),
+                Mockito.any(),
+                Mockito.eq("runtime"),
+                Mockito.anyMap()
+        );
+        Mockito.verify(revisitOrchestrationService, Mockito.never()).revisit(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
     }
 
@@ -299,6 +408,19 @@ class RunStepServiceTest {
                 .nodeKind(nodeKind)
                 .attemptNo(1)
                 .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+    }
+
+    private NodeExecutionEntity failedNodeExecFor(UUID runId, String nodeId, int attemptNo, String errorCode) {
+        return NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId(nodeId)
+                .nodeKind("ai")
+                .attemptNo(attemptNo)
+                .status(NodeExecutionStatus.FAILED)
+                .errorCode(errorCode)
                 .startedAt(Instant.now())
                 .build();
     }
@@ -345,5 +467,41 @@ class RunStepServiceTest {
                   ]
                 }
                 """.formatted(nodeId, nodeId);
+    }
+
+    private RunEntity runningRunWithAiRetryFlow(UUID runId, String currentNodeId, int attempts) {
+        return RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.RUNNING)
+                .currentNodeId(currentNodeId)
+                .flowSnapshotJson(aiRetryFlowJson(currentNodeId, attempts))
+                .workBranch("main")
+                .build();
+    }
+
+    private String aiRetryFlowJson(String nodeId, int attempts) {
+        return """
+                {
+                  "id": "test-flow",
+                  "version": "1.0",
+                  "canonical_name": "test@1.0",
+                  "title": "Test",
+                  "start_node_id": "%s",
+                  "nodes": [
+                    {
+                      "id": "%s",
+                      "title": "Step",
+                      "node_kind": "ai",
+                      "execution_context": [],
+                      "produced_artifacts": [],
+                      "expected_mutations": [],
+                      "retry_policy": {
+                        "attempts": %d,
+                        "on_errors": ["AGENT_EXECUTION_FAILED"]
+                      }
+                    }
+                  ]
+                }
+                """.formatted(nodeId, nodeId, attempts);
     }
 }

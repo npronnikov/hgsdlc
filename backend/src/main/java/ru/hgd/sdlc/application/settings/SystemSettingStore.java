@@ -18,6 +18,7 @@ public class SystemSettingStore {
     private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final int DEFAULT_ACP_IDLE_TIMEOUT_SECONDS = 1800;
+    private static final int DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS = 180;
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final boolean DEFAULT_ALLOW_PARALLEL_RUNS = false;
     private static final String DEFAULT_PROMPT_LANGUAGE = "en";
@@ -131,6 +132,18 @@ public class SystemSettingStore {
 
     public Optional<SystemSetting> getAcpIdleTimeoutSecondsSetting() {
         return repository.findById(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY);
+    }
+
+    public int getAcpGateIdleTimeoutSeconds() {
+        return repository.findById(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY)
+                .map(SystemSetting::getSettingValue)
+                .filter(value -> !value.isBlank())
+                .map(Integer::parseInt)
+                .orElse(DEFAULT_ACP_GATE_IDLE_TIMEOUT_SECONDS);
+    }
+
+    public Optional<SystemSetting> getAcpGateIdleTimeoutSecondsSetting() {
+        return repository.findById(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY);
     }
 
     public int getAcpMaxLiveProcesses() {
@@ -292,6 +305,11 @@ public class SystemSettingStore {
     public SystemSetting updateAcpIdleTimeoutSeconds(int idleTimeoutSeconds, String actorId) {
         int normalized = normalizer.normalizeAcpIdleTimeoutSeconds(idleTimeoutSeconds);
         return upsert(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(normalized), actorId);
+    }
+
+    public SystemSetting updateAcpGateIdleTimeoutSeconds(int idleTimeoutSeconds, String actorId) {
+        int normalized = normalizer.normalizeAcpGateIdleTimeoutSeconds(idleTimeoutSeconds);
+        return upsert(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, String.valueOf(normalized), actorId);
     }
 
     public SystemSetting updateAcpMaxLiveProcesses(int maxLiveProcesses, String actorId) {

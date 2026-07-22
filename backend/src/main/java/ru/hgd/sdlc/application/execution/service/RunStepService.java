@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -43,6 +44,7 @@ import java.util.UUID;
 @Service
 public class RunStepService {
     private static final int DEFAULT_MAX_TICK_ITERATIONS = 128;
+    private static final String CAPACITY_REQUEUE_REASON = "capacity_requeue";
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -125,6 +127,10 @@ public class RunStepService {
             return false;
         }
         String nodeKind = normalizeNodeKind(node);
+        if (NodeKind.AI.equals(nodeKind) && !acpProcessLifecyclePort.hasCapacity(run.getId())) {
+            runStateTxService.markRunQueued(run.getId(), "acp_capacity");
+            return false;
+        }
         NodeExecutionEntity execution = createNodeExecution(run, node, nodeKind);
 
         try {
@@ -147,6 +153,10 @@ public class RunStepService {
                     checkpointFailure.getDetails()
             );
             failRun(run, checkpointFailure.errorCode, checkpointFailure.getMessage());
+            return false;
+        } catch (CapacityUnavailableException ex) {
+            nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "capacity_requeue");
+            runStateTxService.markRunQueued(run.getId(), "acp_capacity");
             return false;
         } catch (NodeFailureException ex) {
             nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
@@ -236,6 +246,9 @@ public class RunStepService {
         List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, nodeId);
         int consecutiveFailures = 0;
         for (NodeExecutionEntity candidate : executions) {
+            if (isCapacityRequeueCancellation(candidate)) {
+                continue;
+            }
             if (candidate.getStatus() != NodeExecutionStatus.FAILED) {
                 break;
             }
@@ -246,6 +259,12 @@ public class RunStepService {
             consecutiveFailures++;
         }
         return consecutiveFailures;
+    }
+
+    private boolean isCapacityRequeueCancellation(NodeExecutionEntity execution) {
+        return execution != null
+                && execution.getStatus() == NodeExecutionStatus.CANCELLED
+                && CAPACITY_REQUEUE_REASON.equals(TextUtil.normalize(TextUtil.trimToNull(execution.getErrorCode())));
     }
 
     private RetryPolicy resolveAiRetryPolicy(NodeModel node) {

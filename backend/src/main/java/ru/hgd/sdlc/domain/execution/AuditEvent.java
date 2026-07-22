@@ -2,6 +2,8 @@ package ru.hgd.sdlc.domain.execution;
 
 public final class AuditEvent {
     public static final String RUN_STARTED = "run_started";
+    public static final String RUN_QUEUED = "run_queued";
+    public static final String RUN_RESUMED = "run_resumed";
     public static final String RUN_CANCELLED = "run_cancelled";
     public static final String RUN_FAILED = "run_failed";
     public static final String RUN_CRASHED = "run_crashed";

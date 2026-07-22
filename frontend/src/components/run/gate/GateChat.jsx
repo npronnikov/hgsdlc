@@ -1,5 +1,5 @@
-import { Button, Drawer, Input, Select, Typography } from 'antd';
-import { SendOutlined } from '@ant-design/icons';
+import { Alert, Button, Drawer, Input, Select, Typography } from 'antd';
+import { ReloadOutlined, SendOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -31,6 +31,8 @@ export default function GateChat({
   sessionOptions = [],
   onSessionChange,
   loading = false,
+  capacityNotice = '',
+  onRetry,
   onSend,
   bottomRef,
   getContainer,
@@ -119,6 +121,19 @@ export default function GateChat({
         <div ref={bottomRef} />
       </div>
       <div style={{ padding: 12, borderTop: '1px solid var(--border)' }}>
+        {capacityNotice && (
+          <Alert
+            type="warning"
+            showIcon
+            message={capacityNotice}
+            action={(
+              <Button size="small" icon={<ReloadOutlined />} onClick={onRetry || onSend} disabled={loading || !input.trim()}>
+                Retry
+              </Button>
+            )}
+            style={{ marginBottom: 8 }}
+          />
+        )}
         <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
           <Select
             showSearch

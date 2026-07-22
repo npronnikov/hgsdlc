@@ -117,6 +117,14 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             @Param("statuses") Collection<RunStatus> statuses
     );
 
+    @Query("""
+            select r.id
+            from RunEntity r
+            where r.status = ru.hgd.sdlc.domain.execution.RunStatus.QUEUED
+            order by r.createdAt asc, r.id asc
+            """)
+    List<UUID> findOldestQueuedRunIds(Pageable pageable);
+
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 
     List<RunEntity> findByAcpProcessStatusInAndAcpProcessPidIsNotNull(Collection<AcpProcessStatus> statuses);

@@ -1,8 +1,11 @@
 package ru.hgd.sdlc.domain.execution;
 
+import java.util.List;
+
 public enum RunStatus {
     CREATED,
     RUNNING,
+    QUEUED,
     WAITING_GATE,
     HUMAN_TAKEOVER,
     WAITING_PUBLISH,
@@ -10,5 +13,84 @@ public enum RunStatus {
     CRASHED,
     COMPLETED,
     FAILED,
-    CANCELLED
+    CANCELLED;
+
+    private static final List<RunStatus> ACTIVE_STATUSES = List.of(
+            CREATED,
+            RUNNING,
+            QUEUED,
+            WAITING_GATE,
+            HUMAN_TAKEOVER,
+            WAITING_PUBLISH,
+            PUBLISH_FAILED
+    );
+    private static final List<RunStatus> TERMINAL_STATUSES = List.of(
+            COMPLETED,
+            FAILED,
+            CANCELLED,
+            CRASHED
+    );
+    private static final List<RunStatus> RESTART_RECOVERY_STATUSES = List.of(
+            RUNNING,
+            QUEUED,
+            WAITING_GATE,
+            HUMAN_TAKEOVER,
+            WAITING_PUBLISH
+    );
+    private static final List<RunStatus> GATE_WAIT_STATUSES = List.of(
+            WAITING_GATE,
+            HUMAN_TAKEOVER
+    );
+    private static final List<RunStatus> WORKSPACE_BUSY_STATUSES = List.of(
+            RUNNING,
+            QUEUED
+    );
+    private static final List<RunStatus> FAILED_STATUSES = List.of(
+            FAILED,
+            PUBLISH_FAILED
+    );
+
+    public static List<RunStatus> activeStatuses() {
+        return ACTIVE_STATUSES;
+    }
+
+    public static List<RunStatus> terminalStatuses() {
+        return TERMINAL_STATUSES;
+    }
+
+    public static List<RunStatus> parallelBlockingStatuses() {
+        return ACTIVE_STATUSES;
+    }
+
+    public static List<RunStatus> scheduleOverlapBlockingStatuses() {
+        return ACTIVE_STATUSES;
+    }
+
+    public static List<RunStatus> restartRecoveryStatuses() {
+        return RESTART_RECOVERY_STATUSES;
+    }
+
+    public static List<RunStatus> gateWaitStatuses() {
+        return GATE_WAIT_STATUSES;
+    }
+
+    public static List<RunStatus> workspaceBusyStatuses() {
+        return WORKSPACE_BUSY_STATUSES;
+    }
+
+    public static List<RunStatus> failedStatuses() {
+        return FAILED_STATUSES;
+    }
+
+    public boolean isActive() {
+        return ACTIVE_STATUSES.contains(this);
+    }
+
+    public boolean isTerminal() {
+        return TERMINAL_STATUSES.contains(this);
+    }
+
+    public boolean blocksWorkspaceEdit() {
+        return WORKSPACE_BUSY_STATUSES.contains(this);
+    }
 }

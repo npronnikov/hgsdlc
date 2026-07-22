@@ -137,8 +137,10 @@ class SettingsServiceTest {
         SettingsService service = newService(repository);
 
         Assertions.assertEquals(1800, service.getAcpIdleTimeoutSeconds());
+        Assertions.assertEquals(180, service.getAcpGateIdleTimeoutSeconds());
         Assertions.assertEquals(4, service.getAcpMaxLiveProcesses());
         Assertions.assertEquals(1800, service.getRuntimeSettings().acpIdleTimeoutSeconds());
+        Assertions.assertEquals(180, service.getRuntimeSettings().acpGateIdleTimeoutSeconds());
         Assertions.assertEquals(4, service.getRuntimeSettings().acpMaxLiveProcesses());
 
         service.updateRuntimeSettings(
@@ -146,6 +148,7 @@ class SettingsServiceTest {
                 "qwen",
                 900,
                 120,
+                60,
                 2,
                 false,
                 "en",
@@ -157,10 +160,13 @@ class SettingsServiceTest {
         );
 
         Assertions.assertEquals("120", storage.get(SettingsService.ACP_IDLE_TIMEOUT_SECONDS_KEY).getSettingValue());
+        Assertions.assertEquals("60", storage.get(SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY).getSettingValue());
         Assertions.assertEquals("2", storage.get(SettingsService.ACP_MAX_LIVE_PROCESSES_KEY).getSettingValue());
         Assertions.assertEquals(120, service.getAcpIdleTimeoutSeconds());
+        Assertions.assertEquals(60, service.getAcpGateIdleTimeoutSeconds());
         Assertions.assertEquals(2, service.getAcpMaxLiveProcesses());
         Assertions.assertEquals(120, service.getRuntimeSettings().acpIdleTimeoutSeconds());
+        Assertions.assertEquals(60, service.getRuntimeSettings().acpGateIdleTimeoutSeconds());
         Assertions.assertEquals(2, service.getRuntimeSettings().acpMaxLiveProcesses());
     }
 

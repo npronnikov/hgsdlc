@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.result.GateChatModelInfoResult;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -159,7 +160,6 @@ public class GateAskService {
             throw new UnprocessableEntityException("Failed to write ask prompt: " + ex.getMessage());
         }
 
-        saveUserMessage(gateId, question);
         String codingAgent = resolveCodingAgent(run);
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         StringBuilder answer = new StringBuilder();
@@ -182,20 +182,23 @@ public class GateAskService {
             if (finalAnswer == null) {
                 finalAnswer = EMPTY_ASK_AGENT_RESPONSE;
             }
+            saveUserMessage(gateId, question);
             saveAgentMessage(gateId, finalAnswer);
             emit(eventConsumer, new GateAskStreamEvent("done", Map.of("stop_reason", result.stopReason())));
             return new GateAskResult(finalAnswer);
         } catch (AcpProcessLimitReachedException ex) {
-            String persisted = persistAskError(gateId, answer, ex.getMessage());
-            emit(eventConsumer, new GateAskStreamEvent("error", Map.of(
-                    "error_code", ex.getErrorCode(),
+            Map<String, Object> details = ex.getDetails();
+            saveUserMessage(gateId, question);
+            emit(eventConsumer, new GateAskStreamEvent("capacity", Map.of(
+                    "error_code", CapacityUnavailableException.ERROR_CODE,
                     "message", ex.getMessage(),
-                    "details", ex.getDetails()
+                    "details", details,
+                    "retry_after_seconds", 10
             )));
             if (throwOnError) {
-                throw ex;
+                throw new CapacityUnavailableException(ex.getMessage(), details);
             }
-            return new GateAskResult(persisted);
+            return new GateAskResult(ex.getMessage());
         } catch (RuntimeException ex) {
             boolean streamWriteFailure = isStreamWriteFailure(ex);
             if (streamWriteFailure) {
@@ -206,6 +209,7 @@ public class GateAskService {
                     : ex instanceof AcpRuntimeException
                     ? ex.getMessage()
                     : "Ask agent execution failed: " + ex.getMessage();
+            saveUserMessage(gateId, question);
             String persisted = persistAskError(gateId, answer, message);
             if (!streamWriteFailure) {
                 emit(eventConsumer, new GateAskStreamEvent("error", Map.of("message", message)));

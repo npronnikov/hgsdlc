@@ -1,7 +1,7 @@
 // Чистые форматтеры/резолверы для BenchmarkLab (вынесены из pages/BenchmarkLab.jsx, H2).
 // Без JSX и состояния — изолированно тестируются.
 
-export const ACTIVE_BENCHMARK_RUN_STATUSES = ['CREATED', 'RUNNING', 'WAITING_COMPARISON', 'WAITING_GATE', 'WAITING_PUBLISH', 'PUBLISH_FAILED'];
+export const ACTIVE_BENCHMARK_RUN_STATUSES = ['CREATED', 'RUNNING', 'QUEUED', 'WAITING_COMPARISON', 'WAITING_GATE', 'WAITING_PUBLISH', 'PUBLISH_FAILED'];
 
 export function formatBenchmarkVerdictLabel(verdict, run) {
   const hasArtifactB = Boolean(run?.artifact_id_b);
@@ -32,7 +32,7 @@ export function benchmarkRunStatusColor(status) {
   if (normalized === 'COMPLETED') return 'success';
   if (normalized === 'FAILED') return 'error';
   if (normalized === 'RUNNING' || normalized === 'CREATED') return 'processing';
-  if (normalized === 'WAITING_COMPARISON' || normalized === 'WAITING_GATE' || normalized === 'WAITING_PUBLISH') return 'warning';
+  if (normalized === 'QUEUED' || normalized === 'WAITING_COMPARISON' || normalized === 'WAITING_GATE' || normalized === 'WAITING_PUBLISH') return 'warning';
   if (normalized === 'PUBLISH_FAILED') return 'error';
   return 'default';
 }

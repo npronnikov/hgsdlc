@@ -104,6 +104,7 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
     chatSessionOptions,
     changeChatSession,
     chatLoading,
+    chatCapacityNotice,
     openChat,
     sendChatMessage,
     chatBottomRef,
@@ -298,6 +299,8 @@ export default function GatePanel({ runId, gateId, onResolved, compact = false, 
         sessionOptions={chatSessionOptions}
         onSessionChange={changeChatSession}
         loading={chatLoading}
+        capacityNotice={chatCapacityNotice}
+        onRetry={sendChatMessage}
         onSend={sendChatMessage}
         bottomRef={chatBottomRef}
         getContainer={portalContainer || document.body}

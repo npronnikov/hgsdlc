@@ -904,6 +904,7 @@ export default function Settings() {
         coding_agent: data?.coding_agent || 'qwen',
         ai_timeout_seconds: data?.ai_timeout_seconds ?? 900,
         acp_idle_timeout_seconds: data?.acp_idle_timeout_seconds ?? 1800,
+        acp_gate_idle_timeout_seconds: data?.acp_gate_idle_timeout_seconds ?? 180,
         acp_max_live_processes: data?.acp_max_live_processes ?? 4,
         allow_parallel_runs: Boolean(data?.allow_parallel_runs),
         prompt_language: data?.prompt_language || 'en',
@@ -936,6 +937,7 @@ export default function Settings() {
         coding_agent: 'qwen',
         ai_timeout_seconds: 900,
         acp_idle_timeout_seconds: 1800,
+        acp_gate_idle_timeout_seconds: 180,
         acp_max_live_processes: 4,
         allow_parallel_runs: false,
         prompt_language: 'en',
@@ -1011,6 +1013,7 @@ export default function Settings() {
             coding_agent: agent,
             ai_timeout_seconds: values.ai_timeout_seconds,
             acp_idle_timeout_seconds: values.acp_idle_timeout_seconds,
+            acp_gate_idle_timeout_seconds: values.acp_gate_idle_timeout_seconds,
             acp_max_live_processes: values.acp_max_live_processes,
             allow_parallel_runs: values.allow_parallel_runs ?? false,
             prompt_language: values.prompt_language,
@@ -1284,6 +1287,11 @@ export default function Settings() {
                     <SettingRow label="ACP idle timeout" hint="Seconds to keep an idle ACP process alive while a run waits at a human gate">
                       <Form.Item name="acp_idle_timeout_seconds" noStyle>
                         <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="1800" />
+                      </Form.Item>
+                    </SettingRow>
+                    <SettingRow label="ACP gate idle timeout" hint="Seconds to keep an idle gate ACP process alive after the last chat message">
+                      <Form.Item name="acp_gate_idle_timeout_seconds" noStyle>
+                        <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="180" />
                       </Form.Item>
                     </SettingRow>
                     <SettingRow label="ACP live process limit" hint="Maximum live ACP server processes in this backend JVM">

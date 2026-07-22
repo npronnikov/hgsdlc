@@ -5,6 +5,7 @@ public record UpdateRuntimeSettingsCommand(
         String codingAgent,
         int aiTimeoutSeconds,
         Integer acpIdleTimeoutSeconds,
+        Integer acpGateIdleTimeoutSeconds,
         Integer acpMaxLiveProcesses,
         Boolean allowParallelRuns,
         String promptLanguage,

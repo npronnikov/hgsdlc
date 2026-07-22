@@ -49,14 +49,6 @@ public class RunScheduleService {
     };
     private static final TypeReference<Map<String, String>> STRING_MAP_TYPE = new TypeReference<>() {
     };
-    private static final List<RunStatus> ACTIVE_RUN_STATUSES = List.of(
-            RunStatus.CREATED,
-            RunStatus.RUNNING,
-            RunStatus.WAITING_GATE,
-            RunStatus.HUMAN_TAKEOVER,
-            RunStatus.WAITING_PUBLISH,
-            RunStatus.PUBLISH_FAILED
-    );
 
     private final ExecutionRunScheduleRepository scheduleRepository;
     private final ExecutionRunRepository runRepository;
@@ -481,7 +473,7 @@ public class RunScheduleService {
     }
 
     private boolean hasActiveRun(UUID scheduleId) {
-        return runRepository.existsActiveByScheduleIdAndStatuses(scheduleId, ACTIVE_RUN_STATUSES);
+        return runRepository.existsActiveByScheduleIdAndStatuses(scheduleId, RunStatus.scheduleOverlapBlockingStatuses());
     }
 
     private String normalizeWorkBranch(String rawWorkBranch, String targetBranch) {

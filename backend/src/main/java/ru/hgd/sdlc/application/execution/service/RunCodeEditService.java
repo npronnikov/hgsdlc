@@ -3,8 +3,6 @@ package ru.hgd.sdlc.application.execution.service;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.EnumSet;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,9 +21,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 /** Запись файла в workspace рана (редактирование кода на вкладке Code). */
 @Service
 public class RunCodeEditService {
-
-    private static final Set<RunStatus> TERMINAL = EnumSet.of(
-            RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.CRASHED);
 
     private final ExecutionRunRepository runRepository;
     private final RunWorkspacePaths runWorkspacePaths;
@@ -48,7 +43,7 @@ public class RunCodeEditService {
     public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash) {
         RunEntity run = runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-        if (TERMINAL.contains(run.getStatus())) {
+        if (run.getStatus().isTerminal()) {
             throw new ForbiddenException("run_terminal: workspace is read-only for a finished run");
         }
         String sanitized = gitReviewCore.sanitizePath(path);
@@ -57,8 +52,8 @@ public class RunCodeEditService {
         }
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         Path resolved = resolveWorkspacePath(run, projectRoot, sanitized);
-        if (run.getStatus() == RunStatus.RUNNING) {
-            throw new ConflictException("workspace_busy: run is executing an AI node");
+        if (run.getStatus().blocksWorkspaceEdit()) {
+            throw new ConflictException("workspace_busy: run is executing or queued for an AI node");
         }
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);

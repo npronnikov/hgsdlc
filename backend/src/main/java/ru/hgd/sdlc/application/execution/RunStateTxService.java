@@ -284,6 +284,58 @@ public class RunStateTxService {
         return run;
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity markRunQueued(UUID runId, String reason) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.RUNNING) {
+            return run;
+        }
+        Instant now = clockPort.now();
+        run.setStatus(RunStatus.QUEUED);
+        run.setQueuedReason(TextUtil.trimToNull(reason));
+        run.setQueuedAt(now);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                AuditEvent.RUN_QUEUED,
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf("reason", run.getQueuedReason())
+        );
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean markRunResumed(UUID runId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.QUEUED) {
+            return false;
+        }
+        String queuedReason = run.getQueuedReason();
+        Instant queuedAt = run.getQueuedAt();
+        run.setStatus(RunStatus.RUNNING);
+        run.setQueuedReason(null);
+        run.setQueuedAt(null);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(
+                runId,
+                null,
+                null,
+                AuditEvent.RUN_RESUMED,
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "queued_reason", queuedReason,
+                        "queued_at", queuedAt == null ? null : queuedAt.toString()
+                )
+        );
+        return true;
+    }
+
     /**
      * Records the base HEAD SHA captured at workspace bootstrap (state of the work branch
      * before the first node runs). Idempotent: only set once, never overwritten, so re-entry

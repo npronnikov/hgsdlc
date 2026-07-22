@@ -36,6 +36,7 @@ import { useRunHooksPolling } from '../../hooks/useRunHooksPolling.js';
 import { useThemeMode } from '../../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../../utils/monacoTheme.js';
 import { formatRunConsoleUserRequest } from '../../utils/runConsoleUserRequest.js';
+import { ACTIVE_RUN_STATUSES } from '../../utils/runStatus.js';
 
 const { Text, Title } = Typography;
 
@@ -46,8 +47,6 @@ const STATUS_COLORS = {
   created: 'default',
   skipped: 'default',
 };
-const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
-
 function shortSha(value) {
   if (!value) {
     return '—';
@@ -118,7 +117,7 @@ function publishHeadline(run) {
   if (!run) {
     return 'Publish pipeline';
   }
-  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
+  if (['created', 'running', 'queued', 'waiting_gate', 'human_takeover'].includes(run.status)) {
     return 'Publish not started yet';
   }
   if (['failed', 'cancelled', 'crashed'].includes(run.status)) {
@@ -152,7 +151,7 @@ function publishSubtitle(run) {
   if (!run) {
     return 'Publish mode is not set for this run.';
   }
-  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status)) {
+  if (['created', 'running', 'queued', 'waiting_gate', 'human_takeover'].includes(run.status)) {
     return 'Workflow is still in progress. Publish starts after terminal node.';
   }
   if (['failed', 'cancelled', 'crashed'].includes(run.status)) {

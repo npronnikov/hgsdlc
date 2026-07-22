@@ -525,6 +525,14 @@ class RunCodeEditorEndpointTest {
     }
 
     @Test
+    void saveRejectsQueuedRunWith409() throws Exception {
+        String baseSha = initRepoWithChanges(repo("queued"));
+        RunEntity run = createRunWithStatus(repo("queued"), baseSha, RunStatus.QUEUED);
+        String hash = currentHash(run.getId(), "README.md");
+        putFile(run.getId(), "README.md", "x\n", hash).andExpect(status().isConflict());
+    }
+
+    @Test
     void saveRejectsStaleHashWith409() throws Exception {
         String baseSha = initRepoWithChanges(repo("stale"));
         RunEntity run = createRunWithStatus(repo("stale"), baseSha, RunStatus.WAITING_GATE);

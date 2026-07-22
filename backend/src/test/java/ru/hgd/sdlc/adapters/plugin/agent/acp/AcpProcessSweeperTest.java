@@ -30,7 +30,7 @@ class AcpProcessSweeperTest {
                 Instant.now(),
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.now())
         );
-        Mockito.when(settingsService.getAcpIdleTimeoutSeconds()).thenReturn(30);
+        Mockito.when(settingsService.getAcpGateIdleTimeoutSeconds()).thenReturn(30);
         Mockito.when(processManager.liveProcesses()).thenReturn(List.of(runProcess));
         AcpProcessSweeper sweeper = new AcpProcessSweeper(processManager, runRepository, settingsService);
 
@@ -38,5 +38,7 @@ class AcpProcessSweeperTest {
 
         Mockito.verifyNoInteractions(runRepository);
         Mockito.verify(processManager, Mockito.never()).suspendIdle(Mockito.any());
+        Mockito.verify(settingsService).getAcpGateIdleTimeoutSeconds();
+        Mockito.verify(settingsService, Mockito.never()).getAcpIdleTimeoutSeconds();
     }
 }

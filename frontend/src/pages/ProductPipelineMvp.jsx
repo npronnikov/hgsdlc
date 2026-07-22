@@ -11,6 +11,7 @@ import HumanFormViewer, { isHumanForm, validateHumanForm } from '../components/H
 import { v4 as uuidv4 } from 'uuid';
 import { writeLastRunId } from '../utils/lastRunStorage.js';
 import { projectRepositories } from '../utils/repositoryLaunch.js';
+import { ACTIVE_RUN_STATUSES } from '../utils/runStatus.js';
 
 const { Title, Text } = Typography;
 const { TextArea } = Input;
@@ -20,7 +21,6 @@ const APP_STATES = {
   RUN_STARTED: 'RUN_STARTED',
 };
 
-const RUN_ACTIVE_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
 const HUMAN_GATE_KINDS = ['human_input', 'human_approval'];
 const STAGE_ROTATING_MESSAGES = [
   'Creating great work...',
@@ -555,7 +555,7 @@ export default function ProductPipeline() {
 
     poll();
 
-    const shouldPoll = !activeRun || RUN_ACTIVE_STATUSES.includes(activeRun.status);
+    const shouldPoll = !activeRun || ACTIVE_RUN_STATUSES.includes(activeRun.status);
     if (!shouldPoll) {
       return () => {
         cancelled = true;
@@ -711,7 +711,7 @@ export default function ProductPipeline() {
       duration: 2,
     });
 
-    if (activeRunId && activeRun && RUN_ACTIVE_STATUSES.includes(activeRun.status)) {
+    if (activeRunId && activeRun && ACTIVE_RUN_STATUSES.includes(activeRun.status)) {
       apiRequest(`/runs/${activeRunId}/cancel`, { method: 'POST' }).catch(() => {
         // keep UI responsive: cancel request is best-effort and runs in background
       });

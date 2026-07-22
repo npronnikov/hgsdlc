@@ -238,6 +238,36 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void recoverActiveRunsLeavesQueuedRunsForCapacityScheduler() {
+        RunEntity queuedRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Queued run should survive restart reconciliation",
+                        "run_console",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+        queuedRun.setStatus(RunStatus.QUEUED);
+        queuedRun.setQueuedReason("acp_capacity");
+        queuedRun.setQueuedAt(Instant.parse("2026-07-16T10:00:00Z"));
+        runRepository.save(queuedRun);
+
+        runtimeCommandService.recoverActiveRuns();
+
+        RunEntity afterRecovery = runRepository.findById(queuedRun.getId()).orElseThrow();
+        assertEquals(RunStatus.QUEUED, afterRecovery.getStatus());
+        assertEquals("acp_capacity", afterRecovery.getQueuedReason());
+        assertEquals(0, countRunCrashedEvents(queuedRun.getId()));
+    }
+
+    @Test
     void recoverCrashedRunCreatesFreshExecutionAttempt() {
         RunEntity runningRun = runtimeCommandService.createRun(
                 new CreateRunCommand(

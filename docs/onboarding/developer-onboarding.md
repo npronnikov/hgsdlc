@@ -751,24 +751,24 @@ ru.hgd.sdlc/
 
 OpenCode читает root rules file `AGENTS.md`, поэтому отдельный `OPENCODE.md` не создаётся. Skills materialize в `.opencode/skills/<canonical_name>/SKILL.md`, subagents — в `.opencode/agents/<subagent_id>.md`. Если включён Agent Settings JSON, runtime пишет OpenCode config в `opencode.json` в project root, а не в `.opencode/settings.json`.
 
-### Ограничение Codex CLI для runtime
+### Codex runtime
 
-Для `coding_agent=codex` нельзя использовать `codex --yolo "/init"` как неинтерактивный bootstrap шаг.
+Для `coding_agent=codex` runtime использует тот же общий ACP execution path, что и другие ACP-совместимые агенты. Runtime запускает настроенную ACP server command, например `npx -y @agentclientprotocol/codex-acp`, а prompt, model selection, session creation/resume и cancellation передаёт через ACP.
 
-Причина:
+Для Codex не должно быть отдельного lifecycle-механизма или fake `agent_session_id`. Ограничения старого headless CLI-подхода без ACP не являются целевой runtime-моделью.
 
-- `codex [PROMPT]` без subcommand запускает interactive CLI.
-- В используемой версии Codex CLI нет отдельной команды `init` и нет documented non-interactive аналога для `"/init"`.
-- Runtime запускает агент через обычный `ProcessBuilder` без TTY и с закрытым `stdin`, поэтому интерактивный `"/init"` падает с `Error: stdin is not a terminal`.
+Codex-specific часть ограничивается provider conventions:
 
-Следствие:
+- Codex читает root rules file `AGENTS.md`; runtime materialize этот файл так же, как для OpenCode.
+- Skills и subagents materialize в provider-specific директории, если они поддержаны выбранной Codex ACP-интеграцией.
+- Возможности вроде `loadSession`, `shared_run_session`, model switching и cancellation должны описываться как capability выбранного ACP server, а не как отдельная ветка `if codex`.
 
-- для Codex нужно использовать только неинтерактивный `codex exec ...`;
-- bootstrap правил нужно обеспечивать через root `AGENTS.md`, который runtime создаёт для каждого Codex run;
-- нельзя проектировать execution path, в котором Codex обязан сначала пройти через `"/init"` внутри headless process.
-- текущий runtime не сохраняет fake `agent_session_id` для первого запуска Codex;
-- rework с `session_policy=resume_previous_session` для Codex временно идёт через `codex exec resume --last`, пока runtime не начнёт сохранять реальный `thread_id`;
-- `ai_session_mode=shared_run_session` для Codex запрещён, использовать нужно только `isolated_attempt_sessions`.
+Следствие для session lifecycle:
+
+- `agent_session_id` должен быть реальным ACP session id, возвращённым `newSession`.
+- `session_policy=resume_previous_session` должен работать через ACP `loadSession(sessionId)`.
+- `ai_session_mode=shared_run_session` допустим для Codex, если выбранный Codex ACP server поддерживает `loadSession` для сохранённой run session.
+- Если конкретная версия Codex ACP server не поддерживает нужную capability, runtime должен отказать через явную validation/capability error, а не переходить на отдельный Codex-specific execution path.
 
 ### Жизненный цикл Run
 

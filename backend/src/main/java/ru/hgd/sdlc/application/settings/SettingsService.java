@@ -27,6 +27,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String AGENT_LOGIN_SHELL_ENABLED_KEY = "runtime.agent_login_shell_enabled";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
     public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";
+    public static final String ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_gate_idle_timeout_seconds";
     public static final String ACP_MAX_LIVE_PROCESSES_KEY = "runtime.acp_max_live_processes";
     public static final String ALLOW_PARALLEL_RUNS_KEY = "runtime.allow_parallel_runs";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
@@ -88,6 +89,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.codingAgent(),
                 command.aiTimeoutSeconds(),
                 command.acpIdleTimeoutSeconds(),
+                command.acpGateIdleTimeoutSeconds(),
                 command.acpMaxLiveProcesses(),
                 command.allowParallelRuns(),
                 command.promptLanguage(),
@@ -198,6 +200,14 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getAcpIdleTimeoutSecondsSetting();
     }
 
+    public int getAcpGateIdleTimeoutSeconds() {
+        return systemSettingStore.getAcpGateIdleTimeoutSeconds();
+    }
+
+    public Optional<SystemSetting> getAcpGateIdleTimeoutSecondsSetting() {
+        return systemSettingStore.getAcpGateIdleTimeoutSecondsSetting();
+    }
+
     public int getAcpMaxLiveProcesses() {
         return systemSettingStore.getAcpMaxLiveProcesses();
     }
@@ -287,6 +297,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 aiTimeoutSeconds,
                 null,
                 null,
+                null,
                 allowParallelRuns,
                 promptLanguage,
                 agentLaunchCommand,
@@ -313,6 +324,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 workspaceRoot,
                 codingAgent,
                 aiTimeoutSeconds,
+                null,
                 null,
                 null,
                 allowParallelRuns,
@@ -339,11 +351,44 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             Boolean agentLoginShellEnabled,
             String actorId
     ) {
+        return updateRuntimeSettings(
+                workspaceRoot,
+                codingAgent,
+                aiTimeoutSeconds,
+                acpIdleTimeoutSeconds,
+                null,
+                acpMaxLiveProcesses,
+                allowParallelRuns,
+                promptLanguage,
+                agentLaunchCommand,
+                agentSettingsJson,
+                agentSettingsJsonEnabled,
+                agentLoginShellEnabled,
+                actorId
+        );
+    }
+
+    public RuntimeSettings updateRuntimeSettings(
+            String workspaceRoot,
+            String codingAgent,
+            int aiTimeoutSeconds,
+            Integer acpIdleTimeoutSeconds,
+            Integer acpGateIdleTimeoutSeconds,
+            Integer acpMaxLiveProcesses,
+            Boolean allowParallelRuns,
+            String promptLanguage,
+            String agentLaunchCommand,
+            String agentSettingsJson,
+            Boolean agentSettingsJsonEnabled,
+            Boolean agentLoginShellEnabled,
+            String actorId
+    ) {
         return runtimeSettingsAssembler.updateRuntimeSettings(
                 workspaceRoot,
                 codingAgent,
                 aiTimeoutSeconds,
                 acpIdleTimeoutSeconds,
+                acpGateIdleTimeoutSeconds,
                 acpMaxLiveProcesses,
                 allowParallelRuns,
                 promptLanguage,
@@ -443,6 +488,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             String codingAgent,
             int aiTimeoutSeconds,
             int acpIdleTimeoutSeconds,
+            int acpGateIdleTimeoutSeconds,
             int acpMaxLiveProcesses,
             boolean allowParallelRuns,
             String promptLanguage,
@@ -508,6 +554,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                     codingAgent,
                     aiTimeoutSeconds,
                     acpIdleTimeoutSeconds,
+                    180,
                     acpMaxLiveProcesses,
                     allowParallelRuns,
                     promptLanguage,
@@ -573,6 +620,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                     codingAgent,
                     aiTimeoutSeconds,
                     1800,
+                    180,
                     4,
                     allowParallelRuns,
                     promptLanguage,

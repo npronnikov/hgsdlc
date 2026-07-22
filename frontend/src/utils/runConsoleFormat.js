@@ -1,10 +1,9 @@
 // Чистые форматтеры/резолверы для RunConsole (вынесены из pages/RunConsole.jsx, H2).
 // Без JSX и состояния — легко тестируются изолированно.
 
-export const ACTIVE_NODE_EXEC_STATUSES = ['running', 'waiting_gate'];
+export { ACTIVE_RUN_STATUSES } from './runStatus.js';
 
-// Статусы Run, при которых прогон считается «активным» (идёт поллинг).
-export const ACTIVE_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover', 'waiting_publish', 'publish_failed'];
+export const ACTIVE_NODE_EXEC_STATUSES = ['running', 'waiting_gate'];
 
 export function formatDate(value) {
   if (!value) {
