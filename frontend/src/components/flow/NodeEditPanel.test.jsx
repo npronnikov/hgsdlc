@@ -125,6 +125,36 @@ describe('NodeEditPanel tabs', () => {
     expect(screen.getByText('No runtime settings for this node type.')).toBeInTheDocument();
   });
 
+  it('configures dynamic ai success and rework routes only through dynamic handlers', () => {
+    const dynamicNode = createNode('route-work');
+    dynamicNode.data.routingType = 'dynamic';
+    dynamicNode.data.onSuccess = 'complete';
+    dynamicNode.data.onRework = {
+      transition: 'revise',
+      maxLoopCount: 2,
+      keepChanges: true,
+      sessionPolicy: 'resume_previous_session',
+    };
+
+    render(<NodeEditPanel editor={createEditor(dynamicNode)} />);
+
+    expect(screen.queryByTitle('Transition node when route=on_success.')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Transition node when route=on_rework.')).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue('on_success')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('on_rework')).toBeInTheDocument();
+    expect(screen.queryByText('System handler name is not allowed for dynamic routes.')).not.toBeInTheDocument();
+  });
+
+  it('does not synthesize dynamic ai success and rework routes when yaml omits them', () => {
+    const dynamicNode = createNode('route-work');
+    dynamicNode.data.routingType = 'dynamic';
+
+    render(<NodeEditPanel editor={createEditor(dynamicNode)} />);
+
+    expect(screen.queryByDisplayValue('on_success')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('on_rework')).not.toBeInTheDocument();
+  });
+
   it('lets human input gates exclude auto-managed context artifacts from editable input', () => {
     const gateNode = createNode('answer-questions');
     gateNode.data.nodeKind = 'human_input';

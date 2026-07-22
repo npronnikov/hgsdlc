@@ -114,9 +114,6 @@ export function NodeEditPanel({ editor }) {
   const aiRoutingType = selectedNodeKind === 'ai'
     ? ((selectedNode?.data?.routingType || DEFAULT_AI_ROUTING_TYPE) === 'dynamic' ? 'dynamic' : 'static')
     : DEFAULT_AI_ROUTING_TYPE;
-  const dynamicAiHandlers = selectedNodeKind === 'ai' && aiRoutingType === 'dynamic'
-    ? (selectedNode?.data?.customHandlers || [])
-    : [];
   const normalizeCustomHandlerName = (value) => {
     const raw = String(value || '').trim().toLowerCase();
     if (!raw) {
@@ -124,6 +121,39 @@ export function NodeEditPanel({ editor }) {
     }
     return raw.startsWith('on_') ? raw : `on_${raw}`;
   };
+  const customAiHandlers = Array.isArray(selectedNode?.data?.customHandlers)
+    ? selectedNode.data.customHandlers
+    : [];
+  const dynamicAiHandlers = (() => {
+    if (selectedNodeKind !== 'ai' || aiRoutingType !== 'dynamic') {
+      return [];
+    }
+    const onRework = selectedNode?.data?.onRework || DEFAULT_REWORK;
+    const handlers = [];
+    if (String(selectedNode?.data?.onSuccess || '').trim()) {
+      handlers.push({
+        systemKey: 'onSuccess',
+        name: 'on_success',
+        transition: selectedNode?.data?.onSuccess || '',
+        maxLoopCount: selectedNode?.data?.onSuccessMaxLoopCount ?? null,
+        sessionPolicy: '',
+      });
+    }
+    if (String(onRework.transition || '').trim()) {
+      handlers.push({
+        systemKey: 'onRework',
+        name: 'on_rework',
+        transition: onRework.transition || '',
+        maxLoopCount: onRework.maxLoopCount ?? null,
+        keepChanges: onRework.keepChanges ?? null,
+        sessionPolicy: onRework.sessionPolicy || '',
+      });
+    }
+    return [
+      ...handlers,
+      ...customAiHandlers.map((handler, index) => ({ ...handler, customIndex: index })),
+    ];
+  })();
   const upsertAiCustomHandler = (index, updates) => {
     const currentHandlers = Array.isArray(selectedNode?.data?.customHandlers)
       ? selectedNode.data.customHandlers
@@ -133,6 +163,33 @@ export function NodeEditPanel({ editor }) {
     }
     const nextHandlers = currentHandlers.map((handler, idx) => (idx === index ? { ...handler, ...updates } : handler));
     updateSelectedNode({ customHandlers: nextHandlers });
+  };
+  const upsertAiDynamicHandler = (handler, updates) => {
+    const nextMaxLoopCount = Object.prototype.hasOwnProperty.call(updates, 'maxLoopCount')
+      ? updates.maxLoopCount
+      : (handler.maxLoopCount ?? null);
+    if (handler?.systemKey === 'onSuccess') {
+      updateSelectedNode({
+        onSuccess: updates.transition ?? handler.transition ?? '',
+        onSuccessMaxLoopCount: nextMaxLoopCount,
+      });
+      return;
+    }
+    if (handler?.systemKey === 'onRework') {
+      const current = selectedNode?.data?.onRework || DEFAULT_REWORK;
+      const transition = updates.transition ?? handler.transition ?? '';
+      updateSelectedNode({
+        onRework: {
+          ...current,
+          transition,
+          maxLoopCount: nextMaxLoopCount,
+          keepChanges: current.keepChanges ?? handler.keepChanges ?? (transition ? true : null),
+          sessionPolicy: updates.sessionPolicy ?? current.sessionPolicy ?? handler.sessionPolicy ?? '',
+        },
+      });
+      return;
+    }
+    upsertAiCustomHandler(handler.customIndex, updates);
   };
   const addAiCustomHandler = () => {
     const currentHandlers = Array.isArray(selectedNode?.data?.customHandlers)
@@ -794,81 +851,23 @@ export function NodeEditPanel({ editor }) {
                       </div>
                     </div>
                   )}
-                  {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
-                    <>
-                      <div className="transition-block">
-                        <Text className="muted mono">on_success</Text>
-                        <div className="field-control">
-                          <Select
-                            value={selectedNode.data.onSuccess || undefined}
-                            disabled={isReadOnly}
-                            allowClear
-                            options={nodeIdOptions}
-                            placeholder="Select node"
-                            title="Transition node when route=on_success."
-                            onChange={(value) => updateSelectedNode({ onSuccess: value || '' })}
-                          />
-                        </div>
-                      </div>
-                      <div className="transition-block">
-                        <Text className="muted mono">on_rework</Text>
-                        <div className="field-control">
-                          <Select
-                            value={(selectedNode.data.onRework || DEFAULT_REWORK).transition || undefined}
-                            disabled={isReadOnly}
-                            allowClear
-                            options={nodeIdOptions}
-                            placeholder="Select node"
-                            title="Transition node when route=on_rework."
-                            onChange={(value) => {
-                              const current = selectedNode.data.onRework || DEFAULT_REWORK;
-                              updateSelectedNode({
-                                onRework: {
-                                  ...current,
-                                  transition: value || '',
-                                },
-                              });
-                            }}
-                          />
-                        </div>
-                        <div className="field-control" style={{ marginTop: 8 }}>
-                          <InputNumber
-                            min={1}
-                            precision={0}
-                            value={(selectedNode.data.onRework || DEFAULT_REWORK).maxLoopCount ?? null}
-                            disabled={isReadOnly}
-                            style={{ width: '100%' }}
-                            placeholder="max_loop_count (optional)"
-                            onChange={(value) => {
-                              const normalized = Number.isInteger(value) && value > 0 ? value : null;
-                              const current = selectedNode.data.onRework || DEFAULT_REWORK;
-                              updateSelectedNode({
-                                onRework: {
-                                  ...current,
-                                  maxLoopCount: normalized,
-                                },
-                              });
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <Text type="secondary">Additional dynamic routes can be configured in the Dynamic handlers section.</Text>
-                    </>
-                  )}
                 </>
               )}
               {selectedNodeKind === 'ai' && aiRoutingType === 'dynamic' && (
                 <div className="transition-block">
                   <Text className="muted">Dynamic handlers</Text>
                   <Text type="secondary" style={{ display: 'block', marginTop: 4, marginBottom: 8 }}>
-                    Add custom `on_*` handlers used by route from step-summary.
+                    Configure `on_*` handlers used by route from step-summary.
                   </Text>
                   <div className="context-list">
                     {dynamicAiHandlers.map((handler, index) => {
                       const normalizedName = normalizeCustomHandlerName(handler?.name);
-                      const isReserved = AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
+                      const isSystemHandler = !!handler?.systemKey;
+                      const isReserved = !isSystemHandler && AI_CUSTOM_HANDLER_RESERVED_NAMES.has(normalizedName);
+                      const showSessionPolicy = normalizedName === 'on_rework'
+                        || (!isSystemHandler && isAiTargetNode(handler?.transition));
                       return (
-                        <div key={`custom-handler-${index}`} className="context-row">
+                        <div key={`${handler.systemKey || 'custom'}-${handler.customIndex ?? index}`} className="context-row">
                           <div className="context-row-header">
                             <Text className="muted">Handler #{index + 1}</Text>
                             <Button
@@ -877,21 +876,21 @@ export function NodeEditPanel({ editor }) {
                               danger
                               className="artifact-delete-btn"
                               icon={<DeleteOutlined />}
-                              disabled={isReadOnly}
-                              onClick={() => removeSelectedNodeListItem('customHandlers', index)}
+                              disabled={isReadOnly || isSystemHandler}
+                              onClick={() => removeSelectedNodeListItem('customHandlers', handler.customIndex)}
                             />
                           </div>
                           <div className="context-row-fields">
                             <Input
                               value={handler?.name || ''}
-                              disabled={isReadOnly}
-                              placeholder="on_rework"
-                              title="Custom route name, e.g. on_rework"
+                              disabled={isReadOnly || isSystemHandler}
+                              placeholder="on_route"
+                              title={isSystemHandler ? `${handler.name} dynamic route name.` : 'Custom route name, e.g. on_review'}
                               status={isReserved ? 'error' : ''}
-                              onChange={(event) => upsertAiCustomHandler(index, { name: event.target.value })}
+                              onChange={(event) => upsertAiDynamicHandler(handler, { name: event.target.value })}
                               onBlur={(event) => {
                                 const value = normalizeCustomHandlerName(event.target.value);
-                                upsertAiCustomHandler(index, { name: value });
+                                upsertAiDynamicHandler(handler, { name: value });
                               }}
                             />
                             {isReserved && (
@@ -903,7 +902,7 @@ export function NodeEditPanel({ editor }) {
                               allowClear
                               options={nodeIdOptions}
                               placeholder="Select transition target"
-                              onChange={(value) => upsertAiCustomHandler(index, { transition: value || '' })}
+                              onChange={(value) => upsertAiDynamicHandler(handler, { transition: value || '' })}
                             />
                             <InputNumber
                               min={1}
@@ -915,17 +914,17 @@ export function NodeEditPanel({ editor }) {
                               placeholder="max_loop_count (optional)"
                               onChange={(value) => {
                                 const normalized = Number.isInteger(value) && value > 0 ? value : null;
-                                upsertAiCustomHandler(index, { maxLoopCount: normalized });
+                                upsertAiDynamicHandler(handler, { maxLoopCount: normalized });
                               }}
                             />
-                            {isAiTargetNode(handler?.transition) && (
+                            {showSessionPolicy && (
                               <Select
                                 value={handler?.sessionPolicy || undefined}
                                 disabled={isReadOnly}
                                 allowClear
                                 options={SESSION_POLICY_OPTIONS}
                                 placeholder="session_policy (optional)"
-                                onChange={(value) => upsertAiCustomHandler(index, { sessionPolicy: value || '' })}
+                                onChange={(value) => upsertAiDynamicHandler(handler, { sessionPolicy: value || '' })}
                               />
                             )}
                           </div>
