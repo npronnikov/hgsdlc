@@ -10,6 +10,8 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public interface AcpRuntimePort {
@@ -35,8 +37,16 @@ public interface AcpRuntimePort {
             AcpSessionOperation sessionOperation,
             String sessionId,
             String resumeStrategy,
-            String sessionLookup
+            String sessionLookup,
+            List<String> additionalCliArgs,
+            Map<String, String> environment,
+            String mcpConfigFingerprint
     ) {
+        public NodeTurnRequest {
+            additionalCliArgs = additionalCliArgs == null ? List.of() : List.copyOf(additionalCliArgs);
+            environment = environment == null ? Map.of() : Map.copyOf(environment);
+            mcpConfigFingerprint = mcpConfigFingerprint == null ? "" : mcpConfigFingerprint;
+        }
     }
 
     record AskTurnRequest(

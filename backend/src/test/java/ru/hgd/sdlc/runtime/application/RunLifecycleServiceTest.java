@@ -1608,6 +1608,10 @@ class RunLifecycleServiceTest {
         }
 
         @Override
+        public void flush() {
+        }
+
+        @Override
         public void deleteById(UUID id) {
         }
     }

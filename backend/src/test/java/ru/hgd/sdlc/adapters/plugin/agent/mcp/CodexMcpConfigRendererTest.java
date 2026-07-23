@@ -67,7 +67,7 @@ class CodexMcpConfigRendererTest {
 
         String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
         Assertions.assertTrue(toml.contains("[mcp_servers.github.env]"));
-        Assertions.assertTrue(toml.contains("\"GITHUB_TOKEN\" = \"${GITHUB_TOKEN}\""));
+        Assertions.assertFalse(toml.contains("GITHUB_TOKEN"));
         Assertions.assertTrue(toml.contains("\"MODE\" = \"readonly\""));
     }
 

@@ -94,9 +94,7 @@ public class McpSettingsService {
     public McpServerSettingRecord update(UUID id, UpdateMcpServerSettingCommand command, User actor) {
         McpServerSettingEntity entity = repository.findById(id)
                 .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
-        if (command.resourceVersion() == null || !command.resourceVersion().equals(entity.getResourceVersion())) {
-            throw new ConflictException("resource_version mismatch");
-        }
+        requireResourceVersion(command.resourceVersion(), entity);
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
         validator.validate(canonicalName, command.transport(), command.config());
         repository.findByCanonicalName(canonicalName)
@@ -113,24 +111,37 @@ public class McpSettingsService {
         entity.setRequiredEnvJson(writeJson(requiredEnvExtractor.extract(command.transport(), command.config())));
         entity.setUpdatedBy(actorName(actor));
         entity.setUpdatedAt(Instant.now(clock));
-        return toRecord(repository.save(entity));
+        McpServerSettingEntity saved = repository.save(entity);
+        repository.flush();
+        return toRecord(saved);
     }
 
     @Transactional
-    public McpServerSettingRecord setEnabled(UUID id, boolean enabled, User actor) {
+    public McpServerSettingRecord setEnabled(UUID id, boolean enabled, Long resourceVersion, User actor) {
         McpServerSettingEntity entity = repository.findById(id)
                 .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
+        requireResourceVersion(resourceVersion, entity);
         entity.setEnabled(enabled);
         entity.setUpdatedBy(actorName(actor));
         entity.setUpdatedAt(Instant.now(clock));
-        return toRecord(repository.save(entity));
+        McpServerSettingEntity saved = repository.save(entity);
+        repository.flush();
+        return toRecord(saved);
     }
 
     @Transactional
-    public void delete(UUID id) {
-        repository.findById(id)
+    public void delete(UUID id, Long resourceVersion) {
+        McpServerSettingEntity entity = repository.findById(id)
                 .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
+        requireResourceVersion(resourceVersion, entity);
         repository.deleteById(id);
+        repository.flush();
+    }
+
+    private void requireResourceVersion(Long expected, McpServerSettingEntity entity) {
+        if (expected == null || !expected.equals(entity.getResourceVersion())) {
+            throw new ConflictException("resource_version mismatch");
+        }
     }
 
     private McpServerSettingRecord toRecord(McpServerSettingEntity entity) {

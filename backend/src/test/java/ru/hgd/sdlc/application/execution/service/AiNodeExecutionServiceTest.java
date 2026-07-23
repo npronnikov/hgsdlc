@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedExcepti
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.CodingAgentException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
+import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -36,6 +37,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 class AiNodeExecutionServiceTest {
@@ -79,6 +81,13 @@ class AiNodeExecutionServiceTest {
         runWorkspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
         mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
         Mockito.when(codingAgentPort.codingAgent()).thenReturn("codex");
+        Mockito.when(mcpWorkspaceMaterializer.materialize(
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any(),
+                Mockito.any()
+        )).thenReturn(new RenderedMcpConfig(Map.of(), List.of(), Map.of()));
 
         service = new AiNodeExecutionService(
                 instructionTemplateRenderer,

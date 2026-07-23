@@ -43,7 +43,13 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
-        AcpRunProcess process = processManager.ensureRunProcess(request.run(), request.codingAgent());
+        AcpRunProcess process = processManager.ensureRunProcess(
+                request.run(),
+                request.codingAgent(),
+                request.additionalCliArgs(),
+                request.environment(),
+                request.mcpConfigFingerprint()
+        );
         AcpClientSideConnection connection = process.connection();
         AcpClientSideConnection.SessionResult session = request.sessionOperation() == AcpSessionOperation.LOAD_SESSION
                 ? connection.loadSession(request.runWorkspaceRoot(), request.sessionId())

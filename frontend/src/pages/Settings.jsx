@@ -6,7 +6,7 @@ import Editor from '@monaco-editor/react';
 import HeaderActionsPortal from '../components/HeaderActionsPortal.jsx';
 import { apiRequest } from '../api/request.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { canEditSettings } from '../auth/roleModel.js';
+import { canEditSettings, canManageMcpSettings } from '../auth/roleModel.js';
 import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { configureMonacoThemes, getMonacoThemeName } from '../utils/monacoTheme.js';
 
@@ -194,7 +194,7 @@ function McpServersSection({ readOnly, monacoTheme }) {
     try {
       const saved = await apiRequest(`/settings/mcp-servers/${server.id}/enabled`, {
         method: 'PATCH',
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({ enabled, resource_version: server.resource_version }),
       });
       setServers((current) => current.map((item) => (item.id === saved.id ? saved : item)));
     } catch (err) {
@@ -210,7 +210,7 @@ function McpServersSection({ readOnly, monacoTheme }) {
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          await apiRequest(`/settings/mcp-servers/${server.id}`, { method: 'DELETE' });
+          await apiRequest(`/settings/mcp-servers/${server.id}?resource_version=${encodeURIComponent(server.resource_version)}`, { method: 'DELETE' });
           setServers((current) => current.filter((item) => item.id !== server.id));
           message.success('MCP server deleted');
         } catch (err) {
@@ -295,7 +295,7 @@ function McpServersSection({ readOnly, monacoTheme }) {
                 name="canonical_name"
                 rules={[
                   { required: true, message: 'Enter canonical name' },
-                  { pattern: /^[a-z0-9][a-z0-9_-]*[a-z0-9]$/, message: 'Use lowercase letters, digits, "-" or "_"' },
+                  { pattern: /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/, message: 'Use lowercase letters, digits, "-" or "_"' },
                 ]}
               >
                 <Input placeholder="github" />
@@ -1135,6 +1135,7 @@ export default function Settings() {
   const [acpStatus, setAcpStatus] = useState(null);
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
+  const isReadOnlyMcpSettings = !canManageMcpSettings(user);
   const selectedProviderType = Form.useWatch('scm_provider', providerForm);
   const selectedProviderTypeOption = scmProviderOptions.find((option) => option.value === selectedProviderType);
 
@@ -1743,7 +1744,7 @@ export default function Settings() {
           )}
 
           {!isFormSection && !loading && activeSection === 'MCP Servers' && (
-            <McpServersSection readOnly={isReadOnlySettings} monacoTheme={monacoTheme} />
+            <McpServersSection readOnly={isReadOnlyMcpSettings} monacoTheme={monacoTheme} />
           )}
 
           {!isFormSection && !loading && activeSection !== 'API Keys Settings' && activeSection !== 'System Cleanup' && activeSection !== 'Webhooks Settings' && activeSection !== 'MCP Servers' && (

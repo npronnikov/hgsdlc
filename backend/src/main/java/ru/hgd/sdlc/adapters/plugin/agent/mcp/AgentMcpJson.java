@@ -51,9 +51,6 @@ final class AgentMcpJson {
 
     static ObjectNode stdioEnv(ObjectMapper objectMapper, McpRunSnapshot.Setting setting) {
         ObjectNode env = objectMapper.createObjectNode();
-        for (String name : setting.requiredEnv()) {
-            env.put(name, "${" + name + "}");
-        }
         if (setting.config().has("env") && setting.config().get("env").isObject()) {
             setting.config().get("env").fields().forEachRemaining(entry -> env.set(entry.getKey(), entry.getValue()));
         }

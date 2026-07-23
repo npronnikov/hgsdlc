@@ -76,6 +76,10 @@ export function canEditSettings(user) {
   return isPlatformOperator(user);
 }
 
+export function canManageMcpSettings(user) {
+  return isAdmin(user);
+}
+
 export function canEditProjectSettings(user) {
   return isPlatformOperator(user) || isTeamMember(user);
 }

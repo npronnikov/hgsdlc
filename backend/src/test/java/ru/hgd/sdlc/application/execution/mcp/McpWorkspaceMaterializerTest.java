@@ -98,6 +98,13 @@ class McpWorkspaceMaterializerTest {
                 objectMapper,
                 List.of(new QwenMcpConfigRenderer())
         );
+        Files.createDirectories(runWorkspaceRoot.resolve(".qwen"));
+        Files.writeString(runWorkspaceRoot.resolve(".qwen/settings.json"), """
+                {
+                  "model": "qwen3-coder",
+                  "permissions": { "defaultMode": "acceptEdits" }
+                }
+                """);
 
         materializer.materialize(
                 run,
@@ -109,6 +116,44 @@ class McpWorkspaceMaterializerTest {
 
         Assertions.assertTrue(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
         Assertions.assertFalse(Files.exists(projectRoot.resolve(".qwen/settings.json")));
+        String settingsJson = Files.readString(runWorkspaceRoot.resolve(".qwen/settings.json"));
+        Assertions.assertTrue(settingsJson.contains("\"model\":\"qwen3-coder\""));
+        Assertions.assertTrue(settingsJson.contains("\"permissions\""));
+        Assertions.assertTrue(settingsJson.contains("\"mcpServers\""));
+    }
+
+    @Test
+    void materializedConfigIncludesRequiredLaunchEnvironment() throws Exception {
+        McpRunSnapshot snapshot = new McpRunSnapshot(
+                1,
+                Instant.parse("2026-07-21T00:00:00Z"),
+                Map.of("github", new McpRunSnapshot.Setting(
+                        McpTransport.STDIO,
+                        objectMapper.readTree("{\"command\":\"npx\",\"env_vars\":[\"GITHUB_TOKEN\"]}"),
+                        List.of("GITHUB_TOKEN")
+                )),
+                Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(List.of("github"), List.of("github"), List.of())),
+                List.of()
+        );
+        RunEntity run = RunEntity.builder()
+                .environmentJson("{\"GITHUB_TOKEN\":\"secret\"}")
+                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
+                .build();
+        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
+                objectMapper,
+                List.of(new QwenMcpConfigRenderer())
+        );
+
+        RenderedMcpConfig rendered = materializer.materialize(
+                run,
+                FlowModel.builder().codingAgent("qwen").build(),
+                NodeModel.builder().id("ai-with-mcp").type("ai").build(),
+                tempDir,
+                tempDir
+        );
+
+        Assertions.assertEquals(Map.of("GITHUB_TOKEN", "secret"), rendered.environment());
+        Assertions.assertFalse(rendered.fingerprint().isBlank());
     }
 
     @Test

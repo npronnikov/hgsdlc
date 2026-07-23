@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
+import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -179,9 +180,9 @@ public class AiNodeExecutionService {
         Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         materializeWorkspaceSettings(run, workingRoot);
-        if (mcpWorkspaceMaterializer != null) {
-            mcpWorkspaceMaterializer.materialize(run, flowModel, node, projectRoot, workingRoot);
-        }
+        RenderedMcpConfig mcpConfig = mcpWorkspaceMaterializer == null
+                ? new RenderedMcpConfig(Map.of(), List.of(), Map.of())
+                : mcpWorkspaceMaterializer.materialize(run, flowModel, node, projectRoot, workingRoot);
         try {
             agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
                     run,
@@ -254,7 +255,10 @@ public class AiNodeExecutionService {
                     agentSessionSelection.operation(),
                     agentSessionSelection.sessionId(),
                     agentSessionSelection.resumeStrategy(),
-                    agentSessionSelection.sessionLookup()
+                    agentSessionSelection.sessionLookup(),
+                    mcpConfig.additionalCliArgs(),
+                    mcpConfig.environment(),
+                    mcpConfig.fingerprint()
             ));
         } catch (AcpProcessLimitReachedException ex) {
             throw new CapacityUnavailableException(ex.getMessage(), ex.getDetails());

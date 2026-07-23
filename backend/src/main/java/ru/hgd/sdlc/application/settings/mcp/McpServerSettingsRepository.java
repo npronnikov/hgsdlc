@@ -15,5 +15,7 @@ public interface McpServerSettingsRepository {
 
     McpServerSettingEntity save(McpServerSettingEntity entity);
 
+    void flush();
+
     void deleteById(UUID id);
 }

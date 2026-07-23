@@ -37,6 +37,11 @@ public class McpServerSettingsRepositoryImpl implements McpServerSettingsReposit
     }
 
     @Override
+    public void flush() {
+        repository.flush();
+    }
+
+    @Override
     public void deleteById(UUID id) {
         repository.deleteById(id);
     }

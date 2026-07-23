@@ -200,14 +200,18 @@ public class SettingsController {
         if (request == null || request.enabled() == null) {
             throw new ValidationException("enabled is required");
         }
-        return McpServerSettingResponse.from(mcpSettingsService.setEnabled(id, request.enabled(), user));
+        return McpServerSettingResponse.from(mcpSettingsService.setEnabled(id, request.enabled(), request.resourceVersion(), user));
     }
 
     @DeleteMapping("/mcp-servers/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteMcpServer(@PathVariable UUID id, @AuthenticationPrincipal User user) {
+    public void deleteMcpServer(
+            @PathVariable UUID id,
+            @RequestParam("resource_version") Long resourceVersion,
+            @AuthenticationPrincipal User user
+    ) {
         authorizationService.requireMcpSettingsEdit(user);
-        mcpSettingsService.delete(id);
+        mcpSettingsService.delete(id, resourceVersion);
     }
 
     @PutMapping("/catalog/repair")
@@ -510,7 +514,8 @@ public class SettingsController {
     ) {}
 
     public record McpServerEnabledRequest(
-            @JsonProperty("enabled") Boolean enabled
+            @JsonProperty("enabled") Boolean enabled,
+            @JsonProperty("resource_version") Long resourceVersion
     ) {}
 
     public record McpServerSettingResponse(

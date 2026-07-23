@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 @Component
 public class McpSettingsValidator {
-    private static final Pattern CANONICAL_NAME = Pattern.compile("[a-z0-9][a-z0-9._-]*");
+    private static final Pattern CANONICAL_NAME = Pattern.compile("[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Set<String> STDIO_FIELDS = Set.of("command", "args", "cwd", "env_vars", "env");
     private static final Set<String> HTTP_FIELDS = Set.of("url", "bearer_token_env_var", "static_headers", "env_headers");
@@ -45,7 +45,7 @@ public class McpSettingsValidator {
     private void validateCanonicalName(String canonicalName) {
         String normalized = canonicalName == null ? "" : canonicalName.trim().toLowerCase();
         if (!CANONICAL_NAME.matcher(normalized).matches()) {
-            throw new ValidationException("canonical_name must match [a-z0-9][a-z0-9._-]*");
+            throw new ValidationException("canonical_name must use lowercase letters, digits, '-' or '_'");
         }
     }
 
@@ -133,12 +133,12 @@ public class McpSettingsValidator {
             throw new ValidationException("cwd must be a string");
         }
         String value = cwd.asText().trim();
-        if (value.contains("${") && !value.startsWith("${PROJECT_ROOT}")) {
-            throw new ValidationException("cwd supports only ${PROJECT_ROOT} placeholder");
+        if (!value.startsWith("${PROJECT_ROOT}")) {
+            throw new ValidationException("cwd must be inside ${PROJECT_ROOT}");
         }
         String resolved = value.replace("${PROJECT_ROOT}", "/project");
         Path normalized = Path.of(resolved).normalize();
-        if (normalized.toString().contains("..")) {
+        if (!normalized.startsWith(Path.of("/project"))) {
             throw new ValidationException("cwd must not traverse outside project root");
         }
     }

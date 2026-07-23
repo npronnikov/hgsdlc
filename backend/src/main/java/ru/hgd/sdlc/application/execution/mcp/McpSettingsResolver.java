@@ -30,12 +30,17 @@ public class McpSettingsResolver {
         Map<String, ResolvedSetting> disabled = new LinkedHashMap<>();
         for (McpServerSettingEntity entity : repository.findAll()) {
             String canonicalName = normalize(entity.getCanonicalName());
-            ResolvedSetting setting = new ResolvedSetting(
-                    canonicalName,
-                    entity.getTransport(),
-                    readJson(entity.getConfigJson()),
-                    readStringList(entity.getRequiredEnvJson())
-            );
+            ResolvedSetting setting;
+            try {
+                setting = new ResolvedSetting(
+                        canonicalName,
+                        entity.getTransport(),
+                        readJson(entity.getConfigJson()),
+                        readStringList(entity.getRequiredEnvJson())
+                );
+            } catch (ValidationException ex) {
+                continue;
+            }
             if (entity.isEnabled()) {
                 enabled.put(canonicalName, setting);
             } else {

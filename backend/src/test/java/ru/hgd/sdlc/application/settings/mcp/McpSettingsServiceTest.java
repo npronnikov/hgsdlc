@@ -119,6 +119,10 @@ class McpSettingsServiceTest {
         }
 
         @Override
+        public void flush() {
+        }
+
+        @Override
         public void deleteById(UUID id) {
             saved.remove(id);
         }
