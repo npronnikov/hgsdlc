@@ -6,8 +6,12 @@ import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Instant;
 import java.util.List;
@@ -86,17 +90,67 @@ class RuntimeRestMapperTest {
         Assertions.assertEquals(1234L, response.acpProcessPid());
     }
 
+    @Test
+    void createRunResponseIncludesMcpWarnings() {
+        RunEntity run = baseRun();
+        run.setMcpSnapshotJson("""
+                {"warnings":[{"node_id":"implement","mcp_ref":"github","code":"MCP_REF_NOT_FOUND","message":"missing"}]}
+                """);
+
+        RuntimeController.RunCreateResponse response = mapper.toRunCreateResponse(run);
+
+        Assertions.assertEquals("MCP_REF_NOT_FOUND", ((List<?>) response.warnings()).stream()
+                .map(item -> (Map<?, ?>) item)
+                .findFirst()
+                .orElseThrow()
+                .get("code"));
+    }
+
+    @Test
+    void runResponseIncludesMcpWarnings() {
+        RunEntity run = baseRun();
+        run.setMcpSnapshotJson("""
+                {"warnings":[{"node_id":"implement","mcp_ref":"github","code":"MCP_REF_DISABLED","message":"disabled"}]}
+                """);
+
+        RuntimeController.RunResponse response = mapper.toRunResponse(run, null, null, null, List.of(), false);
+
+        Assertions.assertEquals("MCP_REF_DISABLED", ((List<?>) response.mcpWarnings()).stream()
+                .map(item -> (Map<?, ?>) item)
+                .findFirst()
+                .orElseThrow()
+                .get("code"));
+    }
+
     private RunEntity runWithAcpProcessMetadata() {
         return RunEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(UUID.randomUUID())
                 .flowCanonicalName("flow@1.0")
-                .status(ru.hgd.sdlc.domain.execution.RunStatus.RUNNING)
+                .status(RunStatus.RUNNING)
                 .acpProcessStatus(AcpProcessStatus.ACTIVE)
                 .acpProcessStartedAt(Instant.parse("2026-07-16T00:00:00Z"))
                 .acpProcessLastSeenAt(Instant.parse("2026-07-16T00:00:10Z"))
                 .acpProcessCommand("qwen --acp")
                 .acpProcessPid(1234L)
+                .build();
+    }
+
+    private RunEntity baseRun() {
+        return RunEntity.builder()
+                .id(UUID.randomUUID())
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .workBranch("codex/work")
+                .flowCanonicalName("flow@1.0")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .publishMode(RunPublishMode.LOCAL)
+                .publishStatus(RunPublishStatus.SKIPPED)
+                .status(RunStatus.CREATED)
+                .currentNodeId("implement")
+                .featureRequest("Do work")
+                .createdAt(Instant.parse("2026-07-21T00:00:00Z"))
+                .debugMode(false)
                 .build();
     }
 }

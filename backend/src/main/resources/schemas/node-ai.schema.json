@@ -32,6 +32,10 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "mcp_refs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "response_schema": { "type": "object" },
     "produced_artifacts": {
       "type": "array",

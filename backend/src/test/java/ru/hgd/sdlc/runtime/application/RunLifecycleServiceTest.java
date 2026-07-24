@@ -10,6 +10,9 @@ import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
+import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
+import ru.hgd.sdlc.application.execution.mcp.McpSettingsResolver;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -37,6 +40,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
+import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
@@ -58,6 +62,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -116,7 +121,7 @@ class RunLifecycleServiceTest {
         createRunValidator = Mockito.mock(CreateRunValidator.class);
         revisitWorkspaceService = Mockito.mock(RevisitWorkspaceService.class);
         authorizationService = Mockito.mock(AuthorizationService.class);
-        objectMapper = new ObjectMapper();
+        objectMapper = new ObjectMapper().findAndRegisterModules();
         jsonPayloads = new JsonPayloads(objectMapper);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         workspaceFs = Mockito.mock(WorkspaceFs.class);
@@ -532,6 +537,54 @@ class RunLifecycleServiceTest {
                         && saved.stream().anyMatch(repo -> "frontend".equals(repo.getAlias())
                                 && "develop".equals(repo.getTargetBranch()))
         ));
+    }
+
+    @Test
+    void createRunReturnsMcpWarningWhenReferencedServerMissing() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
+        ));
+        FlowModel flowModel = FlowModel.builder()
+                .id("my-flow")
+                .startNodeId("draft")
+                .nodes(List.of(
+                        NodeModel.builder()
+                                .id("draft")
+                                .nodeKind("ai")
+                                .instruction("Implement")
+                                .mcpRefs(List.of("github"))
+                                .build(),
+                        NodeModel.builder().id("done").nodeKind("terminal").build()
+                ))
+                .build();
+        Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
+        CreateRunCommand command = new CreateRunCommand(
+                projectId,
+                null,
+                "my-flow@1.0",
+                "Implement feature",
+                "run_console",
+                "isolated_attempt_sessions",
+                "local",
+                null,
+                null,
+                null,
+                Map.of(),
+                List.of(),
+                false,
+                null,
+                null,
+                List.of("main"),
+                Map.of(),
+                Map.of()
+        );
+
+        RunEntity run = serviceWithMcp(new EmptyMcpRepository()).createRun(command, null);
+
+        McpRunSnapshot snapshot = objectMapper.readValue(run.getMcpSnapshotJson(), McpRunSnapshot.class);
+        Assertions.assertEquals("MCP_REF_NOT_FOUND", snapshot.warnings().getFirst().code());
+        Assertions.assertEquals("github", snapshot.warnings().getFirst().mcpRef());
     }
 
     @Test
@@ -1064,6 +1117,12 @@ class RunLifecycleServiceTest {
                 .id(invocation.getArgument(0))
                 .status(RunStatus.CREATED)
                 .build());
+        Mockito.when(runStateTxService.updateMcpSnapshot(Mockito.any(), Mockito.anyString()))
+                .thenAnswer(invocation -> RunEntity.builder()
+                        .id(invocation.getArgument(0))
+                        .status(RunStatus.CREATED)
+                        .mcpSnapshotJson(invocation.getArgument(1))
+                        .build());
     }
 
     private ProjectRepositoryEntity projectRepository(
@@ -1491,5 +1550,69 @@ class RunLifecycleServiceTest {
         Assertions.assertEquals(RunStatus.RUNNING, result.getStatus());
         Mockito.verify(runStateTxService).resetCrashedRunForRecovery(runId, "dev");
         Mockito.verifyNoInteractions(runStepService);
+    }
+
+    private RunLifecycleService serviceWithMcp(McpServerSettingsRepository mcpRepository) {
+        return new RunLifecycleService(
+                runRepository,
+                nodeExecutionRepository,
+                flowVersionRepository,
+                runStateTxService,
+                auditTxService,
+                runStepService,
+                flowYamlParser,
+                settingsService,
+                catalogContentResolver,
+                clockPort,
+                identityPort,
+                runPublishService,
+                jsonPayloads,
+                runWorkspacePaths,
+                workspaceFs,
+                new FlowSnapshotPathNormalizer(),
+                createRunValidator,
+                Mockito.mock(RunWorkspaceBootstrap.class),
+                revisitWorkspaceService,
+                projectRepository,
+                new AiInstructionEnvVarScanner(),
+                Mockito.mock(HookDispatchService.class),
+                authorizationService,
+                runRepositorySelectionService,
+                multirepoFlowPathService,
+                runRepositoryRepository,
+                acpProcessLifecyclePort,
+                Mockito.mock(ScmProviderUsageService.class),
+                new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper)
+        );
+    }
+
+    private static final class EmptyMcpRepository implements McpServerSettingsRepository {
+        @Override
+        public List<McpServerSettingEntity> findAll() {
+            return List.of();
+        }
+
+        @Override
+        public Optional<McpServerSettingEntity> findById(UUID id) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<McpServerSettingEntity> findByCanonicalName(String canonicalName) {
+            return Optional.empty();
+        }
+
+        @Override
+        public McpServerSettingEntity save(McpServerSettingEntity entity) {
+            return entity;
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void deleteById(UUID id) {
+        }
     }
 }

@@ -424,6 +424,34 @@ class FlowYamlParserTest {
     }
 
     @Test
+    void aiNodePreservesMcpRefs() {
+        FlowModel model = parser.parse("""
+                id: mcp-flow
+                version: "1.0"
+                canonical_name: mcp-flow
+                title: MCP Flow
+                start_node_id: implement
+                failure_node_id: done
+                coding_agent: codex
+                nodes:
+                  - id: implement
+                    title: Implement
+                    type: ai
+                    routing_type: static
+                    execution_context: []
+                    mcp_refs:
+                      - gitverse
+                      - architecture-docs
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                """);
+
+        Assertions.assertEquals(List.of("gitverse", "architecture-docs"), model.getNodes().getFirst().getMcpRefs());
+    }
+
+    @Test
     void bmadQuickDevReviewLoopUsesDynamicRouting() throws IOException {
         Path workspaceRoot = Path.of("").toAbsolutePath().getParent();
         String yaml = Files.readString(workspaceRoot.resolve(

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -11,6 +12,10 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
+import ru.hgd.sdlc.application.settings.mcp.McpServerSettingRecord;
+import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
+import ru.hgd.sdlc.application.settings.mcp.UpdateMcpServerSettingCommand;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsQueryUseCase;
@@ -20,6 +25,7 @@ import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
@@ -42,6 +48,7 @@ public class SettingsController {
     private final AuthorizationService authorizationService;
     private final ProjectRepository projectRepository;
     private final ScmProviderConfigService scmProviderConfigService;
+    private final McpSettingsService mcpSettingsService;
 
     public SettingsController(
             SettingsQueryUseCase settingsQueryUseCase,
@@ -52,7 +59,8 @@ public class SettingsController {
             ApiKeyQueryUseCase apiKeyQueryUseCase,
             AuthorizationService authorizationService,
             ProjectRepository projectRepository,
-            ScmProviderConfigService scmProviderConfigService
+            ScmProviderConfigService scmProviderConfigService,
+            McpSettingsService mcpSettingsService
     ) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
@@ -63,6 +71,7 @@ public class SettingsController {
         this.authorizationService = authorizationService;
         this.projectRepository = projectRepository;
         this.scmProviderConfigService = scmProviderConfigService;
+        this.mcpSettingsService = mcpSettingsService;
     }
 
     @GetMapping("/runtime")
@@ -132,6 +141,77 @@ public class SettingsController {
                 mapper.toUpdateCatalogSettingsCommand(request, user == null ? "system" : user.getUsername())
         );
         return ResponseEntity.status(HttpStatus.OK).body(mapper.toRuntimeSettingsResponse(updated));
+    }
+
+    @GetMapping("/mcp-servers")
+    public List<McpServerSettingResponse> listMcpServers(@AuthenticationPrincipal User user) {
+        authorizationService.requireSettingsView(user);
+        return mcpSettingsService.list().stream()
+                .map(McpServerSettingResponse::from)
+                .toList();
+    }
+
+    @PostMapping("/mcp-servers")
+    public ResponseEntity<McpServerSettingResponse> createMcpServer(
+            @RequestBody McpServerSettingRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireMcpSettingsEdit(user);
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        McpServerSettingRecord created = mcpSettingsService.create(new CreateMcpServerSettingCommand(
+                request.canonicalName(),
+                request.description(),
+                request.enabled() == null || request.enabled(),
+                request.transport(),
+                request.config()
+        ), user);
+        return ResponseEntity.status(HttpStatus.CREATED).body(McpServerSettingResponse.from(created));
+    }
+
+    @PutMapping("/mcp-servers/{id}")
+    public McpServerSettingResponse updateMcpServer(
+            @PathVariable UUID id,
+            @RequestBody McpServerSettingRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireMcpSettingsEdit(user);
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        return McpServerSettingResponse.from(mcpSettingsService.update(id, new UpdateMcpServerSettingCommand(
+                request.canonicalName(),
+                request.description(),
+                request.enabled() == null || request.enabled(),
+                request.transport(),
+                request.config(),
+                request.resourceVersion()
+        ), user));
+    }
+
+    @PatchMapping("/mcp-servers/{id}/enabled")
+    public McpServerSettingResponse setMcpServerEnabled(
+            @PathVariable UUID id,
+            @RequestBody McpServerEnabledRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireMcpSettingsEdit(user);
+        if (request == null || request.enabled() == null) {
+            throw new ValidationException("enabled is required");
+        }
+        return McpServerSettingResponse.from(mcpSettingsService.setEnabled(id, request.enabled(), request.resourceVersion(), user));
+    }
+
+    @DeleteMapping("/mcp-servers/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteMcpServer(
+            @PathVariable UUID id,
+            @RequestParam("resource_version") Long resourceVersion,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireMcpSettingsEdit(user);
+        mcpSettingsService.delete(id, resourceVersion);
     }
 
     @PutMapping("/catalog/repair")
@@ -420,6 +500,52 @@ public class SettingsController {
                     result.createdAt(),
                     result.updatedAt(),
                     result.resourceVersion()
+            );
+        }
+    }
+
+    public record McpServerSettingRequest(
+            @JsonProperty("canonical_name") String canonicalName,
+            @JsonProperty("description") String description,
+            @JsonProperty("enabled") Boolean enabled,
+            @JsonProperty("transport") McpTransport transport,
+            @JsonProperty("config") JsonNode config,
+            @JsonProperty("resource_version") Long resourceVersion
+    ) {}
+
+    public record McpServerEnabledRequest(
+            @JsonProperty("enabled") Boolean enabled,
+            @JsonProperty("resource_version") Long resourceVersion
+    ) {}
+
+    public record McpServerSettingResponse(
+            @JsonProperty("id") UUID id,
+            @JsonProperty("canonical_name") String canonicalName,
+            @JsonProperty("description") String description,
+            @JsonProperty("enabled") boolean enabled,
+            @JsonProperty("transport") McpTransport transport,
+            @JsonProperty("config") JsonNode config,
+            @JsonProperty("required_env") List<String> requiredEnv,
+            @JsonProperty("created_by") String createdBy,
+            @JsonProperty("created_at") Instant createdAt,
+            @JsonProperty("updated_by") String updatedBy,
+            @JsonProperty("updated_at") Instant updatedAt,
+            @JsonProperty("resource_version") long resourceVersion
+    ) {
+        static McpServerSettingResponse from(McpServerSettingRecord record) {
+            return new McpServerSettingResponse(
+                    record.id(),
+                    record.canonicalName(),
+                    record.description(),
+                    record.enabled(),
+                    record.transport(),
+                    record.config(),
+                    record.requiredEnv(),
+                    record.createdBy(),
+                    record.createdAt(),
+                    record.updatedBy(),
+                    record.updatedAt(),
+                    record.resourceVersion()
             );
         }
     }

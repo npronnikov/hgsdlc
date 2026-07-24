@@ -45,6 +45,8 @@ function createEditor(selectedNode = createNode('analyze')) {
     skillsCatalog: [],
     subagentOptions: [],
     subagentsCatalog: [],
+    mcpServerOptions: [],
+    mcpServersCatalog: [],
     monacoTheme: 'vs-dark',
     flowVersion: '',
     versionOptions: [],
@@ -85,6 +87,19 @@ describe('NodeEditPanel tabs', () => {
     expect(within(content).getByText('Model (optional)')).toBeInTheDocument();
     expect(within(content).getByText('Linked skills')).toBeInTheDocument();
     expect(within(content).getByText('Linked subagents')).toBeInTheDocument();
+  });
+
+  it('shows configured MCP servers as AI node mcp_refs options', async () => {
+    const editor = createEditor();
+    editor.mcpServerOptions = [{ value: 'github', label: 'github · STDIO' }];
+    editor.mcpServersCatalog = [{ canonical: 'github', description: 'Repository context' }];
+    render(<NodeEditPanel editor={editor} />);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Runtime' }));
+    const block = screen.getByText('MCP refs').closest('.linked-block');
+    fireEvent.mouseDown(within(block).getByRole('combobox'));
+
+    expect(await screen.findByText('github · STDIO')).toBeInTheDocument();
   });
 
   it('keeps fields mounted while switching and resets to General for another node', async () => {

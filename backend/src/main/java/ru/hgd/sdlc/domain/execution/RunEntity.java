@@ -30,6 +30,9 @@ public class RunEntity {
     @Column(name = "flow_snapshot_json", nullable = false, columnDefinition = "TEXT")
     private String flowSnapshotJson;
 
+    @Column(name = "mcp_snapshot_json", columnDefinition = "TEXT")
+    private String mcpSnapshotJson;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "launch_source", nullable = false, length = 32)
     @Builder.Default

@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import org.springframework.context.ApplicationEventPublisher;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
@@ -16,6 +17,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -25,6 +27,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 class AcpProcessManagerTest {
+    @TempDir
+    Path tempDir;
 
     @Test
     void hasCapacitySuspendsLeastRecentlySeenIdleGateProcessWhenLimitIsReached() throws Exception {
@@ -115,6 +119,66 @@ class AcpProcessManagerTest {
         Mockito.verify(settingsService, Mockito.never()).getRuntimeAgentLaunchCommand(Mockito.anyString());
         Mockito.verifyNoInteractions(runWorkspacePaths);
         Mockito.verify(runRepository).findById(liveRunId);
+    }
+
+    @Test
+    void configureProcessEnvironmentUsesRunScopedCodexHomeForCodex() {
+        AcpProcessManager manager = new AcpProcessManager(
+                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(ExecutionRunRepository.class),
+                new ObjectMapper()
+        );
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).build();
+        ProcessBuilder builder = new ProcessBuilder("true");
+        Path workspaceRoot = Path.of("/tmp/run-root");
+
+        manager.configureProcessEnvironment(builder, run, "codex", workspaceRoot);
+
+        Assertions.assertEquals(runId.toString(), builder.environment().get("HGSDLC_ACP_RUN_ID"));
+        Assertions.assertEquals("/tmp/run-root", builder.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
+        Assertions.assertEquals("/tmp/run-root/.codex-home", builder.environment().get("CODEX_HOME"));
+    }
+
+    @Test
+    void configureProcessEnvironmentCopiesCodexAuthIntoRunScopedCodexHome() throws Exception {
+        AcpProcessManager manager = new AcpProcessManager(
+                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(ExecutionRunRepository.class),
+                new ObjectMapper()
+        );
+        Path sourceHome = tempDir.resolve("source-codex-home");
+        Path workspaceRoot = tempDir.resolve("run-root");
+        Files.createDirectories(sourceHome);
+        Files.writeString(sourceHome.resolve("auth.json"), "{\"mode\":\"test\"}");
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        ProcessBuilder builder = new ProcessBuilder("true");
+        builder.environment().put("CODEX_HOME", sourceHome.toString());
+
+        manager.configureProcessEnvironment(builder, run, "codex", workspaceRoot);
+
+        Path targetAuth = workspaceRoot.resolve(".codex-home/auth.json");
+        Assertions.assertEquals("{\"mode\":\"test\"}", Files.readString(targetAuth));
+        Assertions.assertEquals(workspaceRoot.resolve(".codex-home").toString(), builder.environment().get("CODEX_HOME"));
+    }
+
+    @Test
+    void configureProcessEnvironmentLeavesCodexHomeUntouchedForOtherAgents() {
+        AcpProcessManager manager = new AcpProcessManager(
+                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunWorkspacePaths.class),
+                Mockito.mock(ExecutionRunRepository.class),
+                new ObjectMapper()
+        );
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        ProcessBuilder builder = new ProcessBuilder("true");
+        builder.environment().put("CODEX_HOME", "/Users/example/.codex");
+
+        manager.configureProcessEnvironment(builder, run, "qwen", Path.of("/tmp/run-root"));
+
+        Assertions.assertEquals("/Users/example/.codex", builder.environment().get("CODEX_HOME"));
     }
 
     @Test

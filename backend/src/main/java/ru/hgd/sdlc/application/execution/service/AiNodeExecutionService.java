@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
@@ -18,6 +19,8 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
+import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -71,7 +74,55 @@ public class AiNodeExecutionService {
     private final RevisitOrchestrationService revisitOrchestrationService;
     private final TokenUsageCaptureService tokenUsageCaptureService;
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
+    private final McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
+
+    @Autowired
+    public AiNodeExecutionService(
+            InstructionTemplateRenderer instructionTemplateRenderer,
+            StepContextResolver stepContextResolver,
+            NodeExecutionSupportService nodeExecutionSupportService,
+            NodeExecutionTxService nodeExecutionTxService,
+            AuditTxService auditTxService,
+            ExecutionTraceBuilder executionTraceBuilder,
+            AcpRuntimePort acpRuntimePort,
+            SettingsService settingsService,
+            RunWorkspacePaths runWorkspacePaths,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            ExecutionRunRepository runRepository,
+            JsonPayloads jsonPayloads,
+            ObjectMapper objectMapper,
+            RevisitOrchestrationService revisitOrchestrationService,
+            TokenUsageCaptureService tokenUsageCaptureService,
+            RunWorkspaceBootstrap runWorkspaceBootstrap,
+            McpWorkspaceMaterializer mcpWorkspaceMaterializer,
+            List<CodingAgentPort> codingAgentStrategies
+    ) {
+        this.instructionTemplateRenderer = instructionTemplateRenderer;
+        this.stepContextResolver = stepContextResolver;
+        this.nodeExecutionSupportService = nodeExecutionSupportService;
+        this.nodeExecutionTxService = nodeExecutionTxService;
+        this.auditTxService = auditTxService;
+        this.executionTraceBuilder = executionTraceBuilder;
+        this.acpRuntimePort = acpRuntimePort;
+        this.settingsService = settingsService;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.runRepository = runRepository;
+        this.jsonPayloads = jsonPayloads;
+        this.objectMapper = objectMapper;
+        this.revisitOrchestrationService = revisitOrchestrationService;
+        this.tokenUsageCaptureService = tokenUsageCaptureService;
+        this.runWorkspaceBootstrap = runWorkspaceBootstrap;
+        this.mcpWorkspaceMaterializer = mcpWorkspaceMaterializer;
+        this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
+                : codingAgentStrategies)
+                .stream()
+                .collect(java.util.stream.Collectors.toUnmodifiableMap(
+                        strategy -> TextUtil.normalize(strategy.codingAgent()),
+                        Function.identity(),
+                        (left, right) -> left));
+    }
 
     public AiNodeExecutionService(
             InstructionTemplateRenderer instructionTemplateRenderer,
@@ -92,29 +143,26 @@ public class AiNodeExecutionService {
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             List<CodingAgentPort> codingAgentStrategies
     ) {
-        this.instructionTemplateRenderer = instructionTemplateRenderer;
-        this.stepContextResolver = stepContextResolver;
-        this.nodeExecutionSupportService = nodeExecutionSupportService;
-        this.nodeExecutionTxService = nodeExecutionTxService;
-        this.auditTxService = auditTxService;
-        this.executionTraceBuilder = executionTraceBuilder;
-        this.acpRuntimePort = acpRuntimePort;
-        this.settingsService = settingsService;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.nodeExecutionRepository = nodeExecutionRepository;
-        this.runRepository = runRepository;
-        this.jsonPayloads = jsonPayloads;
-        this.objectMapper = objectMapper;
-        this.revisitOrchestrationService = revisitOrchestrationService;
-        this.tokenUsageCaptureService = tokenUsageCaptureService;
-        this.runWorkspaceBootstrap = runWorkspaceBootstrap;
-        this.codingAgentStrategiesByAgentId = (codingAgentStrategies == null ? List.<CodingAgentPort>of()
-                : codingAgentStrategies)
-                .stream()
-                .collect(java.util.stream.Collectors.toUnmodifiableMap(
-                        strategy -> TextUtil.normalize(strategy.codingAgent()),
-                        Function.identity(),
-                        (left, right) -> left));
+        this(
+                instructionTemplateRenderer,
+                stepContextResolver,
+                nodeExecutionSupportService,
+                nodeExecutionTxService,
+                auditTxService,
+                executionTraceBuilder,
+                acpRuntimePort,
+                settingsService,
+                runWorkspacePaths,
+                nodeExecutionRepository,
+                runRepository,
+                jsonPayloads,
+                objectMapper,
+                revisitOrchestrationService,
+                tokenUsageCaptureService,
+                runWorkspaceBootstrap,
+                null,
+                codingAgentStrategies
+        );
     }
 
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -132,6 +180,9 @@ public class AiNodeExecutionService {
         Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         materializeWorkspaceSettings(run, workingRoot);
+        RenderedMcpConfig mcpConfig = mcpWorkspaceMaterializer == null
+                ? new RenderedMcpConfig(Map.of(), List.of(), Map.of())
+                : mcpWorkspaceMaterializer.materialize(run, flowModel, node, projectRoot, workingRoot);
         try {
             agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
                     run,
@@ -204,7 +255,10 @@ public class AiNodeExecutionService {
                     agentSessionSelection.operation(),
                     agentSessionSelection.sessionId(),
                     agentSessionSelection.resumeStrategy(),
-                    agentSessionSelection.sessionLookup()
+                    agentSessionSelection.sessionLookup(),
+                    mcpConfig.additionalCliArgs(),
+                    mcpConfig.environment(),
+                    mcpConfig.fingerprint()
             ));
         } catch (AcpProcessLimitReachedException ex) {
             throw new CapacityUnavailableException(ex.getMessage(), ex.getDetails());

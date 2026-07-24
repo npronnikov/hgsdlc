@@ -38,6 +38,14 @@ const RUN_CONSOLE_VIEW_PANELS = [
 ];
 const INFO_PANEL_HEIGHT_STORAGE_KEY = "runConsole.infoPanelHeightPx";
 
+function formatMcpWarning(warning) {
+  const node = warning?.node_id ? `node ${warning.node_id}` : 'flow';
+  const ref = warning?.mcp_ref ? ` · ${warning.mcp_ref}` : '';
+  const code = warning?.code || 'MCP_WARNING';
+  const text = warning?.message || code;
+  return { code, text: `${node}${ref}: ${text}` };
+}
+
 export default function RunDetailView({ runId }) {
   const [run, setRun] = useState(null);
   const [nodes, setNodes] = useState([]);
@@ -533,6 +541,7 @@ export default function RunDetailView({ runId }) {
   const workspaceRoot = run.workspace_root || runtimeSettings?.workspace_root || '—';
   const workflowConfigAgent = resolveWorkflowConfigAgent(run);
   const projectName = resolveRunProjectName(run, projectNames.get(run.project_id));
+  const mcpWarnings = Array.isArray(run.mcp_warnings) ? run.mcp_warnings.map(formatMcpWarning) : [];
 
   const runSummaryItems = [
     { key: 'section-live', section: 'Live' },
@@ -684,6 +693,21 @@ export default function RunDetailView({ runId }) {
                 />
               </div>
               <div className="run-console-debug-run-body">
+                {mcpWarnings.length > 0 && (
+                  <div style={{ padding: '8px 10px', border: '1px solid #faad14', borderRadius: 6, background: 'color-mix(in oklab, #faad14 12%, transparent)', marginBottom: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                      <Tag color="warning" style={{ margin: 0 }}>MCP</Tag>
+                      <Text strong style={{ fontSize: 12 }}>Warnings</Text>
+                    </div>
+                    <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                      {mcpWarnings.map((warning, index) => (
+                        <Text key={`${warning.code}-${index}`} style={{ fontSize: 12 }}>
+                          <span className="mono">{warning.code}</span> {warning.text}
+                        </Text>
+                      ))}
+                    </Space>
+                  </div>
+                )}
                 {runSummaryItems.map((item) => {
                   if (item.section) {
                     return (

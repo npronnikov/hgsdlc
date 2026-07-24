@@ -1,0 +1,47 @@
+package ru.hgd.sdlc.adapters.plugin.agent.mcp;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
+import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
+import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
+import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+class QwenMcpConfigRendererTest {
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final QwenMcpConfigRenderer renderer = new QwenMcpConfigRenderer();
+
+    @Test
+    void qwenSettingsRenderHttpServerWithoutCommand() throws Exception {
+        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+                "qwen",
+                Path.of("/tmp/project"),
+                Path.of("/tmp/run"),
+                Map.of("docs", new McpRunSnapshot.Setting(
+                        McpTransport.HTTP,
+                        objectMapper.readTree("""
+                                {
+                                  "url": "https://mcp.example.com",
+                                  "bearer_token_env_var": "MCP_TOKEN",
+                                  "static_headers": { "X-Mode": "readonly" },
+                                  "env_headers": { "X-Api-Key": "MCP_API_KEY" }
+                                }
+                                """),
+                        List.of("MCP_TOKEN", "MCP_API_KEY")
+                )),
+                List.of("docs")
+        ));
+
+        String json = rendered.filesToWrite().get(Path.of(".qwen/settings.json"));
+        Assertions.assertTrue(json.contains("\"httpUrl\":\"https://mcp.example.com\""));
+        Assertions.assertTrue(json.contains("\"Authorization\":\"Bearer ${MCP_TOKEN}\""));
+        Assertions.assertTrue(json.contains("\"X-Mode\":\"readonly\""));
+        Assertions.assertTrue(json.contains("\"X-Api-Key\":\"${MCP_API_KEY}\""));
+        Assertions.assertFalse(json.contains("\"command\":\"\""));
+    }
+}

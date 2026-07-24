@@ -14,8 +14,26 @@ public record AcpRunProcess(
         AcpClientSideConnection connection,
         Path workspaceRoot,
         Instant startedAt,
+        String mcpConfigFingerprint,
         State state
 ) {
+    public AcpRunProcess(
+            UUID runId,
+            String codingAgent,
+            String command,
+            Process process,
+            AcpClientSideConnection connection,
+            Path workspaceRoot,
+            Instant startedAt,
+            State state
+    ) {
+        this(runId, codingAgent, command, process, connection, workspaceRoot, startedAt, "", state);
+    }
+
+    public AcpRunProcess {
+        mcpConfigFingerprint = mcpConfigFingerprint == null ? "" : mcpConfigFingerprint;
+    }
+
     public AcpProcessStatus status() {
         return state.status();
     }

@@ -184,6 +184,7 @@
       "title" : "Baseline Flow",
       "version" : "1.0"
     },
+    "mcp_warnings" : [ ],
     "pr_commit_strategy" : null,
     "project_id" : "<uuid>",
     "publish_error_step" : null,
@@ -202,7 +203,7 @@
       "target_branch" : "main",
       "work_branch" : "run/<uuid>"
     } ],
-    "resource_version" : 4,
+    "resource_version" : 5,
     "run_id" : "<uuid>",
     "run_session_id" : null,
     "started_at" : "<instant>",

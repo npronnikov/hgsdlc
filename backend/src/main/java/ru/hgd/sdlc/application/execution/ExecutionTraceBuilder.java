@@ -35,6 +35,7 @@ public class ExecutionTraceBuilder {
         if (node.getSubagentRefs() != null && !node.getSubagentRefs().isEmpty()) {
             payload.put("subagent_refs", node.getSubagentRefs());
         }
+        payload.put("mcp_refs", node.getMcpRefs() == null ? List.of() : node.getMcpRefs());
         payload.put("runtime_files", Map.of(
                 "prompt_path", promptPath,
                 "skills_root", skillsRoot
@@ -63,6 +64,7 @@ public class ExecutionTraceBuilder {
                 ? "default"
                 : node.getModel();
         payload.put("node_model", nodeModel);
+        payload.put("mcp_refs", node.getMcpRefs() == null ? List.of() : node.getMcpRefs());
         return payload;
     }
 

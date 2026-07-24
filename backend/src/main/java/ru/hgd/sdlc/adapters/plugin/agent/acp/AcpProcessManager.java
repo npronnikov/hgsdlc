@@ -24,6 +24,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -75,11 +76,29 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
+        return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "");
+    }
+
+    public synchronized AcpRunProcess ensureRunProcess(
+            RunEntity run,
+            String codingAgent,
+            List<String> additionalCliArgs,
+            Map<String, String> environment,
+            String mcpConfigFingerprint
+    ) {
+        String normalizedFingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
         AcpRunProcess existing = processes.get(run.getId());
         if (existing != null && existing.process().isAlive()) {
-            existing.mark(AcpProcessStatus.IDLE, Instant.now());
-            persistProcessState(run.getId(), existing, AcpProcessStatus.IDLE, existing.process().pid());
-            return existing;
+            if (!existing.mcpConfigFingerprint().equals(normalizedFingerprint)) {
+                processes.remove(run.getId());
+                destroy(existing);
+                persistStopped(run.getId(), AcpProcessStatus.STOPPED);
+                markProcessMarkerStopped(existing, AcpProcessStatus.STOPPED, "MCP configuration changed");
+            } else {
+                existing.mark(AcpProcessStatus.IDLE, Instant.now());
+                persistProcessState(run.getId(), existing, AcpProcessStatus.IDLE, existing.process().pid());
+                return existing;
+            }
         }
         processes.remove(run.getId());
         int maxLive = settingsService.getAcpMaxLiveProcesses();
@@ -97,14 +116,16 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             );
         }
 
-        String command = settingsService.getRuntimeAgentLaunchCommand(codingAgent);
+        String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
         try {
             Files.createDirectories(workspaceRoot);
             ProcessBuilder builder = new ProcessBuilder("bash", "-lc", command);
             builder.directory(workspaceRoot.toFile());
-            builder.environment().put("HGSDLC_ACP_RUN_ID", run.getId().toString());
-            builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
+            configureProcessEnvironment(builder, run, codingAgent, workspaceRoot);
+            if (environment != null) {
+                builder.environment().putAll(environment);
+            }
             Process process = builder.start();
             AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
             connection.initialize();
@@ -117,6 +138,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                     connection,
                     workspaceRoot,
                     now,
+                    normalizedFingerprint,
                     new AcpRunProcess.State(AcpProcessStatus.IDLE, now)
             );
             processes.put(run.getId(), runProcess);
@@ -130,6 +152,54 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                     ? ex
                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
         }
+    }
+
+    void configureProcessEnvironment(ProcessBuilder builder, RunEntity run, String codingAgent, Path workspaceRoot) {
+        builder.environment().put("HGSDLC_ACP_RUN_ID", run.getId().toString());
+        builder.environment().put("HGSDLC_ACP_WORKSPACE_ROOT", workspaceRoot.toString());
+        if ("codex".equals(TextUtil.normalize(codingAgent))) {
+            Path codexHome = workspaceRoot.resolve(".codex-home");
+            inheritCodexAuth(builder.environment(), codexHome);
+            builder.environment().put("CODEX_HOME", codexHome.toString());
+        }
+    }
+
+    private String appendCliArgs(String command, List<String> additionalCliArgs) {
+        if (additionalCliArgs == null || additionalCliArgs.isEmpty()) {
+            return command;
+        }
+        StringBuilder result = new StringBuilder(command == null ? "" : command);
+        for (String arg : additionalCliArgs) {
+            result.append(' ').append(shellQuote(arg));
+        }
+        return result.toString();
+    }
+
+    private String shellQuote(String value) {
+        return "'" + (value == null ? "" : value.replace("'", "'\"'\"'")) + "'";
+    }
+
+    private void inheritCodexAuth(Map<String, String> environment, Path targetCodexHome) {
+        Path sourceCodexHome = sourceCodexHome(environment);
+        Path sourceAuth = sourceCodexHome.resolve("auth.json");
+        Path targetAuth = targetCodexHome.resolve("auth.json");
+        if (!Files.exists(sourceAuth) || sourceAuth.normalize().equals(targetAuth.normalize()) || Files.exists(targetAuth)) {
+            return;
+        }
+        try {
+            Files.createDirectories(targetCodexHome);
+            Files.copy(sourceAuth, targetAuth, StandardCopyOption.COPY_ATTRIBUTES);
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to prepare Codex auth: " + ex.getMessage());
+        }
+    }
+
+    private Path sourceCodexHome(Map<String, String> environment) {
+        String configuredHome = TextUtil.trimToNull(environment.get("CODEX_HOME"));
+        if (configuredHome != null) {
+            return Path.of(configuredHome);
+        }
+        return Path.of(System.getProperty("user.home")).resolve(".codex");
     }
 
     @Override

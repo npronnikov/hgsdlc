@@ -3,9 +3,21 @@ import {
 } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Modal } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import RunLaunch from './RunLaunch.jsx';
 import { apiRequest } from '../api/request.js';
+
+vi.mock('antd', async () => {
+  const actual = await vi.importActual('antd');
+  return {
+    ...actual,
+    Modal: {
+      ...actual.Modal,
+      warning: vi.fn(),
+    },
+  };
+});
 
 vi.mock('../api/request.js', () => ({
   apiRequest: vi.fn(),
@@ -14,6 +26,7 @@ vi.mock('../api/request.js', () => ({
 vi.mock('../ui/notifications.js', () => ({
   message: {
     success: vi.fn(),
+    warning: vi.fn(),
     error: vi.fn(),
     errorFrom: vi.fn(),
   },
@@ -157,8 +170,26 @@ nodes:
         path: src/App.java
 `;
 
+const flowWithMcpRefYaml = `
+id: flow-1
+version: "1.0"
+canonical_name: multi@1.0
+title: Multi
+start_node_id: ai
+multirepository: true
+nodes:
+  - id: ai
+    title: AI
+    type: ai
+    mcp_refs:
+      - github
+    expected_mutations:
+      - scope: project
+        path: api:src/App.java
+`;
+
 describe('RunLaunch multirepository selection', () => {
-  function mockLaunchData({ project = multirepoProject, flowYaml = multirepoFlowYaml, flows } = {}) {
+  function mockLaunchData({ project = multirepoProject, flowYaml = multirepoFlowYaml, flows, runResponse, mcpServers = [] } = {}) {
     const flowList = flows || [{
       flow_id: 'flow-1',
       canonical_name: 'multi@1.0',
@@ -180,6 +211,9 @@ describe('RunLaunch multirepository selection', () => {
       }
       if (path === '/webhooks/outbound') {
         return [];
+      }
+      if (path === '/settings/mcp-servers') {
+        return mcpServers;
       }
       if (path === '/settings/publish-modes?context=run_launch') {
         return {
@@ -205,7 +239,7 @@ describe('RunLaunch multirepository selection', () => {
         };
       }
       if (path === '/runs') {
-        return { run_id: 'run-1' };
+        return runResponse || { run_id: 'run-1' };
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
@@ -218,6 +252,7 @@ describe('RunLaunch multirepository selection', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    Modal.warning.mockClear();
     document.body.innerHTML = '';
   });
 
@@ -342,6 +377,50 @@ describe('RunLaunch multirepository selection', () => {
     expect(payload.repository_aliases).toEqual(['main', 'api']);
     expect(payload.repository_alias_mapping).toEqual({ api: 'main' });
     expect(payload.target_branch).toBeUndefined();
+  });
+
+  it('shows MCP warnings returned by run creation', async () => {
+    mockLaunchData({
+      runResponse: {
+        run_id: 'run-1',
+        warnings: [{
+          node_id: 'ai',
+          mcp_ref: 'github',
+          code: 'MCP_REF_NOT_FOUND',
+          message: "MCP ref 'github' skipped: MCP_REF_NOT_FOUND",
+        }],
+      },
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('multi@1.0'));
+    await user.type(screen.getByLabelText('Feature request'), 'Update API service');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Launch/i }));
+
+    await waitFor(() => expect(Modal.warning).toHaveBeenCalled());
+    const warningArgs = Modal.warning.mock.calls[0][0];
+    expect(warningArgs.title).toBe('Run started with MCP warnings');
+    expect(JSON.stringify(warningArgs.content)).toContain('MCP_REF_NOT_FOUND');
+    expect(JSON.stringify(warningArgs.content)).toContain('github');
+  });
+
+  it('warns before launch when selected flow references a missing MCP server', async () => {
+    mockLaunchData({ flowYaml: flowWithMcpRefYaml, mcpServers: [] });
+    renderPage();
+
+    await screen.findByText('Repositories to be used for this launch');
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    fireEvent.click(await screen.findByText('multi@1.0'));
+
+    expect(await screen.findByText('MCP warnings')).toBeInTheDocument();
+    expect(screen.getByText(/MCP_REF_NOT_FOUND/)).toBeInTheDocument();
+    expect(screen.getByText(/github/)).toBeInTheDocument();
   });
 
   it('blocks launching a project without selected SCM provider', async () => {

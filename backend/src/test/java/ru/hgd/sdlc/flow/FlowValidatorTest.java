@@ -232,6 +232,36 @@ class FlowValidatorTest {
     }
 
     @Test
+    void mcpRefsRejectedForCommandNodes() {
+        NodeModel command = NodeModel.builder()
+                .id("command")
+                .type("command")
+                .executionContext(List.of())
+                .instruction("echo ok")
+                .mcpRefs(List.of("gitverse"))
+                .handlers(Map.of("on_success", hc("done")))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("command")
+                .failureNodeId("done")
+                .nodes(List.of(command, done))
+                .build();
+
+        List<String> errors = validator.validate(flow);
+
+        Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("mcp_refs only allowed for AI nodes: command")));
+    }
+
+    @Test
     void subagentRefsRejectedForTerminalNodes() {
         NodeModel terminal = NodeModel.builder()
                 .id("done")

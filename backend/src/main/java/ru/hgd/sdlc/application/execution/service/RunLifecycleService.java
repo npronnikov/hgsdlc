@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +15,8 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
+import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
+import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -73,6 +76,70 @@ public class RunLifecycleService {
     private final RunRepositoryRepository runRepositoryRepository;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderUsageService scmProviderUsageService;
+    private final McpRunSnapshotService mcpRunSnapshotService;
+
+    @Autowired
+    public RunLifecycleService(
+            ExecutionRunRepository runRepository,
+            ExecutionNodeExecutionRepository nodeExecutionRepository,
+            WorkflowRepository flowVersionRepository,
+            RunStateTxService runStateTxService,
+            AuditTxService auditTxService,
+            RunStepService runStepService,
+            FlowYamlParser flowYamlParser,
+            SettingsService settingsService,
+            CatalogContentResolver catalogContentResolver,
+            ClockPort clockPort,
+            IdentityPort identityPort,
+            RunPublishService runPublishService,
+            JsonPayloads jsonPayloads,
+            RunWorkspacePaths runWorkspacePaths,
+            WorkspaceFs workspaceFs,
+            FlowSnapshotPathNormalizer flowSnapshotPathNormalizer,
+            CreateRunValidator createRunValidator,
+            RunWorkspaceBootstrap runWorkspaceBootstrap,
+            RevisitWorkspaceService revisitWorkspaceService,
+            ProjectRepository projectRepository,
+            AiInstructionEnvVarScanner aiInstructionEnvVarScanner,
+            HookDispatchService hookDispatchService,
+            AuthorizationService authorizationService,
+            RunRepositorySelectionService runRepositorySelectionService,
+            MultirepoFlowPathService multirepoFlowPathService,
+            RunRepositoryRepository runRepositoryRepository,
+            AcpProcessLifecyclePort acpProcessLifecyclePort,
+            ScmProviderUsageService scmProviderUsageService,
+            McpRunSnapshotService mcpRunSnapshotService
+    ) {
+        this.runRepository = runRepository;
+        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.flowVersionRepository = flowVersionRepository;
+        this.runStateTxService = runStateTxService;
+        this.auditTxService = auditTxService;
+        this.runStepService = runStepService;
+        this.flowYamlParser = flowYamlParser;
+        this.settingsService = settingsService;
+        this.catalogContentResolver = catalogContentResolver;
+        this.clockPort = clockPort;
+        this.identityPort = identityPort;
+        this.runPublishService = runPublishService;
+        this.jsonPayloads = jsonPayloads;
+        this.runWorkspacePaths = runWorkspacePaths;
+        this.workspaceFs = workspaceFs;
+        this.flowSnapshotPathNormalizer = flowSnapshotPathNormalizer;
+        this.createRunValidator = createRunValidator;
+        this.runWorkspaceBootstrap = runWorkspaceBootstrap;
+        this.revisitWorkspaceService = revisitWorkspaceService;
+        this.projectRepository = projectRepository;
+        this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
+        this.hookDispatchService = hookDispatchService;
+        this.authorizationService = authorizationService;
+        this.runRepositorySelectionService = runRepositorySelectionService;
+        this.multirepoFlowPathService = multirepoFlowPathService;
+        this.runRepositoryRepository = runRepositoryRepository;
+        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
+        this.scmProviderUsageService = scmProviderUsageService;
+        this.mcpRunSnapshotService = mcpRunSnapshotService;
+    }
 
     public RunLifecycleService(
             ExecutionRunRepository runRepository,
@@ -104,34 +171,37 @@ public class RunLifecycleService {
             AcpProcessLifecyclePort acpProcessLifecyclePort,
             ScmProviderUsageService scmProviderUsageService
     ) {
-        this.runRepository = runRepository;
-        this.nodeExecutionRepository = nodeExecutionRepository;
-        this.flowVersionRepository = flowVersionRepository;
-        this.runStateTxService = runStateTxService;
-        this.auditTxService = auditTxService;
-        this.runStepService = runStepService;
-        this.flowYamlParser = flowYamlParser;
-        this.settingsService = settingsService;
-        this.catalogContentResolver = catalogContentResolver;
-        this.clockPort = clockPort;
-        this.identityPort = identityPort;
-        this.runPublishService = runPublishService;
-        this.jsonPayloads = jsonPayloads;
-        this.runWorkspacePaths = runWorkspacePaths;
-        this.workspaceFs = workspaceFs;
-        this.flowSnapshotPathNormalizer = flowSnapshotPathNormalizer;
-        this.createRunValidator = createRunValidator;
-        this.runWorkspaceBootstrap = runWorkspaceBootstrap;
-        this.revisitWorkspaceService = revisitWorkspaceService;
-        this.projectRepository = projectRepository;
-        this.aiInstructionEnvVarScanner = aiInstructionEnvVarScanner;
-        this.hookDispatchService = hookDispatchService;
-        this.authorizationService = authorizationService;
-        this.runRepositorySelectionService = runRepositorySelectionService;
-        this.multirepoFlowPathService = multirepoFlowPathService;
-        this.runRepositoryRepository = runRepositoryRepository;
-        this.acpProcessLifecyclePort = acpProcessLifecyclePort;
-        this.scmProviderUsageService = scmProviderUsageService;
+        this(
+                runRepository,
+                nodeExecutionRepository,
+                flowVersionRepository,
+                runStateTxService,
+                auditTxService,
+                runStepService,
+                flowYamlParser,
+                settingsService,
+                catalogContentResolver,
+                clockPort,
+                identityPort,
+                runPublishService,
+                jsonPayloads,
+                runWorkspacePaths,
+                workspaceFs,
+                flowSnapshotPathNormalizer,
+                createRunValidator,
+                runWorkspaceBootstrap,
+                revisitWorkspaceService,
+                projectRepository,
+                aiInstructionEnvVarScanner,
+                hookDispatchService,
+                authorizationService,
+                runRepositorySelectionService,
+                multirepoFlowPathService,
+                runRepositoryRepository,
+                acpProcessLifecyclePort,
+                scmProviderUsageService,
+                null
+        );
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -237,6 +307,13 @@ public class RunLifecycleService {
         } else {
             flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
         }
+        McpRunSnapshot mcpSnapshot = mcpRunSnapshotService == null
+                ? null
+                : mcpRunSnapshotService.createSnapshot(
+                        flowModel,
+                        flowVersion.getCodingAgent(),
+                        stringifyEnv(command.env())
+                );
         Instant createdAt = clockPort.now();
         RunEntity run = runStateTxService.createRun(
                 runId,
@@ -266,6 +343,10 @@ public class RunLifecycleService {
                 command.scheduleId(),
                 command.scheduledFor()
         );
+        if (mcpRunSnapshotService != null && mcpSnapshot != null) {
+            String serializedMcpSnapshot = mcpRunSnapshotService.serialize(mcpSnapshot);
+            run = runStateTxService.updateMcpSnapshot(runId, serializedMcpSnapshot);
+        }
         java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
         runRepositoryRepository.saveAll(selectedRepositories.stream()
                 .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
@@ -289,6 +370,18 @@ public class RunLifecycleService {
                 command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList()
         );
         return run;
+    }
+
+    private Map<String, String> stringifyEnv(Map<String, Object> env) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (env != null) {
+            env.forEach((key, value) -> {
+                if (key != null) {
+                    result.put(key, value == null ? "" : String.valueOf(value));
+                }
+            });
+        }
+        return result;
     }
 
     private String resolveFlowRepositoryAlias(FlowModel flowModel, Set<String> selectedAliases, String requestedAlias) {

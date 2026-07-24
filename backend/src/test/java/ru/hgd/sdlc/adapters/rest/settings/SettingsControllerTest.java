@@ -89,6 +89,53 @@ class SettingsControllerTest {
     }
 
     @Test
+    void mcpServerCreateRequiresAdminRole() throws Exception {
+        String token = loginAsTeamMember();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "canonical_name", "github",
+                "description", "GitHub MCP",
+                "enabled", true,
+                "transport", "STDIO",
+                "config", Map.of("command", "npx")
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminCanCreateAndListMcpServer() throws Exception {
+        String token = loginAsAdmin();
+        String name = "github-" + Instant.now().toEpochMilli();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "canonical_name", name.toUpperCase(),
+                "description", "GitHub MCP",
+                "enabled", true,
+                "transport", "STDIO",
+                "config", Map.of(
+                        "command", "npx",
+                        "env_vars", List.of("GITHUB_TOKEN")
+                )
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.canonical_name").value(name))
+                .andExpect(jsonPath("$.data.required_env[0]").value("GITHUB_TOKEN"));
+
+        mockMvc.perform(get("/api/settings/mcp-servers")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.canonical_name=='" + name + "')]").exists());
+    }
+
+    @Test
     void runtimeResponsesMaskStoredCatalogSecrets() throws Exception {
         String token = loginAsAdmin();
         String payload = objectMapper.writeValueAsString(Map.ofEntries(

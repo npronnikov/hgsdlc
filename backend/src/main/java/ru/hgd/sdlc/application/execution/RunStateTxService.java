@@ -272,6 +272,13 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity updateMcpSnapshot(UUID runId, String mcpSnapshotJson) {
+        RunEntity run = getRun(runId);
+        run.setMcpSnapshotJson(mcpSnapshotJson);
+        return runRepository.save(run);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunStarted(UUID runId, Instant startedAt) {
         RunEntity run = getRun(runId);
         if (run.getStatus() == RunStatus.CREATED) {

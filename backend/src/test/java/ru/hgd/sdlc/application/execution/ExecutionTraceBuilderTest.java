@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 
+import java.util.List;
 import java.util.Map;
 
 class ExecutionTraceBuilderTest {
@@ -68,5 +69,25 @@ class ExecutionTraceBuilderTest {
         );
 
         Assertions.assertFalse(payload.containsKey("command"));
+    }
+
+    @Test
+    void agentInvocationStartedPayloadIncludesMcpRefs() {
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .mcpRefs(List.of("gitverse"))
+                .build();
+
+        Map<String, Object> payload = builder.agentInvocationStartedPayload(
+                node,
+                "checksum",
+                "/tmp/workdir",
+                "new_session",
+                null,
+                null,
+                null
+        );
+
+        Assertions.assertEquals(List.of("gitverse"), payload.get("mcp_refs"));
     }
 }
