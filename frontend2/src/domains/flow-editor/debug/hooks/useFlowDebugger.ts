@@ -13,9 +13,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Form, type FormInstance } from 'antd';
+import { Form, type FormInstance, Modal } from 'antd';
 import { parse as parseYaml } from 'yaml';
-import { message, ACTIVE_RUN_STATUSES, isFormValidationError } from '@shared/index';
+import { message, isFormValidationError } from '@shared/index';
 
 import {
   fetchFlowVersion,
@@ -37,40 +37,17 @@ import {
 import {
   collectRequiredEnvVarsFromNodes,
 } from '../../lib/envVariables';
-import {
-  DEFAULT_VERSION,
-  parseMajorMinor,
-} from '@domains/catalog/lib';
-import {
-  getDraftForMajor,
-  getLatestVersion,
-  getMaxPublishedMajor,
-  getMaxPublishedMinorForMajor,
-} from '../../editor/model/versionAggregations';
-import { Modal } from 'antd';
+import { DEFAULT_VERSION } from '@domains/catalog/lib';
 import { useRunPolling } from './useRunPolling';
-
-const RETRYABLE_NODE_ERROR_CODES = [
-  'NODE_VALIDATION_FAILED',
-  'AGENT_EXECUTION_FAILED',
-  'AGENT_SESSION_RESUME_FAILED',
-  'ACP_REQUEST_FAILED',
-  'NODE_SUMMARY_VALIDATION_FAILED',
-  'MAX_LOOP_COUNT_EXCEEDED',
-  'COMMAND_EXECUTION_FAILED',
-];
+import { toVersionOption, isDraftVersion, type DraftVersion } from './flowDebuggerHelpers';
+import { useFlowDebuggerVersioning } from './useFlowDebuggerVersioning';
+import { useFlowDebuggerNodeSelection } from './useFlowDebuggerNodeSelection';
 
 export interface FlowDebuggerRoute {
   flowParam: string | null;
   preferredRunId: string | null;
   baseFlowId: string | undefined;
   flowIdIsCanonical: boolean;
-}
-
-export interface DraftVersion {
-  version: string;
-  canonical_name?: string;
-  publication_status?: string;
 }
 
 export interface UseFlowDebuggerArgs {
@@ -148,18 +125,6 @@ export interface UseFlowDebuggerResult {
   handleTimelineSelectExec: (exec: { node_id?: string | null; node_execution_id?: string | null } | null) => void;
   // Перезагрузить flow/versions/projects после save-draft (порт DraftYamlEditor.onSaved → loadFlow).
   loadFlowData: () => Promise<void>;
-}
-
-function toVersionOption(item: { version: string; status?: string; resource_version?: number }) {
-  return {
-    value: item.version,
-    status: String(item.status || '').toLowerCase(),
-    resourceVersion: item.resource_version,
-  };
-}
-
-function isDraftVersion(version: { status?: string } | undefined): boolean {
-  return version?.status === 'DRAFT' || version?.status === 'draft';
 }
 
 export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResult {
@@ -277,40 +242,17 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     }
   }, [debugCanonicalName]);
 
-  const draftVersion = useMemo<DraftVersion | undefined>(() => {
-    const found = rawVersions.find(isDraftVersion);
-    if (!found) return undefined;
-    return {
-      version: found.version,
-      canonical_name: found.canonical_name,
-      publication_status: found.publication_status,
-    };
-  }, [rawVersions]);
-  const hasDraft = !!draftVersion;
-
-  const versions = useMemo(() => rawVersions.map(toVersionOption), [rawVersions]);
-  const latestPublishedVersion = getLatestVersion(versions, 'published');
-  const currentParsed = parseMajorMinor(draftVersion?.version || latestPublishedVersion || DEFAULT_VERSION);
-  const currentMajor = currentParsed.valid ? currentParsed.major : parseMajorMinor(DEFAULT_VERSION).major;
-  const maxMinorForMajor = getMaxPublishedMinorForMajor(versions, currentMajor);
-  const nextDraftVersion = maxMinorForMajor !== null
-    ? `${currentMajor}.${maxMinorForMajor + 1}`
-    : (currentMajor === parseMajorMinor(DEFAULT_VERSION).major && !latestPublishedVersion
-      ? DEFAULT_VERSION
-      : `${currentMajor}.0`);
-  const draftForMajor = getDraftForMajor(versions, currentMajor);
-  const publishVersion = draftForMajor ? draftForMajor.value : nextDraftVersion;
-  const publishLabel = `Publish version -> ${publishVersion}`;
-  const maxPublishedMajor = getMaxPublishedMajor(versions);
-  const releaseMajor = maxPublishedMajor === null ? 1 : maxPublishedMajor + 1;
-  const releaseVersion = `${releaseMajor}.0`;
-  const releaseLabel = `Breaking update (major) -> ${releaseVersion}`;
-
-  const draftPublicationStatus = String(draftVersion?.publication_status || '').toLowerCase();
-  const hasPublicationRequest = ['pending_approval', 'approved', 'publishing', 'published'].includes(draftPublicationStatus);
-  const runIsActive = !!run && (ACTIVE_RUN_STATUSES as readonly string[]).includes(String(run.status || ''));
-  const runCompleted = run?.status === 'completed';
-  const runFailed = !!run && run.status === 'failed' && RETRYABLE_NODE_ERROR_CODES.includes(String(run.error_code || ''));
+  const {
+    draftVersion,
+    hasDraft,
+    versions,
+    hasPublicationRequest,
+    publishLabel,
+    releaseLabel,
+    runIsActive,
+    runCompleted,
+    runFailed,
+  } = useFlowDebuggerVersioning({ rawVersions, run });
 
   const projectNameById = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -544,56 +486,12 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     }
   }, []);
 
-  // Latest node-exec per node_id, plus selected node/exec resolution.
-  const latestNodeExecByNodeId = useMemo(() => {
-    const map: Record<string, Record<string, unknown>> = {};
-    for (const exec of nodeExecutions) {
-      const execRec = exec as Record<string, unknown>;
-      const prev = map[String(execRec.node_id)];
-      if (!prev || new Date(String(execRec.started_at)) > new Date(String(prev.started_at))) {
-        map[String(execRec.node_id)] = execRec;
-      }
-    }
-    return map;
-  }, [nodeExecutions]);
-
-  const selectedNodeExec = useMemo<Record<string, unknown> | null>(() => {
-    if (selectedNodeExecutionId) {
-      const byId = (nodeExecutions as Array<Record<string, unknown>>).find(
-        (exec) => exec.node_execution_id === selectedNodeExecutionId,
-      );
-      if (byId) return byId;
-    }
-    if (selectedNodeId) return latestNodeExecByNodeId[selectedNodeId] || null;
-    return null;
-  }, [latestNodeExecByNodeId, nodeExecutions, selectedNodeExecutionId, selectedNodeId]);
-
-  const selectedNode = useMemo<Record<string, unknown> | null>(() => {
-    if (!selectedNodeId) {
-      return null;
-    }
-    const snapshot = (run as { flow_snapshot?: { nodes?: Array<Record<string, unknown>> } } | null)?.flow_snapshot?.nodes || [];
-    const snapshotNode = snapshot.find((node) => node.id === selectedNodeId);
-    if (!snapshotNode) {
-      return {
-        id: selectedNodeId,
-        data: { nodeKind: (selectedNodeExec as { node_kind?: string } | null)?.node_kind || '' },
-      };
-    }
-    return {
-      id: snapshotNode.id,
-      data: {
-        title: snapshotNode.title || snapshotNode.id,
-        instruction: snapshotNode.instruction || '',
-        executionContext: snapshotNode.execution_context || snapshotNode.executionContext || [],
-        producedArtifacts: snapshotNode.produced_artifacts || snapshotNode.producedArtifacts || [],
-        skillRefs: snapshotNode.skill_refs || snapshotNode.skillRefs || [],
-        subagentRefs: snapshotNode.subagent_refs || snapshotNode.subagentRefs || [],
-        model: snapshotNode.model || '',
-        nodeKind: snapshotNode.node_kind || snapshotNode.nodeKind || snapshotNode.type || (selectedNodeExec as { node_kind?: string } | null)?.node_kind || '',
-      },
-    };
-  }, [run, selectedNodeExec, selectedNodeId]);
+  const { latestNodeExecByNodeId, selectedNodeExec, selectedNode } = useFlowDebuggerNodeSelection({
+    nodeExecutions,
+    run,
+    selectedNodeId,
+    selectedNodeExecutionId,
+  });
 
   // Auto-fallback infoScope to flow when selectedNode disappears.
   useEffect(() => {
@@ -666,3 +564,4 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
 
 // Re-export for callers wanting easy access.
 export { DEFAULT_VERSION };
+export type { DraftVersion } from './flowDebuggerHelpers';

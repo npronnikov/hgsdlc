@@ -19,7 +19,6 @@ export type {
   NormalizedStepSummary,
   NodeDetailPanelProps,
   AuditTabProps,
-  LiveGraphProps,
   NodeExecDurationProps,
   RunCodeEditorProps,
   HumanGatePanelProps,

@@ -150,6 +150,7 @@ export {
   isRunActive,
   type ActiveRunStatus,
 } from '@shared/lib/ACTIVE_RUN_STATUSES';
+export { normalizeCodingAgent } from '@shared/lib/normalizeCodingAgent';
 export {
   LAST_RUN_ID_STORAGE_KEY,
   readLastRunId,

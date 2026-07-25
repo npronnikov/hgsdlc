@@ -1,10 +1,10 @@
-// Parity check: original (:4173) vs variants (:4174 v2 / :4175 v3 / :4176 v4).
-// All ports proxy /api -> :8080 (same backend, same data) => any DOM diff is structural drift.
+// Parity check: original v1 (:4173, frontend/) vs v2 (:4174, frontend2/).
+// Both ports proxy /api -> :8080 (same backend, same data) => any DOM diff is structural drift.
 // Compares normalized innerText + classNames multiset + data-testid multiset of #app.
 import { chromium } from 'playwright';
 
 const API = 'http://localhost:8080/api';
-const PORTS = { original: 4173, v2: 4174, v3: 4175, v4: 4176 };
+const PORTS = { original: 4173, v2: 4174 };
 const ROUTES = ['projects', 'audit-review', 'artifacts', 'flows', 'skills', 'subagents', 'requests'];
 
 async function login() {
@@ -50,7 +50,7 @@ for (const [name, port] of Object.entries(PORTS)) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   // addInitScript срабатывает ДО любого JS на странице — токен оказывается в
   // localStorage раньше, чем AuthProvider прочитает его в useState-инициализаторе.
-  // Без этого на frontend2 (где bundle 13МБ) первый рендер RequireAuth успевает
+  // Без этого на frontend2 (тяжёлый bundle дольше парсится) первый рендер RequireAuth успевает
   // поймать loading=false + user=null и уйти на /login.
   await context.addInitScript((t) => {
     try { window.localStorage.setItem('authToken', t); } catch {}
@@ -60,9 +60,18 @@ for (const [name, port] of Object.entries(PORTS)) {
     await page.goto(`http://localhost:${port}/#/${route}`);
     try { await page.waitForLoadState('networkidle', { timeout: 8000 }); } catch {}
     try { await page.waitForSelector('.hg-layout', { timeout: 8000 }); } catch {} // authed shell only
-    // frontend2 bundle 13МБ (vs 4МБ v1) — React + AntD + Monaco грузятся дольше,
-    // плюс данные с бэка приходят после networkidle. 6с — эмпирически стабильное ожидание.
-    await page.waitForTimeout(6000);
+    // networkidle срабатывает до того, как React успеет отрисовать данные с бэка
+    // (особенно на тяжелом bundle frontend2). Ждём появления непустого контента в #app
+    // вместо фиксированного сна — это убирает ~3 минуты чистого sleep на полный проход.
+    try {
+      await page.waitForFunction(
+        () => {
+          const app = document.querySelector('#app');
+          return !!app && (app.innerText || '').trim().length > 0;
+        },
+        { timeout: 8000 },
+      );
+    } catch {}
     const f = await fingerprint(page);
     fp[name][route] = { text: normText(f.text), classes: f.classes, testids: f.testids };
     await page.screenshot({ path: `/tmp/parity-${name}-${route}.png`, fullPage: false });
@@ -72,7 +81,7 @@ for (const [name, port] of Object.entries(PORTS)) {
 await browser.close();
 
 let allMatch = true;
-for (const variant of ['v2', 'v3', 'v4']) {
+for (const variant of ['v2']) {
   console.log(`\n===== ${variant} vs original =====`);
   for (const route of ROUTES) {
     const o = fp.original[route], v = fp[variant][route];

@@ -15,12 +15,12 @@ import {
 } from '@shared/index';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
-  LiveGraph,
   RunCodeEditor,
   HumanGatePanel,
   NodeDetailPanel,
   NodeExecDuration,
 } from '@domains/runtime/run-detail';
+import { LiveGraph } from '@domains/flow-editor/graph';
 import {
   formatTokenCount,
   resolveRunType,

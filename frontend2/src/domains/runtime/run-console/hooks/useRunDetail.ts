@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message, writeLastRunId } from '@shared/index';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import { useRunPolling } from '@shared/lib/useRunPolling';
 import { isSamePollPayload } from '@domains/runtime/lib';
 import {
   fetchRun,
@@ -31,7 +32,7 @@ export interface UseRunDetailResult {
   runtimeSettings: any;
   auditEventsCount: number;
   loading: boolean;
-  reload: (options?: { silent?: boolean; includeRuntimeSettings?: boolean }) => Promise<void>;
+  reload: (options?: { silent?: boolean; includeRuntimeSettings?: boolean; signal?: AbortSignal }) => Promise<void>;
 }
 
 const POLL_INTERVAL_MS = 2000;
@@ -44,7 +45,7 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
   const [loading, setLoading] = useState(false);
 
   const reload = useCallback(
-    async ({ silent = false, includeRuntimeSettings = true }: { silent?: boolean; includeRuntimeSettings?: boolean } = {}): Promise<void> => {
+    async ({ silent = false, includeRuntimeSettings = true, signal }: { silent?: boolean; includeRuntimeSettings?: boolean; signal?: AbortSignal } = {}): Promise<void> => {
       if (!runId) {
         return;
       }
@@ -53,13 +54,13 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
       }
       try {
         const settingsRequest: Promise<any> = includeRuntimeSettings
-          ? fetchRuntimeSettings()
+          ? fetchRuntimeSettings(signal)
           : Promise.resolve(null);
         const [runResult, nodeResult, settingsResult, auditResult] = await Promise.allSettled([
-          fetchRun(runId),
-          fetchRunNodes(runId),
+          fetchRun(runId, signal),
+          fetchRunNodes(runId, signal),
           settingsRequest,
-          fetchRunAuditCount(runId),
+          fetchRunAuditCount(runId, signal),
         ]);
 
         const errors: unknown[] = [];
@@ -112,22 +113,22 @@ export function useRunDetail({ runId }: UseRunDetailArgs): UseRunDetailResult {
     void reloadRef.current();
   }, [runId, reload]);
 
-  // Поллинг каждые 2с, пока run активен. На терминальном статусе таймер не запускается.
-  // Зависимость — только run?.status (как в v1): при смене статуса таймер перезапускается,
-  // иначе интервал продолжает тикать с прежним id без пересоздания.
-  useEffect(() => {
-    if (!runId) {
-      return undefined;
-    }
-    if (run && !ACTIVE_RUN_STATUSES.includes(run.status)) {
-      return undefined;
-    }
-    const timerId = window.setInterval(() => {
-      void reloadRef.current({ silent: true, includeRuntimeSettings: false });
-    }, POLL_INTERVAL_MS);
-    return () => window.clearInterval(timerId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, run?.status]);
+  // Поллинг каждые 2с, пока run активен (или до первой загрузки, пока run ещё null).
+  // На терминальном статусе планировщик отключается. useRunPolling закрывает три бага
+  // v1-интервала: рекурсивный setTimeout + abort предыдущего тика (race), pause на
+  // скрытой вкладке (document.hidden — больше нет «90 запросов/мин» в фоне), реальная
+  // отмена запроса через AbortSignal. Promise.allSettled в reload глотает abort-реджекты,
+  // а silent-режим не показывает ошибку — ложных алертов при отмене нет.
+  useRunPolling(
+    async (signal) => {
+      await reloadRef.current({ silent: true, includeRuntimeSettings: false, signal });
+    },
+    [runId, run?.status],
+    {
+      intervalMs: POLL_INTERVAL_MS,
+      enabled: Boolean(runId) && (!run || ACTIVE_RUN_STATUSES.includes(run.status)),
+    },
+  );
 
   return {
     run,

@@ -1,18 +1,24 @@
 /**
  * useRunPolling — порт frontend/src/hooks/useRunPolling.js (70 строк).
  *
- * В frontend2 shared/useRunPolling — это generic-поллинг заглушка, не возвращающая
- * run-данные. Здесь инлайн-порт v1-контракта: загрузка run/nodes/gates + адаптивный
- * интервал (2s для активных прогонов, 10s для завершённых).
+ * В frontend2 shared/useRunPolling — это generic-планировщик опроса. Здесь
+ * специализированная реализация v1-контракта: загрузка run/nodes/gates + адаптивный
+ * интервал (2s для активных прогонов, 10s для завершённых). Сам цикл опроса
+ * делегируется в @shared/useRunPolling — это закрывает три бага v1-цикла:
+ *   1) race — ответ от предыдущего тика мог прийти позже свежего и перезаписать его;
+ *   2) нет pause на скрытой вкладке — setInterval тикал в фоне («90 запросов/мин»);
+ *   3) нет abort — запросы не отменялись при размонтировании/смене runId.
  *
  * Контракт 1:1 с v1. Возвращает { run, nodeExecutions, gates, isActive, loading,
  * error, refresh }.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiRequest, ACTIVE_RUN_STATUSES } from '@shared/index';
+import { apiRequest, ACTIVE_RUN_STATUSES, useRunPolling as useRunScheduler } from '@shared/index';
 
 const ACTIVE_STATUSES = ACTIVE_RUN_STATUSES as readonly string[];
+const ACTIVE_POLL_MS = 2000;
+const IDLE_POLL_MS = 10000;
 
 export interface RunLike {
   run_id?: string;
@@ -77,24 +83,44 @@ export function useRunPolling(runId: string | null): UseRunPollingResult {
   const [gates, setGates] = useState<GateLike[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(async (): Promise<RunLike | null> => {
+  // Адаптивный интервал: 2s для активного прогона, 10s для завершённого.
+  // Обновляется load'ом после получения runData; читается функцией intervalMs планировщика.
+  const isActiveRef = useRef(false);
+  // Первичная загрузка после смены runId: держим спиннер до первого завершённого тика.
+  const initialDoneRef = useRef(false);
+
+  const load = useCallback(async (signal?: AbortSignal): Promise<RunLike | null> => {
     if (!runId) return null;
+    let aborted = false;
     try {
       const [runData, nodesData, gatesData] = await Promise.all([
-        apiRequest<RunLike>(`/runs/${runId}`),
-        apiRequest<NodeExecutionLike[]>(`/runs/${runId}/nodes`),
-        apiRequest<GateLike[]>(`/runs/${runId}/gates`),
+        apiRequest<RunLike>(`/runs/${runId}`, signal ? { signal } : undefined),
+        apiRequest<NodeExecutionLike[]>(`/runs/${runId}/nodes`, signal ? { signal } : undefined),
+        apiRequest<GateLike[]>(`/runs/${runId}/gates`, signal ? { signal } : undefined),
       ]);
       setRun(runData);
       setNodeExecutions(nodesData || []);
       setGates(gatesData || []);
       setError(null);
+      isActiveRef.current = runData ? ACTIVE_STATUSES.includes(String(runData.status || '')) : false;
       return runData;
     } catch (err) {
+      // AbortError — это отмена гонки (смена runId / скрыли вкладку / новый тик), не ошибка:
+      // не пишем в setError и не трогаем флаги первичной загрузки.
+      if ((err as Error)?.name === 'AbortError') {
+        aborted = true;
+        return null;
+      }
       setError((err as Error).message);
       return null;
+    } finally {
+      // Снять первичный спиннер только при нормальном завершении. На abort пропускаем —
+      // иначе висящий запрос предыдущего runId снял бы loading раньше, чем загрузится новый.
+      if (!aborted && !initialDoneRef.current) {
+        initialDoneRef.current = true;
+        setLoading(false);
+      }
     }
   }, [runId]);
 
@@ -107,30 +133,29 @@ export function useRunPolling(runId: string | null): UseRunPollingResult {
     }
   }, [load]);
 
+  // При смене runId — сбросить флаги и показать спиннер до первого тика (как в v1).
   useEffect(() => {
-    if (!runId) return;
-    let cancelled = false;
-
-    const tick = async () => {
-      const runData = await load();
-      if (cancelled) return;
-      const isActive = runData && ACTIVE_STATUSES.includes(String(runData.status || ''));
-      const delay = isActive ? 2000 : 10000;
-      if (intervalRef.current) clearTimeout(intervalRef.current);
-      intervalRef.current = setTimeout(tick, delay);
-    };
-
+    initialDoneRef.current = false;
+    isActiveRef.current = false;
+    if (!runId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    tick().finally(() => {
-      if (!cancelled) setLoading(false);
-    });
+  }, [runId]);
 
-    return () => {
-      cancelled = true;
-      if (intervalRef.current) clearTimeout(intervalRef.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, load]);
+  // Единый планировщик: рекурсивный setTimeout, abort предыдущего тика (race),
+  // pause на скрытой вкладке, реальная отмена запроса через AbortSignal.
+  useRunScheduler(
+    async (signal) => {
+      await load(signal);
+    },
+    [runId],
+    {
+      intervalMs: () => (isActiveRef.current ? ACTIVE_POLL_MS : IDLE_POLL_MS),
+      enabled: Boolean(runId),
+    },
+  );
 
   const isActive = run ? ACTIVE_STATUSES.includes(String(run.status || '')) : false;
 

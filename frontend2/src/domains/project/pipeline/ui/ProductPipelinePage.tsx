@@ -7,7 +7,7 @@
  */
 
 import type { CSSProperties } from 'react';
-import { Modal, Typography } from 'antd';
+import { Modal, Select, Typography } from 'antd';
 import { useProductPipeline } from '../hooks';
 import { IdeaStage } from './IdeaStage';
 import { FlowGenerationStage } from './FlowGenerationStage';
@@ -47,6 +47,8 @@ export function ProductPipelinePage(): JSX.Element {
     selectedProjectRecord,
     selectedFlowRecord,
     launchRepository,
+    launchRepositories,
+    setLaunchRepoAlias,
     requestStopRun,
     activeRunId,
     activeRun,
@@ -103,7 +105,16 @@ export function ProductPipelinePage(): JSX.Element {
           </div>
           <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">Repository</Typography.Text>
-            <Typography.Text>{launchRepository?.alias || '—'}</Typography.Text>
+            {launchRepositories.length > 1 ? (
+              <Select
+                value={launchRepository?.alias}
+                onChange={setLaunchRepoAlias}
+                style={{ width: '100%' }}
+                options={launchRepositories.map((repo) => ({ value: repo.alias, label: repo.alias }))}
+              />
+            ) : (
+              <Typography.Text>{launchRepository?.alias || '—'}</Typography.Text>
+            )}
           </div>
           <div className="vp-launch-confirm-row">
             <Typography.Text type="secondary">Target branch</Typography.Text>

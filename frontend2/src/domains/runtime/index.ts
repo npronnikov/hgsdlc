@@ -11,4 +11,4 @@ export { PromptPackagePage } from './prompt-package';
 export { HumanGatePage } from './human-gate';
 
 // run-detail: декомпозиция NodeDetailPanel.jsx (Step E.ч.2) + порты run-сайдбара.
-export { NodeDetailPanel, AuditTab, LiveGraph, NodeExecDuration, RunCodeEditor, HumanGatePanel } from './run-detail';
+export { NodeDetailPanel, AuditTab, NodeExecDuration, RunCodeEditor, HumanGatePanel } from './run-detail';

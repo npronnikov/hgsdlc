@@ -3,13 +3,11 @@
  * Порт дословный из frontend/src/utils/scheduleFlows.js.
  */
 
+import { normalizeCodingAgent } from '@shared/lib/normalizeCodingAgent';
 import type { PipelineFlow } from './pipelineApi';
 
-export function normalizeCodingAgent(value: unknown): string | null {
-  if (value == null) return null;
-  const normalized = String(value).trim().toLowerCase().replace(/_/g, '-');
-  return normalized || null;
-}
+// Реэкспорт канона из shared — сохраняет витрину project/pipeline для потребителей.
+export { normalizeCodingAgent };
 
 export function filterScheduleFlowsByRuntimeAgent(
   flows: PipelineFlow[],

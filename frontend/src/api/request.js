@@ -1,3 +1,5 @@
+import { UI_VERSION_QUERY, getUiVersion } from '../uiVersion.js';
+
 const API_PREFIX = '/api';
 
 // Имя глобального события, на которое подписывается AuthProvider, чтобы
@@ -7,15 +9,16 @@ export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
 
 // Прокидывает ?ver=v1|v2 во все API-запросы (для аналитики/feature-flagов).
 // Бэкенд неизвестный параметр игнорирует — безопасно.
-import { UI_VERSION_QUERY, getUiVersion } from '../uiVersion.js';
-
 function withVerParam(path) {
   if (typeof path !== 'string' || !path) return path;
   const version = getUiVersion();
   if (!version) return path;
   const sep = path.includes('?') ? '&' : '?';
-  // Если ?ver= уже есть в path — не дублируем.
-  if (path.includes(`${UI_VERSION_QUERY}=`)) return path;
+  // Если ?ver= уже есть в query — не дублируем. Проверяем через URLSearchParams:
+  // подстрока `${UI_VERSION_QUERY}=` ложно сработает на ?driver=, ?server=, ?cover=.
+  const qIdx = path.indexOf('?');
+  const hasVer = qIdx >= 0 && new URLSearchParams(path.slice(qIdx + 1)).has(UI_VERSION_QUERY);
+  if (hasVer) return path;
   return `${path}${sep}${UI_VERSION_QUERY}=${version}`;
 }
 

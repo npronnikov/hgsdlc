@@ -46,30 +46,32 @@ export function fetchProjects(): Promise<unknown[]> {
  * Делегирует к @shared/api/lookups. .catch(() => null) добавлен осмотрительно —
  * useRunDetail гоняет запрос через Promise.allSettled и сейчас не падает на reject,
  * но каноничный контракт всего runtime/ — «null при ошибке сети».
+ *
+ * signal пробрасывается в apiRequest для отмены гонки при опросе (см. useRunDetail).
  */
-export function fetchRuntimeSettings(): Promise<RuntimeSettingsResponse | null> {
-  return fetchRuntimeSettingsLookup<RuntimeSettingsResponse>().catch(() => null);
+export function fetchRuntimeSettings(signal?: AbortSignal): Promise<RuntimeSettingsResponse | null> {
+  return fetchRuntimeSettingsLookup<RuntimeSettingsResponse>(signal ? { signal } : undefined).catch(() => null);
 }
 
 /**
  * Один прогон по идентификатору.
  */
-export function fetchRun(runId: string): Promise<unknown> {
-  return apiRequest<unknown>(`/runs/${runId}`);
+export function fetchRun(runId: string, signal?: AbortSignal): Promise<unknown> {
+  return apiRequest<unknown>(`/runs/${runId}`, signal ? { signal } : undefined);
 }
 
 /**
  * Узлы (исполнения) прогона — для таймлайна и графа.
  */
-export function fetchRunNodes(runId: string): Promise<unknown[]> {
-  return apiRequest<unknown[]>(`/runs/${runId}/nodes`);
+export function fetchRunNodes(runId: string, signal?: AbortSignal): Promise<unknown[]> {
+  return apiRequest<unknown[]>(`/runs/${runId}/nodes`, signal ? { signal } : undefined);
 }
 
 /**
  * Количество audit-событий прогона (для бейджа в шапке).
  */
-export function fetchRunAuditCount(runId: string): Promise<AuditCountResponse> {
-  return apiRequest<AuditCountResponse>(`/runs/${runId}/audit/count`);
+export function fetchRunAuditCount(runId: string, signal?: AbortSignal): Promise<AuditCountResponse> {
+  return apiRequest<AuditCountResponse>(`/runs/${runId}/audit/count`, signal ? { signal } : undefined);
 }
 
 /**

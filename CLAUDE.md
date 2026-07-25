@@ -14,6 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - **Backend**: Spring Boot 3.3 / Java 21, JPA (Hibernate), Liquibase, PostgreSQL (профиль `postgres`) / H2 (дефолт)
 - **Frontend**: React + Vite, JSX, без TypeScript; библиотеки — Ant Design, ReactFlow
+- **Frontend v2** (`frontend2/`): TypeScript + Vite; доменная архитектура `domains/<name>/<feature>/{api,model,ui,hooks}`; i18n-каркас (react-i18next RU/EN) с локализацией shell (навигация/хлебные крошки); те же Ant Design / ReactFlow. Запускается параллельно `frontend/` на порту 5174.
 - **Build**: Gradle (backend), npm (frontend)
 - **Auth**: токен-сессии, seed-пользователь `admin / admin`
 
@@ -30,6 +31,10 @@ cd backend && ./gradlew bootRun
 # Frontend
 cd frontend && npm run dev
 # → http://localhost:5173, API → http://localhost:8080
+
+# Frontend v2 (TypeScript)
+cd frontend2 && npm run dev
+# → http://localhost:5174; typecheck: npm run typecheck
 ```
 
 ## Тесты
@@ -115,6 +120,7 @@ Hibernate работает в режиме `validate` — если таблиц�
 - `@ExceptionHandler` локально в контроллере, не глобальный `@ControllerAdvice`
 - Frontend: компоненты в `frontend/src/components/`, страницы в `frontend/src/pages/`
 - Frontend API-запросы идут через `apiRequest()` из `frontend/src/api/request.js` — добавляет Bearer-токен автоматически
+- Frontend v2: фичи в `frontend2/src/domains/<name>/<feature>/` (слои `api/model/ui/hooks`); API через `apiRequest()` из `frontend2/src/shared/api/request.ts`; есть `npm run typecheck` (`tsc --noEmit`); машинные границы импортов — в `frontend2/eslint.config.js`
 
 ## Соглашение о названиях коммитов
 

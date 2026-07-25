@@ -11,7 +11,7 @@
  */
 
 import { Typography } from 'antd';
-import { LiveGraph } from '@domains/runtime/run-detail';
+import { LiveGraph } from '@domains/flow-editor/graph';
 
 import type { NodeExecutionLike, RunLike } from '../hooks/useRunPolling';
 
@@ -38,7 +38,7 @@ export function RunDebugTab({
         {run?.flow_snapshot ? (
           <LiveGraph
             flowSnapshot={run.flow_snapshot}
-            nodeExecutions={nodeExecutions}
+            nodeExecutions={nodeExecutions as never}
             activeNodeId={run.current_node_id}
             isActive={isActive}
             onNodeClick={onNodeClick}

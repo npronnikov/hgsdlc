@@ -11,7 +11,7 @@
 import { type ReactNode } from 'react';
 import { Button, Card, Empty, Segmented, Space, Tag, Tree, Typography } from 'antd';
 import Editor from '@monaco-editor/react';
-import { LiveGraph } from '@domains/runtime/run-detail';
+import { LiveGraph } from '@domains/flow-editor/graph';
 import { configureMonacoThemes, detectLanguage } from '@shared/index';
 import type {
   AnyRecord,

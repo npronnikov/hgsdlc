@@ -185,17 +185,6 @@ export interface AuditTabProps {
   refreshIntervalMs?: number;
 }
 
-/** Props LiveGraph. */
-export interface LiveGraphProps {
-  flowSnapshot: AnyRecord | null | undefined;
-  nodeExecutions?: NodeExecutionLike[] | null;
-  activeNodeId?: string | null;
-  isActive?: boolean;
-  onNodeClick?: (node: { id: string; data?: AnyRecord }) => void;
-  initialDirection?: 'LR' | 'TB';
-  allowDirectionToggle?: boolean;
-}
-
 /** Props NodeExecDuration. */
 export interface NodeExecDurationProps {
   exec?: NodeExecutionLike | null;

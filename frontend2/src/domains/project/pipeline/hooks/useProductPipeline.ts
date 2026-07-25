@@ -16,7 +16,6 @@ import {
   isHumanForm,
   message,
   useAuth,
-  isPlatformOperator,
   validateHumanForm,
   writeLastRunId,
 } from '@shared/index';
@@ -35,17 +34,15 @@ import {
   approveGate,
   projectRepositories,
 } from '../api';
-import { parse as parseYaml } from 'yaml';
+import { isRunActive } from '@shared/lib/ACTIVE_RUN_STATUSES';
+import {
+  buildFlowNodeMeta,
+  encodeBase64Utf8,
+  formatGateAssigneeRoleCopy,
+  resolveGateActionLabel,
+} from './productPipelineHelpers';
+import { useProductPipelineDerived } from './useProductPipelineDerived';
 
-const RUN_ACTIVE_STATUSES = [
-  'created',
-  'running',
-  'waiting_gate',
-  'human_takeover',
-  'waiting_publish',
-  'publish_failed',
-];
-const HUMAN_GATE_KINDS = ['human_input', 'human_approval'];
 const COMPOSER_MOVE_MS = 360;
 
 export const APP_STATES = {
@@ -67,56 +64,6 @@ export const STAGE_ROTATING_MESSAGES = [
 ];
 
 type AppState = (typeof APP_STATES)[keyof typeof APP_STATES];
-
-interface FlowNodeMeta {
-  titleById: Record<string, string>;
-  nodeOrder: string[];
-}
-
-function encodeBase64Utf8(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let binary = '';
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary);
-}
-
-function buildFlowNodeMetaFromNodes(rawNodes: unknown): FlowNodeMeta {
-  const nodes = Array.isArray(rawNodes) ? rawNodes : [];
-  const titleById: Record<string, string> = {};
-  const nodeOrder: string[] = [];
-  for (const node of nodes) {
-    const n = node as { id?: string; title?: string; name?: string };
-    const nodeId = n?.id;
-    if (!nodeId) {
-      continue;
-    }
-    titleById[nodeId] = n?.title || n?.name || nodeId;
-    nodeOrder.push(nodeId);
-  }
-  return { titleById, nodeOrder };
-}
-
-function buildFlowNodeMeta(flowYaml: string | null | undefined): FlowNodeMeta {
-  if (!flowYaml) {
-    return { titleById: {}, nodeOrder: [] };
-  }
-  try {
-    const parsed = parseYaml(flowYaml) as { nodes?: unknown } | null;
-    return buildFlowNodeMetaFromNodes(parsed?.nodes);
-  } catch {
-    return { titleById: {}, nodeOrder: [] };
-  }
-}
-
-function resolveGateActionLabel(gateKind: string): string {
-  return gateKind === 'human_input' ? 'input' : 'approval';
-}
-
-function formatGateAssigneeRoleCopy(role: string): string {
-  return String(role || '').trim() === 'TEAM_MEMBER' ? 'team member' : String(role || '').trim();
-}
 
 export interface ProductPipelineState {
   state: AppState;
@@ -167,6 +114,8 @@ export interface ProductPipelineState {
   selectedProjectRecord: PipelineProject | undefined;
   selectedFlowRecord: PipelineFlow | undefined;
   launchRepository: { alias: string; repo_url: string; default_branch: string } | null;
+  launchRepositories: { alias: string; repo_url: string; default_branch: string }[];
+  setLaunchRepoAlias: (alias: string) => void;
   launchConfirmOpen: boolean;
   setLaunchConfirmOpen: (open: boolean) => void;
   openLaunchConfirmation: () => void;
@@ -204,6 +153,10 @@ export function useProductPipeline(): ProductPipelineState {
   const [stageReady, setStageReady] = useState(false);
   const [stageGapHeight, setStageGapHeight] = useState<number | null>(null);
   const [progressMessageIndex, setProgressMessageIndex] = useState(0);
+  // Выбранный для запуска репозиторий (alias). null → берётся первый репозиторий
+  // проекта (паритет с v1). Селектор в launch-модале переключает это значение,
+  // когда у проекта больше одного репозитория.
+  const [launchRepoAlias, setLaunchRepoAlias] = useState<string | null>(null);
 
   const runIdFromQuery = searchParams.get('runId');
 
@@ -365,7 +318,7 @@ export function useProductPipeline(): ProductPipelineState {
       await loadRunRuntime(activeRunId, { silent: true });
     };
     poll();
-    const shouldPoll = !activeRun || RUN_ACTIVE_STATUSES.includes(String(activeRun.status || ''));
+    const shouldPoll = !activeRun || isRunActive(activeRun.status);
     if (!shouldPoll) {
       return () => {
         cancelled = true;
@@ -401,7 +354,9 @@ export function useProductPipeline(): ProductPipelineState {
     const project = projects.find((item) => item.id === selectedProject);
     // Порт repository-handling из ProductPipelineMvp.jsx:365-368,589-597:
     // всегда отправляем alias первого репозитория проекта и блокируем запуск без репозитория.
-    const launchRepo = projectRepositories(project)[0];
+    const repos = projectRepositories(project);
+    const launchRepo =
+      (launchRepoAlias ? repos.find((r) => r.alias === launchRepoAlias) : undefined) ?? repos[0];
     if (!launchRepo?.alias) {
       message.warning('Selected project has no repository configured');
       return;
@@ -467,6 +422,7 @@ export function useProductPipeline(): ProductPipelineState {
     clearRunRuntime,
     clearTimers,
     flows,
+    launchRepoAlias,
     loadRunRuntime,
     projects,
     searchParams,
@@ -475,13 +431,16 @@ export function useProductPipeline(): ProductPipelineState {
     task,
   ]);
 
-  const isFlowFinished = useMemo(
-    () =>
-      ['completed', 'failed', 'publish_failed', 'crashed'].includes(
-        String(activeRun?.status || '').toLowerCase(),
-      ),
-    [activeRun?.status],
-  );
+  const derived = useProductPipelineDerived({
+    activeRun,
+    runNodes,
+    flowNodeTitlesById,
+    flowNodeOrder,
+    projects,
+    elapsedNowMs,
+    user,
+  });
+  const { isFlowFinished, hasHumanGate } = derived;
 
   // === Launch confirmation (порт openLaunchConfirmation/confirmLaunch из
   //     ProductPipelineMvp.jsx:675-693, 957-997) ===========================
@@ -493,10 +452,16 @@ export function useProductPipeline(): ProductPipelineState {
     () => flows.find((item) => item.flow_id === selectedFlow),
     [flows, selectedFlow],
   );
-  const launchRepository = useMemo(
-    () => projectRepositories(selectedProjectRecord)[0] ?? null,
+  const launchRepositories = useMemo(
+    () => projectRepositories(selectedProjectRecord),
     [selectedProjectRecord],
   );
+  const launchRepository = useMemo(() => {
+    const list = launchRepositories;
+    if (list.length === 0) return null;
+    const picked = launchRepoAlias ? list.find((r) => r.alias === launchRepoAlias) : undefined;
+    return picked ?? list[0] ?? null;
+  }, [launchRepositories, launchRepoAlias]);
   const [launchConfirmOpen, setLaunchConfirmOpen] = useState(false);
 
   const openLaunchConfirmation = useCallback(() => {
@@ -515,9 +480,12 @@ export function useProductPipeline(): ProductPipelineState {
     setLaunchConfirmOpen(true);
   }, [flows, launchRepository, selectedFlow, selectedProject, task]);
 
+  // Поведенческий фикс: модалка остаётся открытой во время запуска (startRunFn
+  // переводит launching=true → confirmLoading отрисуется), закрывается после.
+  // Раньше setLaunchConfirmOpen(false) шёл до await → confirmLoading был мёртв.
   const confirmLaunch = useCallback(async (): Promise<void> => {
-    setLaunchConfirmOpen(false);
     await startRunFn();
+    setLaunchConfirmOpen(false);
   }, [startRunFn]);
 
   const stopRun = useCallback(() => {
@@ -531,7 +499,7 @@ export function useProductPipeline(): ProductPipelineState {
       message: 'Run cancelled',
       duration: 2,
     });
-    if (activeRunId && activeRun && RUN_ACTIVE_STATUSES.includes(String(activeRun.status || ''))) {
+    if (activeRunId && activeRun && isRunActive(activeRun.status)) {
       cancelRun(activeRunId).catch(() => {
         // keep UI responsive: cancel request is best-effort and runs in background
       });
@@ -572,89 +540,7 @@ export function useProductPipeline(): ProductPipelineState {
     });
   }, [isFlowFinished, stopRun, stopping]);
 
-  // Derived state for live run panel.
-  const currentNodeId = useMemo(() => {
-    if (activeRun?.current_node_id) {
-      return activeRun.current_node_id;
-    }
-    const runningNode = runNodes.find((item) => item.status === 'running');
-    if (runningNode?.node_id) {
-      return runningNode.node_id;
-    }
-    return runNodes[runNodes.length - 1]?.node_id || null;
-  }, [activeRun?.current_node_id, runNodes]);
-
-  const snapshotFlowNodeMeta = useMemo(
-    () => buildFlowNodeMetaFromNodes(activeRun?.flow_snapshot?.nodes),
-    [activeRun?.flow_snapshot?.nodes],
-  );
-
-  const effectiveFlowNodeTitlesById = useMemo(
-    () =>
-      Object.keys(flowNodeTitlesById).length > 0
-        ? flowNodeTitlesById
-        : snapshotFlowNodeMeta.titleById,
-    [flowNodeTitlesById, snapshotFlowNodeMeta.titleById],
-  );
-
-  const effectiveFlowNodeOrder = useMemo(
-    () => (flowNodeOrder.length > 0 ? flowNodeOrder : snapshotFlowNodeMeta.nodeOrder),
-    [flowNodeOrder, snapshotFlowNodeMeta.nodeOrder],
-  );
-
-  const currentNodeTitle = useMemo(() => {
-    if (!currentNodeId) {
-      return null;
-    }
-    const direct = effectiveFlowNodeTitlesById[currentNodeId];
-    if (direct) {
-      return direct;
-    }
-    const currentExecution = runNodes.find((item) => item.node_id === currentNodeId);
-    return currentExecution?.node_title || currentExecution?.title || currentNodeId;
-  }, [currentNodeId, effectiveFlowNodeTitlesById, runNodes]);
-
-  const currentProjectName = useMemo(() => {
-    if (!activeRun?.project_id) {
-      return null;
-    }
-    const project = projects.find((item) => item.id === activeRun.project_id);
-    return project?.name || activeRun.project_id;
-  }, [activeRun?.project_id, projects]);
-
-  const runStartTimestamp = activeRun?.started_at || activeRun?.created_at || null;
-  const elapsedRunTimeLabel = useMemo(() => {
-    if (!runStartTimestamp) {
-      return null;
-    }
-    const startMs = new Date(runStartTimestamp).getTime();
-    if (Number.isNaN(startMs)) {
-      return null;
-    }
-    return formatElapsedDuration((elapsedNowMs - startMs) / 1000);
-  }, [elapsedNowMs, runStartTimestamp]);
-
-  const runningStepInfo = useMemo(() => {
-    const uniqueExecutedNodes = Array.from(
-      new Set(runNodes.map((node) => node?.node_id).filter(Boolean) as string[]),
-    );
-    const totalSteps = Math.max(effectiveFlowNodeOrder.length, uniqueExecutedNodes.length, 1);
-    if (!currentNodeId) {
-      return { step: 1, total: totalSteps };
-    }
-    const flowIndex = effectiveFlowNodeOrder.indexOf(currentNodeId);
-    if (flowIndex >= 0) {
-      return { step: flowIndex + 1, total: totalSteps };
-    }
-    const executedIndex = uniqueExecutedNodes.indexOf(currentNodeId);
-    if (executedIndex >= 0) {
-      return { step: executedIndex + 1, total: totalSteps };
-    }
-    return { step: 1, total: totalSteps };
-  }, [currentNodeId, effectiveFlowNodeOrder, runNodes]);
-
-  const currentGate = activeRun?.current_gate || null;
-  const hasHumanGate = Boolean(currentGate && HUMAN_GATE_KINDS.includes(currentGate.gate_kind || ''));
+  // Live-run derived state (currentNode/status/gate/elapsed) — в useProductPipelineDerived.
 
   useEffect(() => {
     if (!activeRunId || !isStageVisible) {
@@ -669,40 +555,6 @@ export function useProductPipeline(): ProductPipelineState {
     }, 3200);
     return () => window.clearInterval(timerId);
   }, [activeRunId, hasHumanGate, isFlowFinished, isStageVisible]);
-
-  const hasHumanInputGate = hasHumanGate && currentGate?.gate_kind === 'human_input';
-  const currentGateAssigneeRole = String(currentGate?.assignee_role || 'TEAM_MEMBER');
-  const currentGateAssigneeRoleCopy = formatGateAssigneeRoleCopy(currentGateAssigneeRole);
-  const userRoles = Array.isArray(user?.roles) ? (user.roles as string[]) : [];
-  const gateAssigneeRoleRaw = String(currentGate?.assignee_role || '').trim();
-  const canActOnCurrentGate =
-    hasHumanGate &&
-    (Boolean(isPlatformOperator(user)) || !gateAssigneeRoleRaw || userRoles.includes(gateAssigneeRoleRaw));
-  const showsInlineHumanInputPanel = hasHumanInputGate && canActOnCurrentGate;
-  // Generic-флаг рендера инлайн gate-панелей (input И approval). v1 рендерит обе панели по
-  // `hasHumanGate && canActOnCurrentGate && gate_kind`; showsInlineHumanInputPanel (input-only)
-  // нужен только для CSS-классов is-human-input(-gate). Без этого approval-панель — dead code.
-  const showsInlineGatePanel = hasHumanGate && canActOnCurrentGate;
-  const nonProductOwnerGateStatusText =
-    hasHumanGate && !canActOnCurrentGate
-      ? `Waiting for ${currentGateAssigneeRoleCopy} ${resolveGateActionLabel(currentGate?.gate_kind || '')} to continue`
-      : null;
-
-  const statusText = useMemo(() => {
-    if (!activeRun) {
-      return 'Waiting for run status…';
-    }
-    if (activeRun.status === 'running') {
-      return `Running step ${runningStepInfo.step} of ${runningStepInfo.total}`;
-    }
-    if (nonProductOwnerGateStatusText) {
-      return nonProductOwnerGateStatusText;
-    }
-    const publishSuffix = activeRun?.publish_status
-      ? ` · publish ${formatRunStatusLabel(activeRun.publish_status)}`
-      : '';
-    return `${formatRunStatusLabel(activeRun.status)}${publishSuffix}`;
-  }, [activeRun, nonProductOwnerGateStatusText, runningStepInfo.step, runningStepInfo.total]);
 
   return {
     state,
@@ -734,14 +586,14 @@ export function useProductPipeline(): ProductPipelineState {
     startRun: startRunFn,
     requestStopRun,
     recalcStageGapHeight,
-    currentNodeTitle,
-    currentProjectName,
-    statusText,
-    elapsedRunTimeLabel,
+    currentNodeTitle: derived.currentNodeTitle,
+    currentProjectName: derived.currentProjectName,
+    statusText: derived.statusText,
+    elapsedRunTimeLabel: derived.elapsedRunTimeLabel,
     hasHumanGate,
-    showsInlineHumanInputPanel,
-    showsInlineGatePanel,
-    currentGate,
+    showsInlineHumanInputPanel: derived.showsInlineHumanInputPanel,
+    showsInlineGatePanel: derived.showsInlineGatePanel,
+    currentGate: derived.currentGate,
     loadRunRuntime,
     encodeBase64Utf8,
     resolveGateActionLabel,
@@ -751,31 +603,13 @@ export function useProductPipeline(): ProductPipelineState {
     selectedProjectRecord,
     selectedFlowRecord,
     launchRepository,
+    launchRepositories,
+    setLaunchRepoAlias,
     launchConfirmOpen,
     setLaunchConfirmOpen,
     openLaunchConfirmation,
     confirmLaunch,
   };
-}
-
-function formatRunStatusLabel(status: string | undefined | null): string {
-  return String(status || 'unknown')
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (m) => m.toUpperCase());
-}
-
-function formatElapsedDuration(totalSeconds: number): string {
-  const safeSeconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
-  if (safeSeconds < 60) {
-    return `${safeSeconds}s`;
-  }
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const seconds = safeSeconds % 60;
-  if (hours > 0) {
-    return `${hours}h ${String(minutes).padStart(2, '0')}m`;
-  }
-  return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
 }
 
 // Реэкспорты для UI-стадий:

@@ -6,6 +6,8 @@
  *   - 401 (кроме /auth/*) → событие UNAUTHORIZED_EVENT (подписан AuthProvider).
  */
 
+import { UI_VERSION_QUERY, getUiVersion } from '../uiVersion';
+
 const API_PREFIX = '/api';
 const TOKEN_KEY = 'authToken';
 
@@ -13,14 +15,16 @@ export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
 
 // Прокидывает ?ver=v1|v2 во все API-запросы (для аналитики/feature-flagов).
 // Бэкенд неизвестный параметр игнорирует — безопасно.
-import { UI_VERSION_QUERY, getUiVersion } from '../uiVersion';
-
 function withVerParam(path: string): string {
   if (!path) return path;
   const version = getUiVersion();
   if (!version) return path;
   const sep = path.includes('?') ? '&' : '?';
-  if (path.includes(`${UI_VERSION_QUERY}=`)) return path;
+  // Если ?ver= уже есть в query — не дублируем. Проверяем через URLSearchParams:
+  // подстрока `${UI_VERSION_QUERY}=` ложно сработает на ?driver=, ?server=, ?cover=.
+  const qIdx = path.indexOf('?');
+  const hasVer = qIdx >= 0 && new URLSearchParams(path.slice(qIdx + 1)).has(UI_VERSION_QUERY);
+  if (hasVer) return path;
   return `${path}${sep}${UI_VERSION_QUERY}=${version}`;
 }
 

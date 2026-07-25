@@ -7,12 +7,13 @@
  * `flow-launch-dialog`, `flow-preview-placeholder`, `flow-preview-canvas`, `flow-canvas`,
  * `card-muted` сохранены дословно.
  *
- * Машиная граница: LiveGraph импортируется из runtime/run-detail (домен, куда
- * перенесены все run-сайдбар компоненты: NodeDetailPanel/AuditTab/LiveGraph/...).
+ * Машиная граница: LiveGraph импортируется из flow-editor/graph (LiveGraph —
+ * flow-graph компонент, перенесён из runtime); остальные run-сайдбар компоненты
+ * (NodeDetailPanel/AuditTab/...) — из runtime/run-detail.
  */
 
 import { Card, Tag } from 'antd';
-import { LiveGraph } from '@domains/runtime/run-detail';
+import { LiveGraph } from '@domains/flow-editor/graph';
 import type { UseRunLaunchResult } from '../hooks';
 
 interface ReviewSectionProps {

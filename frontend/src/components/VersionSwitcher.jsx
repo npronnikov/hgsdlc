@@ -1,8 +1,11 @@
 /**
  * Runtime-переключатель версии UI (v1 ↔ v2).
  *
- * Общий компонент для обоих UI (frontend/ и frontend2/) — одинаковый исходник,
- * чтобы визуально и поведенчески вести себя идентично. Не использует props:
+ * Параллельная реализация к frontend2/src/shared/ui/VersionSwitcher.tsx:
+ * визуально и поведенчески (getUiVersion / setUiVersionAndReload) компоненты
+ * идентичны, но локализация тултипа расходится — здесь текст захардкожен
+ * по-русски, во v2 берётся из react-i18next (ключ version.switcherTooltip).
+ * Не использует props:
  *   - значение берёт из getUiVersion() (URL ?ver= → localStorage → DEFAULT);
  *   - смену делает setUiVersionAndReload() — location.replace с сохранением hash.
  *

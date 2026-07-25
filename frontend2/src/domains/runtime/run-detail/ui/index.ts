@@ -8,7 +8,6 @@
 
 export { NodeDetailPanel, default as NodeDetailPanelDefault } from './NodeDetailPanel';
 export { AuditTab, default as AuditTabDefault } from './AuditTab';
-export { LiveGraph } from './LiveGraph';
 export { NodeExecDuration, default as NodeExecDurationDefault } from './NodeExecDuration';
 export { RunCodeEditor, default as RunCodeEditorDefault } from './RunCodeEditor';
 export { HumanGatePanel, default as HumanGatePanelDefault } from './HumanGatePanel';

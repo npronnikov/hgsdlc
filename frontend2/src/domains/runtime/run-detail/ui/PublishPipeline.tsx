@@ -23,6 +23,11 @@ import { DIRECT_PUSH_ERROR_HINTS, shortSha, type RunLike, type RunRepositoryLike
 
 const { Text, Title } = Typography;
 
+// Предпаблиш-фаза: run активен, но ещё не дошёл до publish-стадии.
+// Сознательное подмножество ACTIVE_RUN_STATUSES (без waiting_publish/publish_failed —
+// там publish уже идёт/упал, заголовок другой). Не канон, локальная семантика tab'а.
+const PRE_PUBLISH_RUN_STATUSES = ['created', 'running', 'waiting_gate', 'human_takeover'] as const;
+
 interface PublishStage {
   key: string;
   label: string;
@@ -64,7 +69,7 @@ function publishHeadline(run: RunLike | null): string {
   if (!run) {
     return 'Publish pipeline';
   }
-  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status ?? '')) {
+  if ((PRE_PUBLISH_RUN_STATUSES as readonly string[]).includes(run.status ?? '')) {
     return 'Publish not started yet';
   }
   if (['failed', 'cancelled', 'crashed'].includes(run.status ?? '')) {
@@ -98,7 +103,7 @@ function publishSubtitle(run: RunLike | null): string {
   if (!run) {
     return 'Publish mode is not set for this run.';
   }
-  if (['created', 'running', 'waiting_gate', 'human_takeover'].includes(run.status ?? '')) {
+  if ((PRE_PUBLISH_RUN_STATUSES as readonly string[]).includes(run.status ?? '')) {
     return 'Workflow is still in progress. Publish starts after terminal node.';
   }
   if (['failed', 'cancelled', 'crashed'].includes(run.status ?? '')) {

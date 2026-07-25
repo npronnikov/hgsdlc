@@ -32,13 +32,16 @@ vi.mock('@shared/index', async () => {
 });
 
 vi.mock('@domains/runtime/run-detail', () => ({
-  LiveGraph: () => <div>Live graph</div>,
   RunCodeEditor: () => <div>Run code editor</div>,
   HumanGatePanel: () => <div>Human gate panel</div>,
   NodeDetailPanel: ({ nodeModel }: { nodeModel: { id?: string } | null }) => (
     <div>Node detail panel: {nodeModel?.id || 'none'}</div>
   ),
   NodeExecDuration: () => <span>0s</span>,
+}));
+
+vi.mock('@domains/flow-editor/graph', () => ({
+  LiveGraph: () => <div>Live graph</div>,
 }));
 
 function buildRunResponse(): Record<string, unknown> {

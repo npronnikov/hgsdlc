@@ -7,7 +7,7 @@
  *   - hooks/   — useBenchmarkLab (state + derived + actions)
  *   - ui/      — композитор + 5 state-less таб-компонентов + RunConfig dialog
  *
- * LiveGraph берётся из @domains/runtime/run-detail (как и в run-launch, gate).
+ * LiveGraph берётся из @domains/flow-editor/graph (flow-graph компонент; как и в run-launch, debug).
  */
 
 export { BenchmarkLabPage } from './ui';

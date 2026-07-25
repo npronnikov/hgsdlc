@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { message } from '@shared/index';
+import { normalizeCodingAgent } from '@shared/lib/normalizeCodingAgent';
 import {
   type BenchCase,
   type BenchRun,
@@ -71,11 +72,8 @@ function buildBenchmarkSearchParams({
   return params;
 }
 
-export function normalizeCodingAgent(value: unknown): string | null {
-  if (value == null) return null;
-  const normalized = String(value).trim().toLowerCase().replace(/_/g, '-');
-  return normalized || null;
-}
+// Реэкспорт канона из shared (раньше была локальная копия — дубль).
+export { normalizeCodingAgent };
 
 function toTime(value: unknown): number {
   const parsed = Date.parse(String(value || ''));

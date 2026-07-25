@@ -1,33 +1,52 @@
 /**
- * LiveGraph — порт frontend/src/components/run/LiveGraph.jsx (156 строк). 1:1 перенос.
+ * LiveGraph — flow-graph рендерер активного run (ReactFlow + graph-компоненты flow-editor).
+ * Порт 1:1 из frontend/src/components/run/LiveGraph.jsx (156 строк). Перенесён из
+ * runtime/run-detail в flow-editor/graph (LiveGraph — это flow-graph компонент).
  *
  * Отображает flow_snapshot активного run с обновлением статусов узлов на основе
  * nodeExecutions. Авто-fit + авто-центрирование на активной ноде.
  *
- * graph-компоненты берутся из домена flow-editor (FlowNode/FlowEdge/
- * FlowDirectionToggle) и lib/buildFlowLayout. DOM/className контракт 1:1 с v1.
+ * graph-компоненты (FlowNode/FlowEdge/FlowDirectionToggle) — intra-graph (./);
+ * lib/buildFlowLayout — через витрину @domains/flow-editor/lib. DOM/className контракт 1:1 с v1.
  *
- * Примечание по направлению зависимостей: runtime/run-detail → flow-editor — это
- * устоявшаяся в проекте связь (runtime-сайдбар визуализирует flow), аналогично тому,
- * как gate-домен использует code-домен. Это не цикл, т.к. flow-editor ничего не
- * импортирует из runtime.
+ * LiveGraph — flow-graph рендерер, лежит в flow-editor/graph; потребители
+ * (benchmark/lab, runtime/run-launch, flow-editor/debug) тянут его через витрину
+ * @domains/flow-editor/graph.
+ *
+ * Props (LiveGraphProps) определены структурно — без ссылки на runtime-типы
+ * (AnyRecord/NodeExecutionLike), чтобы flow-editor/graph не заводил ребро в runtime.
+ * nodeExecutions используется ровно по 4 полям (node_id/started_at/status/error_code),
+ * что отражено во внутреннем NodeExecutionLikeInternal.
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, Controls, ReactFlow, ReactFlowProvider, useReactFlow } from 'reactflow';
 import 'reactflow/dist/style.css';
 
-import {
-  FlowDirectionToggle,
-  edgeTypes,
-  nodeTypes,
-} from '@domains/flow-editor/graph';
+import { FlowDirectionToggle } from './FlowDirectionToggle';
+import { nodeTypes } from './FlowNode';
+import { edgeTypes } from './FlowEdge';
 import {
   buildFlowLayout,
   type FlowGraphNode,
   type FlowSnapshot,
 } from '@domains/flow-editor/lib';
-import type { LiveGraphProps as LiveGraphPropsType } from '../model';
+
+/** Props LiveGraph — структурно, без зависимости от runtime-типов (см. шапочный комментарий). */
+export interface LiveGraphProps {
+  flowSnapshot: Record<string, unknown> | null | undefined;
+  nodeExecutions?: ReadonlyArray<{
+    node_id: string;
+    started_at: string;
+    status?: string | null;
+    error_code?: string | null;
+  }> | null;
+  activeNodeId?: string | null;
+  isActive?: boolean;
+  onNodeClick?: (node: { id: string; data?: Record<string, unknown> }) => void;
+  initialDirection?: 'LR' | 'TB';
+  allowDirectionToggle?: boolean;
+}
 
 interface NodeExecutionLikeInternal {
   node_id: string;
@@ -77,7 +96,7 @@ function LiveGraphCanvas({
   isActive,
   onNodeClick,
   direction,
-}: LiveGraphPropsType & { direction: LiveGraphDirection }): JSX.Element {
+}: LiveGraphProps & { direction: LiveGraphDirection }): JSX.Element {
   const { fitView, setCenter } = useReactFlow();
   const prevActiveRef = useRef<string | null>(null);
 
@@ -164,7 +183,7 @@ function LiveGraphImpl({
   onNodeClick,
   initialDirection = 'LR',
   allowDirectionToggle = true,
-}: LiveGraphPropsType): JSX.Element {
+}: LiveGraphProps): JSX.Element {
   const [direction, setDirection] = useState<LiveGraphDirection>(initialDirection ?? 'LR');
 
   useEffect(() => {

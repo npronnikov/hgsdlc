@@ -1,15 +1,29 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * Единый механизм опроса (в frontend/ — три разные реализации).
- * Заготовка: наполнится при переносе домена runtime. Контракт:
- *   - один планировщик (setInterval) на подписчика;
- *   - остановка на скрытой вкладке (visibilitychange);
- *   - передача AbortSignal фабрике запроса для отмены гонок.
+ * Единый планировщик фонового опроса для frontend2.
+ *
+ * Контракт:
+ *   - рекурсивный setTimeout (НЕ setInterval): тик → fetch → setTimeout(tick, delay).
+ *     Это позволяет адаптивный интервал — intervalMs может быть числом ИЛИ функцией,
+ *     пересчитывающей задержку перед каждым тиком (2s для активного прогона / 10s для
+ *     завершённого);
+ *   - AbortSignal: перед каждым тиком предыдущий controller отменяется
+ *     (`controller?.abort()`), а при размонтировании/смене deps висящий запрос
+ *     отменяется в cleanup — поздний ответ от предыдущего тика не перезапишет свежие
+ *     данные (закрывает race) и запросы реально отменяются (закрывает no-abort);
+ *   - pauseWhenHidden: на скрытой вкладке (document.hidden) fetch не выполняется,
+ *     тик перепланируется на обычный интервал — убирает «90 запросов/мин» в фоне;
+ *   - стартовый немедленный вызов через setTimeout(tick, 0).
+ *
+ * intervalMs держится в ref (обновляется каждый рендер) и НЕ входит в dep-массив
+ * эффекта — иначе при function-valued intervalMs эффект пересоздавался бы каждый
+ * рендер. Deps эффекта: [enabled, pauseWhenHidden, ...deps]. fetcher тоже в ref.
+ * Обработку ошибок оставляем подписчику — catch внутри тика глухой.
  */
 
 export interface PollingOptions {
-  intervalMs: number;
+  intervalMs: number | (() => number);
   enabled?: boolean;
   pauseWhenHidden?: boolean;
 }
@@ -20,16 +34,36 @@ export function useRunPolling(
   options: PollingOptions,
 ): void {
   const { intervalMs, enabled = true, pauseWhenHidden = true } = options;
+
+  // Актуальный intervalMs — в ref, чтобы не тащить в dep-массив эффекта
+  // (function-valued intervalMs иначе пересоздавало бы эффект на каждом рендере).
+  const intervalMsRef = useRef(intervalMs);
+  intervalMsRef.current = intervalMs;
+
+  // Актуальный fetcher — в ref: стабильная ссылка для эффекта, свежая логика — каждый рендер.
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
   useEffect(() => {
     if (!enabled) return;
-    let controller: AbortController | null = null;
-    let timer: ReturnType<typeof setInterval> | null = null;
 
-    const tick = async () => {
-      if (pauseWhenHidden && typeof document !== 'undefined' && document.hidden) return;
+    let controller: AbortController | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+
+    const computeDelay = (): number => {
+      const value = intervalMsRef.current;
+      return typeof value === 'function' ? value() : value;
+    };
+
+    const tick = async (): Promise<void> => {
+      if (stopped) return;
+      // На скрытой вкладке не fetch'им — перепланируем тик на обычный интервал.
+      if (pauseWhenHidden && typeof document !== 'undefined' && document.hidden) {
+        timer = setTimeout(tick, computeDelay());
+        return;
+      }
+      // Отмена висящего запроса: его поздний ответ не перезапишет свежие данные.
       controller?.abort();
       controller = new AbortController();
       try {
@@ -37,15 +71,19 @@ export function useRunPolling(
       } catch {
         // обработку ошибок оставляем подписчику
       }
+      if (stopped) return;
+      // Адаптивный интервал: задержка пересчитывается перед каждым тиком.
+      timer = setTimeout(tick, computeDelay());
     };
 
-    timer = setInterval(tick, intervalMs);
-    void tick();
+    // Стартовый немедленный вызов.
+    timer = setTimeout(tick, 0);
 
     return () => {
-      if (timer) clearInterval(timer);
+      stopped = true;
+      if (timer) clearTimeout(timer);
       controller?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, intervalMs, pauseWhenHidden, ...deps]);
+  }, [enabled, pauseWhenHidden, ...deps]);
 }
