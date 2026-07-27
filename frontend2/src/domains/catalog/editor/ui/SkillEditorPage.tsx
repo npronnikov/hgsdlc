@@ -1,10 +1,11 @@
 /**
- * SkillEditorPage — тонкий композитор редактора скилла (~200 строк).
+ * SkillEditorPage — тонкий композитор редактора скилла.
  * Состояние и логика — в useSkillEditor; здесь — только композиция секций:
  *   - HeaderActionsPortal (publish/edit/delete-draft через SkillPublicationActions);
- *   - split-layout: editor-panel (SkillContentEditor) + side-panel (SkillBasicFields).
+ *   - split-layout: editor-panel (SkillContentEditor) + side-panel, в котором
+ *     Files-панель (SkillFilesPanel) лежит НАД SkillBasicFields — как в v1.
  *
- * Порт дословный из frontend/src/pages/SkillEditor.jsx (структура + className).
+ * Порт из frontend/src/pages/SkillEditor.jsx (структура + className).
  */
 
 import { useParams, useLocation } from 'react-router-dom';
@@ -13,6 +14,7 @@ import { StatusTag } from '@shared/index';
 import { useSkillEditor } from '../hooks/useSkillEditor';
 import { SkillBasicFields } from './SkillBasicFields';
 import { SkillContentEditor } from './SkillContentEditor';
+import { SkillFilesPanel } from './SkillFilesPanel';
 import { SkillVersionDropdown } from './SkillVersionDropdown';
 import { SkillPublicationActions } from './SkillPublicationActions';
 
@@ -80,29 +82,32 @@ export function SkillEditorPage(): JSX.Element {
       <div className="split-layout rule-editor-layout">
         <SkillContentEditor
           isEditing={editor.isEditing}
-          packageFiles={editor.packageFiles}
-          folderPaths={editor.folderPaths}
-          selectedFilePath={editor.selectedFilePath}
-          selectedTreeKey={editor.selectedTreeKey}
           editorValue={editor.editorValue}
-          onSelectFile={editor.handleSelectFile}
+          selectedFilePath={editor.selectedFilePath}
           onEditorValueChange={editor.setEditorValue}
-          onSelectedTreeKeyChange={editor.setSelectedTreeKey}
-          onCreateFolderClick={() => editor.openCreateFolderDialog()}
-          onCreateFileClick={() => editor.openCreateFileDialog()}
-          onRemoveSelectedNode={editor.removeSelectedNode}
-          createFolderModalOpen={editor.createFolderModalOpen}
-          newFolderPath={editor.newFolderPath}
-          onNewFolderPathChange={editor.setNewFolderPath}
-          onCancelCreateFolder={editor.cancelCreateFolder}
-          onConfirmCreateFolder={editor.confirmCreateFolder}
-          createFileModalOpen={editor.createFileModalOpen}
-          newFilePath={editor.newFilePath}
-          onNewFilePathChange={editor.setNewFilePath}
-          onCancelCreateFile={editor.cancelCreateFile}
-          onConfirmCreateFile={editor.confirmCreateFile}
         />
         <div className="side-panel skill-side-stack">
+          <SkillFilesPanel
+            isEditing={editor.isEditing}
+            packageFiles={editor.packageFiles}
+            folderPaths={editor.folderPaths}
+            selectedTreeKey={editor.selectedTreeKey}
+            onSelectFile={editor.handleSelectFile}
+            onSelectedTreeKeyChange={editor.setSelectedTreeKey}
+            onCreateFolderClick={() => editor.openCreateFolderDialog()}
+            onCreateFileClick={() => editor.openCreateFileDialog()}
+            onRemoveSelectedNode={editor.removeSelectedNode}
+            createFolderModalOpen={editor.createFolderModalOpen}
+            newFolderPath={editor.newFolderPath}
+            onNewFolderPathChange={editor.setNewFolderPath}
+            onCancelCreateFolder={editor.cancelCreateFolder}
+            onConfirmCreateFolder={editor.confirmCreateFolder}
+            createFileModalOpen={editor.createFileModalOpen}
+            newFilePath={editor.newFilePath}
+            onNewFilePathChange={editor.setNewFilePath}
+            onCancelCreateFile={editor.cancelCreateFile}
+            onConfirmCreateFile={editor.confirmCreateFile}
+          />
           <SkillBasicFields
             isEditing={editor.isEditing}
             isCreateRoute={isCreateRoute}

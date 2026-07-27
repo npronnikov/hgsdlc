@@ -579,8 +579,8 @@ export default function AppShell() {
             </div>
           </Space>
           <div className="hg-header-right">
-            <VersionSwitcher />
             <div id="hg-header-actions-root" className="hg-header-actions" />
+            <VersionSwitcher />
           </div>
         </Header>
         <Content className="hg-content">

@@ -26,6 +26,7 @@ import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
 import { SystemCleanupSection } from './SystemCleanupSection';
 import { WebhooksSettingsSection } from './WebhooksSettingsSection';
+import { UiSettingsSection } from './UiSettingsSection';
 
 const { Text } = Typography;
 
@@ -35,7 +36,8 @@ type ActiveSection =
   | 'Git Settings'
   | 'API Keys Settings'
   | 'Webhooks Settings'
-  | 'System Cleanup';
+  | 'System Cleanup'
+  | 'UI Settings';
 
 export function SettingsPage(): JSX.Element {
   const { user } = useAuth();
@@ -256,11 +258,16 @@ export function SettingsPage(): JSX.Element {
             <WebhooksSettingsSection readOnly={isReadOnlySettings} />
           )}
 
+          {!isFormSection && !loading && activeSection === 'UI Settings' && (
+            <UiSettingsSection />
+          )}
+
           {!isFormSection &&
             !loading &&
             activeSection !== 'API Keys Settings' &&
             activeSection !== 'System Cleanup' &&
-            activeSection !== 'Webhooks Settings' && (
+            activeSection !== 'Webhooks Settings' &&
+            activeSection !== 'UI Settings' && (
               <div className="settings-stub">{activeSection} · coming soon</div>
             )}
         </div>

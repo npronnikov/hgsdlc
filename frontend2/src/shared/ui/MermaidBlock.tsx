@@ -30,6 +30,14 @@ async function getMermaid(): Promise<MermaidModule> {
         const resolved = (module.default ?? (module as unknown as MermaidModule));
         return resolved;
       },
+      (error: unknown) => {
+        // Сбрасываем кэш, чтобы следующий рендер мог повторить импорт, а не
+        // оставаться навсегда на rejected-промисе (transient-сбой загрузки чанка
+        // или устаревший чанк mermaid после редеплоя — тот же класс ошибки, что
+        // ловит lazyWithRetry в routes.tsx, но здесь локальный кэш модуля).
+        mermaidModulePromise = null;
+        throw error;
+      },
     );
   }
   const mermaid = await mermaidModulePromise;

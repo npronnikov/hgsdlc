@@ -26,6 +26,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   { key: 'API Keys Settings', desc: 'Keys that allow external systems and CI pipelines to launch flows via the API.' },
   { key: 'Webhooks Settings', desc: 'Outbound event notifications to external services.' },
   { key: 'System Cleanup', desc: 'Destructive maintenance actions for runtime data and old workspaces.' },
+  { key: 'UI Settings', desc: 'Interface language and appearance.' },
 ];
 
 export const HOOK_NAME_RULES = [
