@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { World } from '../fixtures/api-world';
 import { AdminUsersPage } from '../pages/AdminUsersPage';
-import { TESTIDS } from '../../frontend/src/testids';
+import { TESTIDS } from '../../frontend2/src/shared/testids/testids';
 
 test('admin/team-and-users: команда и пользователь создаются в админке', async ({ page, request }) => {
   const world = new World(request);

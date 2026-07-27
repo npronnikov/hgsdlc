@@ -37,6 +37,7 @@ import { useThemeMode } from '../theme/ThemeContext.jsx';
 import { apiRequest } from '../api/request.js';
 import { message } from '../ui/notifications.js';
 import { consumeJustLoggedIn } from '../loginTransition.js';
+import { VersionSwitcher } from './VersionSwitcher.jsx';
 import {
   buildBenchmarkLabBreadcrumbLabels,
   parseBenchmarkLabLocation,
@@ -578,6 +579,7 @@ export default function AppShell() {
             </div>
           </Space>
           <div className="hg-header-right">
+            <VersionSwitcher />
             <div id="hg-header-actions-root" className="hg-header-actions" />
           </div>
         </Header>

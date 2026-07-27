@@ -1,0 +1,165 @@
+/**
+ * Типы для домена platform/settings. Соответствие полей runtime-settings/webhooks/api-keys.
+ */
+
+export interface ScmProviderOption {
+  value: string;
+  label: string;
+  default_provider?: boolean;
+  default_api_base_url?: string;
+}
+
+export interface ScmProviderConfig {
+  id: string;
+  name: string;
+  scm_provider: string;
+  api_base_url?: string;
+  username?: string;
+  token_masked?: boolean;
+  [key: string]: unknown;
+}
+
+export interface AcpStatus {
+  live_processes: number;
+  max_live_processes: number;
+}
+
+export interface RuntimeSettingsData {
+  workspace_root?: string;
+  coding_agent?: string;
+  ai_timeout_seconds?: number;
+  acp_idle_timeout_seconds?: number;
+  acp_max_live_processes?: number;
+  allow_parallel_runs?: boolean;
+  prompt_language?: string;
+  agent_launch_command?: string;
+  agent_settings_json?: string;
+  agent_settings_json_enabled?: boolean | null;
+  agent_settings_json_template?: string;
+  agent_login_shell_enabled?: boolean;
+  catalog_repo_url?: string;
+  catalog_default_branch?: string;
+  catalog_verify_checksum?: boolean;
+  catalog_scm_provider_id?: string;
+  git_username?: string;
+  scm_provider?: string;
+  scm_api_base_url?: string;
+  scm_api_token?: string;
+  local_git_username?: string;
+  local_git_email?: string;
+  scm_providers?: ScmProviderOption[];
+  [key: string]: unknown;
+}
+
+export interface SettingsFormValues {
+  workspace_root: string;
+  coding_agent: string;
+  ai_timeout_seconds: number;
+  acp_idle_timeout_seconds: number;
+  acp_max_live_processes: number;
+  allow_parallel_runs: boolean;
+  prompt_language: string;
+  agent_launch_command: string;
+  agent_settings_json: string;
+  agent_settings_json_enabled: boolean;
+  agent_login_shell_enabled: boolean;
+  catalog_repo_url: string;
+  catalog_default_branch: string;
+  catalog_verify_checksum: boolean;
+  catalog_scm_provider_id: string;
+  git_username: string;
+  scm_provider: string;
+  scm_api_base_url: string;
+  scm_api_token: string;
+  local_git_username: string;
+  local_git_email: string;
+}
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  key_prefix?: string;
+  allowed_project_ids?: string[];
+  allowed_projects?: { id: string; name?: string }[];
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ApiKeyCreateResponse {
+  api_key?: string;
+  key?: { api_key?: string };
+  [key: string]: unknown;
+}
+
+export interface CatalogRepairResult {
+  status?: string;
+  mode?: string;
+  scanned_skills?: number;
+  scanned_subagents?: number;
+  scanned_flows?: number;
+  inserted?: number;
+  updated?: number;
+  skipped?: number;
+  errors?: { path?: string; message?: string }[];
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface PurgePreview {
+  candidate_run_count: number;
+  benchmark_reference_count: number;
+  workspace_directory_count: number;
+  [key: string]: unknown;
+}
+
+export interface WebhookSettings {
+  inbound_enabled: boolean;
+  outbound_enabled: boolean;
+}
+
+export interface OutboundWebhook {
+  id: string;
+  name: string;
+  display_name?: string;
+  event?: string;
+  method?: string;
+  url?: string;
+  header_name?: string;
+  token_masked?: boolean;
+  [key: string]: unknown;
+}
+
+export interface InboundWebhook {
+  id: string;
+  name: string;
+  display_name?: string;
+  inbound_url?: string;
+  require_api_key?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ProviderFormValues {
+  name: string;
+  scm_provider: string;
+  api_base_url: string;
+  username: string;
+  api_token: string;
+}
+
+export interface OutboundHookFormValues {
+  name: string;
+  display_name: string;
+  event: string;
+  method: string;
+  url: string;
+  header_name?: string;
+  token?: string;
+}
+
+export interface InboundHookFormValues {
+  name: string;
+  display_name: string;
+  require_api_key: boolean;
+}

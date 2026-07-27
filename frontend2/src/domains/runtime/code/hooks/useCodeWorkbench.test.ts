@@ -1,0 +1,155 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { renderHook, act } from '@testing-library/react';
+import { useCodeWorkbench } from './useCodeWorkbench';
+import type { DataSourceAdapter } from '../model/types';
+
+function makeDataSource(overrides: Partial<DataSourceAdapter> = {}): DataSourceAdapter {
+  return {
+    fullTree: true,
+    loadChanges: vi.fn().mockResolvedValue({
+      changes: [{ path: 'README.md', status: 'modified', added: 1, removed: 0, binary: false }],
+      diff_base: 'HEAD',
+      files_changed: 1,
+      added: 1,
+      removed: 0,
+      truncated: false,
+    }),
+    loadTree: vi.fn().mockResolvedValue({ nodes: [] }),
+    loadDiff: vi.fn().mockResolvedValue({ patch: '', original_content: 'a', modified_content: 'b' }),
+    loadFile: vi.fn().mockResolvedValue({ content: 'hello', language: 'markdown', hash: 'H1' }),
+    saveFile: vi
+      .fn()
+      .mockResolvedValue({ hash: 'H2', change: { path: 'README.md', status: 'modified' } }),
+    ...overrides,
+  } as DataSourceAdapter;
+}
+
+describe('useCodeWorkbench', () => {
+  let ds: DataSourceAdapter;
+  beforeEach(() => {
+    ds = makeDataSource();
+  });
+
+  it('открывает файл и отдаёт содержимое', async () => {
+    const { result } = renderHook(() =>
+      useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'direct-save' }),
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+    expect(result.current.editedContent).toBe('hello');
+    expect(result.current.isDirty).toBe(false);
+  });
+
+  it('правка помечает dirty; save шлёт baseHash и очищает dirty', async () => {
+    const { result } = renderHook(() =>
+      useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'direct-save' }),
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+    act(() => {
+      result.current.onEdit('hello EDITED');
+    });
+    expect(result.current.isDirty).toBe(true);
+    expect(result.current.editedContent).toBe('hello EDITED');
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(ds.saveFile).toHaveBeenCalledWith('README.md', { content: 'hello EDITED', baseHash: 'H1' });
+    expect(result.current.isDirty).toBe(false);
+  });
+
+  it('БАГ: save для diff-открытого файла (без hash) дочитывает hash через loadFile, а не шлёт null', async () => {
+    const { result } = renderHook(() =>
+      useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'direct-save' }),
+    );
+    // Изменённый файл открывается как ДИФФ — ответ diff'а не содержит hash.
+    await act(async () => {
+      result.current.openDiff('README.md');
+    });
+    act(() => {
+      result.current.onEdit('EDITED');
+    });
+    vi.mocked(ds.loadFile).mockClear();
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(ds.loadFile).toHaveBeenCalledWith('README.md');
+    expect(ds.saveFile).toHaveBeenCalledWith('README.md', { content: 'EDITED', baseHash: 'H1' });
+    expect(result.current.isDirty).toBe(false);
+  });
+
+  it('save-ошибка (stale) сохраняет буфер и выставляет saveError', async () => {
+    vi.mocked(ds.saveFile!).mockRejectedValueOnce(new Error('conflict: stale'));
+    const { result } = renderHook(() =>
+      useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'direct-save' }),
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+    act(() => {
+      result.current.onEdit('hello EDITED');
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(result.current.saveError).toMatch(/stale/);
+    expect(result.current.isDirty).toBe(true);
+  });
+
+  it('поллинг (refreshKey++) не затирает открытый dirty-файл', async () => {
+    const { result, rerender } = renderHook(
+      ({ rk }: { rk: number }) =>
+        useCodeWorkbench({ dataSource: ds, refreshKey: rk, editMode: 'direct-save' }),
+      { initialProps: { rk: 0 } },
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+    act(() => {
+      result.current.onEdit('DIRTY');
+    });
+    vi.mocked(ds.loadFile).mockClear();
+    await act(async () => {
+      rerender({ rk: 1 });
+    });
+    // содержимое файла с правкой не перезагружалось
+    expect(ds.loadFile).not.toHaveBeenCalled();
+    expect(result.current.editedContent).toBe('DIRTY');
+  });
+
+  it('в readonly режиме onEdit не помечает dirty и save — no-op', async () => {
+    const { result } = renderHook(() =>
+      useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'readonly' }),
+    );
+    await act(async () => {
+      await result.current.openFile('README.md');
+    });
+    act(() => {
+      result.current.onEdit('hello EDITED');
+    });
+    expect(result.current.isDirty).toBe(false);
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(ds.saveFile).not.toHaveBeenCalled();
+  });
+
+  it('БАГ 1: openDiff без content в ответе — editedContent берётся из modified_content (Source tab не пустой)', async () => {
+    vi.mocked(ds.loadDiff).mockResolvedValueOnce({
+      patch: '',
+      original_content: 'a',
+      modified_content: 'hello MODIFIED',
+      isForm: false,
+    });
+    const { result } = renderHook(() =>
+      useCodeWorkbench({ dataSource: ds, refreshKey: 0, editMode: 'buffered' }),
+    );
+    await act(async () => {
+      result.current.openDiff('README.md');
+    });
+    expect(result.current.editedContent).toBe('hello MODIFIED');
+    expect(result.current.isDirty).toBe(false);
+  });
+});

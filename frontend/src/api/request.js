@@ -1,9 +1,26 @@
+import { UI_VERSION_QUERY, getUiVersion } from '../uiVersion.js';
+
 const API_PREFIX = '/api';
 
 // Имя глобального события, на которое подписывается AuthProvider, чтобы
 // разлогинить пользователя при протухшем токене (M2). Исключаем сам /auth/*,
 // иначе неверный логин/логаут вызывал бы ложный разлогин-цикл.
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
+
+// Прокидывает ?ver=v1|v2 во все API-запросы (для аналитики/feature-flagов).
+// Бэкенд неизвестный параметр игнорирует — безопасно.
+function withVerParam(path) {
+  if (typeof path !== 'string' || !path) return path;
+  const version = getUiVersion();
+  if (!version) return path;
+  const sep = path.includes('?') ? '&' : '?';
+  // Если ?ver= уже есть в query — не дублируем. Проверяем через URLSearchParams:
+  // подстрока `${UI_VERSION_QUERY}=` ложно сработает на ?driver=, ?server=, ?cover=.
+  const qIdx = path.indexOf('?');
+  const hasVer = qIdx >= 0 && new URLSearchParams(path.slice(qIdx + 1)).has(UI_VERSION_QUERY);
+  if (hasVer) return path;
+  return `${path}${sep}${UI_VERSION_QUERY}=${version}`;
+}
 
 function notifyUnauthorized(path) {
   if (typeof window === 'undefined') return;
@@ -23,7 +40,7 @@ export async function apiRequest(path, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const response = await fetch(`${API_PREFIX}${withVerParam(path)}`, {
     ...options,
     headers,
   });

@@ -688,8 +688,8 @@ export default function ProductPipeline() {
   }, [launchRepository, selectedFlow, selectedFlowRecord, selectedProject, task]);
 
   const confirmLaunch = useCallback(async () => {
-    setLaunchConfirmOpen(false);
     await startRun();
+    setLaunchConfirmOpen(false);
   }, [startRun]);
 
   const isFlowFinished = useMemo(

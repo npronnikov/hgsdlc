@@ -1,0 +1,154 @@
+import { describe, it, expect } from 'vitest';
+import type { GateArtifact, ReworkRequest } from './types';
+import {
+  shortSha,
+  formatGateAssigneeRoleLabel,
+  isNoNewTakeoverCommitsConflict,
+  artifactEditablePath,
+  formatRange,
+  buildReworkInstruction,
+  composeReworkInstruction,
+  resolveDiscardUnavailableReason,
+  resolveReworkDiscardBlockedReason,
+  resolvePortalContainer,
+  TAKEOVER_PANEL_CONFIG,
+  DISCARD_DESTRUCTIVE_WARNING,
+  EMPTY_REQUEST_DRAFT,
+  firstActionPath,
+  resolveProducedArtifactFocus,
+  takeoverModeLabel,
+} from './gateUtils';
+
+const ART = (v: Partial<GateArtifact>): GateArtifact => v as GateArtifact;
+const REQ = (v: Partial<ReworkRequest>): ReworkRequest => v as ReworkRequest;
+
+describe('gateUtils', () => {
+  it('shortSha truncates to 10 chars and handles empty', () => {
+    expect(shortSha('abcdef0123456789')).toBe('abcdef0123');
+    expect(shortSha('')).toBe('—');
+    expect(shortSha(null)).toBe('—');
+  });
+
+  it('takeoverModeLabel maps local and ide labels', () => {
+    expect(takeoverModeLabel('local')).toBe('Browser Editor');
+    expect(takeoverModeLabel('ide')).toBe('External IDE');
+    expect(takeoverModeLabel('')).toBe('External IDE');
+  });
+
+  it('formatGateAssigneeRoleLabel maps known roles and title-cases unknown ones', () => {
+    expect(formatGateAssigneeRoleLabel('PRODUCT_OWNER')).toBe('Product Owner');
+    expect(formatGateAssigneeRoleLabel('TEAM_MEMBER')).toBe('Team Member');
+    expect(formatGateAssigneeRoleLabel('platform_operator')).toBe('Platform Operator');
+    expect(formatGateAssigneeRoleLabel('')).toBe('');
+  });
+
+  it('isNoNewTakeoverCommitsConflict detects the conflict message', () => {
+    expect(isNoNewTakeoverCommitsConflict(new Error('conflict: Takeover branch has no new commits to continue'))).toBe(true);
+    expect(isNoNewTakeoverCommitsConflict(new Error('some other error'))).toBe(false);
+    expect(isNoNewTakeoverCommitsConflict(undefined)).toBe(false);
+  });
+
+  it('firstActionPath возвращает первый changed-файл, совпадающий с editablePaths', () => {
+    const changes = [
+      { path: '.gitignore' },
+      { path: 'src/demo/Sample.java' },
+      { path: 'input/questionnaire.json' },
+    ];
+    expect(firstActionPath(changes, ['input/questionnaire.json', 'src/demo/Sample.java']))
+      .toBe('src/demo/Sample.java');
+  });
+
+  it('firstActionPath возвращает пусто, если нет совпадений или пустые входы', () => {
+    expect(firstActionPath([{ path: 'a.js' }], ['b.js'])).toBe('');
+    expect(firstActionPath([{ path: 'a.js' }], [])).toBe('');
+    expect(firstActionPath(null, ['a.js'])).toBe('');
+  });
+
+  it('artifactEditablePath prefers workspace_path over path', () => {
+    expect(artifactEditablePath(ART({ workspace_path: 'ws/a.md', path: 'a.md' }))).toBe('ws/a.md');
+    expect(artifactEditablePath(ART({ path: 'a.md' }))).toBe('a.md');
+    expect(artifactEditablePath(ART({}))).toBe('');
+  });
+
+  it('resolveProducedArtifactFocus matches main-prefixed project artifacts against workspace paths', () => {
+    const focus = resolveProducedArtifactFocus({
+      run: {
+        current_node_id: 'review',
+        flow_snapshot: {
+          nodes: [
+            {
+              id: 'review',
+              produced_artifacts: [{ scope: 'project', path: 'main/docs/spec.md' }],
+            },
+          ],
+        },
+      } as Parameters<typeof resolveProducedArtifactFocus>[0]['run'],
+      gate: { node_id: 'review' } as Parameters<typeof resolveProducedArtifactFocus>[0]['gate'],
+      changes: [{ path: 'docs/spec.md', workspace_path: 'main/docs/spec.md' }] as Parameters<typeof resolveProducedArtifactFocus>[0]['changes'],
+      runScopeChanges: [],
+    });
+
+    expect(focus).toEqual({ path: 'docs/spec.md', panel: 'changes' });
+  });
+
+  it('formatRange renders line/column range and handles null', () => {
+    expect(formatRange({ startLineNumber: 1, startColumn: 2, endLineNumber: 3, endColumn: 4 }))
+      .toBe('L1:C2 - L3:C4');
+    expect(formatRange(null)).toBe('');
+  });
+
+  it('buildReworkInstruction lists requests with optional range/selection', () => {
+    const out = buildReworkInstruction([
+      REQ({ path: 'a.md', scope: 'file', instruction: 'fix it' }),
+      REQ({
+        path: 'b.md', scope: 'selection', instruction: 'tighten', range: { startLineNumber: 1, startColumn: 1, endLineNumber: 2, endColumn: 5 }, selectedText: 'hello',
+      }),
+    ]);
+    expect(out).toMatch(/Path: a\.md/);
+    expect(out).toMatch(/Instruction: fix it/);
+    expect(out).toMatch(/Range: L1:C1 - L2:C5/);
+    expect(out).toMatch(/hello/);
+  });
+
+  it('composeReworkInstruction merges manual text and request list', () => {
+    const out = composeReworkInstruction('manual', [REQ({ path: 'a', scope: 'file', instruction: 'fix' })]);
+    expect(out).toMatch(/manual/);
+    expect(out).toMatch(/fix/);
+  });
+
+  it('composeReworkInstruction handles empty inputs', () => {
+    expect(composeReworkInstruction('', [])).toBe('');
+    expect(composeReworkInstruction('   ', [])).toBe('');
+  });
+
+  it('resolveDiscardUnavailableReason maps known reason codes', () => {
+    expect(resolveDiscardUnavailableReason('rework_target_missing')).toMatch(/missing/);
+    expect(resolveDiscardUnavailableReason('rework_target_kind_unsupported')).toMatch(/AI\/Command/);
+    expect(resolveDiscardUnavailableReason('rework_target_checkpoint_disabled')).toMatch(/checkpoint creation is disabled/);
+    expect(resolveDiscardUnavailableReason('target_checkpoint_not_found')).toMatch(/not available yet/);
+    expect(resolveDiscardUnavailableReason('unknown_code')).toBe('Discard to checkpoint is currently unavailable.');
+  });
+
+  it('resolveReworkDiscardBlockedReason prioritizes pending-requests reason', () => {
+    expect(resolveReworkDiscardBlockedReason('rework_target_missing', true)).toMatch(/pending rework requests/);
+    expect(resolveReworkDiscardBlockedReason('rework_target_missing', false)).toMatch(/missing/);
+  });
+
+  it('resolvePortalContainer falls back to fullscreenElement or body', () => {
+    const result = resolvePortalContainer();
+    expect(result === document.body || result === document.fullscreenElement).toBe(true);
+  });
+
+  it('TAKEOVER_PANEL_CONFIG has start/continue entries with expected shape', () => {
+    expect(TAKEOVER_PANEL_CONFIG.start.submitAction).toBe('takeover-start');
+    expect(TAKEOVER_PANEL_CONFIG.continue.submitAction).toBe('takeover-continue');
+    expect(TAKEOVER_PANEL_CONFIG.continue.showExpectedRemoteHeadSha).toBe(true);
+  });
+
+  it('DISCARD_DESTRUCTIVE_WARNING and EMPTY_REQUEST_DRAFT are stable constants', () => {
+    expect(DISCARD_DESTRUCTIVE_WARNING).toMatch(/Discard rollback/);
+    expect(EMPTY_REQUEST_DRAFT).toEqual({
+      scope: 'file', path: '', selectedText: '', range: null, instruction: '',
+    });
+  });
+});

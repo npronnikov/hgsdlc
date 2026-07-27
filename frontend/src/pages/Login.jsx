@@ -3,6 +3,7 @@ import { Alert, Button, Card, Form, Input, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { markJustLoggedIn } from '../loginTransition.js';
+import { VersionSwitcher } from '../components/VersionSwitcher.jsx';
 
 // Target position of brand-mark inside the collapsed AppShell sidebar.
 // hg-sider padding: 10px; brand section padding-top: 8px;
@@ -130,6 +131,10 @@ export default function Login() {
   return (
     <>
     <div className={`login-shell${animPhase !== 'idle' ? ' login-exiting' : ''}`}>
+      {/* Переключатель версии UI: фиксированный угол, доступен до логина. */}
+      <div style={{ position: 'absolute', top: 16, right: 16, zIndex: 10 }}>
+        <VersionSwitcher />
+      </div>
       <div className="login-card">
         <div className="brand">
           <div className="brand-row">

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { TESTIDS } from '../../frontend/src/testids';
+import { TESTIDS } from '../../frontend2/src/shared/testids/testids';
 
 export class SubagentsCatalogPage {
   page: Page;

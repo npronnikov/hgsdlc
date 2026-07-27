@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { World } from '../fixtures/api-world';
-import { TESTIDS } from '../../frontend/src/testids';
+import { TESTIDS } from '../../frontend2/src/shared/testids/testids';
 
 test('gate-rbac-inbox: PRODUCT_OWNER видит свой гейт в инбоксе, admin без роли — нет', async ({ browser, request }) => {
   const poUsername = `po-v2-${Date.now().toString(36)}`;

@@ -1,0 +1,382 @@
+/**
+ * SettingsPage — thin composer для platform/settings.
+ * Дословный порт render-части из pages/Settings.jsx (function Settings → return (...)).
+ *
+ * Состояние — в useSettings. UI-секции state-less: RuntimeSettingsSection,
+ * CatalogSettingsSection, GitSettingsSection, ApiKeysSection, SystemCleanupSection,
+ * WebhooksSection.
+ */
+
+import { useEffect, useState } from 'react';
+import { Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
+import { HeaderActionsPortal } from '@app/shell';
+import {
+  canEditSettings,
+  getMonacoThemeName,
+  useAuth,
+  useThemeMode,
+} from '@shared/index';
+import { useSettings } from '../hooks';
+import { SETTINGS_SECTIONS } from '../lib';
+import type { ProviderFormValues, SettingsFormValues } from '../model';
+import { ApiKeysSection } from './ApiKeysSection';
+import { CatalogSettingsSection } from './CatalogSettingsSection';
+import { GitSettingsSection } from './GitSettingsSection';
+import { RepairCatalogModal } from './RepairCatalogModal';
+import { RuntimeSettingsSection } from './RuntimeSettingsSection';
+import { SystemCleanupSection } from './SystemCleanupSection';
+import { WebhooksSettingsSection } from './WebhooksSettingsSection';
+
+const { Text } = Typography;
+
+type ActiveSection =
+  | 'Runtime Settings'
+  | 'Catalog Settings'
+  | 'Git Settings'
+  | 'API Keys Settings'
+  | 'Webhooks Settings'
+  | 'System Cleanup';
+
+export function SettingsPage(): JSX.Element {
+  const { user } = useAuth();
+  const { isDark } = useThemeMode();
+  const monacoTheme = getMonacoThemeName(isDark);
+  const [activeSection, setActiveSection] = useState<ActiveSection>('Runtime Settings');
+  const [form] = Form.useForm<SettingsFormValues>();
+  const [providerForm] = Form.useForm<ProviderFormValues>();
+  const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
+  const isReadOnlySettings = !canEditSettings(user);
+
+  const settings = useSettings(isReadOnlySettings);
+  const {
+    loading,
+    saving,
+    initialValues,
+    scmProviderOptions,
+    scmProviderConfigs,
+    acpStatus,
+    codingAgentValue,
+    agentSettingsDefaults,
+    repairModalOpen,
+    setRepairModalOpen,
+    providerModalOpen,
+    setProviderModalOpen,
+    editingProvider,
+    setEditingProvider,
+    deleteProviderTarget,
+    deleteProviderUsage,
+    deleteProviderLoading,
+    handleCodingAgentChange,
+    handleSaveRuntime,
+    handleSaveCatalog,
+    runRepair,
+    submitProvider,
+    openDeleteProviderModal,
+    cancelDeleteProvider,
+    confirmDeleteProvider,
+    loadAgentCommandDefaults,
+    loadAgentSettingsDefaults,
+    setFormInstance,
+  } = settings;
+
+  // Bind form to hook on mount.
+  useEffect(() => {
+    setFormInstance(form);
+  }, [form, setFormInstance]);
+
+  const selectedProviderType = Form.useWatch('scm_provider', providerForm);
+  const selectedProviderTypeOption = scmProviderOptions.find(
+    (option) => option.value === selectedProviderType,
+  );
+
+  const isFormSection =
+    activeSection === 'Runtime Settings' ||
+    activeSection === 'Catalog Settings' ||
+    activeSection === 'Git Settings';
+  const sectionMeta = SETTINGS_SECTIONS.find((s) => s.key === activeSection);
+
+  const handleOpenProviderModal = (provider: typeof editingProvider) => {
+    const defaultProviderType =
+      scmProviderOptions.find((option) => option.default_provider)?.value ||
+      scmProviderOptions[0]?.value ||
+      '';
+    const providerType = provider?.scm_provider || defaultProviderType;
+    const defaultApiBaseUrl =
+      scmProviderOptions.find((option) => option.value === providerType)?.default_api_base_url ||
+      '';
+    setEditingProvider(provider);
+    providerForm.setFieldsValue({
+      name: provider?.name || '',
+      scm_provider: providerType,
+      api_base_url: provider?.api_base_url || defaultApiBaseUrl,
+      username: provider?.username || '',
+      api_token: provider?.token_masked ? '********' : '',
+    });
+    setProviderModalOpen(true);
+  };
+
+  return (
+    <div className="settings-page">
+      <HeaderActionsPortal>
+        {isFormSection && (
+          <div className="page-header page-header-controls">
+            <Space>
+              {activeSection === 'Catalog Settings' && (
+                <Button
+                  onClick={() => setRepairModalOpen(true)}
+                  loading={saving}
+                  disabled={isReadOnlySettings}
+                >
+                  Repair Catalog
+                </Button>
+              )}
+              {activeSection === 'Git Settings' && (
+                <Button
+                  onClick={() => handleOpenProviderModal(null)}
+                  disabled={isReadOnlySettings}
+                >
+                  Add SCM provider
+                </Button>
+              )}
+              <Button
+                type="primary"
+                onClick={() => {
+                  if (activeSection === 'Catalog Settings' || activeSection === 'Git Settings') {
+                    void handleSaveCatalog();
+                  } else {
+                    void handleSaveRuntime();
+                  }
+                }}
+                loading={saving}
+                disabled={isReadOnlySettings}
+              >
+                Save
+              </Button>
+            </Space>
+          </div>
+        )}
+        {activeSection === 'API Keys Settings' && (
+          <div className="page-header page-header-controls">
+            <Button
+              type="primary"
+              onClick={() => setApiKeyCreateOpen(true)}
+              disabled={isReadOnlySettings}
+            >
+              Generate API Key
+            </Button>
+          </div>
+        )}
+      </HeaderActionsPortal>
+
+      <div className="settings-body">
+        <nav className="settings-subnav">
+          {SETTINGS_SECTIONS.map(({ key }) => (
+            <div
+              key={key}
+              className={`settings-subnav-item${activeSection === key ? ' active' : ''}`}
+              onClick={() => setActiveSection(key as ActiveSection)}
+            >
+              {key}
+            </div>
+          ))}
+        </nav>
+
+        <div className="settings-content">
+          <div className="settings-section-header">
+            <h1>{activeSection}</h1>
+            <p>{sectionMeta?.desc}</p>
+          </div>
+
+          {!loading && initialValues && (
+            <Form
+              form={form}
+              initialValues={initialValues}
+              component={false}
+              disabled={isReadOnlySettings}
+            >
+              {activeSection === 'Runtime Settings' && (
+                <RuntimeSettingsSection
+                  readOnly={isReadOnlySettings}
+                  codingAgentValue={codingAgentValue}
+                  onCodingAgentChange={handleCodingAgentChange}
+                  acpStatus={acpStatus}
+                  agentSettingsDefaults={agentSettingsDefaults}
+                  monacoTheme={monacoTheme}
+                  onLoadAgentCommandDefaults={loadAgentCommandDefaults}
+                  onLoadAgentSettingsDefaults={loadAgentSettingsDefaults}
+                />
+              )}
+
+              {activeSection === 'Catalog Settings' && (
+                <CatalogSettingsSection scmProviderConfigs={scmProviderConfigs} />
+              )}
+
+              {activeSection === 'Git Settings' && (
+                <GitSettingsSection
+                  scmProviderConfigs={scmProviderConfigs}
+                  scmProviderOptions={scmProviderOptions}
+                  readOnly={isReadOnlySettings}
+                  onEditProvider={(provider) => handleOpenProviderModal(provider)}
+                  onDeleteProvider={(provider) => void openDeleteProviderModal(provider)}
+                />
+              )}
+            </Form>
+          )}
+
+          {loading && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {[1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  style={{
+                    height: 44,
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 6,
+                    opacity: 0.5,
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {!isFormSection && !loading && activeSection === 'API Keys Settings' && (
+            <ApiKeysSection
+              readOnly={isReadOnlySettings}
+              createOpen={apiKeyCreateOpen}
+              onCloseCreate={() => setApiKeyCreateOpen(false)}
+            />
+          )}
+
+          {!isFormSection && !loading && activeSection === 'System Cleanup' && (
+            <SystemCleanupSection readOnly={isReadOnlySettings} />
+          )}
+
+          {!isFormSection && !loading && activeSection === 'Webhooks Settings' && (
+            <WebhooksSettingsSection readOnly={isReadOnlySettings} />
+          )}
+
+          {!isFormSection &&
+            !loading &&
+            activeSection !== 'API Keys Settings' &&
+            activeSection !== 'System Cleanup' &&
+            activeSection !== 'Webhooks Settings' && (
+              <div className="settings-stub">{activeSection} · coming soon</div>
+            )}
+        </div>
+      </div>
+
+      <RepairCatalogModal
+        open={repairModalOpen}
+        onClose={() => setRepairModalOpen(false)}
+        onRepair={(mode) => void runRepair(mode)}
+        loading={saving}
+        readOnly={isReadOnlySettings}
+      />
+      <Modal
+        title={editingProvider ? 'Edit SCM provider' : 'Add SCM provider'}
+        open={providerModalOpen}
+        onCancel={() => {
+          setProviderModalOpen(false);
+          setEditingProvider(null);
+          providerForm.resetFields();
+        }}
+        onOk={() => {
+          void (async () => {
+            try {
+              const values = await providerForm.validateFields();
+              await submitProvider(values);
+            } catch {
+              // validation error
+            }
+          })();
+        }}
+        okText={editingProvider ? 'Save' : 'Add'}
+        okButtonProps={{ disabled: isReadOnlySettings }}
+      >
+        <Form form={providerForm} layout="vertical" disabled={isReadOnlySettings}>
+          <Form.Item
+            label="Name"
+            name="name"
+            rules={[{ required: true, message: 'Enter provider name' }]}
+          >
+            <Input placeholder="GitHub Enterprise" />
+          </Form.Item>
+          <Form.Item
+            label="SCM provider"
+            name="scm_provider"
+            rules={[{ required: true, message: 'Select SCM provider' }]}
+          >
+            <Select
+              options={scmProviderOptions.map((provider) => ({
+                value: provider.value,
+                label: provider.label,
+              }))}
+              onChange={(value: string) => {
+                const nextProvider = scmProviderOptions.find(
+                  (provider) => provider.value === value,
+                );
+                providerForm.setFieldValue(
+                  'api_base_url',
+                  nextProvider?.default_api_base_url || '',
+                );
+              }}
+            />
+          </Form.Item>
+          <Form.Item label="API base URL" name="api_base_url">
+            <Input
+              placeholder={selectedProviderTypeOption?.default_api_base_url || 'https://api.github.com'}
+            />
+          </Form.Item>
+          <Form.Item label="SCM username" name="username">
+            <Input placeholder="git-bot" />
+          </Form.Item>
+          <Form.Item label="API token" name="api_token">
+            <Input.Password
+              placeholder={editingProvider?.token_masked ? 'Saved token' : 'API token'}
+              visibilityToggle={!editingProvider}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        title="Delete SCM provider"
+        open={Boolean(deleteProviderTarget)}
+        onCancel={cancelDeleteProvider}
+        onOk={() => void confirmDeleteProvider()}
+        okText="Delete"
+        okButtonProps={{ danger: true, loading: deleteProviderLoading, disabled: isReadOnlySettings }}
+        cancelText="Cancel"
+        confirmLoading={deleteProviderLoading}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <Text>
+            Delete SCM provider <Text strong>{deleteProviderTarget?.name}</Text>?
+          </Text>
+          <Text type="warning">
+            After deletion, assign another provider before running affected projects or publishing the catalog.
+          </Text>
+          {deleteProviderUsage.projects.length > 0 && (
+            <div>
+              <Text strong>Projects using this provider:</Text>
+              <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                {deleteProviderUsage.projects.map((project) => (
+                  <li key={project.id}>{project.name || project.id}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {deleteProviderUsage.catalog && <Text>Catalog Settings uses this provider.</Text>}
+          {!deleteProviderLoading &&
+            deleteProviderUsage.projects.length === 0 &&
+            !deleteProviderUsage.catalog && (
+              <Text type="secondary">
+                No projects or catalog settings currently use this provider.
+              </Text>
+            )}
+        </div>
+      </Modal>
+      {/* configureMonacoThemes runs once at module load via the Editor's beforeMount prop. */}
+    </div>
+  );
+}
