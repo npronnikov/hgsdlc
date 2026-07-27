@@ -42,6 +42,7 @@ type Headers = Record<string, string>;
 interface RunChangeRow {
   repo_alias?: string;
   path?: string;
+  workspace_path?: string;
   status?: string;
   [k: string]: unknown;
 }

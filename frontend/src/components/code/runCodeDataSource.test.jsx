@@ -55,20 +55,20 @@ describe('runCodeDataSource', () => {
     apiRequest.mockResolvedValueOnce({
       diff_base: 'base',
       changes: [
-        { repo_alias: 'main', path: 'main:README.md', status: 'modified', added: 1, removed: 0 },
-        { repo_alias: 'api', path: 'api:src/App.java', status: 'added', added: 10, removed: 0 },
+        { repo_alias: 'main', path: 'README.md', workspace_path: 'main/README.md', status: 'modified', added: 1, removed: 0 },
+        { repo_alias: 'api', path: 'src/App.java', workspace_path: 'api/src/App.java', status: 'added', added: 10, removed: 0 },
       ],
       repositories: [
         {
           alias: 'main',
-          changes: [{ path: 'main:README.md', status: 'modified', added: 1, removed: 0 }],
+          changes: [{ path: 'README.md', workspace_path: 'main/README.md', status: 'modified', added: 1, removed: 0 }],
           files_changed: 1,
           added_lines: 1,
           removed_lines: 0,
         },
         {
           alias: 'api',
-          changes: [{ path: 'api:src/App.java', status: 'added', added: 10, removed: 0 }],
+          changes: [{ path: 'src/App.java', workspace_path: 'api/src/App.java', status: 'added', added: 10, removed: 0 }],
           files_changed: 1,
           added_lines: 10,
           removed_lines: 0,
@@ -86,7 +86,32 @@ describe('runCodeDataSource', () => {
     expect(result.repositories.map((repository) => repository.alias)).toEqual(['main', 'api']);
     expect(result.repositories[1].changes[0]).toMatchObject({
       repo_alias: 'api',
-      path: 'api:src/App.java',
+      path: 'api/src/App.java',
+      repo_path: 'src/App.java',
+    });
+  });
+
+  it('в мульти-репо рабочим путём делает workspace_path (alias/repoRelative), repo-relative сохраняет в repo_path', async () => {
+    apiRequest.mockResolvedValueOnce({
+      changes: [
+        {
+          repo_alias: 'main',
+          path: 'src/demo/Sample.java',
+          workspace_path: 'main/src/demo/Sample.java',
+          status: 'modified',
+          added: 12,
+          removed: 0,
+        },
+      ],
+    });
+
+    const ds = createRunCodeDataSource(runId);
+    const result = await ds.loadChanges();
+
+    expect(result.changes[0]).toMatchObject({
+      repo_alias: 'main',
+      path: 'main/src/demo/Sample.java',
+      repo_path: 'src/demo/Sample.java',
     });
   });
 });
