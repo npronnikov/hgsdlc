@@ -16,24 +16,26 @@ export type CatalogStatus = 'published' | 'draft' | (string & {});
 
 /**
  * Фильтры UI-состояния листинга (camelCase, как в source).
- * Источник: parseFiltersFromSearchParams — { search, codingAgent, status }.
+ * Источник: parseFiltersFromSearchParams — { search, codingAgent, scopes }.
+ * scopes — мультиселект team/organization (дефолт — оба); см. catalogScopeFilters.ts.
  */
 export interface CatalogFilters {
   search: string;
   codingAgent: string | null;
-  status: string | null;
+  scopes: string[];
 }
 
 /**
  * Структурированный запрос к каталогу — только переменные параметры.
- * Имена полей совпадают с URL-параметрами source (codingAgent, status, cursor, search),
+ * Имена полей совпадают с URL-параметрами source (codingAgent, scope, cursor, search),
  * чтобы порт URL был дословным. Фиксированные параметры (limit=12, lifecycleStatus=active)
  * добавляет api-слой (см. PAGE_LIMIT_DEFAULT, LIFECYCLE_STATUS_ACTIVE в listingState.ts).
+ * scope — массив (multiple params); отсутствует, когда выбран дефолт (оба scope).
  */
 export interface CatalogQuery {
   search?: string;
   codingAgent?: string;
-  status?: string;
+  scope?: string[];
   cursor?: string | null;
 }
 

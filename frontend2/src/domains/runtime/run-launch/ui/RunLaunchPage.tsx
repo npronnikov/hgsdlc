@@ -2,21 +2,25 @@
  * RunLaunchPage — композитор страницы запуска прогона.
  * Порт 1:1 из frontend/src/pages/RunLaunch.jsx:506-914 (return JSX).
  *
- * Декомпозиция GOD-страницы (916 строк) на 3 секции:
+ * Декомпозиция GOD-страницы (916 строк) на секции:
  *   - RepoSection:   проект/репозитории/branch-overrides/alias-mapping
  *   - FlowSection:   flow-select + artifacts repository
  *   - ParamsSection: feature_request, env-vars, publish/gate modes, work_branch, hooks
- *   - ReviewSection: предпросмотр графа + summary skills/subagents
+ *   - Flow Parameters (skills/subagents summary) — в левой колонке под Launch Parameters,
+ *     как в v1 (RunLaunch.jsx:855-881). Раньше порт ошибочно уносил её в правую колонку.
+ *   - ReviewSection: предпросмотр графа (правая колонка, только preview-card).
  *
  * Машиная граница ui→api: страница не делает apiRequest — только через useRunLaunch (→ api/).
  *
  * R9 DOM-контракт: классы `run-launch-page`, `run-launch-grid`, `run-launch-left`,
  * `run-launch-left-column`, `run-launch-form-card`, `run-launch-section`,
- * `run-launch-section-title`, `run-launch-right`, `page-header`, `page-header-controls`
- * сохранены дословно. Кнопка Launch — внутри HeaderActionsPortal (как в v1).
+ * `run-launch-section-title`, `run-launch-section-params`, `run-launch-meta`,
+ * `run-launch-param-section`, `run-launch-param-header`, `flow-preview-list`,
+ * `run-launch-right`, `page-header`, `page-header-controls` сохранены дословно.
+ * Кнопка Launch — внутри HeaderActionsPortal (как в v1).
  */
 
-import { Button, Card, Col, Form, Row } from 'antd';
+import { Button, Card, Col, Form, Row, Tag } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import { HeaderActionsPortal } from '@app/shell';
 import { useRunLaunch } from '../hooks';
@@ -27,7 +31,7 @@ import { ReviewSection } from './ReviewSection';
 
 export function RunLaunchPage(): JSX.Element {
   const vm = useRunLaunch();
-  const { form, launching, canLaunch, handleLaunch, handleLaunchShortcut } = vm;
+  const { form, launching, canLaunch, handleLaunch, handleLaunchShortcut, launchConfig } = vm;
 
   return (
     <div className="run-launch-page">
@@ -54,6 +58,33 @@ export function RunLaunchPage(): JSX.Element {
                   <RepoSection vm={vm} />
                   <FlowSection vm={vm} />
                   <ParamsSection vm={vm} />
+                </div>
+                <div className="run-launch-section run-launch-section-params">
+                  <div className="run-launch-section-title">Flow Parameters</div>
+                  <div className="run-launch-meta">
+                    <div className="run-launch-param-section">
+                      <div className="run-launch-param-header">
+                        <div>Expected skills</div>
+                        <Tag>{(launchConfig?.skills || []).length}</Tag>
+                      </div>
+                      <div className="mono flow-preview-list">
+                        {(launchConfig?.skills || []).length > 0
+                          ? launchConfig.skills.map((skill) => `> ${skill}`).join('\n')
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="run-launch-param-section">
+                      <div className="run-launch-param-header">
+                        <div>Expected subagents</div>
+                        <Tag>{(launchConfig?.subagents || []).length}</Tag>
+                      </div>
+                      <div className="mono flow-preview-list">
+                        {(launchConfig?.subagents || []).length > 0
+                          ? launchConfig.subagents.map((subagent) => `> ${subagent}`).join('\n')
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </Form>
             </Card>

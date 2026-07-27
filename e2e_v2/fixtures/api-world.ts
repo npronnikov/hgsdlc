@@ -13,6 +13,7 @@ import type {
   ProjectSummary,
   RunRepository,
   SubagentCatalogItem,
+  SkillCatalogItem,
   Run,
   TeamSummary,
   UserSummary,
@@ -285,6 +286,57 @@ export class World {
     const data = await unwrap(res);
     if (Array.isArray(data)) return data as SubagentCatalogItem[];
     return ((data as { items?: SubagentCatalogItem[] } | null)?.items) ?? [];
+  }
+
+  async withSkill(
+    skillId?: string,
+    { scope = 'team', publish = false, agent = 'claude', teamCode = 'default', skillKind = 'code' }: { scope?: string; publish?: boolean; agent?: string; teamCode?: string; skillKind?: string } = {},
+  ): Promise<this> {
+    const id = skillId ?? `e2e-v2-skill-${runTag()}`;
+    const res = await this.request.post(`/api/skills/${id}/save`, {
+      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      data: {
+        name: 'e2e_v2 Skill',
+        description: 'e2e_v2 fixture skill',
+        skill_id: id,
+        coding_agent: agent,
+        team_code: teamCode,
+        scope,
+        platform_code: 'FRONT',
+        tags: [],
+        skill_kind: skillKind,
+        lifecycle_status: 'active',
+        files: [
+          {
+            path: 'SKILL.md',
+            text_content: '---\nname: e2e_v2 Skill\ndescription: e2e_v2 fixture skill\n---\ne2e_v2 skill body.',
+            is_executable: false,
+          },
+        ],
+        publish,
+        release: false,
+        resource_version: 0,
+      },
+    });
+    if (!res.ok()) throw new Error(`withSkill(${id}) failed: HTTP ${res.status()} ${await res.text()}`);
+    return this;
+  }
+
+  async querySkills({
+    codingAgent,
+    search,
+    status,
+    lifecycleStatus = 'active',
+  }: { codingAgent?: string; search?: string; status?: string; lifecycleStatus?: string } = {}): Promise<SkillCatalogItem[]> {
+    const params = new URLSearchParams({ limit: '50', lifecycleStatus });
+    if (codingAgent) params.set('codingAgent', codingAgent);
+    if (search) params.set('search', search);
+    if (status) params.set('status', status);
+    const res = await this.request.get(`/api/skills/query?${params.toString()}`, { headers: this.authHeaders() });
+    if (!res.ok()) throw new Error(`querySkills failed: HTTP ${res.status()} ${await res.text()}`);
+    const data = await unwrap(res);
+    if (Array.isArray(data)) return data as SkillCatalogItem[];
+    return ((data as { items?: SkillCatalogItem[] } | null)?.items) ?? [];
   }
 
   async importFlow(name: 'smoke' | string = 'smoke'): Promise<this> {

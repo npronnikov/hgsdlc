@@ -2,11 +2,15 @@
  * RuntimeSettingsSection — state-less блок Runtime Settings.
  * Дословный порт из pages/Settings.jsx (JSX-блок activeSection === 'Runtime Settings').
  * Form.Item'ы завязаны на родительский <Form form={form}> из SettingsPage.
+ *
+ * «Interface language» — v2-only: в v1 такого ряда нет. LanguageSwitcher не является
+ * Form.Item'ом (язык интерфейса меняется немедленно через setLocale, не требует Save),
+ * поэтому на него не распространяется disabled родительской формы при read-only.
  */
 
 import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
 import Editor from '@monaco-editor/react';
-import { configureMonacoThemes } from '@shared/index';
+import { configureMonacoThemes, LanguageSwitcher } from '@shared/index';
 import { BASE_EDITOR_OPTIONS } from '../lib';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
@@ -69,6 +73,9 @@ export function RuntimeSettingsSection({
               ]}
             />
           </Form.Item>
+        </SettingRow>
+        <SettingRow label="Interface language" hint="App interface language — applies immediately">
+          <LanguageSwitcher />
         </SettingRow>
       </SettingSection>
 

@@ -2,6 +2,7 @@ export { SkillEditorPage } from './SkillEditorPage';
 export { SubagentEditorPage } from './SubagentEditorPage';
 export { SkillBasicFields, SKILL_DESCRIPTION_MAX_LENGTH, type SkillBasicFieldsProps } from './SkillBasicFields';
 export { SkillContentEditor, type SkillContentEditorProps } from './SkillContentEditor';
+export { SkillFilesPanel, type SkillFilesPanelProps } from './SkillFilesPanel';
 export { SkillVersionDropdown, type SkillVersionDropdownProps } from './SkillVersionDropdown';
 export { SkillPublicationActions, type SkillPublicationActionsProps } from './SkillPublicationActions';
 export { SubagentBasicFields, type SubagentBasicFieldsProps } from './SubagentBasicFields';

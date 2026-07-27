@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 import {
   PAGE_LIMIT_DEFAULT,
   LIFECYCLE_STATUS_ACTIVE,
-  STATUS_OPTIONS,
   DEFAULT_CODING_AGENTS,
   areFiltersEqual,
   buildQuery,
@@ -13,6 +12,8 @@ import {
   normalizeOptional,
 } from './listingState';
 import type { CatalogFilters, CatalogItem, CatalogListResult } from './types';
+
+const BOTH = ['team', 'organization'];
 
 const item = (id: string): CatalogItem => ({
   id,
@@ -35,30 +36,36 @@ const page = (items: CatalogItem[], next_cursor: string | null): CatalogListResu
 });
 
 describe('buildQuery', () => {
-  it('empty filters + null cursor -> empty query', () => {
+  it('empty filters + null cursor -> empty query (scope-дефолт опускается)', () => {
     expect(buildQuery(emptyFilters(), null)).toEqual({});
   });
 
-  it('serializes search(trim)/codingAgent/status/cursor', () => {
-    const filters: CatalogFilters = { search: '  foo ', codingAgent: 'Claude', status: 'draft' };
+  it('serializes search(trim)/codingAgent/scope/cursor', () => {
+    const filters: CatalogFilters = { search: '  foo ', codingAgent: 'Claude', scopes: ['team'] };
     expect(buildQuery(filters, 'abc')).toEqual({
       search: 'foo',
       codingAgent: 'Claude',
-      status: 'draft',
+      scope: ['team'],
       cursor: 'abc',
     });
   });
 
-  it('blank search omitted; null cursor omitted', () => {
-    expect(buildQuery({ search: '   ', codingAgent: 'qwen', status: null }, null)).toEqual({
+  it('both scope (дефолт) опускается; blank search опускается; null cursor опускается', () => {
+    expect(buildQuery({ search: '   ', codingAgent: 'qwen', scopes: BOTH }, null)).toEqual({
       codingAgent: 'qwen',
     });
   });
 
-  it('falsy codingAgent/status omitted', () => {
-    expect(buildQuery({ search: 'x', codingAgent: null, status: '' }, 'c1')).toEqual({
+  it('falsy codingAgent опускается; дефолт scope опускается', () => {
+    expect(buildQuery({ search: 'x', codingAgent: null, scopes: BOTH }, 'c1')).toEqual({
       search: 'x',
       cursor: 'c1',
+    });
+  });
+
+  it('organization-only scope -> scope=[organization]', () => {
+    expect(buildQuery({ search: '', codingAgent: null, scopes: ['organization'] }, null)).toEqual({
+      scope: ['organization'],
     });
   });
 });
@@ -83,8 +90,8 @@ describe('mergePage', () => {
 });
 
 describe('filter helpers', () => {
-  it('emptyFilters shape', () => {
-    expect(emptyFilters()).toEqual({ search: '', codingAgent: null, status: null });
+  it('emptyFilters shape: scopes = оба (дефолт)', () => {
+    expect(emptyFilters()).toEqual({ search: '', codingAgent: null, scopes: BOTH });
   });
 
   it('normalizeOptional / normalizeAgent', () => {
@@ -95,12 +102,18 @@ describe('filter helpers', () => {
     expect(normalizeAgent(undefined)).toBeNull();
   });
 
-  it('areFiltersEqual', () => {
-    const a: CatalogFilters = { search: 'x', codingAgent: 'qwen', status: 'draft' };
-    const b: CatalogFilters = { search: 'x', codingAgent: 'qwen', status: 'draft' };
-    const c: CatalogFilters = { search: 'x', codingAgent: 'qwen', status: null };
+  it('areFiltersEqual учитывает scopes', () => {
+    const a: CatalogFilters = { search: 'x', codingAgent: 'qwen', scopes: ['team'] };
+    const b: CatalogFilters = { search: 'x', codingAgent: 'qwen', scopes: ['team'] };
+    const c: CatalogFilters = { search: 'x', codingAgent: 'qwen', scopes: BOTH };
     expect(areFiltersEqual(a, b)).toBe(true);
     expect(areFiltersEqual(a, c)).toBe(false);
+  });
+
+  it('areFiltersEqual: порядок scopes не важен', () => {
+    const a: CatalogFilters = { search: '', codingAgent: null, scopes: ['team', 'organization'] };
+    const b: CatalogFilters = { search: '', codingAgent: null, scopes: ['organization', 'team'] };
+    expect(areFiltersEqual(a, b)).toBe(true);
   });
 });
 
@@ -111,8 +124,7 @@ describe('constants (дословный порт source)', () => {
   it('LIFECYCLE_STATUS_ACTIVE = active', () => {
     expect(LIFECYCLE_STATUS_ACTIVE).toBe('active');
   });
-  it('STATUS_OPTIONS + DEFAULT_CODING_AGENTS', () => {
-    expect([...STATUS_OPTIONS]).toEqual(['published', 'draft']);
+  it('DEFAULT_CODING_AGENTS', () => {
     expect([...DEFAULT_CODING_AGENTS]).toEqual(['claude', 'qwen', 'gigacode', 'codex', 'opencode']);
   });
 });
