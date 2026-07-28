@@ -21,6 +21,8 @@ import type {
   InboundHookFormValues,
   SettingsFormValues,
   AcpStatus,
+  McpServer,
+  McpServerPayload,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -236,4 +238,47 @@ export function deleteOutboundWebhook(id: string): Promise<void> {
 /** DELETE /webhooks/inbound/:id. */
 export function deleteInboundWebhook(id: string): Promise<void> {
   return apiRequest<void>(`/webhooks/inbound/${id}`, { method: 'DELETE' });
+}
+
+// === MCP Servers ===
+
+/** GET /settings/mcp-servers. */
+export async function listMcpServers(): Promise<McpServer[]> {
+  const data = await apiRequest<McpServer[]>('/settings/mcp-servers');
+  return Array.isArray(data) ? data : [];
+}
+
+/** POST /settings/mcp-servers. */
+export function createMcpServer(payload: McpServerPayload): Promise<McpServer> {
+  return apiRequest<McpServer>('/settings/mcp-servers', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** PUT /settings/mcp-servers/:id. */
+export function updateMcpServer(id: string, payload: McpServerPayload): Promise<McpServer> {
+  return apiRequest<McpServer>(`/settings/mcp-servers/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** PATCH /settings/mcp-servers/:id/enabled. */
+export function setMcpServerEnabled(
+  id: string,
+  enabled: boolean,
+  resourceVersion: number,
+): Promise<McpServer> {
+  return apiRequest<McpServer>(`/settings/mcp-servers/${id}/enabled`, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled, resource_version: resourceVersion }),
+  });
+}
+
+/** DELETE /settings/mcp-servers/:id?resource_version=N. */
+export function deleteMcpServer(id: string, resourceVersion: number): Promise<void> {
+  return apiRequest<void>(`/settings/mcp-servers/${id}?resource_version=${resourceVersion}`, {
+    method: 'DELETE',
+  });
 }

@@ -23,6 +23,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   { key: 'Runtime Settings', desc: 'Coding agent, workspace, timeouts and run-level policies.' },
   { key: 'Catalog Settings', desc: 'Remote repository, branch and checksum settings.' },
   { key: 'Git Settings', desc: 'SCM provider credentials and local git identity.' },
+  { key: 'MCP Servers', desc: 'Global Model Context Protocol server definitions for AI nodes.' },
   { key: 'API Keys Settings', desc: 'Keys that allow external systems and CI pipelines to launch flows via the API.' },
   { key: 'Webhooks Settings', desc: 'Outbound event notifications to external services.' },
   { key: 'System Cleanup', desc: 'Destructive maintenance actions for runtime data and old workspaces.' },
@@ -127,4 +128,45 @@ export function runtimeDataToFormValues(
     local_git_username: data?.local_git_username || '',
     local_git_email: data?.local_git_email || '',
   };
+}
+
+// === MCP Servers ===
+
+export const MCP_CANONICAL_NAME_RULES = [
+  { required: true, message: 'Enter canonical name' },
+  {
+    pattern: /^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/,
+    message: 'Use lowercase letters, digits, "-" or "_"',
+  },
+] as const;
+
+export const MCP_TRANSPORT_OPTIONS: ReadonlyArray<{ value: 'STDIO' | 'HTTP'; label: string }> = [
+  { value: 'STDIO', label: 'STDIO' },
+  { value: 'HTTP', label: 'HTTP' },
+];
+
+/** JSON-шаблон config по транспорту (контракт бэкенда McpSettingsValidator). */
+export function defaultMcpConfigTemplate(transport: 'STDIO' | 'HTTP' = 'STDIO'): string {
+  if (transport === 'HTTP') {
+    return '{\n  "url": "https://mcp.example.com",\n  "bearer_token_env_var": "MCP_TOKEN",\n  "static_headers": {},\n  "env_headers": {}\n}\n';
+  }
+  return '{\n  "command": "npx",\n  "args": ["-y", "@modelcontextprotocol/server-github"],\n  "cwd": "${PROJECT_ROOT}",\n  "env_vars": ["GITHUB_TOKEN"]\n}\n';
+}
+
+/** Pretty-print сохранённого config, иначе — шаблон по транспорту. */
+export function formatMcpConfigJson(
+  value: unknown,
+  fallbackTransport: 'STDIO' | 'HTTP' = 'STDIO',
+): string {
+  if (!value) {
+    return defaultMcpConfigTemplate(fallbackTransport);
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  try {
+    return `${JSON.stringify(value, null, 2)}\n`;
+  } catch {
+    return defaultMcpConfigTemplate(fallbackTransport);
+  }
 }

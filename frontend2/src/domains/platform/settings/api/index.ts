@@ -23,4 +23,9 @@ export {
   saveInboundWebhook,
   deleteOutboundWebhook,
   deleteInboundWebhook,
+  listMcpServers,
+  createMcpServer,
+  updateMcpServer,
+  setMcpServerEnabled,
+  deleteMcpServer,
 } from './settingsApi';

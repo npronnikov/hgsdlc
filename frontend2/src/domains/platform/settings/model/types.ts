@@ -163,3 +163,37 @@ export interface InboundHookFormValues {
   display_name: string;
   require_api_key: boolean;
 }
+
+export type McpTransport = 'STDIO' | 'HTTP';
+
+/** GET /settings/mcp-servers record (ответ бэкенда). */
+export interface McpServer {
+  id: string;
+  canonical_name: string;
+  description?: string | null;
+  enabled: boolean;
+  transport: McpTransport;
+  config?: Record<string, unknown> | null;
+  required_env?: string[];
+  resource_version: number;
+  [key: string]: unknown;
+}
+
+/** Тело POST/PUT /settings/mcp-servers. config — распарсенный JSON-объект. */
+export interface McpServerPayload {
+  canonical_name: string;
+  description: string | null;
+  enabled: boolean;
+  transport: McpTransport;
+  config: unknown;
+  resource_version?: number;
+}
+
+/** Значения формы создания/редактирования MCP-сервера (config_json — сырая строка). */
+export interface McpServerFormValues {
+  canonical_name: string;
+  description: string;
+  enabled: boolean;
+  transport: McpTransport;
+  config_json: string;
+}
