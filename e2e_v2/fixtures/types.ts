@@ -67,6 +67,12 @@ export interface SubagentCatalogItem {
   [k: string]: unknown;
 }
 
+export interface SkillCatalogItem {
+  skill_id: string;
+  status: string;
+  [k: string]: unknown;
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;

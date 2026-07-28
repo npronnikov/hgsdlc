@@ -1,9 +1,22 @@
 import { apiRequest } from '../../api/request.js';
 
+// В мульти-репо backend отдаёт repo-relative `path` (src/Main.java) И alias-префиксный
+// `workspace_path` (main/src/Main.java). Workspace-резолвер бэкенда в мульти-репо требует
+// именно alias-префиксный путь — repo-relative даёт 400 (PATH_POLICY_VIOLATION), из-за чего
+// контент файла не грузился и правый пейн висел на плейсхолдере. Поэтому рабочим путём для
+// запросов делаем workspace_path (с фолбэком на alias/repoPath), а repo-relative сохраняем
+// отдельно в `repo_path` — его ChangedFilesList использует для отображения без префикса.
+// Зеркалирует gateCodeDataSource.normalizeChange.
 function normalizeChange(change, repoAlias = '') {
+  const alias = change?.repo_alias || repoAlias || '';
+  const repoPath = String(change?.path || '').trim();
+  const workspacePath = String(change?.workspace_path || '').trim()
+    || (alias && repoPath ? `${alias}/${repoPath}` : repoPath);
   return {
     ...change,
-    repo_alias: change?.repo_alias || repoAlias || '',
+    repo_alias: alias,
+    repo_path: repoPath,
+    path: workspacePath,
   };
 }
 

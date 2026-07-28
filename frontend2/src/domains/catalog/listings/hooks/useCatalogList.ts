@@ -23,12 +23,13 @@ import {
 import { useRuntimeCodingAgent } from './useRuntimeCodingAgent';
 import {
   DEFAULT_CODING_AGENTS,
+  appendCatalogScopeParams,
   areFiltersEqual,
   buildQuery,
   emptyFilters,
   mergePage,
   normalizeAgent,
-  normalizeOptional,
+  normalizeCatalogScopes,
 } from '../model/listingState';
 import type {
   CatalogFilters,
@@ -51,7 +52,7 @@ function parseFiltersFromSearchParams(params: URLSearchParams): CatalogFilters {
   return {
     search: params.get('search') ?? '',
     codingAgent: normalizeAgent(params.get('codingAgent')),
-    status: normalizeOptional(params.get('status')),
+    scopes: normalizeCatalogScopes(params.getAll('scope')),
   };
 }
 
@@ -59,7 +60,7 @@ function buildSearchParams(filters: CatalogFilters): URLSearchParams {
   const params = new URLSearchParams();
   if (filters.search.trim()) params.set('search', filters.search.trim());
   if (filters.codingAgent) params.set('codingAgent', filters.codingAgent);
-  if (filters.status) params.set('status', filters.status);
+  appendCatalogScopeParams(params, filters.scopes);
   return params;
 }
 
@@ -175,7 +176,7 @@ export function useCatalogList(kind: CatalogResourceKind): UseCatalogListResult 
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.search, filters.codingAgent, filters.status, kind]);
+  }, [filters.search, filters.codingAgent, filters.scopes, kind]);
 
   const setFilters = (next: CatalogFilters | ((prev: CatalogFilters) => CatalogFilters)): void => {
     setFiltersState((prev) => (typeof next === 'function' ? (next as (p: CatalogFilters) => CatalogFilters)(prev) : next));

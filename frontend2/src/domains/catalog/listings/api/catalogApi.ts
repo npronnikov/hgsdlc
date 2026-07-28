@@ -95,7 +95,7 @@ export interface ListCatalogParams {
 /**
  * Запросить страницу списка ресурсов каталога.
  * Порт дословный из load{Flows,Skills,Subagents}: всегда limit=12, lifecycleStatus=active,
- * переменные search/codingAgent/status/cursor добавляются при наличии.
+ * переменные search/codingAgent/scope/cursor добавляются при наличии.
  */
 export async function listCatalog<T extends CatalogItem = CatalogItem>(
   params: ListCatalogParams,
@@ -108,7 +108,7 @@ export async function listCatalog<T extends CatalogItem = CatalogItem>(
   if (query.cursor) search.set('cursor', query.cursor);
   if (query.search) search.set('search', query.search);
   if (query.codingAgent) search.set('codingAgent', query.codingAgent);
-  if (query.status) search.set('status', query.status);
+  if (query.scope) query.scope.forEach((scope) => search.append('scope', scope));
 
   const data = await apiRequest<CatalogListResult<AnyResourcePayload>>(
     `${config.queryPath}?${search.toString()}`,

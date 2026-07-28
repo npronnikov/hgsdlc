@@ -18,8 +18,7 @@ import type { CSSProperties } from 'react';
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { HeaderActionsPortal } from '@app/shell';
-import { formatStatusLabel } from '@shared/index';
-import { STATUS_OPTIONS } from '../model/listingState';
+import { CATALOG_SCOPE_OPTIONS, normalizeCatalogScopes } from '../model/listingState';
 import type { CatalogFilters, CatalogResourceKind } from '../model/types';
 
 const KIND_HEADER_CONTROLS_CLASS: Record<CatalogResourceKind, string> = {
@@ -53,7 +52,6 @@ export interface CatalogToolbarProps {
 export function CatalogToolbar(props: CatalogToolbarProps): JSX.Element {
   const { kind, filters, onFiltersChange, codingAgents, canManageCatalog } = props;
   const navigate = useNavigate();
-  const statuses = STATUS_OPTIONS;
   const searchTestId = kind === 'subagents' ? 'catalog-rule-search' : undefined;
   const actionsSpaceStyle: CSSProperties | undefined = kind === 'subagents' ? undefined : undefined;
   const actionsSpaceClassName = kind === 'subagents' ? 'catalog-toolbar-actions' : undefined;
@@ -73,12 +71,13 @@ export function CatalogToolbar(props: CatalogToolbarProps): JSX.Element {
               {...(searchTestId ? { 'data-testid': searchTestId } : {})}
             />
             <Select
-              allowClear
-              value={filters.status}
-              onChange={(value) => onFiltersChange((prev) => ({ ...prev, status: value || null }))}
-              options={statuses.map((value) => ({ value, label: formatStatusLabel(value) }))}
-              placeholder="Status"
-              className="catalog-toolbar-select"
+              mode="multiple"
+              value={filters.scopes}
+              onChange={(value) => onFiltersChange((prev) => ({ ...prev, scopes: normalizeCatalogScopes(value) }))}
+              options={CATALOG_SCOPE_OPTIONS}
+              placeholder="Scope"
+              aria-label="Scope"
+              className="catalog-toolbar-select catalog-scope-filter"
             />
             <Select
               allowClear

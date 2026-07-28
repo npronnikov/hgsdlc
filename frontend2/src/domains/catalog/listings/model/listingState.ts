@@ -16,6 +16,12 @@ import type {
   CatalogListResult,
   CatalogQuery,
 } from './types';
+import {
+  DEFAULT_CATALOG_SCOPES,
+  areCatalogScopesEqual,
+  isDefaultCatalogScopeFilter,
+  normalizeCatalogScopes,
+} from './catalogScopeFilters';
 
 /** Размер страницы (source: PAGE_LIMIT_DEFAULT = 12). */
 export const PAGE_LIMIT_DEFAULT = 12;
@@ -26,18 +32,27 @@ export const LIFECYCLE_STATUS_ACTIVE = 'active';
 /** Дефолтный набор agентов в фильтре (source: DEFAULT_CODING_AGENTS). */
 export const DEFAULT_CODING_AGENTS = ['claude', 'qwen', 'gigacode', 'codex', 'opencode'] as const;
 
-/** Доступные значения фильтра status (source: STATUS_OPTIONS). */
-export const STATUS_OPTIONS = ['published', 'draft'] as const;
+// Re-export scope-фильтра (consumers — useCatalogList / CatalogToolbar — берут отсюда).
+export {
+  CATALOG_SCOPE_OPTIONS,
+  DEFAULT_CATALOG_SCOPES,
+  appendCatalogScopeParams,
+  areCatalogScopesEqual,
+  isDefaultCatalogScopeFilter,
+  normalizeCatalogScopes,
+} from './catalogScopeFilters';
 
-/** Пустые фильтры (стартовое состояние). */
+/** Пустые фильтры (стартовое состояние): scopes = дефолт (оба выбраны). */
 export function emptyFilters(): CatalogFilters {
-  return { search: '', codingAgent: null, status: null };
+  return { search: '', codingAgent: null, scopes: [...DEFAULT_CATALOG_SCOPES] };
 }
 
 /**
  * Построить переменные параметры запроса из фильтров + cursor.
- * Дословный порт условных params.set из load{Flows,Skills,Subagents}:
- *   if (filters.search.trim()) search=trim; if (codingAgent) codingAgent; if (status) status; if (cursor) cursor.
+ * Дословный порт условных params.set из load{Flows,Skills,Subagents} (origin/development):
+ *   if (filters.search.trim()) search=trim; if (codingAgent) codingAgent;
+ *   appendCatalogScopeParams(scopes); if (cursor) cursor.
+ * scope попадает в запрос только когда выбран НЕ дефолт (не оба scope).
  * (limit/lifecycleStatus — фиксированные, добавляет api-слой.)
  */
 export function buildQuery(filters: CatalogFilters, cursor: string | null): CatalogQuery {
@@ -45,7 +60,9 @@ export function buildQuery(filters: CatalogFilters, cursor: string | null): Cata
   const search = filters.search.trim();
   if (search) query.search = search;
   if (filters.codingAgent) query.codingAgent = filters.codingAgent;
-  if (filters.status) query.status = filters.status;
+  if (!isDefaultCatalogScopeFilter(filters.scopes)) {
+    query.scope = normalizeCatalogScopes(filters.scopes);
+  }
   if (cursor) query.cursor = cursor;
   return query;
 }
@@ -86,11 +103,11 @@ export function normalizeAgent(value: unknown): string | null {
   return normalized ? normalized.toLowerCase() : null;
 }
 
-/** Сравнение фильтров по трем полям. Порт areFiltersEqual. */
+/** Сравнение фильтров (search/codingAgent/scopes). Порт areFiltersEqual (origin/development). */
 export function areFiltersEqual(left: CatalogFilters, right: CatalogFilters): boolean {
   return (
     left.search === right.search
     && left.codingAgent === right.codingAgent
-    && left.status === right.status
+    && areCatalogScopesEqual(left.scopes, right.scopes)
   );
 }
