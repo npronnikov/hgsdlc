@@ -9,3 +9,4 @@ export { WebhooksSettingsSection } from './WebhooksSettingsSection';
 export { RuntimeSettingsSection } from './RuntimeSettingsSection';
 export { CatalogSettingsSection } from './CatalogSettingsSection';
 export { GitSettingsSection } from './GitSettingsSection';
+export { McpServersSection } from './McpServersSection';

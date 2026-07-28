@@ -13,6 +13,7 @@ import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditSettings,
   getMonacoThemeName,
+  isAdmin,
   useAuth,
   useThemeMode,
 } from '@shared/index';
@@ -22,6 +23,7 @@ import type { ProviderFormValues, SettingsFormValues } from '../model';
 import { ApiKeysSection } from './ApiKeysSection';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
+import { McpServersSection } from './McpServersSection';
 import { RepairCatalogModal } from './RepairCatalogModal';
 import { RuntimeSettingsSection } from './RuntimeSettingsSection';
 import { SystemCleanupSection } from './SystemCleanupSection';
@@ -33,6 +35,7 @@ type ActiveSection =
   | 'Runtime Settings'
   | 'Catalog Settings'
   | 'Git Settings'
+  | 'MCP Servers'
   | 'API Keys Settings'
   | 'Webhooks Settings'
   | 'System Cleanup';
@@ -46,6 +49,7 @@ export function SettingsPage(): JSX.Element {
   const [providerForm] = Form.useForm<ProviderFormValues>();
   const [apiKeyCreateOpen, setApiKeyCreateOpen] = useState(false);
   const isReadOnlySettings = !canEditSettings(user);
+  const isReadOnlyMcpSettings = !isAdmin(user);
 
   const settings = useSettings(isReadOnlySettings);
   const {
@@ -256,11 +260,16 @@ export function SettingsPage(): JSX.Element {
             <WebhooksSettingsSection readOnly={isReadOnlySettings} />
           )}
 
+          {!isFormSection && !loading && activeSection === 'MCP Servers' && (
+            <McpServersSection readOnly={isReadOnlyMcpSettings} monacoTheme={monacoTheme} />
+          )}
+
           {!isFormSection &&
             !loading &&
             activeSection !== 'API Keys Settings' &&
             activeSection !== 'System Cleanup' &&
-            activeSection !== 'Webhooks Settings' && (
+            activeSection !== 'Webhooks Settings' &&
+            activeSection !== 'MCP Servers' && (
               <div className="settings-stub">{activeSection} · coming soon</div>
             )}
         </div>

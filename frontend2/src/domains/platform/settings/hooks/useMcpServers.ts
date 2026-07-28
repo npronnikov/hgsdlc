@@ -1,0 +1,111 @@
+/**
+ * useMcpServers — state hook для McpServersSection.
+ * Дословный порт state-части из pages/Settings.jsx (функция McpServersSection).
+ * API-вызовы инкапсулированы здесь (lint rule: ui → hooks → api).
+ *
+ * submit() пробрасывает ошибку наверх (после показа тоста), чтобы секция
+ * не закрывала модалку при ошибке сохранения.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { message } from '@shared/index';
+import {
+  createMcpServer,
+  deleteMcpServer,
+  listMcpServers,
+  setMcpServerEnabled,
+  updateMcpServer,
+} from '../api';
+import type { McpServer, McpServerFormValues, McpServerPayload } from '../model';
+
+export interface UseMcpServersResult {
+  servers: McpServer[];
+  loading: boolean;
+  saving: boolean;
+  load: () => Promise<void>;
+  submit: (values: McpServerFormValues, editing: McpServer | null) => Promise<void>;
+  toggleEnabled: (server: McpServer, enabled: boolean) => Promise<void>;
+  remove: (server: McpServer) => Promise<void>;
+}
+
+function sortByCanonicalName(servers: McpServer[]): McpServer[] {
+  return [...servers].sort((a, b) =>
+    String(a.canonical_name).localeCompare(String(b.canonical_name)),
+  );
+}
+
+export function useMcpServers(): UseMcpServersResult {
+  const [servers, setServers] = useState<McpServer[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await listMcpServers();
+      setServers(data);
+    } catch (err) {
+      message.errorFrom(err as Error, 'Failed to load MCP servers');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const submit = useCallback(
+    async (values: McpServerFormValues, editing: McpServer | null) => {
+      const payload: McpServerPayload = {
+        canonical_name: values.canonical_name,
+        description: values.description || null,
+        enabled: values.enabled ?? true,
+        transport: values.transport,
+        config: JSON.parse(values.config_json || '{}'),
+      };
+      if (editing) {
+        payload.resource_version = editing.resource_version;
+      }
+      setSaving(true);
+      try {
+        const saved = editing
+          ? await updateMcpServer(editing.id, payload)
+          : await createMcpServer(payload);
+        setServers((current) =>
+          editing
+            ? current.map((item) => (item.id === saved.id ? saved : item))
+            : sortByCanonicalName([...current, saved]),
+        );
+        message.success(editing ? 'MCP server saved' : 'MCP server added');
+      } catch (err) {
+        message.errorFrom(err as Error, 'Failed to save MCP server');
+        throw err;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [],
+  );
+
+  const toggleEnabled = useCallback(async (server: McpServer, enabled: boolean) => {
+    try {
+      const saved = await setMcpServerEnabled(server.id, enabled, server.resource_version);
+      setServers((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    } catch (err) {
+      message.errorFrom(err as Error, 'Failed to update MCP server');
+    }
+  }, []);
+
+  const remove = useCallback(async (server: McpServer) => {
+    try {
+      await deleteMcpServer(server.id, server.resource_version);
+      setServers((current) => current.filter((item) => item.id !== server.id));
+      message.success('MCP server deleted');
+    } catch (err) {
+      message.errorFrom(err as Error, 'Failed to delete MCP server');
+    }
+  }, []);
+
+  return { servers, loading, saving, load, submit, toggleEnabled, remove };
+}
