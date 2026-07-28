@@ -74,3 +74,34 @@ describe('flowValidator multirepository project paths', () => {
     ).toBe(true);
   });
 });
+
+describe('flowValidator cyclic on_success max_loop_count', () => {
+  it('accepts cyclic on_success when parsed max_loop_count is present', () => {
+    const data: FlowNodeData = {
+      type: 'ai' as never,
+      routingType: 'static',
+      instruction: 'Apply change proposal',
+      onSuccess: 'ai-apply-change-proposal',
+      onSuccessMaxLoopCount: 5,
+      executionContext: [],
+      expectedMutations: [],
+      producedArtifacts: [],
+    };
+    const errors = validateFlow(
+      [
+        { id: 'ai-apply-change-proposal', data } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({
+        startNodeId: 'ai-apply-change-proposal',
+        failureNodeId: 'end',
+      }),
+      [],
+      [],
+    );
+
+    expect(
+      errors.includes('max_loop_count is required for cyclic transition on_success on node: ai-apply-change-proposal'),
+    ).toBe(false);
+  });
+});
