@@ -68,7 +68,14 @@ function validateProjectPathForMultirepoMode(multirepo, nodeId, path, errors) {
 function collectHandlerEntries(node) {
   const data = node.data || {};
   const entries = [];
-  if (data.onSuccess) entries.push({ node, label: 'on_success', target: data.onSuccess });
+  if (data.onSuccess) {
+    entries.push({
+      node,
+      label: 'on_success',
+      target: data.onSuccess,
+      maxLoopCount: data.onSuccessMaxLoopCount,
+    });
+  }
   if (data.onFailure) entries.push({ node, label: 'on_failure', target: data.onFailure });
   if (data.onSubmit) entries.push({ node, label: 'on_submit', target: data.onSubmit });
   if (data.onApprove) entries.push({ node, label: 'on_approve', target: data.onApprove });

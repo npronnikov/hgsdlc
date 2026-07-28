@@ -116,7 +116,14 @@ interface HandlerEntry {
 function collectHandlerEntries(node: { id?: string; data: DataLike }): HandlerEntry[] {
   const data = node.data;
   const entries: HandlerEntry[] = [];
-  if (data.onSuccess) entries.push({ node, label: 'on_success', target: data.onSuccess });
+  if (data.onSuccess) {
+    entries.push({
+      node,
+      label: 'on_success',
+      target: data.onSuccess,
+      maxLoopCount: data.onSuccessMaxLoopCount,
+    });
+  }
   if (data.onFailure) entries.push({ node, label: 'on_failure', target: data.onFailure });
   if (data.onSubmit) entries.push({ node, label: 'on_submit', target: data.onSubmit });
   if (data.onApprove) entries.push({ node, label: 'on_approve', target: data.onApprove });

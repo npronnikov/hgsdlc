@@ -59,3 +59,35 @@ describe('flowValidator multirepository project paths', () => {
     assert.ok(errors.includes('repository alias must be a safe folder name: .opencode'));
   });
 });
+
+describe('flowValidator cyclic on_success max_loop_count', () => {
+  it('accepts cyclic on_success when parsed max_loop_count is present', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'ai-apply-change-proposal',
+          data: {
+            type: 'ai',
+            routingType: 'static',
+            instruction: 'Apply change proposal',
+            onSuccess: 'ai-apply-change-proposal',
+            onSuccessMaxLoopCount: 5,
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        },
+        terminalNode(),
+      ],
+      {
+        startNodeId: 'ai-apply-change-proposal',
+        failureNodeId: 'end',
+        codingAgent: 'codex',
+      },
+      [],
+      [],
+    );
+
+    assert.ok(!errors.includes('max_loop_count is required for cyclic transition on_success on node: ai-apply-change-proposal'));
+  });
+});
