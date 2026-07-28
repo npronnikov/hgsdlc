@@ -375,7 +375,7 @@ describe('RunLaunch multirepository selection', () => {
     const createCall = apiRequest.mock.calls.find(([path]) => path === '/runs');
     const payload = JSON.parse(createCall[1].body);
     expect(payload.repository_aliases).toEqual(['main', 'api']);
-    expect(payload.repository_alias_mapping).toEqual({ api: 'main' });
+    expect(payload.repository_alias_mapping).toEqual({ api: 'api' });
     expect(payload.target_branch).toBeUndefined();
   });
 

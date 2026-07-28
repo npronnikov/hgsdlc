@@ -71,6 +71,17 @@ describe('flow repository aliases', () => {
     });
   });
 
+  it('prefers same-named selected repository aliases before positional fallback', () => {
+    const mapping = buildRepositoryAliasMapping({
+      flowAliases: ['main'],
+      selectedAliases: ['autotests', 'backend', 'frontend', 'main'],
+    });
+
+    assert.deepEqual(mapping, {
+      main: 'main',
+    });
+  });
+
   it('marks selected repositories outside the flow mapping as context only', () => {
     const state = buildRepositoryMappingState({
       flowAliases: ['backend'],
@@ -79,8 +90,8 @@ describe('flow repository aliases', () => {
     });
 
     assert.equal(state.launchable, true);
-    assert.deepEqual(state.effectiveMapping, { backend: 'main' });
-    assert.deepEqual(state.contextOnlyAliases, ['backend', 'docs']);
+    assert.deepEqual(state.effectiveMapping, { backend: 'backend' });
+    assert.deepEqual(state.contextOnlyAliases, ['main', 'docs']);
     assert.deepEqual(state.missingFlowAliases, []);
   });
 
@@ -145,7 +156,7 @@ nodes:
 
     assert.deepEqual(payload, {
       repository_aliases: ['main', 'api'],
-      repository_alias_mapping: { api: 'main' },
+      repository_alias_mapping: { api: 'api' },
     });
   });
 

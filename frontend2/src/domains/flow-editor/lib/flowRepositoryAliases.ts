@@ -76,10 +76,29 @@ export function buildRepositoryAliasMapping({
   if (normalizedSelectedAliases.length < normalizedFlowAliases.length) {
     return null;
   }
-  return Object.fromEntries(normalizedFlowAliases.map((alias, index) => [
-    alias,
-    normalizedSelectedAliases[index] ?? '',
-  ]));
+  const selectedAliasSet = new Set(normalizedSelectedAliases);
+  const usedSelectedAliases = new Set<string>();
+  const mapping: Record<string, string> = {};
+
+  for (const flowAlias of normalizedFlowAliases) {
+    if (selectedAliasSet.has(flowAlias)) {
+      mapping[flowAlias] = flowAlias;
+      usedSelectedAliases.add(flowAlias);
+    }
+  }
+
+  for (const flowAlias of normalizedFlowAliases) {
+    if (Object.prototype.hasOwnProperty.call(mapping, flowAlias)) {
+      continue;
+    }
+    const target = normalizedSelectedAliases.find((alias) => !usedSelectedAliases.has(alias));
+    if (target) {
+      mapping[flowAlias] = target;
+      usedSelectedAliases.add(target);
+    }
+  }
+
+  return mapping;
 }
 
 function uniqueSortedAliases(values: unknown[]): string[] {
@@ -114,16 +133,20 @@ export function buildRepositoryMappingState({
   const normalizedSelectedAliases = uniqueAliases(selectedAliases);
   const selectedAliasSet = new Set(normalizedSelectedAliases);
   const normalizedMapping = mapping && typeof mapping === 'object' ? mapping as Record<string, unknown> : {};
+  const defaultMapping = buildRepositoryAliasMapping({
+    flowAliases: normalizedFlowAliases,
+    selectedAliases: normalizedSelectedAliases,
+  }) || {};
 
   const effectiveMapping: Record<string, string> = {};
   const missingFlowAliases: string[] = [];
   const invalidTargets: string[] = [];
   const targetCounts = new Map<string, number>();
 
-  normalizedFlowAliases.forEach((flowAlias, index) => {
+  normalizedFlowAliases.forEach((flowAlias) => {
     const hasExplicitTarget = Object.prototype.hasOwnProperty.call(normalizedMapping, flowAlias);
     const explicitTarget = String(normalizedMapping[flowAlias] ?? '').trim();
-    const target = hasExplicitTarget ? explicitTarget : (normalizedSelectedAliases[index] ?? '');
+    const target = hasExplicitTarget ? explicitTarget : (defaultMapping[flowAlias] ?? '');
     if (!target) {
       missingFlowAliases.push(flowAlias);
       return;
