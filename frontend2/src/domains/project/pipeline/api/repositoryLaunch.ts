@@ -92,13 +92,28 @@ function buildRepositoryAliasMapping({
   if (flowAliases.length === 0 || selectedAliases.length === 0) {
     return null;
   }
+  const selectedAliasSet = new Set(selectedAliases);
+  const usedSelectedAliases = new Set<string>();
   const mapping: Record<string, string> = {};
-  flowAliases.forEach((alias, index) => {
-    const match = selectedAliases[index];
-    if (match) {
-      mapping[alias] = match;
+
+  flowAliases.forEach((alias) => {
+    if (selectedAliasSet.has(alias)) {
+      mapping[alias] = alias;
+      usedSelectedAliases.add(alias);
     }
   });
+
+  flowAliases.forEach((alias) => {
+    if (Object.prototype.hasOwnProperty.call(mapping, alias)) {
+      return;
+    }
+    const match = selectedAliases.find((selectedAlias) => !usedSelectedAliases.has(selectedAlias));
+    if (match) {
+      mapping[alias] = match;
+      usedSelectedAliases.add(match);
+    }
+  });
+
   return Object.keys(mapping).length > 0 ? mapping : null;
 }
 

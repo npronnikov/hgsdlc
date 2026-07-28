@@ -78,6 +78,17 @@ describe('flow repository aliases', () => {
     });
   });
 
+  it('prefers same-named selected repository aliases before positional fallback', () => {
+    const mapping = buildRepositoryAliasMapping({
+      flowAliases: ['main'],
+      selectedAliases: ['autotests', 'backend', 'frontend', 'main'],
+    });
+
+    expect(mapping).toEqual({
+      main: 'main',
+    });
+  });
+
   it('marks selected repositories outside the flow mapping as context only', () => {
     const state = buildRepositoryMappingState({
       flowAliases: ['backend'],
@@ -86,8 +97,8 @@ describe('flow repository aliases', () => {
     });
 
     expect(state.launchable).toBe(true);
-    expect(state.effectiveMapping).toEqual({ backend: 'main' });
-    expect(state.contextOnlyAliases).toEqual(['backend', 'docs']);
+    expect(state.effectiveMapping).toEqual({ backend: 'backend' });
+    expect(state.contextOnlyAliases).toEqual(['main', 'docs']);
     expect(state.missingFlowAliases).toEqual([]);
   });
 
@@ -161,6 +172,32 @@ nodes:
       repository_aliases: ['main', 'api'],
       repository_alias_mapping: { api: 'main' },
     });
+  });
+
+  it('keeps a same-named flow alias mapped to the same selected repository in launch payload', () => {
+    const payload = buildRepositoryLaunchPayload({
+      flow: {
+        multirepository: true,
+        flow_yaml: `
+multirepository: true
+repositories:
+  - alias: main
+nodes: []
+`,
+      } as unknown as PipelineFlow,
+      project: {
+        repositories: [
+          { alias: 'autotests', repo_url: 'git@example.com:org/autotests.git', default_branch: 'main' },
+          { alias: 'backend', repo_url: 'git@example.com:org/backend.git', default_branch: 'main' },
+          { alias: 'frontend', repo_url: 'git@example.com:org/frontend.git', default_branch: 'main' },
+          { alias: 'main', repo_url: 'git@example.com:org/main.git', default_branch: 'main' },
+        ],
+      } as unknown as PipelineProject,
+      aliases: ['autotests', 'backend', 'frontend', 'main'],
+      repositoryAliasMapping: null,
+    });
+
+    expect(payload.repository_alias_mapping).toEqual({ main: 'main' });
   });
 
   it('does not force main for multirepo launch payload', () => {
