@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
@@ -78,6 +79,17 @@ import java.util.UUID;
 
 class RunLifecycleServiceTest {
 
+    private static final List<String> DEFAULT_RETRYABLE_NODE_ERROR_CODES = List.of(
+            "NODE_VALIDATION_FAILED",
+            "AGENT_EXECUTION_FAILED",
+            "AGENT_SESSION_RESUME_FAILED",
+            "ACP_REQUEST_FAILED",
+            "ACP_TIMEOUT",
+            "NODE_SUMMARY_VALIDATION_FAILED",
+            "MAX_LOOP_COUNT_EXCEEDED",
+            "COMMAND_EXECUTION_FAILED"
+    );
+
     private ExecutionRunRepository runRepository;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ProjectRepository projectRepository;
@@ -102,6 +114,7 @@ class RunLifecycleServiceTest {
     private MultirepoFlowPathService multirepoFlowPathService;
     private RunRepositoryRepository runRepositoryRepository;
     private AcpProcessLifecyclePort acpProcessLifecyclePort;
+    private RuntimeRetryProperties runtimeRetryProperties;
     private RunLifecycleService service;
 
     @BeforeEach
@@ -130,6 +143,8 @@ class RunLifecycleServiceTest {
         multirepoFlowPathService = Mockito.mock(MultirepoFlowPathService.class);
         runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         acpProcessLifecyclePort = Mockito.mock(AcpProcessLifecyclePort.class);
+        runtimeRetryProperties = new RuntimeRetryProperties();
+        runtimeRetryProperties.setRetryableNodeErrorCodes(DEFAULT_RETRYABLE_NODE_ERROR_CODES);
         Mockito.when(runRepositoryRepository.saveAll(Mockito.anyList())).thenAnswer((invocation) -> invocation.getArgument(0));
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
@@ -163,7 +178,8 @@ class RunLifecycleServiceTest {
                 multirepoFlowPathService,
                 runRepositoryRepository,
                 acpProcessLifecyclePort,
-                Mockito.mock(ScmProviderUsageService.class)
+                Mockito.mock(ScmProviderUsageService.class),
+                runtimeRetryProperties
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -1388,6 +1404,50 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void retryRunUsesConfiguredRetryableNodeErrorCodes() {
+        runtimeRetryProperties.setRetryableNodeErrorCodes(List.of("CUSTOM_RETRYABLE_TIMEOUT"));
+        UUID runId = UUID.randomUUID();
+        UUID executionId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .status(RunStatus.FAILED)
+                .currentNodeId("draft")
+                .errorCode("CUSTOM_RETRYABLE_TIMEOUT")
+                .flowSnapshotJson("{\"id\":\"flow\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .build();
+        NodeExecutionEntity failedExecution = NodeExecutionEntity.builder()
+                .id(executionId)
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(6)
+                .status(NodeExecutionStatus.FAILED)
+                .errorCode("CUSTOM_RETRYABLE_TIMEOUT")
+                .preAttemptSha("mno345")
+                .checkpointRef("refs/hgdlc/checkpoints/" + runId + "/draft/base")
+                .build();
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(failedExecution));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("user-1");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, executionId))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "mno345",
+                        "refs/hgdlc/checkpoints/" + runId + "/draft/base",
+                        List.of(),
+                        List.of()
+                ));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, failedExecution.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(
+                runId, "draft", "user-1", 6, "CUSTOM_RETRYABLE_TIMEOUT"
+        );
+    }
+
+    @Test
     void retryRunRejectsNonRetryableFailedRuns() {
         UUID runId = UUID.randomUUID();
         User user = User.builder().id(UUID.randomUUID()).username("dev").build();
@@ -1582,7 +1642,8 @@ class RunLifecycleServiceTest {
                 runRepositoryRepository,
                 acpProcessLifecyclePort,
                 Mockito.mock(ScmProviderUsageService.class),
-                new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper)
+                new McpRunSnapshotService(new McpSettingsResolver(mcpRepository, objectMapper), objectMapper),
+                runtimeRetryProperties
         );
     }
 

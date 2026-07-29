@@ -1,17 +1,13 @@
 /**
  * Чистые функции и константы форматирования для FlowDebugger. Порт из
  * FlowDebugger.jsx (строки 54-114 v1):
- *   - ACTIVE_RUN_STATUSES / DEBUG_VIEW_PANELS / RETRYABLE_NODE_ERROR_CODES /
- *     NODE_EXEC_STATUS_COLORS / FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY
+ *   - ACTIVE_RUN_STATUSES / DEBUG_VIEW_PANELS / NODE_EXEC_STATUS_COLORS /
+ *     FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY
  *   - runStatusColor / timeAgo / timeElapsed / isDraftVersion
  *
  * timeAgo/timeElapsed дублируются внутри RunListElapsed для изоляции ре-рендеров,
  * но здесь тоже живут — для потребителей, не ведущих per-second tick (ExecutionTimeline
  * для versions list, header-бейджи).
- *
- * RETRYABLE_NODE_ERROR_CODES дублирован из useFlowDebugger: там он приватный
- * (используется только для runFailed flag), а здесь — публичный реестр для UI.
- * Когда-нибудь стоит перенести в shared, но пока не хочется расширять контракт hook'а.
  */
 
 import type { BadgeProps } from 'antd';
@@ -29,17 +25,6 @@ export const DEBUG_VIEW_PANELS = [
   { key: 'graph', label: 'Graph' },
   { key: 'timeline', label: 'Execution Timeline' },
   { key: 'info', label: 'Information' },
-] as const;
-
-/** Коды ошибок узлов, для которых показываем "Retry node" в шапке. 1:1 с v1. */
-export const RETRYABLE_NODE_ERROR_CODES = [
-  'NODE_VALIDATION_FAILED',
-  'AGENT_EXECUTION_FAILED',
-  'AGENT_SESSION_RESUME_FAILED',
-  'ACP_REQUEST_FAILED',
-  'NODE_SUMMARY_VALIDATION_FAILED',
-  'MAX_LOOP_COUNT_EXCEEDED',
-  'COMMAND_EXECUTION_FAILED',
 ] as const;
 
 /** Badge color для статуса node-execution (используется в infoPanelTitle). 1:1 с v1. */

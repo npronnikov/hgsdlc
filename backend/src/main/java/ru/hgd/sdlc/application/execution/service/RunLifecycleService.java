@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -77,6 +78,7 @@ public class RunLifecycleService {
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderUsageService scmProviderUsageService;
     private final McpRunSnapshotService mcpRunSnapshotService;
+    private final RuntimeRetryProperties runtimeRetryProperties;
 
     @Autowired
     public RunLifecycleService(
@@ -108,7 +110,8 @@ public class RunLifecycleService {
             RunRepositoryRepository runRepositoryRepository,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
             ScmProviderUsageService scmProviderUsageService,
-            McpRunSnapshotService mcpRunSnapshotService
+            McpRunSnapshotService mcpRunSnapshotService,
+            RuntimeRetryProperties runtimeRetryProperties
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -139,6 +142,7 @@ public class RunLifecycleService {
         this.acpProcessLifecyclePort = acpProcessLifecyclePort;
         this.scmProviderUsageService = scmProviderUsageService;
         this.mcpRunSnapshotService = mcpRunSnapshotService;
+        this.runtimeRetryProperties = runtimeRetryProperties;
     }
 
     public RunLifecycleService(
@@ -169,7 +173,8 @@ public class RunLifecycleService {
             MultirepoFlowPathService multirepoFlowPathService,
             RunRepositoryRepository runRepositoryRepository,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
-            ScmProviderUsageService scmProviderUsageService
+            ScmProviderUsageService scmProviderUsageService,
+            RuntimeRetryProperties runtimeRetryProperties
     ) {
         this(
                 runRepository,
@@ -200,7 +205,8 @@ public class RunLifecycleService {
                 runRepositoryRepository,
                 acpProcessLifecyclePort,
                 scmProviderUsageService,
-                null
+                null,
+                runtimeRetryProperties
         );
     }
 
@@ -463,23 +469,13 @@ public class RunLifecycleService {
         return run;
     }
 
-    private static final Set<String> RETRYABLE_NODE_ERROR_CODES = Set.of(
-            "NODE_VALIDATION_FAILED",
-            "AGENT_EXECUTION_FAILED",
-            "AGENT_SESSION_RESUME_FAILED",
-            "ACP_REQUEST_FAILED",
-            "NODE_SUMMARY_VALIDATION_FAILED",
-            "MAX_LOOP_COUNT_EXCEEDED",
-            "COMMAND_EXECUTION_FAILED"
-    );
-
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity retryRun(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
         if (run.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
-        if (!RETRYABLE_NODE_ERROR_CODES.contains(run.getErrorCode())) {
+        if (!retryableNodeErrorCodes().contains(TextUtil.normalize(TextUtil.trimToNull(run.getErrorCode())))) {
             throw new ConflictException("Retry is not supported for error code: " + run.getErrorCode());
         }
         String actorId = identityPort.resolveActorId(user);
@@ -515,6 +511,10 @@ public class RunLifecycleService {
                 failedExecution.getErrorCode()
         );
         return getRunEntity(runId);
+    }
+
+    private Set<String> retryableNodeErrorCodes() {
+        return runtimeRetryProperties == null ? Set.of() : runtimeRetryProperties.retryableNodeErrorCodeSet();
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

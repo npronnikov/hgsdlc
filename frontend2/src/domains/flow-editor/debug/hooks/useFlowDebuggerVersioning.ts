@@ -7,6 +7,10 @@
  */
 import { useMemo } from 'react';
 import { ACTIVE_RUN_STATUSES } from '@shared/index';
+import {
+  buildRetryableErrorCodeSet,
+  normalizeRetryableErrorCode,
+} from '@shared/lib/retryableNodeErrorCodes';
 import { DEFAULT_VERSION, parseMajorMinor } from '@domains/catalog/lib';
 import {
   getDraftForMajor,
@@ -16,7 +20,6 @@ import {
 } from '../../editor/model/versionAggregations';
 import type { RunLike } from './useRunPolling';
 import {
-  RETRYABLE_NODE_ERROR_CODES,
   type DraftVersion,
   isDraftVersion,
   toVersionOption,
@@ -86,7 +89,13 @@ export function useFlowDebuggerVersioning(
   const hasPublicationRequest = ['pending_approval', 'approved', 'publishing', 'published'].includes(draftPublicationStatus);
   const runIsActive = !!run && (ACTIVE_RUN_STATUSES as readonly string[]).includes(String(run.status || ''));
   const runCompleted = run?.status === 'completed';
-  const runFailed = !!run && run.status === 'failed' && RETRYABLE_NODE_ERROR_CODES.includes(String(run.error_code || ''));
+  const retryableNodeErrorCodes = useMemo(
+    () => buildRetryableErrorCodeSet(run?.retryable_node_error_codes),
+    [run?.retryable_node_error_codes],
+  );
+  const runFailed = !!run
+    && run.status === 'failed'
+    && retryableNodeErrorCodes.has(normalizeRetryableErrorCode(run.error_code));
 
   return {
     draftVersion,

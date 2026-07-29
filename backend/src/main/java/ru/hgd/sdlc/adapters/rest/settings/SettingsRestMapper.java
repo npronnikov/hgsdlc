@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderOption;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.CatalogService;
@@ -15,9 +16,11 @@ import java.util.List;
 @Component
 public class SettingsRestMapper {
     private final ScmProviderRegistry scmProviderRegistry;
+    private final RuntimeRetryProperties runtimeRetryProperties;
 
-    public SettingsRestMapper(ScmProviderRegistry scmProviderRegistry) {
+    public SettingsRestMapper(ScmProviderRegistry scmProviderRegistry, RuntimeRetryProperties runtimeRetryProperties) {
         this.scmProviderRegistry = scmProviderRegistry;
+        this.runtimeRetryProperties = runtimeRetryProperties;
     }
 
     public ListPublishModesQuery toListPublishModesQuery(String context) {
@@ -110,6 +113,7 @@ public class SettingsRestMapper {
                 scmProviderRegistry.availableProviders().stream()
                         .map(this::toScmProviderOptionResponse)
                         .toList(),
+                runtimeRetryProperties == null ? List.of() : runtimeRetryProperties.getRetryableNodeErrorCodes(),
                 settings.updatedAt(),
                 settings.updatedBy()
         );

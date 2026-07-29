@@ -15,6 +15,10 @@ import {
 } from '@shared/index';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
+  buildRetryableErrorCodeSet,
+  normalizeRetryableErrorCode,
+} from '@shared/lib/retryableNodeErrorCodes';
+import {
   RunCodeEditor,
   HumanGatePanel,
   NodeDetailPanel,
@@ -292,24 +296,19 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     }
   }, [infoScope, selectedNodeModel]);
 
-  const RETRYABLE_NODE_ERROR_CODES = [
-    'NODE_VALIDATION_FAILED',
-    'AGENT_EXECUTION_FAILED',
-    'AGENT_SESSION_RESUME_FAILED',
-    'ACP_REQUEST_FAILED',
-    'NODE_SUMMARY_VALIDATION_FAILED',
-    'MAX_LOOP_COUNT_EXCEEDED',
-    'COMMAND_EXECUTION_FAILED',
-  ];
+  const retryableNodeErrorCodes = useMemo(
+    () => buildRetryableErrorCodeSet(run?.retryable_node_error_codes),
+    [run?.retryable_node_error_codes],
+  );
 
   const latestRetryableFailedNode = nodes
     .filter((n) => n.status === 'failed'
-      && RETRYABLE_NODE_ERROR_CODES.includes(n.error_code))
+      && retryableNodeErrorCodes.has(normalizeRetryableErrorCode(n.error_code)))
     .sort((a, b) => b.attempt_no - a.attempt_no)[0] || null;
 
   const canRetryNode = run != null
     && run.status === 'failed'
-    && RETRYABLE_NODE_ERROR_CODES.includes(run.error_code)
+    && retryableNodeErrorCodes.has(normalizeRetryableErrorCode(run.error_code))
     && latestRetryableFailedNode !== null;
 
   const hidePanel = useCallback((panelKey: string) => {

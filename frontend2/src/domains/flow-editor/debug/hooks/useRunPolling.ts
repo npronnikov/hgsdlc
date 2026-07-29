@@ -43,6 +43,7 @@ export interface RunLike {
   repositories?: Array<Record<string, unknown>>;
   flow_snapshot?: { nodes?: Array<Record<string, unknown>>; start_node_id?: string } | null;
   current_gate?: { gate_id?: string; payload?: Record<string, unknown> } | null;
+  retryable_node_error_codes?: unknown[];
   [key: string]: unknown;
 }
 
