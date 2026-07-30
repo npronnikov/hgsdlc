@@ -74,6 +74,9 @@ describe('useFlowEditor', () => {
       if (path === '/subagents') {
         return [];
       }
+      if (path === '/settings/mcp-servers') {
+        return [];
+      }
       if (path === '/flows/my-flow') {
         return {
           flow_id: 'my-flow',
@@ -181,6 +184,9 @@ nodes:
       if (path === '/subagents') {
         return [];
       }
+      if (path === '/settings/mcp-servers') {
+        return [];
+      }
       if (path === '/flows/cyclic-flow') {
         return {
           flow_id: 'cyclic-flow',
@@ -243,5 +249,94 @@ nodes:
     const reparsed = parseYaml(`nodes:\n  - id: ${outputNode}`);
     const reparsedNode = reparsed.nodes.find((node: { id: string }) => node.id === 'ai-1');
     expect(reparsedNode.on_success.max_loop_count).toBe(5);
+  });
+
+  it('preserves AI node mcp_refs across editor round-trip', async () => {
+    const MCP_FLOW_YAML = `
+id: mcp-flow
+version: "1.0"
+canonical_name: mcp-flow@1.0
+title: MCP Flow
+description: Demo MCP flow
+start_node_id: ai-1
+failure_node_id: end-1
+nodes:
+  - id: ai-1
+    title: First node
+    type: ai
+    execution_context: []
+    mcp_refs:
+      - github
+      - docs
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: end-1
+  - id: end-1
+    title: End
+    type: terminal
+    produced_artifacts: []
+    expected_mutations: []
+`;
+    vi.mocked(apiRequest).mockReset();
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/skills') {
+        return [];
+      }
+      if (path === '/subagents') {
+        return [];
+      }
+      if (path === '/settings/mcp-servers') {
+        return [];
+      }
+      if (path === '/flows/mcp-flow') {
+        return {
+          flow_id: 'mcp-flow',
+          title: 'MCP Flow',
+          description: 'Demo MCP flow',
+          status: 'published',
+          version: '1.0',
+          resource_version: 1,
+          start_node_id: 'ai-1',
+          failure_node_id: 'end-1',
+          coding_agent: 'qwen',
+          canonical_name: 'mcp-flow@1.0',
+          team_code: 'TEAM',
+          platform_code: 'FRONT',
+          tags: [],
+          flow_kind: '',
+          risk_level: '',
+          scope: 'organization',
+          forked_from: '',
+          lifecycle_status: 'active',
+          publication_status: 'published',
+          flow_yaml: MCP_FLOW_YAML,
+        };
+      }
+      if (path === '/flows/mcp-flow/versions') {
+        return [
+          {
+            flow_id: 'mcp-flow',
+            version: '1.0',
+            status: 'published',
+            scope: 'organization',
+            resource_version: 1,
+          },
+        ];
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+
+    const { result } = renderHook(
+      () => useFlowEditor({ flowId: 'mcp-flow', isCreateMode: false }),
+      { wrapper },
+    );
+
+    await flush();
+    await waitFor(() => expect(result.current.latestPublishedVersion).toBe('1.0'));
+
+    const aiNode = result.current.nodes.find((node) => node.id === 'ai-1');
+    expect(aiNode?.data.mcpRefs).toEqual(['github', 'docs']);
+    expect(result.current.buildFlowYaml()).toContain('    mcp_refs:\n      - github\n      - docs');
   });
 });

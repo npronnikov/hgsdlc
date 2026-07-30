@@ -55,8 +55,10 @@ export interface UseFlowEditorResult {
   // catalog
   skillsCatalog: CatalogItem[];
   subagentsCatalog: CatalogItem[];
+  mcpServersCatalog: CatalogItem[];
   skillOptions: SelectOption[];
   subagentOptions: SelectOption[];
+  mcpServerOptions: SelectOption[];
   // versions
   versionOptions: FlowVersionOption[];
   flowVersion: string;
@@ -353,8 +355,10 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     setGraphDirection,
     skillsCatalog: catalogSlice.skillsCatalog,
     subagentsCatalog: catalogSlice.subagentsCatalog,
+    mcpServersCatalog: catalogSlice.mcpServersCatalog,
     skillOptions: catalogSlice.skillOptions,
     subagentOptions: catalogSlice.subagentOptions,
+    mcpServerOptions: catalogSlice.mcpServerOptions,
     versionOptions: versionsSlice.versionOptions,
     flowVersion: versionsSlice.flowVersion,
     setFlowVersion: versionsSlice.setFlowVersion,

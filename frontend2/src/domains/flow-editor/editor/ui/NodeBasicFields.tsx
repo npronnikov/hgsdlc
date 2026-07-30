@@ -105,6 +105,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
                 retryPolicy: value === 'ai' ? (((data.retryPolicy as { attempts?: number; onErrors?: string[] } | null) || null) as never) : null,
                 skillRefs: value === 'ai' ? ((data.skillRefs as string[]) || []) : [],
                 subagentRefs: value === 'ai' ? ((data.subagentRefs as string[]) || []) : [],
+                mcpRefs: value === 'ai' ? ((data.mcpRefs as string[]) || []) : [],
                 allowedRoles: value === 'human_input' || value === 'human_approval'
                   ? ((data.allowedRoles as string[]) || [])
                   : [],

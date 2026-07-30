@@ -246,6 +246,9 @@ export function validateFlow(
     if (data.subagentRefs && data.subagentRefs.length > 0 && kind !== 'ai') {
       errors.push(`subagent_refs are allowed only for AI nodes: ${node.id}`);
     }
+    if (data.mcpRefs && data.mcpRefs.length > 0 && kind !== 'ai') {
+      errors.push(`mcp_refs are allowed only for AI nodes: ${node.id}`);
+    }
     if (data.skillRefs && skillsByCanonical.size > 0) {
       data.skillRefs.forEach((ref) => {
         const skill = skillsByCanonical.get(ref);

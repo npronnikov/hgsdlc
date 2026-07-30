@@ -97,6 +97,7 @@ export interface FlowNodeData {
   expectedMutations?: ArtifactEntry[];
   skillRefs?: string[];
   subagentRefs?: string[];
+  mcpRefs?: string[];
   allowedRoles?: string[];
   responseSchema?: string;
   retryPolicy?: RetryPolicy | null;
@@ -177,7 +178,7 @@ export interface SelectOption<T = string> {
   disabled?: boolean;
 }
 
-/** Каталожный элемент (skill/subagent) после маппинга из API. */
+/** Каталожный элемент (skill/subagent/MCP server) после маппинга из API. */
 export interface CatalogItem {
   key: string;
   name: string;
@@ -188,6 +189,8 @@ export interface CatalogItem {
   lifecycleStatus?: string;
   version: string;
   canonical: string;
+  enabled?: boolean;
+  transport?: string;
   [key: string]: unknown;
 }
 

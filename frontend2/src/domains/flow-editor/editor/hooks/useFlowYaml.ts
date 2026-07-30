@@ -201,6 +201,10 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
         lines.push('    subagent_refs:');
         data.subagentRefs.forEach((ref) => lines.push(`      - ${ref}`));
       }
+      if (data.mcpRefs && data.mcpRefs.length > 0) {
+        lines.push('    mcp_refs:');
+        data.mcpRefs.forEach((ref) => lines.push(`      - ${ref}`));
+      }
       if (nodeKind !== 'command' && data.responseSchema && data.responseSchema.trim()) {
         lines.push('    response_schema:');
         data.responseSchema.trim().split('\n').forEach((line) => lines.push(`      ${line}`));
