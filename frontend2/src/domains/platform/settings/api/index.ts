@@ -25,6 +25,7 @@ export {
   deleteInboundWebhook,
   listMcpServers,
   createMcpServer,
+  renderMcpServerPreview,
   updateMcpServer,
   setMcpServerEnabled,
   deleteMcpServer,

@@ -192,6 +192,22 @@ export interface McpServerPayload {
   resource_version?: number;
 }
 
+export type McpServerPreviewMode = 'DEFAULT' | 'codex' | 'qwen' | 'gigacode' | 'claude';
+
+export interface McpServerPreviewPayload {
+  coding_agent: Exclude<McpServerPreviewMode, 'DEFAULT'>;
+  canonical_name: string;
+  config: unknown;
+}
+
+export interface McpServerPreview {
+  coding_agent: string;
+  format: 'json' | 'toml' | string;
+  path: string;
+  content: string;
+  additional_cli_args: string[];
+}
+
 export interface McpArgumentFormEntry {
   value?: string;
 }

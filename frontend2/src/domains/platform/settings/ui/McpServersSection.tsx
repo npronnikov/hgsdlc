@@ -4,7 +4,7 @@
  * lib/mcpConfigBuilder отвечает за преобразование формы в backend config.
  */
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
@@ -16,7 +16,7 @@ import {
   buildMcpConfigFromForm,
   mcpConfigToFormValues,
 } from '../lib';
-import type { McpNamedValueFormEntry, McpServer, McpServerFormValues } from '../model';
+import type { McpNamedValueFormEntry, McpServer, McpServerFormValues, McpServerPreviewMode } from '../model';
 import { SettingSection } from './SettingSection';
 
 const { Text } = Typography;
@@ -24,21 +24,33 @@ const MCP_CONNECTION_TYPE_OPTIONS = [
   { value: 'LOCAL_COMMAND', label: 'STDIO' },
   { value: 'REMOTE_ENDPOINT', label: 'HTTP' },
 ];
+const MCP_PREVIEW_MODE_OPTIONS: { value: McpServerPreviewMode; label: string }[] = [
+  { value: 'DEFAULT', label: 'Default config' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'qwen', label: 'Qwen' },
+  { value: 'gigacode', label: 'Gigacode' },
+  { value: 'claude', label: 'Claude' },
+];
 
 interface McpServersSectionProps {
   readOnly: boolean;
 }
 
 export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Element {
-  const { servers, loading, saving, submit, toggleEnabled, remove } = useMcpServers();
+  const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
   const [form] = Form.useForm<McpServerFormValues>();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<McpServer | null>(null);
   const [jsonPreview, setJsonPreview] = useState(JSON.stringify(buildMcpConfigFromForm(DEFAULT_MCP_FORM_VALUES), null, 2));
   const [jsonPreviewError, setJsonPreviewError] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<McpServerPreviewMode>('DEFAULT');
+  const [agentPreview, setAgentPreview] = useState({ path: '', content: '', format: '' });
+  const [agentPreviewLoading, setAgentPreviewLoading] = useState(false);
+  const [agentPreviewError, setAgentPreviewError] = useState<string | null>(null);
   const applyingJsonPreviewRef = useRef(false);
   const connectionType = Form.useWatch('connection_type', form) || 'LOCAL_COMMAND';
   const authType = Form.useWatch('auth_type', form) || 'NONE';
+  const serverName = Form.useWatch('canonical_name', form) || '';
 
   const openModal = (server: McpServer | null = null): void => {
     setEditing(server);
@@ -46,6 +58,9 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     form.setFieldsValue(values);
     setJsonPreview(JSON.stringify(buildMcpConfigFromForm(values), null, 2));
     setJsonPreviewError(null);
+    setPreviewMode('DEFAULT');
+    setAgentPreview({ path: '', content: '', format: '' });
+    setAgentPreviewError(null);
     setModalOpen(true);
   };
 
@@ -53,6 +68,10 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     setModalOpen(false);
     setEditing(null);
     setJsonPreviewError(null);
+    setPreviewMode('DEFAULT');
+    setAgentPreview({ path: '', content: '', format: '' });
+    setAgentPreviewError(null);
+    setAgentPreviewLoading(false);
     form.resetFields();
   };
 
@@ -84,6 +103,56 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       setJsonPreviewError('Preview must be valid JSON to update the form.');
     }
   };
+
+  useEffect(() => {
+    if (!modalOpen || previewMode === 'DEFAULT') {
+      setAgentPreviewLoading(false);
+      setAgentPreviewError(null);
+      return;
+    }
+    const canonicalName = serverName.trim();
+    if (!canonicalName) {
+      setAgentPreview({ path: '', content: '', format: '' });
+      setAgentPreviewError('Enter server name to render agent preview.');
+      setAgentPreviewLoading(false);
+      return;
+    }
+    let parsedConfig: unknown;
+    try {
+      parsedConfig = JSON.parse(jsonPreview);
+    } catch {
+      setAgentPreview({ path: '', content: '', format: '' });
+      setAgentPreviewError('Default config must be valid JSON to render agent preview.');
+      setAgentPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setAgentPreviewLoading(true);
+    setAgentPreviewError(null);
+    void renderPreview({
+      coding_agent: previewMode,
+      canonical_name: canonicalName,
+      config: parsedConfig,
+    }).then((preview) => {
+      if (cancelled) return;
+      setAgentPreview({
+        path: preview.path || '',
+        content: preview.content || '',
+        format: preview.format || '',
+      });
+    }).catch((err) => {
+      if (cancelled) return;
+      setAgentPreview({ path: '', content: '', format: '' });
+      setAgentPreviewError(err instanceof Error ? err.message : 'Failed to render MCP preview');
+    }).finally(() => {
+      if (!cancelled) {
+        setAgentPreviewLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [jsonPreview, modalOpen, previewMode, renderPreview, serverName]);
 
   const confirmDelete = (server: McpServer): void => {
     Modal.confirm({
@@ -269,8 +338,31 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
             </div>
             <div className="mcp-builder-preview" data-testid="mcp-modal-preview">
               <div className="mcp-builder-preview-title">Generated config preview</div>
-              <McpJsonPreviewEditor value={jsonPreview} onChange={handlePreviewChange} />
-              {jsonPreviewError ? <Text type="danger">{jsonPreviewError}</Text> : null}
+              <Form.Item label="Preview mode" className="mcp-builder-preview-mode">
+                <Select
+                  aria-label="Preview mode"
+                  value={previewMode}
+                  options={MCP_PREVIEW_MODE_OPTIONS}
+                  onChange={(value) => setPreviewMode(value)}
+                />
+              </Form.Item>
+              {previewMode === 'DEFAULT' ? (
+                <>
+                  <McpJsonPreviewEditor value={jsonPreview} onChange={handlePreviewChange} />
+                  {jsonPreviewError ? <Text type="danger">{jsonPreviewError}</Text> : null}
+                </>
+              ) : (
+                <>
+                  {agentPreview.path ? <Text code>{agentPreview.path}</Text> : null}
+                  <McpJsonPreviewEditor
+                    value={agentPreviewLoading ? 'Rendering preview...' : agentPreview.content}
+                    onChange={() => undefined}
+                    ariaLabel="Generated config preview"
+                    readOnly
+                  />
+                  {agentPreviewError ? <Text type="danger">{agentPreviewError}</Text> : null}
+                </>
+              )}
             </div>
           </div>
         </Form>
@@ -340,7 +432,17 @@ function McpArgumentsEditor(): JSX.Element {
   );
 }
 
-function McpJsonPreviewEditor({ value, onChange }: { value: string; onChange: (value: string) => void }): JSX.Element {
+function McpJsonPreviewEditor({
+  value,
+  onChange,
+  ariaLabel = 'Generated JSON preview',
+  readOnly = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel?: string;
+  readOnly?: boolean;
+}): JSX.Element {
   const lineCount = Math.max(1, String(value || '').split('\n').length);
   const lineNumbersRef = useRef<HTMLDivElement | null>(null);
   const lineNumbers = Array.from({ length: lineCount }, (_, index) => index + 1);
@@ -351,7 +453,8 @@ function McpJsonPreviewEditor({ value, onChange }: { value: string; onChange: (v
         {lineNumbers.map((line) => <div key={line}>{line}</div>)}
       </div>
       <Input.TextArea
-        aria-label="Generated JSON preview"
+        aria-label={ariaLabel}
+        readOnly={readOnly}
         value={value}
         autoSize={{ minRows: 22 }}
         className="mcp-builder-preview-editor"
@@ -360,7 +463,11 @@ function McpJsonPreviewEditor({ value, onChange }: { value: string; onChange: (v
             lineNumbersRef.current.scrollTop = event.currentTarget.scrollTop;
           }
         }}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          if (!readOnly) {
+            onChange(event.target.value);
+          }
+        }}
       />
     </div>
   );

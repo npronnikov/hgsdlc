@@ -13,8 +13,11 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
+import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewResult;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingRecord;
+import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
+import ru.hgd.sdlc.application.settings.mcp.RenderMcpServerPreviewCommand;
 import ru.hgd.sdlc.application.settings.mcp.UpdateMcpServerSettingCommand;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.application.settings.port.in.SettingsCommandUseCase;
@@ -49,6 +52,7 @@ public class SettingsController {
     private final ProjectRepository projectRepository;
     private final ScmProviderConfigService scmProviderConfigService;
     private final McpSettingsService mcpSettingsService;
+    private final McpServerPreviewService mcpServerPreviewService;
 
     public SettingsController(
             SettingsQueryUseCase settingsQueryUseCase,
@@ -60,7 +64,8 @@ public class SettingsController {
             AuthorizationService authorizationService,
             ProjectRepository projectRepository,
             ScmProviderConfigService scmProviderConfigService,
-            McpSettingsService mcpSettingsService
+            McpSettingsService mcpSettingsService,
+            McpServerPreviewService mcpServerPreviewService
     ) {
         this.settingsQueryUseCase = settingsQueryUseCase;
         this.settingsCommandUseCase = settingsCommandUseCase;
@@ -72,6 +77,7 @@ public class SettingsController {
         this.projectRepository = projectRepository;
         this.scmProviderConfigService = scmProviderConfigService;
         this.mcpSettingsService = mcpSettingsService;
+        this.mcpServerPreviewService = mcpServerPreviewService;
     }
 
     @GetMapping("/runtime")
@@ -167,6 +173,22 @@ public class SettingsController {
                 request.config()
         ), user);
         return ResponseEntity.status(HttpStatus.CREATED).body(McpServerSettingResponse.from(created));
+    }
+
+    @PostMapping("/mcp-servers/render-preview")
+    public McpServerPreviewResponse renderMcpServerPreview(
+            @RequestBody McpServerPreviewRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        authorizationService.requireMcpSettingsEdit(user);
+        if (request == null) {
+            throw new ValidationException("Request body is required");
+        }
+        return McpServerPreviewResponse.from(mcpServerPreviewService.render(new RenderMcpServerPreviewCommand(
+                request.codingAgent(),
+                request.canonicalName(),
+                request.config()
+        )));
     }
 
     @PutMapping("/mcp-servers/{id}")
@@ -510,6 +532,30 @@ public class SettingsController {
             @JsonProperty("config") JsonNode config,
             @JsonProperty("resource_version") Long resourceVersion
     ) {}
+
+    public record McpServerPreviewRequest(
+            @JsonProperty("coding_agent") String codingAgent,
+            @JsonProperty("canonical_name") String canonicalName,
+            @JsonProperty("config") JsonNode config
+    ) {}
+
+    public record McpServerPreviewResponse(
+            @JsonProperty("coding_agent") String codingAgent,
+            @JsonProperty("format") String format,
+            @JsonProperty("path") String path,
+            @JsonProperty("content") String content,
+            @JsonProperty("additional_cli_args") List<String> additionalCliArgs
+    ) {
+        static McpServerPreviewResponse from(McpServerPreviewResult result) {
+            return new McpServerPreviewResponse(
+                    result.codingAgent(),
+                    result.format(),
+                    result.path(),
+                    result.content(),
+                    result.additionalCliArgs()
+            );
+        }
+    }
 
     public record McpServerEnabledRequest(
             @JsonProperty("enabled") Boolean enabled,

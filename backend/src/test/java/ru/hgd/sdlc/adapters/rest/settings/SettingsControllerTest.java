@@ -150,6 +150,71 @@ class SettingsControllerTest {
     }
 
     @Test
+    void adminCanRenderMcpServerAgentPreview() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "coding_agent", "codex",
+                "canonical_name", "github",
+                "config", Map.of(
+                        "connection", Map.of(
+                                "type", "LOCAL_COMMAND",
+                                "command", "npx",
+                                "args", List.of("-y", "@modelcontextprotocol/server-github"),
+                                "cwd", "${PROJECT_ROOT}"
+                        ),
+                        "environment", List.of(Map.of(
+                                "name", "MODE",
+                                "value", Map.of(
+                                        "kind", "PLAIN",
+                                        "value", "readonly"
+                                )
+                        ))
+                )
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers/render-preview")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.coding_agent").value("codex"))
+                .andExpect(jsonPath("$.data.format").value("toml"))
+                .andExpect(jsonPath("$.data.path").value(".codex-home/config.toml"))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("[mcp_servers.github]")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("command = \"npx\"")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("\"MODE\" = \"readonly\"")))
+                .andExpect(jsonPath("$.data.additional_cli_args").isArray());
+    }
+
+    @Test
+    void mcpServerJsonAgentPreviewIsPrettyPrinted() throws Exception {
+        String token = loginAsAdmin();
+        String payload = objectMapper.writeValueAsString(Map.of(
+                "coding_agent", "qwen",
+                "canonical_name", "github",
+                "config", Map.of(
+                        "connection", Map.of(
+                                "type", "LOCAL_COMMAND",
+                                "command", "npx",
+                                "args", List.of("-y", "@modelcontextprotocol/server-github")
+                        )
+                )
+        ));
+
+        mockMvc.perform(post("/api/settings/mcp-servers/render-preview")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.coding_agent").value("qwen"))
+                .andExpect(jsonPath("$.data.format").value("json"))
+                .andExpect(jsonPath("$.data.path").value(".qwen/settings.json"))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("{\n  \"mcpServers\"")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("\n    \"github\"")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("{\"mcpServers\""))));
+    }
+
+    @Test
     void runtimeResponsesMaskStoredCatalogSecrets() throws Exception {
         String token = loginAsAdmin();
         String payload = objectMapper.writeValueAsString(Map.ofEntries(

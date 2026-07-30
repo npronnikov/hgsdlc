@@ -137,6 +137,53 @@ describe('McpServersSection', () => {
     expect(lineNumbers[0]).toHaveTextContent('1');
   });
 
+  it('renders selected coding agent preview through the backend renderer', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/settings/mcp-servers') {
+        return [];
+      }
+      if (path === '/settings/mcp-servers/render-preview' && options?.method === 'POST') {
+        return {
+          coding_agent: 'codex',
+          format: 'toml',
+          path: '.codex-home/config.toml',
+          content: '[mcp_servers.filesystem]\ncommand = "uvx"\n',
+          additional_cli_args: [],
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.clear(screen.getByLabelText('Server name'));
+    await user.type(screen.getByLabelText('Server name'), 'filesystem');
+    await user.clear(screen.getByLabelText('Command'));
+    await user.type(screen.getByLabelText('Command'), 'uvx');
+    await user.click(screen.getByRole('combobox', { name: 'Preview mode' }));
+    await user.click(await screen.findByText('Codex'));
+
+    expect(await screen.findByText('.codex-home/config.toml')).toBeInTheDocument();
+    const preview = screen.getByLabelText('Generated config preview');
+    expect(preview).toHaveValue('[mcp_servers.filesystem]\ncommand = "uvx"\n');
+    expect(preview).toHaveAttribute('readonly');
+    const previewCall = vi.mocked(apiRequest).mock.calls.find(
+      ([path, options]) => path === '/settings/mcp-servers/render-preview' && options?.method === 'POST',
+    );
+    expect(previewCall).toBeTruthy();
+    expect(JSON.parse(String(previewCall?.[1]?.body))).toMatchObject({
+      coding_agent: 'codex',
+      canonical_name: 'filesystem',
+      config: {
+        connection: {
+          type: 'LOCAL_COMMAND',
+          command: 'uvx',
+        },
+      },
+    });
+  });
+
   it('masks stored secret values when editing a server and keeps secret_id in JSON', async () => {
     const user = userEvent.setup();
     render(<McpServersSection readOnly={false} />);

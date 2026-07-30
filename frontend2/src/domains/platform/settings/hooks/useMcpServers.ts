@@ -13,11 +13,12 @@ import {
   createMcpServer,
   deleteMcpServer,
   listMcpServers,
+  renderMcpServerPreview,
   setMcpServerEnabled,
   updateMcpServer,
 } from '../api';
 import { buildMcpConfigFromForm } from '../lib';
-import type { McpServer, McpServerFormValues, McpServerPayload } from '../model';
+import type { McpServer, McpServerFormValues, McpServerPayload, McpServerPreview, McpServerPreviewPayload } from '../model';
 
 export interface UseMcpServersResult {
   servers: McpServer[];
@@ -25,6 +26,7 @@ export interface UseMcpServersResult {
   saving: boolean;
   load: () => Promise<void>;
   submit: (values: McpServerFormValues, editing: McpServer | null) => Promise<void>;
+  renderPreview: (payload: McpServerPreviewPayload) => Promise<McpServerPreview>;
   toggleEnabled: (server: McpServer, enabled: boolean) => Promise<void>;
   remove: (server: McpServer) => Promise<void>;
 }
@@ -88,6 +90,10 @@ export function useMcpServers(): UseMcpServersResult {
     [],
   );
 
+  const renderPreview = useCallback((payload: McpServerPreviewPayload) => (
+    renderMcpServerPreview(payload)
+  ), []);
+
   const toggleEnabled = useCallback(async (server: McpServer, enabled: boolean) => {
     try {
       const saved = await setMcpServerEnabled(server.id, enabled, server.resource_version);
@@ -107,5 +113,5 @@ export function useMcpServers(): UseMcpServersResult {
     }
   }, []);
 
-  return { servers, loading, saving, load, submit, toggleEnabled, remove };
+  return { servers, loading, saving, load, submit, renderPreview, toggleEnabled, remove };
 }
