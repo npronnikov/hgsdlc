@@ -15,7 +15,13 @@ export type {
   OutboundHookFormValues,
   InboundHookFormValues,
   McpTransport,
+  McpConnectionType,
+  McpValueKind,
+  McpAuthType,
   McpServer,
   McpServerPayload,
+  McpArgumentFormEntry,
+  McpNamedValueFormEntry,
+  McpCustomFieldFormEntry,
   McpServerFormValues,
 } from './types';

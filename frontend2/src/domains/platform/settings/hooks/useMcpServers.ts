@@ -16,6 +16,7 @@ import {
   setMcpServerEnabled,
   updateMcpServer,
 } from '../api';
+import { buildMcpConfigFromForm } from '../lib';
 import type { McpServer, McpServerFormValues, McpServerPayload } from '../model';
 
 export interface UseMcpServersResult {
@@ -60,9 +61,8 @@ export function useMcpServers(): UseMcpServersResult {
       const payload: McpServerPayload = {
         canonical_name: values.canonical_name,
         description: values.description || null,
-        enabled: values.enabled ?? true,
-        transport: values.transport,
-        config: JSON.parse(values.config_json || '{}'),
+        enabled: editing?.enabled ?? true,
+        config: buildMcpConfigFromForm(values),
       };
       if (editing) {
         payload.resource_version = editing.resource_version;

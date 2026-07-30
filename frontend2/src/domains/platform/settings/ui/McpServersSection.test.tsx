@@ -1,0 +1,230 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { apiRequest, type ApiRequestOptions } from '@shared/index';
+import { McpServersSection } from './McpServersSection';
+
+vi.mock('@shared/index', async () => {
+  const actual = await vi.importActual<typeof import('@shared/index')>('@shared/index');
+  return {
+    ...actual,
+    apiRequest: vi.fn(),
+    configureMonacoThemes: vi.fn(),
+    message: {
+      success: vi.fn(),
+      error: vi.fn(),
+      errorFrom: vi.fn(),
+    },
+  };
+});
+
+vi.mock('@monaco-editor/react', () => ({
+  default: ({ value = '', onChange }: { value?: string; onChange?: (value: string) => void }) => (
+    <textarea
+      aria-label="monaco-editor"
+      value={value}
+      onChange={(event) => onChange?.(event.target.value)}
+    />
+  ),
+}));
+
+function setupHeaderRoot(): void {
+  const root = document.createElement('div');
+  root.id = 'hg-header-actions-root';
+  document.body.appendChild(root);
+}
+
+function removeHeaderRoot(): void {
+  document.getElementById('hg-header-actions-root')?.remove();
+}
+
+describe('McpServersSection', () => {
+  beforeEach(() => {
+    setupHeaderRoot();
+    vi.mocked(apiRequest).mockReset();
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/settings/mcp-servers') {
+        return [{
+          id: 'server-1',
+          canonical_name: 'github',
+          description: 'Repository context',
+          enabled: true,
+          transport: 'STDIO',
+          config: {
+            connection: {
+              type: 'LOCAL_COMMAND',
+              command: 'npx',
+              args: ['-y', '@modelcontextprotocol/server-github'],
+              cwd: '${PROJECT_ROOT}',
+            },
+            environment: [
+              {
+                name: 'GITHUB_TOKEN',
+                value: {
+                  kind: 'SECRET',
+                  secret_id: '00000000-0000-0000-0000-000000000001',
+                },
+              },
+            ],
+          },
+          required_env: ['GITHUB_TOKEN'],
+          resource_version: 1,
+        }];
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+  });
+
+  afterEach(() => {
+    removeHeaderRoot();
+  });
+
+  it('renders table columns with server metadata and transport values', async () => {
+    render(<McpServersSection readOnly={false} />);
+
+    await screen.findByText('github');
+
+    expect(screen.getByRole('columnheader', { name: 'Server name' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Connection type' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Command / endpoint' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Description' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Environment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Name' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Transport' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Required env' })).not.toBeInTheDocument();
+    expect(screen.getByText('STDIO')).toBeInTheDocument();
+    expect(screen.getByText('npx -y @modelcontextprotocol/server-github')).toBeInTheDocument();
+    expect(screen.getByText('Repository context')).toBeInTheDocument();
+    expect(screen.queryByText('GITHUB_TOKEN')).not.toBeInTheDocument();
+
+    ['Server name', 'Connection type', 'Command / endpoint', 'Description', 'Enabled'].forEach((header) => {
+      expect(screen.getByRole('columnheader', { name: header })).toHaveStyle({ textAlign: 'center' });
+    });
+    ['github', 'STDIO', 'npx -y @modelcontextprotocol/server-github', 'Repository context'].forEach((value) => {
+      expect(screen.getByRole('cell', { name: value })).toHaveStyle({ textAlign: 'center' });
+    });
+  });
+
+  it('renders the constructor modal from the header add action', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    const dialog = await screen.findByRole('dialog');
+
+    expect(screen.getByRole('button', { name: 'Add MCP server' }).closest('.page-header-controls')).not.toBeNull();
+    expect(within(dialog).getByLabelText('Server name')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Connection type')).toBeInTheDocument();
+    expect(within(dialog).getByText('STDIO')).toBeInTheDocument();
+    expect(within(dialog).queryByText('Local command')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Arguments')).toBeInTheDocument();
+    expect(within(dialog).getByText('Environment')).toBeInTheDocument();
+    expect(within(dialog).getByText('Custom fields')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('monaco-editor')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Enabled')).not.toBeInTheDocument();
+  });
+
+  it('shows line numbers in the editable generated JSON preview', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    const preview = await screen.findByLabelText('Generated JSON preview');
+
+    const lineNumbers = within(screen.getByTestId('mcp-json-preview-line-numbers')).getAllByText(/^\d+$/);
+    expect(lineNumbers.length).toBe((preview as HTMLTextAreaElement).value.split('\n').length);
+    expect(lineNumbers[0]).toHaveTextContent('1');
+  });
+
+  it('masks stored secret values when editing a server and keeps secret_id in JSON', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+
+    await screen.findByText('github');
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+
+    const environmentSection = screen.getByTestId('mcp-environment-section');
+    const secretValueInput = within(environmentSection).getByDisplayValue('********');
+
+    expect(secretValueInput).toHaveAttribute('type', 'password');
+    expect(within(environmentSection).queryByLabelText(/eye/i)).not.toBeInTheDocument();
+    expect(JSON.parse((screen.getByLabelText('Generated JSON preview') as HTMLTextAreaElement).value).environment[0].value).toEqual({
+      kind: 'SECRET',
+      secret_id: '00000000-0000-0000-0000-000000000001',
+    });
+  });
+
+  it('updates constructor fields when generated JSON preview is edited', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    const preview = await screen.findByLabelText('Generated JSON preview');
+
+    fireEvent.change(preview, { target: { value: JSON.stringify({
+      connection: {
+        type: 'LOCAL_COMMAND',
+        command: 'uvx',
+        args: ['mcp-server'],
+        cwd: '${PROJECT_ROOT}/tools',
+        timeout: '30',
+      },
+      environment: [
+        { name: 'API_TOKEN', value: { kind: 'SECRET', secret_id: '00000000-0000-0000-0000-000000000002' } },
+      ],
+    }) } });
+
+    expect(screen.getByLabelText('Command')).toHaveValue('uvx');
+    expect(screen.getByLabelText('Working directory')).toHaveValue('${PROJECT_ROOT}/tools');
+    expect(within(screen.getByTestId('mcp-arguments-section')).getByDisplayValue('mcp-server')).toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-environment-section')).getByDisplayValue('API_TOKEN')).toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-custom-fields-section')).getByDisplayValue('timeout')).toBeInTheDocument();
+  });
+
+  it('submits constructor values as structured MCP config', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/settings/mcp-servers' && !options) {
+        return [];
+      }
+      if (path === '/settings/mcp-servers' && options?.method === 'POST') {
+        const body = typeof options.body === 'string' ? options.body : '{}';
+        return {
+          id: 'server-2',
+          canonical_name: 'filesystem',
+          description: null,
+          enabled: true,
+          transport: 'STDIO',
+          config: JSON.parse(body).config,
+          required_env: [],
+          resource_version: 1,
+        };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.clear(screen.getByLabelText('Server name'));
+    await user.type(screen.getByLabelText('Server name'), 'filesystem');
+    await user.clear(screen.getByLabelText('Command'));
+    await user.type(screen.getByLabelText('Command'), 'uvx');
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+
+    const postCall = vi.mocked(apiRequest).mock.calls.find(
+      ([path, options]) => path === '/settings/mcp-servers' && options?.method === 'POST',
+    );
+    expect(postCall).toBeTruthy();
+    expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({
+      canonical_name: 'filesystem',
+      enabled: true,
+      config: {
+        connection: {
+          type: 'LOCAL_COMMAND',
+          command: 'uvx',
+        },
+      },
+    });
+  });
+});

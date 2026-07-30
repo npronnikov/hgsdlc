@@ -165,6 +165,9 @@ export interface InboundHookFormValues {
 }
 
 export type McpTransport = 'STDIO' | 'HTTP';
+export type McpConnectionType = 'LOCAL_COMMAND' | 'REMOTE_ENDPOINT';
+export type McpValueKind = 'PLAIN' | 'SECRET';
+export type McpAuthType = 'NONE' | 'BEARER';
 
 /** GET /settings/mcp-servers record (ответ бэкенда). */
 export interface McpServer {
@@ -184,16 +187,40 @@ export interface McpServerPayload {
   canonical_name: string;
   description: string | null;
   enabled: boolean;
-  transport: McpTransport;
+  transport?: McpTransport;
   config: unknown;
   resource_version?: number;
 }
 
-/** Значения формы создания/редактирования MCP-сервера (config_json — сырая строка). */
+export interface McpArgumentFormEntry {
+  value?: string;
+}
+
+export interface McpNamedValueFormEntry {
+  name?: string;
+  kind?: McpValueKind;
+  value?: string;
+  secret_id?: string;
+}
+
+export interface McpCustomFieldFormEntry {
+  name?: string;
+  value?: string;
+}
+
+/** Значения формы создания/редактирования MCP-сервера. */
 export interface McpServerFormValues {
   canonical_name: string;
   description: string;
-  enabled: boolean;
-  transport: McpTransport;
-  config_json: string;
+  connection_type: McpConnectionType;
+  command: string;
+  arguments: McpArgumentFormEntry[];
+  cwd: string;
+  url: string;
+  auth_type: McpAuthType;
+  auth_token: string;
+  auth_secret_id?: string;
+  environment: McpNamedValueFormEntry[];
+  headers: McpNamedValueFormEntry[];
+  custom_fields: McpCustomFieldFormEntry[];
 }
