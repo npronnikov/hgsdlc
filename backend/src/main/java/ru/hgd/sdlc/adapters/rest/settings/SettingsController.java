@@ -164,7 +164,6 @@ public class SettingsController {
                 request.canonicalName(),
                 request.description(),
                 request.enabled() == null || request.enabled(),
-                request.transport(),
                 request.config()
         ), user);
         return ResponseEntity.status(HttpStatus.CREATED).body(McpServerSettingResponse.from(created));
@@ -184,7 +183,6 @@ public class SettingsController {
                 request.canonicalName(),
                 request.description(),
                 request.enabled() == null || request.enabled(),
-                request.transport(),
                 request.config(),
                 request.resourceVersion()
         ), user));

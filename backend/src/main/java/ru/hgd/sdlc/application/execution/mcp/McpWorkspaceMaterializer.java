@@ -2,9 +2,11 @@ package ru.hgd.sdlc.application.execution.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -17,13 +19,33 @@ import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 
 @Service
 public class McpWorkspaceMaterializer {
     private final ObjectMapper objectMapper;
     private final Map<String, AgentMcpConfigRenderer> renderersByAgent;
+    private final McpSecretValueResolver secretValueResolver;
+
+    @Autowired
+    public McpWorkspaceMaterializer(
+            ObjectMapper objectMapper,
+            List<AgentMcpConfigRenderer> renderers,
+            McpServerSecretRepository secretRepository
+    ) {
+        this(objectMapper, renderers, secretId -> secretRepository.findById(secretId).map(secret -> secret.getSecretValue()));
+    }
 
     public McpWorkspaceMaterializer(ObjectMapper objectMapper, List<AgentMcpConfigRenderer> renderers) {
+        this(objectMapper, renderers, secretId -> Optional.empty());
+    }
+
+    public McpWorkspaceMaterializer(
+            ObjectMapper objectMapper,
+            List<AgentMcpConfigRenderer> renderers,
+            McpSecretValueResolver secretValueResolver
+    ) {
         this.objectMapper = objectMapper;
         this.renderersByAgent = (renderers == null ? List.<AgentMcpConfigRenderer>of() : renderers).stream()
                 .collect(java.util.stream.Collectors.toMap(
@@ -31,6 +53,7 @@ public class McpWorkspaceMaterializer {
                         renderer -> renderer,
                         (left, right) -> left
                 ));
+        this.secretValueResolver = secretValueResolver == null ? secretId -> Optional.empty() : secretValueResolver;
     }
 
     public RenderedMcpConfig materialize(RunEntity run, FlowModel flowModel, NodeModel node, Path projectRoot, Path configRoot) {
@@ -54,7 +77,7 @@ public class McpWorkspaceMaterializer {
         return new RenderedMcpConfig(
                 rendered.filesToWrite(),
                 rendered.additionalCliArgs(),
-                resolveEnvironment(run, snapshot, selectedRefs),
+                resolveEnvironment(snapshot, selectedRefs),
                 fingerprint(rendered),
                 rendered.auditMetadata()
         );
@@ -116,42 +139,68 @@ public class McpWorkspaceMaterializer {
         return objectMapper.writeValueAsString(existing);
     }
 
-    private Map<String, String> resolveEnvironment(RunEntity run, McpRunSnapshot snapshot, List<String> selectedRefs) {
-        Map<String, String> launchEnv = readLaunchEnvironment(run == null ? null : run.getEnvironmentJson());
+    private Map<String, String> resolveEnvironment(McpRunSnapshot snapshot, List<String> selectedRefs) {
         Map<String, String> result = new LinkedHashMap<>();
         for (String ref : selectedRefs) {
             McpRunSnapshot.Setting setting = snapshot.settings().get(ref);
             if (setting == null) {
                 continue;
             }
-            for (String name : setting.requiredEnv()) {
-                String value = launchEnv.get(name);
-                if (value != null) {
-                    result.put(name, value);
-                }
-            }
+            putLocalEnvironmentSecrets(result, setting);
+            putHttpSecrets(result, ref, setting);
         }
         return result;
     }
 
-    private Map<String, String> readLaunchEnvironment(String json) {
-        if (json == null || json.isBlank()) {
-            return Map.of();
+    private void putLocalEnvironmentSecrets(Map<String, String> result, McpRunSnapshot.Setting setting) {
+        var environment = setting.config().get("environment");
+        if (environment == null || !environment.isArray()) {
+            return;
         }
-        try {
-            Object parsed = objectMapper.readValue(json, Object.class);
-            if (!(parsed instanceof Map<?, ?> map)) {
-                return Map.of();
+        environment.forEach(entry -> {
+            var value = entry.path("value");
+            if (!isSecret(value)) {
+                return;
             }
-            Map<String, String> result = new LinkedHashMap<>();
-            map.forEach((key, value) -> {
-                if (key != null && value != null) {
-                    result.put(String.valueOf(key), String.valueOf(value));
+            resolveSecret(value).ifPresent(secret -> result.put(entry.path("name").asText(), secret));
+        });
+    }
+
+    private void putHttpSecrets(Map<String, String> result, String ref, McpRunSnapshot.Setting setting) {
+        var config = setting.config();
+        var auth = config.path("connection").path("auth");
+        if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
+            resolveSecret(auth.path("token"))
+                    .ifPresent(secret -> result.put(McpEnvironmentNameUtil.bearerTokenName(ref), secret));
+        }
+        var headers = config.get("headers");
+        if (headers != null && headers.isArray()) {
+            headers.forEach(entry -> {
+                var value = entry.path("value");
+                if (isSecret(value)) {
+                    resolveSecret(value)
+                            .ifPresent(secret -> result.put(
+                                    McpEnvironmentNameUtil.headerSecretName(ref, entry.path("name").asText()),
+                                    secret
+                            ));
                 }
             });
-            return result;
-        } catch (IOException ex) {
-            return Map.of();
+        }
+    }
+
+    private boolean isSecret(com.fasterxml.jackson.databind.JsonNode value) {
+        return value != null && value.isObject() && "SECRET".equalsIgnoreCase(value.path("kind").asText());
+    }
+
+    private Optional<String> resolveSecret(com.fasterxml.jackson.databind.JsonNode value) {
+        String secretId = value.path("secret_id").asText("");
+        if (secretId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return secretValueResolver.resolve(UUID.fromString(secretId));
+        } catch (IllegalArgumentException ex) {
+            return Optional.empty();
         }
     }
 

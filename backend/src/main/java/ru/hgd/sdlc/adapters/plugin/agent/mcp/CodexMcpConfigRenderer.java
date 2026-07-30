@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
+import ru.hgd.sdlc.application.execution.mcp.McpEnvironmentNameUtil;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
@@ -37,22 +38,24 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
                 appendHttpServer(toml, ref, setting);
                 continue;
             }
-            toml.append("command = \"").append(escape(setting.config().path("command").asText())).append("\"\n");
-            if (setting.config().has("args") && setting.config().get("args").isArray()) {
+            JsonNode connection = setting.config().path("connection");
+            toml.append("command = \"").append(escape(connection.path("command").asText())).append("\"\n");
+            if (connection.has("args") && connection.get("args").isArray()) {
                 toml.append("args = [");
-                for (int i = 0; i < setting.config().get("args").size(); i++) {
+                for (int i = 0; i < connection.get("args").size(); i++) {
                     if (i > 0) {
                         toml.append(", ");
                     }
-                    toml.append("\"").append(escape(setting.config().get("args").get(i).asText())).append("\"");
+                    toml.append("\"").append(escape(connection.get("args").get(i).asText())).append("\"");
                 }
                 toml.append("]\n");
             }
-            if (setting.config().has("cwd")) {
+            if (connection.has("cwd")) {
                 toml.append("cwd = \"")
-                        .append(escape(resolveProjectRootPlaceholder(setting.config().get("cwd").asText(), request.projectRoot())))
+                        .append(escape(resolveProjectRootPlaceholder(connection.get("cwd").asText(), request.projectRoot())))
                         .append("\"\n");
             }
+            appendCustomConnectionFields(toml, connection);
             ObjectNode env = AgentMcpJson.stdioEnv(objectMapper, setting);
             appendTomlTable(toml, "mcp_servers." + ref + ".env", env);
         }
@@ -76,13 +79,17 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
     }
 
     private void appendHttpServer(StringBuilder toml, String ref, McpRunSnapshot.Setting setting) {
-        toml.append("url = \"").append(escape(setting.config().path("url").asText())).append("\"\n");
-        String bearerTokenEnv = text(setting.config().get("bearer_token_env_var"));
-        if (bearerTokenEnv != null) {
-            toml.append("bearer_token_env_var = \"").append(escape(bearerTokenEnv)).append("\"\n");
+        JsonNode config = setting.config();
+        toml.append("url = \"").append(escape(config.path("connection").path("url").asText())).append("\"\n");
+        JsonNode auth = config.path("connection").path("auth");
+        if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
+            toml.append("bearer_token_env_var = \"")
+                    .append(escape(McpEnvironmentNameUtil.bearerTokenName(config.path("server_name").asText())))
+                    .append("\"\n");
         }
-        appendInlineTomlMap(toml, "http_headers", setting.config().get("static_headers"));
-        appendInlineTomlMap(toml, "env_http_headers", setting.config().get("env_headers"));
+        appendCustomConnectionFields(toml, config.path("connection"));
+        appendHeaderMap(toml, "http_headers", config, false);
+        appendHeaderMap(toml, "env_http_headers", config, true);
     }
 
     private void appendTomlTable(StringBuilder toml, String tableName, ObjectNode values) {
@@ -98,14 +105,6 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
                         .append(escape(entry.getValue().asText()))
                         .append("\"\n")
         );
-    }
-
-    private String text(JsonNode node) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        String value = node.asText().trim();
-        return value.isEmpty() ? null : value;
     }
 
     private void appendInlineTomlMap(StringBuilder toml, String fieldName, JsonNode values) {
@@ -126,5 +125,41 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
                     .append("\"");
         });
         toml.append(" }\n");
+    }
+
+    private void appendHeaderMap(StringBuilder toml, String fieldName, JsonNode config, boolean secretValues) {
+        ObjectNode values = objectMapper.createObjectNode();
+        JsonNode headers = config.get("headers");
+        if (headers != null && headers.isArray()) {
+            headers.forEach(entry -> {
+                JsonNode value = entry.path("value");
+                String headerName = entry.path("name").asText();
+                if (!secretValues && "PLAIN".equalsIgnoreCase(value.path("kind").asText()) && value.hasNonNull("value")) {
+                    values.put(headerName, value.path("value").asText());
+                }
+                if (secretValues && isSecret(value)) {
+                    values.put(headerName, McpEnvironmentNameUtil.headerSecretName(config.path("server_name").asText(), headerName));
+                }
+            });
+        }
+        appendInlineTomlMap(toml, fieldName, values);
+    }
+
+    private void appendCustomConnectionFields(StringBuilder toml, JsonNode connection) {
+        connection.fields().forEachRemaining(entry -> {
+            if (List.of("type", "command", "args", "cwd", "url", "auth").contains(entry.getKey())) {
+                return;
+            }
+            JsonNode value = entry.getValue();
+            if (value.isNumber() || value.isBoolean()) {
+                toml.append("\"").append(escape(entry.getKey())).append("\" = ").append(value.asText()).append("\n");
+            } else if (value.isTextual()) {
+                toml.append("\"").append(escape(entry.getKey())).append("\" = \"").append(escape(value.asText())).append("\"\n");
+            }
+        });
+    }
+
+    private boolean isSecret(JsonNode value) {
+        return value != null && value.isObject() && "SECRET".equalsIgnoreCase(value.path("kind").asText());
     }
 }

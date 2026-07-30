@@ -32,12 +32,12 @@ class McpWorkspaceMaterializerTest {
                 Map.of(
                         "github", new McpRunSnapshot.Setting(
                                 McpTransport.STDIO,
-                                objectMapper.readTree("{\"command\":\"npx\"}"),
+                                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}"),
                                 List.of()
                         ),
                         "docs", new McpRunSnapshot.Setting(
                                 McpTransport.STDIO,
-                                objectMapper.readTree("{\"command\":\"docs-mcp\"}"),
+                                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"docs-mcp\"}}"),
                                 List.of()
                         )
                 ),
@@ -80,7 +80,7 @@ class McpWorkspaceMaterializerTest {
                 Instant.parse("2026-07-21T00:00:00Z"),
                 Map.of("meta-skill-qwen-coder", new McpRunSnapshot.Setting(
                         McpTransport.STDIO,
-                        objectMapper.readTree("{\"command\":\"npx\",\"args\":[\"-y\",\"github:Pkadelante/meta_skill_qwen_coder\"]}"),
+                        objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\",\"args\":[\"-y\",\"github:Pkadelante/meta_skill_qwen_coder\"]}}"),
                         List.of()
                 )),
                 Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(
@@ -129,19 +129,37 @@ class McpWorkspaceMaterializerTest {
                 Instant.parse("2026-07-21T00:00:00Z"),
                 Map.of("github", new McpRunSnapshot.Setting(
                         McpTransport.STDIO,
-                        objectMapper.readTree("{\"command\":\"npx\",\"env_vars\":[\"GITHUB_TOKEN\"]}"),
+                        objectMapper.readTree("""
+                                {
+                                  "connection": {
+                                    "type": "LOCAL_COMMAND",
+                                    "command": "npx"
+                                  },
+                                  "environment": [
+                                    {
+                                      "name": "GITHUB_TOKEN",
+                                      "value": {
+                                        "kind": "SECRET",
+                                        "secret_id": "00000000-0000-0000-0000-000000000001"
+                                      }
+                                    }
+                                  ]
+                                }
+                                """),
                         List.of("GITHUB_TOKEN")
                 )),
                 Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(List.of("github"), List.of("github"), List.of())),
                 List.of()
         );
         RunEntity run = RunEntity.builder()
-                .environmentJson("{\"GITHUB_TOKEN\":\"secret\"}")
                 .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new QwenMcpConfigRenderer())
+                List.of(new QwenMcpConfigRenderer()),
+                secretId -> "00000000-0000-0000-0000-000000000001".equals(secretId.toString())
+                        ? java.util.Optional.of("secret")
+                        : java.util.Optional.empty()
         );
 
         RenderedMcpConfig rendered = materializer.materialize(
@@ -166,7 +184,7 @@ class McpWorkspaceMaterializerTest {
                 Instant.parse("2026-07-21T00:00:00Z"),
                 Map.of("github", new McpRunSnapshot.Setting(
                         McpTransport.STDIO,
-                        objectMapper.readTree("{\"command\":\"npx\",\"args\":[\"-y\",\"@modelcontextprotocol/server-github\"]}"),
+                        objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\",\"args\":[\"-y\",\"@modelcontextprotocol/server-github\"]}}"),
                         List.of()
                 )),
                 Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(

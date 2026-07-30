@@ -3,11 +3,14 @@ package ru.hgd.sdlc.application.settings.mcp;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
+import ru.hgd.sdlc.domain.settings.mcp.McpServerSecretEntity;
+import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -15,6 +18,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
@@ -22,36 +26,40 @@ import java.util.UUID;
 @Service
 public class McpSettingsService {
     private final McpServerSettingsRepository repository;
+    private final McpServerSecretRepository secretRepository;
     private final ObjectMapper objectMapper;
     private final McpSettingsNormalizer normalizer;
     private final McpSettingsValidator validator;
-    private final McpRequiredEnvExtractor requiredEnvExtractor;
+    private final McpSecretNameExtractor secretNameExtractor;
     private final Clock clock;
 
     @Autowired
     public McpSettingsService(
             McpServerSettingsRepository repository,
+            McpServerSecretRepository secretRepository,
             ObjectMapper objectMapper,
             McpSettingsNormalizer normalizer,
             McpSettingsValidator validator,
-            McpRequiredEnvExtractor requiredEnvExtractor
+            McpSecretNameExtractor secretNameExtractor
     ) {
-        this(repository, objectMapper, normalizer, validator, requiredEnvExtractor, Clock.systemUTC());
+        this(repository, secretRepository, objectMapper, normalizer, validator, secretNameExtractor, Clock.systemUTC());
     }
 
     McpSettingsService(
             McpServerSettingsRepository repository,
+            McpServerSecretRepository secretRepository,
             ObjectMapper objectMapper,
             McpSettingsNormalizer normalizer,
             McpSettingsValidator validator,
-            McpRequiredEnvExtractor requiredEnvExtractor,
+            McpSecretNameExtractor secretNameExtractor,
             Clock clock
     ) {
         this.repository = repository;
+        this.secretRepository = secretRepository;
         this.objectMapper = objectMapper;
         this.normalizer = normalizer;
         this.validator = validator;
-        this.requiredEnvExtractor = requiredEnvExtractor;
+        this.secretNameExtractor = secretNameExtractor;
         this.clock = clock;
     }
 
@@ -66,20 +74,25 @@ public class McpSettingsService {
     @Transactional
     public McpServerSettingRecord create(CreateMcpServerSettingCommand command, User actor) {
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
-        validator.validate(canonicalName, command.transport(), command.config());
+        JsonNode config = withServerName(command.config(), canonicalName);
+        validator.validate(canonicalName, config);
+        McpTransport transport = validator.resolveTransport(config);
         repository.findByCanonicalName(canonicalName).ifPresent(existing -> {
             throw new ValidationException("MCP server setting already exists: " + canonicalName);
         });
 
         Instant now = Instant.now(clock);
-        List<String> requiredEnv = requiredEnvExtractor.extract(command.transport(), command.config());
+        UUID id = UUID.randomUUID();
+        List<McpServerSecretEntity> pendingSecrets = new ArrayList<>();
+        JsonNode sanitizedConfig = sanitizeSecrets(id, config, now, pendingSecrets);
+        List<String> requiredEnv = secretNameExtractor.extract(sanitizedConfig);
         McpServerSettingEntity entity = McpServerSettingEntity.builder()
-                .id(UUID.randomUUID())
+                .id(id)
                 .canonicalName(canonicalName)
                 .description(trimToNull(command.description()))
                 .enabled(command.enabled())
-                .transport(command.transport())
-                .configJson(writeJson(command.config()))
+                .transport(transport)
+                .configJson(writeJson(sanitizedConfig))
                 .requiredEnvJson(writeJson(requiredEnv))
                 .createdBy(actorName(actor))
                 .createdAt(now)
@@ -87,7 +100,10 @@ public class McpSettingsService {
                 .updatedAt(now)
                 .resourceVersion(0L)
                 .build();
-        return toRecord(repository.save(entity));
+        McpServerSettingEntity saved = repository.save(entity);
+        pendingSecrets.forEach(secretRepository::save);
+        secretRepository.flush();
+        return toRecord(saved);
     }
 
     @Transactional
@@ -96,7 +112,9 @@ public class McpSettingsService {
                 .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
         requireResourceVersion(command.resourceVersion(), entity);
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
-        validator.validate(canonicalName, command.transport(), command.config());
+        JsonNode config = withServerName(command.config(), canonicalName);
+        validator.validate(canonicalName, config);
+        McpTransport transport = validator.resolveTransport(config);
         repository.findByCanonicalName(canonicalName)
                 .filter(existing -> !existing.getId().equals(id))
                 .ifPresent(existing -> {
@@ -106,12 +124,16 @@ public class McpSettingsService {
         entity.setCanonicalName(canonicalName);
         entity.setDescription(trimToNull(command.description()));
         entity.setEnabled(command.enabled());
-        entity.setTransport(command.transport());
-        entity.setConfigJson(writeJson(command.config()));
-        entity.setRequiredEnvJson(writeJson(requiredEnvExtractor.extract(command.transport(), command.config())));
+        entity.setTransport(transport);
+        List<McpServerSecretEntity> pendingSecrets = new ArrayList<>();
+        JsonNode sanitizedConfig = sanitizeSecrets(id, config, Instant.now(clock), pendingSecrets);
+        entity.setConfigJson(writeJson(sanitizedConfig));
+        entity.setRequiredEnvJson(writeJson(secretNameExtractor.extract(sanitizedConfig)));
         entity.setUpdatedBy(actorName(actor));
         entity.setUpdatedAt(Instant.now(clock));
         McpServerSettingEntity saved = repository.save(entity);
+        pendingSecrets.forEach(secretRepository::save);
+        secretRepository.flush();
         repository.flush();
         return toRecord(saved);
     }
@@ -134,6 +156,7 @@ public class McpSettingsService {
         McpServerSettingEntity entity = repository.findById(id)
                 .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
         requireResourceVersion(resourceVersion, entity);
+        secretRepository.deleteByServerId(id);
         repository.deleteById(id);
         repository.flush();
     }
@@ -167,6 +190,69 @@ public class McpSettingsService {
         } catch (JsonProcessingException ex) {
             throw new ValidationException("Stored MCP config is invalid");
         }
+    }
+
+    private JsonNode withServerName(JsonNode config, String canonicalName) {
+        if (config == null || !config.isObject()) {
+            return config;
+        }
+        ObjectNode copy = config.deepCopy();
+        copy.put("server_name", canonicalName);
+        return copy;
+    }
+
+    private JsonNode sanitizeSecrets(UUID serverId, JsonNode config, Instant now, List<McpServerSecretEntity> pendingSecrets) {
+        ObjectNode copy = config.deepCopy();
+        sanitizeEnvironmentSecrets(serverId, copy.get("environment"), now, pendingSecrets);
+        JsonNode auth = copy.path("connection").path("auth");
+        if (auth.isObject()) {
+            sanitizeValue(serverId, "auth:bearer", auth.get("token"), now, pendingSecrets);
+        }
+        JsonNode headers = copy.get("headers");
+        if (headers != null && headers.isArray()) {
+            headers.forEach(header -> sanitizeValue(
+                    serverId,
+                    "header:" + header.path("name").asText(),
+                    header.get("value"),
+                    now,
+                    pendingSecrets
+            ));
+        }
+        return copy;
+    }
+
+    private void sanitizeEnvironmentSecrets(UUID serverId, JsonNode environment, Instant now, List<McpServerSecretEntity> pendingSecrets) {
+        if (environment == null || !environment.isArray()) {
+            return;
+        }
+        environment.forEach(entry -> sanitizeValue(
+                serverId,
+                "env:" + entry.path("name").asText(),
+                entry.get("value"),
+                now,
+                pendingSecrets
+        ));
+    }
+
+    private void sanitizeValue(UUID serverId, String bindingKey, JsonNode value, Instant now, List<McpServerSecretEntity> pendingSecrets) {
+        if (value == null || !value.isObject() || !"SECRET".equalsIgnoreCase(value.path("kind").asText())) {
+            return;
+        }
+        ObjectNode valueObject = (ObjectNode) value;
+        String inlineValue = valueObject.hasNonNull("value") ? valueObject.get("value").asText() : null;
+        if (inlineValue != null && !inlineValue.isBlank()) {
+            UUID secretId = UUID.randomUUID();
+            pendingSecrets.add(McpServerSecretEntity.builder()
+                    .id(secretId)
+                    .serverId(serverId)
+                    .bindingKey(bindingKey)
+                    .secretValue(inlineValue)
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build());
+            valueObject.put("secret_id", secretId.toString());
+        }
+        valueObject.remove("value");
     }
 
     private List<String> readStringList(String json) {

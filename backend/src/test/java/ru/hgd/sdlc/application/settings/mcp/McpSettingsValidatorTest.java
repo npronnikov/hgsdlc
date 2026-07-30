@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 class McpSettingsValidatorTest {
@@ -14,12 +13,12 @@ class McpSettingsValidatorTest {
     @Test
     void rejectsUnknownTopLevelFields() throws Exception {
         JsonNode config = objectMapper.readTree("""
-                { "command": "npx", "unexpected": true }
+                { "connection": { "type": "LOCAL_COMMAND", "command": "npx" }, "unexpected": true }
                 """);
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
-                () -> validator.validate("github", McpTransport.STDIO, config)
+                () -> validator.validate("github", config)
         );
 
         Assertions.assertTrue(ex.getMessage().contains("unexpected"));
@@ -28,12 +27,12 @@ class McpSettingsValidatorTest {
     @Test
     void rejectsInvalidCanonicalName() throws Exception {
         JsonNode config = objectMapper.readTree("""
-                { "command": "npx" }
+                { "connection": { "type": "LOCAL_COMMAND", "command": "npx" } }
                 """);
 
         ValidationException ex = Assertions.assertThrows(
                 ValidationException.class,
-                () -> validator.validate("../github", McpTransport.STDIO, config)
+                () -> validator.validate("../github", config)
         );
 
         Assertions.assertTrue(ex.getMessage().contains("canonical_name"));
@@ -42,9 +41,49 @@ class McpSettingsValidatorTest {
     @Test
     void acceptsProjectRootCwdPlaceholder() throws Exception {
         JsonNode config = objectMapper.readTree("""
-                { "command": "npx", "cwd": "${PROJECT_ROOT}/tools" }
+                { "connection": { "type": "LOCAL_COMMAND", "command": "npx", "cwd": "${PROJECT_ROOT}/tools" } }
                 """);
 
-        Assertions.assertDoesNotThrow(() -> validator.validate("github", McpTransport.STDIO, config));
+        Assertions.assertDoesNotThrow(() -> validator.validate("github", config));
+    }
+
+    @Test
+    void acceptsCustomConnectionFields() throws Exception {
+        JsonNode config = objectMapper.readTree("""
+                {
+                  "connection": {
+                    "type": "LOCAL_COMMAND",
+                    "command": "npx",
+                    "timeout": "30"
+                  }
+                }
+                """);
+
+        Assertions.assertDoesNotThrow(() -> validator.validate("github", config));
+    }
+
+    @Test
+    void rejectsConfiguredSecretFlag() throws Exception {
+        JsonNode config = objectMapper.readTree("""
+                {
+                  "connection": { "type": "LOCAL_COMMAND", "command": "npx" },
+                  "environment": [
+                    {
+                      "name": "GITHUB_TOKEN",
+                      "value": {
+                        "kind": "SECRET",
+                        "configured": true
+                      }
+                    }
+                  ]
+                }
+                """);
+
+        ValidationException ex = Assertions.assertThrows(
+                ValidationException.class,
+                () -> validator.validate("github", config)
+        );
+
+        Assertions.assertTrue(ex.getMessage().contains("configured"));
     }
 }

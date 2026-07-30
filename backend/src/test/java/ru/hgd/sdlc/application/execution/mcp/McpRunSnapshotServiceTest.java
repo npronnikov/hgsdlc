@@ -45,7 +45,7 @@ class McpRunSnapshotServiceTest {
     }
 
     @Test
-    void missingRequiredEnvWarnsAndOmitsRef() {
+    void managedSecretEnvironmentDoesNotRequireLaunchEnv() {
         InMemoryMcpRepository repository = new InMemoryMcpRepository();
         repository.put(setting("github", "[\"GITHUB_TOKEN\"]"));
         McpRunSnapshotService service = newService(repository);
@@ -61,10 +61,8 @@ class McpRunSnapshotServiceTest {
 
         McpRunSnapshot snapshot = service.createSnapshot(flow, "codex", Map.of());
 
-        Assertions.assertEquals(List.of(), snapshot.nodeBindings().get("ai").resolvedRefs());
-        Assertions.assertEquals("MCP_REQUIRED_ENV_MISSING", snapshot.warnings().getFirst().code());
-        Assertions.assertEquals("ai", snapshot.warnings().getFirst().nodeId());
-        Assertions.assertEquals("github", snapshot.warnings().getFirst().mcpRef());
+        Assertions.assertEquals(List.of("github"), snapshot.nodeBindings().get("ai").resolvedRefs());
+        Assertions.assertTrue(snapshot.warnings().isEmpty());
     }
 
     @Test
@@ -104,7 +102,7 @@ class McpRunSnapshotServiceTest {
                 .canonicalName(name)
                 .enabled(true)
                 .transport(McpTransport.STDIO)
-                .configJson("{\"command\":\"npx\"}")
+                .configJson("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}")
                 .requiredEnvJson(requiredEnvJson)
                 .createdAt(Instant.parse("2026-07-21T00:00:00Z"))
                 .updatedAt(Instant.parse("2026-07-21T00:00:00Z"))

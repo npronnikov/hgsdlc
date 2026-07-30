@@ -95,8 +95,10 @@ class SettingsControllerTest {
                 "canonical_name", "github",
                 "description", "GitHub MCP",
                 "enabled", true,
-                "transport", "STDIO",
-                "config", Map.of("command", "npx")
+                "config", Map.of("connection", Map.of(
+                        "type", "LOCAL_COMMAND",
+                        "command", "npx"
+                ))
         ));
 
         mockMvc.perform(post("/api/settings/mcp-servers")
@@ -114,10 +116,18 @@ class SettingsControllerTest {
                 "canonical_name", name.toUpperCase(),
                 "description", "GitHub MCP",
                 "enabled", true,
-                "transport", "STDIO",
                 "config", Map.of(
-                        "command", "npx",
-                        "env_vars", List.of("GITHUB_TOKEN")
+                        "connection", Map.of(
+                                "type", "LOCAL_COMMAND",
+                                "command", "npx"
+                        ),
+                        "environment", List.of(Map.of(
+                                "name", "GITHUB_TOKEN",
+                                "value", Map.of(
+                                        "kind", "SECRET",
+                                        "value", "ghp_secret"
+                                )
+                        ))
                 )
         ));
 
@@ -127,7 +137,11 @@ class SettingsControllerTest {
                         .content(payload))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.canonical_name").value(name))
-                .andExpect(jsonPath("$.data.required_env[0]").value("GITHUB_TOKEN"));
+                .andExpect(jsonPath("$.data.transport").value("STDIO"))
+                .andExpect(jsonPath("$.data.required_env[0]").value("GITHUB_TOKEN"))
+                .andExpect(jsonPath("$.data.config.environment[0].value.secret_id").exists())
+                .andExpect(jsonPath("$.data.config.environment[0].value.configured").doesNotExist())
+                .andExpect(jsonPath("$.data.config.environment[0].value.value").doesNotExist());
 
         mockMvc.perform(get("/api/settings/mcp-servers")
                         .header("Authorization", "Bearer " + token))
