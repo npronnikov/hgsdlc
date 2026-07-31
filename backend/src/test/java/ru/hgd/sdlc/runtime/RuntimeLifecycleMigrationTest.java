@@ -381,7 +381,52 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         null
                 )
         );
-        assertTrue(ex.getMessage().contains("Active run already exists"));
+        assertTrue(ex.getMessage().contains("Cannot start run for target branch 'main'"));
+        assertTrue(ex.getMessage().contains("status created"));
+    }
+
+    @Test
+    void createRunConflictMessageIncludesBlockingRunStatus() {
+        RunEntity publishFailedRun = runtimeCommandService.createRun(
+                new CreateRunCommand(
+                        project.getId(),
+                        "main",
+                        terminalFlowCanonicalName,
+                        "Publish failed run",
+                        "run_console",
+                        "isolated_attempt_sessions",
+                        "local",
+                        null,
+                        null,
+                        null
+                ),
+                null
+        );
+        publishFailedRun.setStatus(RunStatus.PUBLISH_FAILED);
+        runRepository.save(publishFailedRun);
+
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> runtimeCommandService.createRun(
+                        new CreateRunCommand(
+                                project.getId(),
+                                "main",
+                                terminalFlowCanonicalName,
+                                "Second run",
+                                "run_console",
+                                "isolated_attempt_sessions",
+                                "local",
+                                null,
+                                null,
+                                null
+                        ),
+                        null
+                )
+        );
+        assertTrue(ex.getMessage().contains("Cannot start run for target branch 'main'"));
+        assertTrue(ex.getMessage().contains("blocking run " + publishFailedRun.getId()));
+        assertTrue(ex.getMessage().contains("status publish_failed"));
+        assertTrue(ex.getMessage().contains("Retry publish or cancel the blocking run"));
     }
 
     @Test

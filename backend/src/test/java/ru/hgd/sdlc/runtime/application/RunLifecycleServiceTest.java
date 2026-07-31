@@ -239,11 +239,19 @@ class RunLifecycleServiceTest {
         Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: my-flow\n");
         Mockito.when(flowYamlParser.parse("id: my-flow\n")).thenReturn(flowModel);
         Mockito.when(settingsService.isAllowParallelRuns()).thenReturn(false);
-        Mockito.when(runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+        UUID blockingRunId = UUID.randomUUID();
+        Mockito.when(runRepository.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
                 Mockito.eq(projectId), Mockito.any(), Mockito.any()
-        )).thenReturn(true);
+        )).thenReturn(Optional.of(new ExecutionRunRepository.BlockingRun(
+                blockingRunId,
+                RunStatus.RUNNING,
+                "main"
+        )));
 
-        Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, null));
+        ConflictException ex = Assertions.assertThrows(ConflictException.class, () -> service.createRun(command, null));
+        Assertions.assertTrue(ex.getMessage().contains("Cannot start run for target branch 'main'"));
+        Assertions.assertTrue(ex.getMessage().contains("blocking run " + blockingRunId));
+        Assertions.assertTrue(ex.getMessage().contains("status running"));
     }
 
     @Test

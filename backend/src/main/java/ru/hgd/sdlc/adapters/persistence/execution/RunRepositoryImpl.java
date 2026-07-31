@@ -86,12 +86,19 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.existsByProjectIdAndTargetBranchAndStatusIn(projectId, targetBranch, statuses);
     }
     @Override
-    public boolean existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+    public Optional<BlockingRun> findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
             UUID projectId,
             String targetBranch,
             Collection<RunStatus> statuses
     ) {
-        return repository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(projectId, targetBranch, statuses);
+        return repository.findActiveNonBenchmarkNonDebugRunsByProjectBranchAndStatuses(
+                projectId,
+                targetBranch,
+                statuses,
+                PageRequest.of(0, 1)
+        ).stream()
+                .findFirst()
+                .map(run -> new BlockingRun(run.getId(), run.getStatus(), run.getTargetBranch()));
     }
 
     @Override
