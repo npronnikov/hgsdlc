@@ -94,6 +94,43 @@ describe('RunDetailView run summary', () => {
     expect(await screen.findByText('Platform Team')).toBeInTheDocument();
     expect(screen.queryByText('Publish Status')).not.toBeInTheDocument();
   });
+
+  it('hides retry action when backend retryable codes exclude failed error', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return {
+          ...buildRunResponse(),
+          status: 'failed',
+          error_code: 'ACP_REQUEST_FAILED',
+          current_node_id: 'terminal-complete',
+          retryable_node_error_codes: ['ACP_TIMEOUT'],
+        };
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [{
+          node_execution_id: 'node-exec-1',
+          node_id: 'ai-clarifying-questions',
+          node_kind: 'ai',
+          attempt_no: 1,
+          status: 'failed',
+          started_at: '2026-07-29T11:36:31.467132Z',
+          error_code: 'ACP_REQUEST_FAILED',
+        }];
+      }
+      if (path === '/settings/runtime') {
+        return { workspace_root: '/tmp/workspace', retryable_node_error_codes: ['ACP_TIMEOUT'] };
+      }
+      if (path === '/runs/run-1/audit/count') {
+        return { count: 0 };
+      }
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+
+    render(<RunDetailView runId="run-1" />);
+
+    expect(await screen.findByText('Team')).toBeInTheDocument();
+    expect(screen.queryByText('Retry node')).not.toBeInTheDocument();
+  });
 });
 
 describe('RunDetailView active node auto-select', () => {

@@ -15,6 +15,7 @@ import { useNavigate } from 'react-router-dom';
 import { message } from '@shared/index';
 import { useAuth } from '@shared/index';
 import { useThemeMode, getMonacoThemeName } from '@shared/index';
+import { fetchRuntimeSettings } from '@shared/api/lookups';
 
 import { loadFlow as loadFlowApi } from '../api';
 import { flowResponseToMetaPatch } from '../api/flowApi';
@@ -59,6 +60,7 @@ export interface UseFlowEditorResult {
   skillOptions: SelectOption[];
   subagentOptions: SelectOption[];
   mcpServerOptions: SelectOption[];
+  retryableNodeErrorCodes: string[];
   // versions
   versionOptions: FlowVersionOption[];
   flowVersion: string;
@@ -158,6 +160,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const [flowMeta, setFlowMetaState] = useState<FlowMetadata>(emptyFlow);
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [graphDirection, setGraphDirection] = useState<EdgeDirection>('TB');
+  const [retryableNodeErrorCodes, setRetryableNodeErrorCodes] = useState<string[]>([]);
 
   const setFlowMeta = (updater: (prev: FlowMetadata) => FlowMetadata): void => {
     setFlowMetaState(updater);
@@ -177,6 +180,27 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       return { ...prev, scope: next.scope, flowId: next.id };
     });
   };
+
+  useEffect(() => {
+    let isMounted = true;
+    fetchRuntimeSettings<{ retryable_node_error_codes?: unknown }>()
+      .then((data) => {
+        if (!isMounted) {
+          return;
+        }
+        setRetryableNodeErrorCodes(Array.isArray(data?.retryable_node_error_codes)
+          ? data.retryable_node_error_codes.map((code) => String(code || '').trim()).filter(Boolean)
+          : []);
+      })
+      .catch(() => {
+        if (isMounted) {
+          setRetryableNodeErrorCodes([]);
+        }
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   // ---- nodes slice ----
   const isReadOnly = !isEditing || !canManageCatalog;
@@ -359,6 +383,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     skillOptions: catalogSlice.skillOptions,
     subagentOptions: catalogSlice.subagentOptions,
     mcpServerOptions: catalogSlice.mcpServerOptions,
+    retryableNodeErrorCodes,
     versionOptions: versionsSlice.versionOptions,
     flowVersion: versionsSlice.flowVersion,
     setFlowVersion: versionsSlice.setFlowVersion,

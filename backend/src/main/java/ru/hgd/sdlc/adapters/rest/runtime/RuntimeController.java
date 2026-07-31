@@ -83,6 +83,7 @@ public class RuntimeController {
                 team.teamId(),
                 team.teamName(),
                 executionQueryUseCase.findRunRepositories(runId),
+                executionQueryUseCase.retryableNodeErrorCodes(),
                 authorizationService.isPlatformOperator(user)
         );
     }
@@ -133,7 +134,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.resumeRun(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/cancel")
@@ -142,7 +143,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/retry")
@@ -152,7 +153,7 @@ public class RuntimeController {
         executionCommandUseCase.dispatchProcessRunStep(runId);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/recover")
@@ -161,7 +162,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user));
     }
 
     @PostMapping("/runs/{runId}/publish/retry")
@@ -170,7 +171,7 @@ public class RuntimeController {
         RunEntity run = executionCommandUseCase.retryPublish(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), authorizationService.isPlatformOperator(user));
+        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), executionQueryUseCase.findRunRepositories(runId), executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user));
     }
 
     @GetMapping("/runs/{runId}/nodes")
@@ -617,6 +618,7 @@ public class RuntimeController {
                             team.teamId(),
                             team.teamName(),
                             executionQueryUseCase.findRunRepositories(run.getId()),
+                            executionQueryUseCase.retryableNodeErrorCodes(),
                             includeAcpProcessMetadata
                     );
                 })
@@ -720,14 +722,15 @@ public class RuntimeController {
             @JsonProperty("flow_snapshot") Object flowSnapshot,
             @JsonProperty("token_usage") Object tokenUsage,
             @JsonProperty("mcp_warnings") Object mcpWarnings,
+            @JsonProperty("retryable_node_error_codes") List<String> retryableNodeErrorCodes,
             @JsonProperty("repositories") List<RunRepositoryResponse> repositories
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null, null, null, null, List.of(), List.of(), false);
+            return from(run, currentGate, null, null, null, null, List.of(), List.of(), List.of(), false);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
-            return from(run, currentGate, flowSnapshot, null, null, null, List.of(), List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, null, null, List.of(), List.of(), List.of(), false);
         }
 
         static RunResponse from(
@@ -738,7 +741,7 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName
         ) {
-            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of(), List.of(), false);
+            return from(run, currentGate, flowSnapshot, tokenUsage, teamId, teamName, List.of(), List.of(), List.of(), false);
         }
 
         static RunResponse from(
@@ -750,6 +753,7 @@ public class RuntimeController {
                 String teamName,
                 List<RunRepositoryResponse> repositories,
                 Object mcpWarnings,
+                List<String> retryableNodeErrorCodes,
                 boolean includeAcpProcessMetadata
         ) {
             return new RunResponse(
@@ -789,6 +793,7 @@ public class RuntimeController {
                     flowSnapshot,
                     tokenUsage,
                     mcpWarnings == null ? List.of() : mcpWarnings,
+                    retryableNodeErrorCodes == null ? List.of() : retryableNodeErrorCodes,
                     repositories == null ? List.of() : repositories
             );
         }

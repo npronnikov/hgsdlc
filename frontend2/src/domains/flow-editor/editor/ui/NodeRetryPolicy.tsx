@@ -7,25 +7,50 @@
  */
 
 import { InputNumber, Select, Typography } from 'antd';
+import { formatRetryableErrorCodeLabel } from '@shared/lib/retryableNodeErrorCodes';
 
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 
 const { Title, Text } = Typography;
 
-const AI_RETRY_ERROR_OPTIONS = [
-  { value: 'AGENT_EXECUTION_FAILED', label: 'Agent execution failed' },
-  { value: 'AGENT_SESSION_RESUME_FAILED', label: 'Agent session resume failed' },
-  { value: 'ACP_REQUEST_FAILED', label: 'ACP request failed' },
-  { value: 'NODE_VALIDATION_FAILED', label: 'Node output validation failed' },
-];
-const retryErrorLabelByCode = new Map(AI_RETRY_ERROR_OPTIONS.map((option) => [option.value, option.label]));
+export interface RetryErrorOption {
+  value: string;
+  label: string;
+}
+
+export function buildRetryErrorOptions(
+  retryableNodeErrorCodes: unknown,
+  selectedErrorCodes: unknown,
+): RetryErrorOption[] {
+  const options: RetryErrorOption[] = [];
+  const known = new Set<string>();
+  const append = (code: unknown, label: string): void => {
+    const normalized = String(code || '').trim();
+    if (!normalized || known.has(normalized)) {
+      return;
+    }
+    options.push({ value: normalized, label });
+    known.add(normalized);
+  };
+
+  if (Array.isArray(retryableNodeErrorCodes)) {
+    retryableNodeErrorCodes.forEach((code) => {
+      const normalized = String(code || '').trim();
+      append(normalized, formatRetryableErrorCodeLabel(normalized));
+    });
+  }
+  if (Array.isArray(selectedErrorCodes)) {
+    selectedErrorCodes.forEach((code) => append(code, 'Unknown error'));
+  }
+  return options;
+}
 
 export interface NodeRetryPolicyProps {
   editor: UseFlowEditorResult;
 }
 
 export function NodeRetryPolicy({ editor }: NodeRetryPolicyProps): JSX.Element | null {
-  const { selectedNode, selectedNodeKind, isReadOnly, updateSelectedNode } = editor;
+  const { selectedNode, selectedNodeKind, isReadOnly, retryableNodeErrorCodes, updateSelectedNode } = editor;
 
   if (selectedNodeKind !== 'ai') {
     return null;
@@ -34,23 +59,9 @@ export function NodeRetryPolicy({ editor }: NodeRetryPolicyProps): JSX.Element |
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
   const retryPolicy = (data.retryPolicy ?? null) as { attempts?: number; onErrors?: string[] } | null;
 
-  const retryErrorOptions = (() => {
-    const selected = Array.isArray(retryPolicy?.onErrors) ? retryPolicy!.onErrors : [];
-    const base = [...AI_RETRY_ERROR_OPTIONS];
-    const known = new Set(base.map((item) => item.value));
-    selected.forEach((code) => {
-      const normalized = String(code || '').trim();
-      if (!normalized || known.has(normalized)) {
-        return;
-      }
-      base.push({
-        value: normalized,
-        label: 'Unknown error',
-      });
-      known.add(normalized);
-    });
-    return base;
-  })();
+  const selectedRetryErrors = Array.isArray(retryPolicy?.onErrors) ? retryPolicy!.onErrors : [];
+  const retryErrorOptions = buildRetryErrorOptions(retryableNodeErrorCodes, selectedRetryErrors);
+  const retryErrorLabelByCode = new Map(retryErrorOptions.map((option) => [option.value, option.label]));
 
   return (
     <div className="flow-section">

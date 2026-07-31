@@ -5,6 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.*;
+import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
@@ -44,6 +45,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final RunCodeViewService runCodeViewService;
     private final AuthorizationService authorizationService;
     private final AcpRuntimeStatusPort acpRuntimeStatusPort;
+    private final RuntimeRetryProperties runtimeRetryProperties;
 
     public RuntimeQueryService(
             ExecutionRunRepository runRepository,
@@ -57,7 +59,8 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             WorkspacePort workspacePort,
             RunCodeViewService runCodeViewService,
             AuthorizationService authorizationService,
-            AcpRuntimeStatusPort acpRuntimeStatusPort
+            AcpRuntimeStatusPort acpRuntimeStatusPort,
+            RuntimeRetryProperties runtimeRetryProperties
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
@@ -71,12 +74,18 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         this.runCodeViewService = runCodeViewService;
         this.authorizationService = authorizationService;
         this.acpRuntimeStatusPort = acpRuntimeStatusPort;
+        this.runtimeRetryProperties = runtimeRetryProperties;
     }
 
     @Override
     @Transactional(readOnly = true)
     public AcpRuntimeStatusSnapshot getAcpProcessesStatus() {
         return acpRuntimeStatusPort.snapshot();
+    }
+
+    @Override
+    public List<String> retryableNodeErrorCodes() {
+        return runtimeRetryProperties == null ? List.of() : runtimeRetryProperties.getRetryableNodeErrorCodes();
     }
 
     @Transactional(readOnly = true)

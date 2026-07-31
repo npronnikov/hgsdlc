@@ -1,10 +1,6 @@
 /**
- * Чистые хелперы flow-debugger (без state/React): опции версий, детект draft'а,
- * retryable error-codes. Вынесены из useFlowDebugger, чтобы разрядить god-хук
- * (05-decision §2.1/R1).
- *
- * Замечание: в debug/lib/flowDebuggerFormat.ts есть отдельные копии isDraftVersion и
- * RETRYABLE_NODE_ERROR_CODES (для UI) — сознательный дубль UI-слоя, не канон.
+ * Чистые хелперы flow-debugger (без state/React): опции версий и детект draft'а.
+ * Вынесены из useFlowDebugger, чтобы разрядить god-хук (05-decision §2.1/R1).
  */
 export interface DraftVersion {
   version: string;
@@ -23,13 +19,3 @@ export function toVersionOption(item: { version: string; status?: string; resour
 export function isDraftVersion(version: { status?: string } | undefined): boolean {
   return version?.status === 'DRAFT' || version?.status === 'draft';
 }
-
-export const RETRYABLE_NODE_ERROR_CODES = [
-  'NODE_VALIDATION_FAILED',
-  'AGENT_EXECUTION_FAILED',
-  'AGENT_SESSION_RESUME_FAILED',
-  'ACP_REQUEST_FAILED',
-  'NODE_SUMMARY_VALIDATION_FAILED',
-  'MAX_LOOP_COUNT_EXCEEDED',
-  'COMMAND_EXECUTION_FAILED',
-];
