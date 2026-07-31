@@ -180,9 +180,7 @@ public class AiNodeExecutionService {
         Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         materializeWorkspaceSettings(run, workingRoot);
-        RenderedMcpConfig mcpConfig = mcpWorkspaceMaterializer == null
-                ? new RenderedMcpConfig(Map.of(), List.of(), Map.of())
-                : mcpWorkspaceMaterializer.materialize(run, flowModel, node, projectRoot, workingRoot);
+        RenderedMcpConfig mcpConfig = materializeMcpConfig(run, flowModel, node, projectRoot, workingRoot);
         try {
             agentInvocationContext = strategy.materializeWorkspace(new CodingAgentPort.MaterializationRequest(
                     run,
@@ -480,6 +478,27 @@ public class AiNodeExecutionService {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         } catch (RuntimeException ex) {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+        }
+    }
+
+    private RenderedMcpConfig materializeMcpConfig(
+            RunEntity run,
+            FlowModel flowModel,
+            NodeModel node,
+            Path projectRoot,
+            Path workingRoot
+    ) {
+        if (mcpWorkspaceMaterializer == null) {
+            return new RenderedMcpConfig(Map.of(), List.of(), Map.of());
+        }
+        try {
+            return mcpWorkspaceMaterializer.materialize(run, flowModel, node, projectRoot, workingRoot);
+        } catch (ValidationException ex) {
+            throw new RunStepService.NodeFailureException(
+                    "MCP_CONFIG_MATERIALIZATION_FAILED",
+                    ex.getMessage(),
+                    false
+            );
         }
     }
 

@@ -251,6 +251,26 @@ describe('McpServersSection', () => {
     expect(within(screen.getByTestId('mcp-custom-fields-section')).getByDisplayValue('timeout')).toBeInTheDocument();
   });
 
+  it('preserves server metadata when generated JSON preview is edited', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+
+    await screen.findByText('github');
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const preview = screen.getByLabelText('Generated JSON preview');
+
+    fireEvent.change(preview, { target: { value: JSON.stringify({
+      connection: {
+        type: 'LOCAL_COMMAND',
+        command: 'uvx',
+      },
+    }) } });
+
+    expect(screen.getByLabelText('Server name')).toHaveValue('github');
+    expect(screen.getByLabelText('Description')).toHaveValue('Repository context');
+    expect(screen.getByLabelText('Command')).toHaveValue('uvx');
+  });
+
   it('submits constructor values as structured MCP config', async () => {
     const user = userEvent.setup();
     vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {

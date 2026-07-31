@@ -31,7 +31,11 @@ public class McpSecretNameExtractor {
         if (headers != null && headers.isArray()) {
             headers.forEach(entry -> {
                 if (isSecretValue(entry.path("value"))) {
-                    add(names, generatedHeaderEnvName(config, entry.path("name").asText()));
+                    add(names, generatedHeaderEnvName(
+                            config,
+                            entry.path("name").asText(),
+                            entry.path("value")
+                    ));
                 }
             });
         }
@@ -50,11 +54,14 @@ public class McpSecretNameExtractor {
     }
 
     private String generatedAuthEnvName(JsonNode config) {
-        return McpEnvironmentNameUtil.bearerTokenName(serverName(config));
+        return McpEnvironmentNameUtil.bearerTokenName(
+                config.path("connection").path("auth").path("token"),
+                serverName(config)
+        );
     }
 
-    private String generatedHeaderEnvName(JsonNode config, String headerName) {
-        return McpEnvironmentNameUtil.headerSecretName(serverName(config), headerName);
+    private String generatedHeaderEnvName(JsonNode config, String headerName, JsonNode headerValue) {
+        return McpEnvironmentNameUtil.headerSecretName(headerValue, serverName(config), headerName);
     }
 
     private String serverName(JsonNode config) {

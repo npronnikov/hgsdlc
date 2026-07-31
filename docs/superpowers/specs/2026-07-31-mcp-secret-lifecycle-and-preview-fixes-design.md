@@ -1,203 +1,204 @@
-# MCP Secret Lifecycle and Preview Fixes Design
+# Дизайн исправлений жизненного цикла MCP-секретов и JSON-preview
 
-## Goal
+## Цель
 
-Fix four MCP settings regressions without changing the accepted destructive
-delete semantics:
+Исправить четыре регрессии в настройках MCP, не меняя согласованную семантику
+разрушительного удаления:
 
-- rotating a credential must create a new secret version without violating a
-  database constraint;
-- a run whose snapshot references a deleted or otherwise unavailable secret
-  must fail before MCP configuration is materialized or the agent is started;
-- generated process-environment names for HTTP MCP credentials must not alias
-  distinct stored secrets;
-- editing the default JSON preview must not clear the server canonical name or
-  description in the constructor form.
+- ротация учётных данных должна создавать новую версию секрета без нарушения
+  ограничения базы данных;
+- запуск, snapshot которого ссылается на удалённый или иначе недоступный секрет,
+  должен завершаться ошибкой до материализации MCP-конфигурации и запуска агента;
+- сгенерированные имена переменных окружения процесса для учётных данных HTTP
+  MCP не должны совпадать у разных сохранённых секретов;
+- редактирование стандартного JSON-preview не должно очищать каноническое имя и
+  описание сервера в форме-конструкторе.
 
-## Existing Behavior and Root Causes
+## Текущее поведение и первопричины
 
-Run creation already stores an immutable, secret-free MCP snapshot in
-`runs.mcp_snapshot_json`. The snapshot contains MCP settings, node bindings,
-and `secret_id` references, while the secret values remain in
+При создании запуска уже сохраняется неизменяемый MCP-snapshot без значений
+секретов в `runs.mcp_snapshot_json`. Snapshot содержит настройки MCP, привязки
+нод и ссылки `secret_id`, а сами значения секретов остаются в
 `mcp_server_secrets`.
 
-The regressions have four independent causes:
+У регрессий четыре независимые причины:
 
-1. `McpSettingsService` correctly creates a fresh secret record when an inline
-   secret value replaces an existing value, but migration 088 declares
-   `(server_id, binding_key)` unique. The second version therefore fails at
-   flush time.
-2. Server deletion intentionally removes its secrets, both explicitly in the
-   service and through `ON DELETE CASCADE`. Runtime secret resolution currently
-   converts a missing or malformed `secret_id` into `Optional.empty()` and then
-   silently omits the corresponding environment value.
-3. HTTP bearer and secret-header environment names normalize punctuation to
-   underscores. Distinct canonical names such as `foo-bar` and `foo_bar`
-   therefore generate the same process variable.
-4. The frontend2 JSON-preview handler maps `{ config: parsed }` to complete form
-   values. The mapper supplies empty defaults for metadata fields, and
-   `setFieldsValue` overwrites the populated `canonical_name` and `description`.
+1. `McpSettingsService` корректно создаёт новую запись секрета, когда новое
+   встроенное значение заменяет существующее, но миграция 088 объявляет
+   `(server_id, binding_key)` уникальным. Поэтому сохранение второй версии
+   завершается ошибкой при `flush`.
+2. Удаление сервера намеренно удаляет его секреты: явно в сервисе и через
+   `ON DELETE CASCADE`. Среда выполнения сейчас преобразует отсутствующий или некорректный
+   `secret_id` в `Optional.empty()`, после чего молча исключает соответствующую
+   переменную окружения.
+3. Имена переменных окружения для bearer-токена и секретных заголовков формируются
+   с заменой знаков пунктуации на подчёркивания. Поэтому разные канонические имена,
+   например `foo-bar` и `foo_bar`, создают одну и ту же переменную процесса.
+4. Обработчик JSON-preview во frontend2 преобразует `{ config: parsed }` в
+   полный набор значений формы. Mapper подставляет пустые метаданные, а
+   `setFieldsValue` перезаписывает заполненные `canonical_name` и `description`.
 
-## Chosen Design
+## Выбранный дизайн
 
-### Append-only secret versions while a server exists
+### Неизменяемые версии секретов, пока существует сервер
 
-Remove the unique index on `(server_id, binding_key)` in a new Liquibase
-migration. Do not update a secret record in place: an update with a new inline
-value creates a new UUID and points the current server configuration at it.
-Older run snapshots continue to resolve their original UUID.
+В новой Liquibase-миграции удалить уникальный индекс по
+`(server_id, binding_key)`. Не обновлять существующую запись секрета при
+ротации: обновление с новым встроенным значением создаёт новый UUID и записывает его в
+текущую конфигурацию сервера. Старые snapshots запусков продолжают разрешать
+исходный UUID.
 
-Old versions remain attached to the server and are removed when the server is
-deleted. The existing foreign key and cascade semantics stay in place. Removing
-a secret binding from the current configuration also does not delete its older
-records, because run snapshots may still reference them.
+Старые версии остаются привязаны к серверу и удаляются вместе с ним. Существующие
+внешний ключ и каскадная семантика сохраняются. Удаление привязки секрета из
+текущей конфигурации также не удаляет старые записи, потому что на них могут
+ссылаться snapshots запусков.
 
-### Destructive delete with fail-fast runtime behavior
+### Разрушительное удаление и немедленная ошибка в среде выполнения
 
-Server deletion is allowed even when runs reference its secrets. This is an
-explicit product decision: those runs may no longer retry or resume
-successfully.
+Удаление сервера разрешено, даже если запуски ссылаются на его секреты. Это явное
+продуктовое решение: такие запуски больше не обязаны успешно выполнять повторную
+попытку или возобновление.
 
-Before rendering or writing MCP configuration files, the workspace
-materializer resolves every secret referenced by the selected node's MCP
-settings. A secret node with a missing ID, malformed UUID, or absent repository
-record raises a validation error that identifies the MCP server and binding but
-never includes a secret value. No MCP config file is written and the agent is
-not started. `AiNodeExecutionService` converts MCP materialization validation
-errors into a non-validation `NodeFailureException` with error code
-`MCP_CONFIG_MATERIALIZATION_FAILED`; the existing node/run failure path records
-the failure without misclassifying it as checkpoint creation.
+До рендеринга и записи файлов MCP-конфигурации `McpWorkspaceMaterializer` разрешает
+все секреты, на которые ссылаются выбранные для ноды настройки MCP. Узел секрета
+без ID, с некорректным UUID или с отсутствующей записью в репозитории вызывает
+ошибку валидации. Ошибка идентифицирует MCP-сервер и binding, но никогда не
+содержит значение секрета. Файл конфигурации MCP не записывается, агент не запускается.
+`AiNodeExecutionService` преобразует ошибки валидации при материализации MCP в
+`NodeFailureException`, не помеченный как ошибка валидации, с кодом
+`MCP_CONFIG_MATERIALIZATION_FAILED`. Существующий путь обработки ошибок ноды и
+запуска фиксирует сбой, не классифицируя его ошибочно как создание контрольной точки.
 
-This replaces the unsafe partial launch, where MCP was started with an omitted
-credential, with deterministic failure.
+Это заменяет небезопасный частичный запуск, при котором MCP стартовал без
+учётных данных, на детерминированное завершение с ошибкой.
 
-### Collision-free runtime environment names
+### Уникальные имена переменных окружения среды выполнения
 
-Persisted secret references use the secret UUID as their process-environment
-identity:
+Для сохранённых ссылок на секрет имя переменной окружения процесса строится
+из UUID секрета:
 
 ```text
 MCP_SECRET_<32 uppercase UUID hex characters>
 ```
 
-The UUID is the primary key of the credential version, so two distinct stored
-credentials cannot share the generated environment name. Bearer-token and
-secret-header renderers and `McpWorkspaceMaterializer` use the same utility and
-the same secret node, ensuring the rendered placeholder matches the populated
-process environment.
+UUID является первичным ключом версии учётных данных, поэтому разные сохранённые
+секреты не могут получить одно сгенерированное имя переменной. Рендереры
+bearer-токена и секретного заголовка, а также `McpWorkspaceMaterializer`, используют одну
+утилиту и один узел секрета. Поэтому placeholder в сгенерированной конфигурации
+совпадает с переменной, добавленной в окружение процесса.
 
-Agent preview can receive an unsaved inline secret without a `secret_id`.
-Because preview is non-executable, it uses a deterministic SHA-256 identifier
-over the exact server name and binding key. This avoids the lossy punctuation
-normalization in preview output without deriving any identifier from the secret
-value.
+Предпросмотр агента может получить несохранённый встроенный секрет без `secret_id`.
+Поскольку preview не исполняется, для него используется детерминированный
+SHA-256-идентификатор от точных значений имени сервера и binding key. Это
+устраняет нормализацию пунктуации с потерей информации в preview, не создавая идентификатор из
+значения секрета.
 
-User-specified STDIO child environment keys are not renamed: they are part of
-the MCP server contract. This fix applies to generated HTTP bearer/header
-process variables, which are the variables affected by canonical-name
-normalization.
+Заданные пользователем ключи окружения дочернего STDIO-процесса не
+переименовываются: они являются частью контракта MCP-сервера. Исправление
+относится к генерируемым переменным процесса для bearer-токена и заголовков HTTP, на которые
+влияет нормализация канонического имени.
 
-### Preserve form metadata during JSON edits
+### Сохранение метаданных формы при редактировании JSON
 
-When valid default-preview JSON is entered, capture the current
-`canonical_name` and `description`, map only the parsed MCP configuration into
-constructor fields, and merge the captured metadata back before calling
-`setFieldsValue`. Invalid JSON continues to leave the form untouched and show
-the existing validation message.
+При вводе валидного JSON в стандартном preview обработчик сохраняет текущие
+`canonical_name` и `description`, преобразует только распарсенную
+MCP-конфигурацию в поля конструктора и возвращает сохранённые метаданные перед
+вызовом `setFieldsValue`. При невалидном JSON форма, как и сейчас, не изменяется
+и показывает существующее сообщение валидации.
 
-Agent-specific previews remain read-only and are not part of this synchronization
-path.
+Предпросмотры для конкретных агентов остаются доступными только для чтения и не участвуют в этом пути
+синхронизации.
 
-## Data Flow
+## Потоки данных
 
-### Rotation
+### Ротация
 
-1. The update request carries a new inline secret value.
-2. Validation succeeds against the structured configuration.
-3. Sanitization creates a new secret UUID and removes the inline value.
-4. The new secret row is inserted even when an older row has the same server and
-   binding key.
-5. The current server configuration references the new UUID; existing run
-   snapshots still reference and resolve the old UUID.
+1. Запрос обновления содержит новое встроенное значение секрета.
+2. Структурированная конфигурация успешно проходит валидацию.
+3. Очистка создаёт новый UUID секрета и удаляет встроенное значение.
+4. Новая строка секрета вставляется, даже если старая строка имеет те же сервер
+   и ключ привязки.
+5. Текущая конфигурация сервера ссылается на новый UUID; существующие run
+   snapshots запусков продолжают ссылаться на старый UUID и разрешать его.
 
-### Retry or resume after server deletion
+### Повторная попытка или возобновление после удаления сервера
 
-1. Runtime reads the existing `mcp_snapshot_json`.
-2. It collects secret references for the selected MCP servers.
-3. Resolution of a cascaded-away secret returns no value.
-4. Materialization raises a validation error before renderer output is written.
-5. AI-node execution maps the error to
-   `MCP_CONFIG_MATERIALIZATION_FAILED`, and execution records the failed
-   run/node through its existing error handling.
+1. Среда выполнения читает существующий `mcp_snapshot_json`.
+2. Он собирает ссылки на секреты выбранных MCP-серверов.
+3. Разрешение удалённого каскадом секрета не возвращает значение.
+4. Материализация выбрасывает ошибку до записи результата рендерера.
+5. Выполнение AI-ноды преобразует ошибку в
+   `MCP_CONFIG_MATERIALIZATION_FAILED`, после чего существующий обработчик
+   фиксирует завершившиеся ошибкой запуск и ноду.
 
-### HTTP credential injection
+### Передача учётных данных HTTP
 
-1. Renderer reads the stored `secret_id` and emits the UUID-derived environment
-   variable name in the agent configuration.
-2. Materializer resolves the same UUID from the secret repository.
-3. Materializer populates the identical UUID-derived process variable with the
-   secret value.
-4. Different secret UUIDs remain isolated even when their server or header
-   names normalize to the same text.
+1. Рендерер читает сохранённый `secret_id` и записывает имя переменной
+   окружения, полученное из UUID, в конфигурацию агента.
+2. Materializer разрешает тот же UUID через репозиторий секретов.
+3. Materializer добавляет значение секрета в переменную процесса с тем же
+   именем, полученным из UUID.
+4. Разные UUID секретов остаются изолированными, даже если имена их серверов или
+   заголовков нормализуются в одинаковый текст.
 
-## Database Migration
+## Миграция базы данных
 
-Add migration `089-mcp-secret-history.sql` and include it after migration 088.
-The migration drops `ux_mcp_server_secrets_server_binding`. It does not change
-the primary key, foreign key, nullability, or cascade behavior.
+Добавить миграцию `089-mcp-secret-history.sql` и подключить её после миграции
+088. Миграция удаляет `ux_mcp_server_secrets_server_binding`. Она не изменяет
+первичный ключ, внешний ключ, допустимость `NULL` или каскадное поведение.
 
-The migration must work for both PostgreSQL and the H2 PostgreSQL-compatible
-test profile.
+Миграция должна работать и с PostgreSQL, и с H2 в PostgreSQL-compatible test
+профиле.
 
-## Error Handling and Security
+## Обработка ошибок и безопасность
 
-- Never write expanded secret values to settings, snapshots, rendered files,
-  logs, audit metadata, or exception messages.
-- Treat every unresolved structured secret as fatal; do not produce a partial
-  environment.
-- Resolve all selected secrets before writing renderer output to prevent
-  misleading artifacts after failure.
-- Report materialization failures through the MCP-specific node error code
-  `MCP_CONFIG_MATERIALIZATION_FAILED`, not the checkpoint error path.
-- Keep optimistic locking behavior unchanged for settings updates and deletes.
-- Keep server deletion destructive and explicit; no orphan-secret retention or
-  deletion guard is introduced.
+- Никогда не записывать раскрытые значения секретов в настройки, snapshots,
+  сгенерированные файлы, логи, метаданные аудита или сообщения исключений.
+- Считать любой неразрешимый структурированный секрет фатальной ошибкой; не
+  создавать частичное окружение.
+- Разрешать все выбранные секреты до записи результата рендерера, чтобы после ошибки
+  не оставались вводящие в заблуждение артефакты.
+- Сообщать об ошибках материализации через специальный для MCP код ноды
+  `MCP_CONFIG_MATERIALIZATION_FAILED`, а не через путь ошибок контрольной точки.
+- Не менять оптимистическую блокировку для обновления и удаления настроек.
+- Сохранить разрушительную семантику удаления сервера; не добавлять хранение
+  осиротевших секретов или запрет удаления.
 
-## Tests
+## Тесты
 
-Backend regression coverage:
+Регрессионные тесты backend:
 
-- rotating the same binding creates a new `secret_id`, preserves the old row,
-  and stores the new value under the new row;
-- the migrated database accepts multiple rows with the same server and binding
-  key;
-- missing, malformed, and unknown snapshot secret IDs fail materialization
-  before any config file is written;
-- AI-node execution maps a materializer validation failure to
+- ротация одной привязки создаёт новый `secret_id`, сохраняет старую строку и
+  записывает новое значение в строку с новым ID;
+- база после миграции принимает несколько строк с одинаковыми сервером и ключом
+  привязки;
+- отсутствующие, некорректные и неизвестные ID секретов из snapshot приводят к
+  ошибке материализации до записи файла конфигурации;
+- выполнение AI-ноды преобразует ошибку валидации materializer в
   `MCP_CONFIG_MATERIALIZATION_FAILED`;
-- two HTTP servers named `foo-bar` and `foo_bar` with distinct secret IDs yield
-  distinct environment keys and retain their own credential values;
-- renderer placeholders and materialized environment keys use the same
-  UUID-derived name.
+- два HTTP-сервера `foo-bar` и `foo_bar` с разными secret IDs получают разные
+  ключи окружения и сохраняют собственные значения учётных данных;
+- placeholders рендерера и ключи материализованного окружения используют одно
+  имя, полученное из UUID.
 
-Frontend2 regression coverage:
+Регрессионные тесты frontend2:
 
-- editing valid default-preview JSON while editing an existing server updates
-  configuration fields but preserves `canonical_name` and `description`;
-- existing invalid-JSON behavior and structured-config submission remain
-  covered.
+- редактирование валидного стандартного JSON-preview существующего сервера
+  обновляет поля конфигурации, но сохраняет `canonical_name` и `description`;
+- существующее поведение для невалидного JSON и отправка структурированной
+  конфигурации остаются покрыты тестами.
 
-Verification runs the focused backend and frontend2 tests first, followed by
-the full backend test suite and frontend2 test, typecheck, lint, and production
-build commands.
+Сначала выполняются точечные тесты backend и frontend2, затем полный набор
+тестов backend, а также тесты, проверка типов, lint и production build frontend2.
 
-## Rejected Alternatives
+## Отклонённые альтернативы
 
-- Retain orphan secrets after deleting a server: preserves retry/resume but
-  contradicts the accepted destructive-delete behavior and requires a separate
-  retention/garbage-collection lifecycle.
-- Block server deletion while any run snapshot references its secrets: protects
-  run availability but changes delete semantics and requires snapshot-reference
-  indexing or expensive snapshot scans.
-- Update a secret row in place during rotation: avoids the unique-index failure
-  but silently changes credentials for existing immutable run snapshots.
+- Хранить осиротевшие секреты после удаления сервера: это сохраняет повторную попытку и возобновление, но
+  противоречит согласованному разрушительному удалению и требует отдельного
+  отдельного жизненного цикла хранения и очистки.
+- Запрещать удаление сервера, пока snapshot запуска ссылается на его секреты: это
+  защищает доступность запуска, но меняет семантику удаления и требует индексации
+  ссылок snapshot или дорогого сканирования snapshots.
+- Обновлять строку секрета на месте при ротации: это устраняет ошибку уникального
+  индекса, но незаметно меняет учётные данные в существующих неизменяемых
+  snapshots запусков.

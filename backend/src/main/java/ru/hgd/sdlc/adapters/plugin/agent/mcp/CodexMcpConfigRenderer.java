@@ -84,7 +84,10 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
         JsonNode auth = config.path("connection").path("auth");
         if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
             toml.append("bearer_token_env_var = \"")
-                    .append(escape(McpEnvironmentNameUtil.bearerTokenName(config.path("server_name").asText())))
+                    .append(escape(McpEnvironmentNameUtil.bearerTokenName(
+                            auth.path("token"),
+                            config.path("server_name").asText()
+                    )))
                     .append("\"\n");
         }
         appendCustomConnectionFields(toml, config.path("connection"));
@@ -138,7 +141,11 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
                     values.put(headerName, value.path("value").asText());
                 }
                 if (secretValues && isSecret(value)) {
-                    values.put(headerName, McpEnvironmentNameUtil.headerSecretName(config.path("server_name").asText(), headerName));
+                    values.put(headerName, McpEnvironmentNameUtil.headerSecretName(
+                            value,
+                            config.path("server_name").asText(),
+                            headerName
+                    ));
                 }
             });
         }

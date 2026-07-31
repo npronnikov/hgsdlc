@@ -89,7 +89,10 @@ final class AgentMcpJson {
         ObjectNode headers = objectMapper.createObjectNode();
         JsonNode auth = config.path("connection").path("auth");
         if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
-            headers.put("Authorization", "Bearer ${" + McpEnvironmentNameUtil.bearerTokenName(config.path("server_name").asText()) + "}");
+            headers.put("Authorization", "Bearer ${" + McpEnvironmentNameUtil.bearerTokenName(
+                    auth.path("token"),
+                    config.path("server_name").asText()
+            ) + "}");
         }
         JsonNode configHeaders = config.get("headers");
         if (configHeaders != null && configHeaders.isArray()) {
@@ -99,7 +102,11 @@ final class AgentMcpJson {
                 if ("PLAIN".equalsIgnoreCase(value.path("kind").asText()) && value.hasNonNull("value")) {
                     headers.put(headerName, value.path("value").asText());
                 } else if (isSecret(value)) {
-                    headers.put(headerName, "${" + McpEnvironmentNameUtil.headerSecretName(config.path("server_name").asText(), headerName) + "}");
+                    headers.put(headerName, "${" + McpEnvironmentNameUtil.headerSecretName(
+                            value,
+                            config.path("server_name").asText(),
+                            headerName
+                    ) + "}");
                 }
             });
         }

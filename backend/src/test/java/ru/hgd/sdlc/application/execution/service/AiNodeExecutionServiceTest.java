@@ -33,6 +33,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -211,6 +212,62 @@ class AiNodeExecutionServiceTest {
         Assertions.assertEquals("o4-mini", captor.getValue().model());
         Assertions.assertEquals(projectRoot, captor.getValue().projectRoot());
         Assertions.assertEquals(workingRoot, captor.getValue().workingRoot());
+    }
+
+    @Test
+    void executeReportsMcpMaterializationFailureWithoutLaunchingAgent() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
+                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .status(RunStatus.RUNNING)
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("draft")
+                .nodeKind("ai")
+                .handlers(Map.of())
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(1)
+                .status(NodeExecutionStatus.RUNNING)
+                .startedAt(Instant.now())
+                .build();
+        Path workingRoot = Path.of("/tmp/run-root");
+        Path projectRoot = workingRoot.resolve("main");
+
+        Mockito.when(instructionTemplateRenderer.hasTemplateSyntax(Mockito.any())).thenReturn(false);
+        Mockito.when(nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution))
+                .thenReturn(Mockito.mock(AttemptArtifactPolicy.class));
+        Mockito.when(nodeExecutionSupportService.resolveExecutionContext(run, node)).thenReturn(List.of());
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
+                runId, "ai", NodeExecutionStatus.SUCCEEDED)).thenReturn(List.of());
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(projectRoot);
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(workingRoot);
+        Mockito.when(mcpWorkspaceMaterializer.materialize(
+                Mockito.eq(run),
+                Mockito.any(),
+                Mockito.eq(node),
+                Mockito.eq(projectRoot),
+                Mockito.eq(workingRoot)
+        ))
+                .thenThrow(new ValidationException(
+                        "MCP secret is unavailable for server 'github', binding 'auth:bearer'"
+                ));
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
+        );
+
+        Assertions.assertEquals("MCP_CONFIG_MATERIALIZATION_FAILED", ex.getErrorCode());
+        Assertions.assertTrue(ex.getMessage().contains("github"));
+        Mockito.verify(codingAgentPort, Mockito.never()).materializeWorkspace(Mockito.any());
     }
 
     @Test

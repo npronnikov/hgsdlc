@@ -41,16 +41,23 @@ class QwenMcpConfigRendererTest {
                                   ]
                                 }
                                 """),
-                        List.of("MCP_DOCS_BEARER_TOKEN", "MCP_DOCS_X_API_KEY")
+                        List.of(
+                                "MCP_SECRET_00000000000000000000000000000001",
+                                "MCP_SECRET_00000000000000000000000000000002"
+                        )
                 )),
                 List.of("docs")
         ));
 
         String json = rendered.filesToWrite().get(Path.of(".qwen/settings.json"));
         Assertions.assertTrue(json.contains("\"httpUrl\":\"https://mcp.example.com\""));
-        Assertions.assertTrue(json.contains("\"Authorization\":\"Bearer ${MCP_DOCS_BEARER_TOKEN}\""));
+        Assertions.assertTrue(json.contains(
+                "\"Authorization\":\"Bearer ${MCP_SECRET_00000000000000000000000000000001}\""
+        ));
         Assertions.assertTrue(json.contains("\"X-Mode\":\"readonly\""));
-        Assertions.assertTrue(json.contains("\"X-Api-Key\":\"${MCP_DOCS_X_API_KEY}\""));
+        Assertions.assertTrue(json.contains(
+                "\"X-Api-Key\":\"${MCP_SECRET_00000000000000000000000000000002}\""
+        ));
         Assertions.assertFalse(json.contains("\"command\":\"\""));
     }
 }

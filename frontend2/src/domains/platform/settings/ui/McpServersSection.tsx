@@ -94,8 +94,13 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     setJsonPreview(text);
     try {
       const parsed = JSON.parse(text);
+      const metadata = form.getFieldsValue(['canonical_name', 'description']);
       applyingJsonPreviewRef.current = true;
-      form.setFieldsValue(mcpConfigToFormValues({ config: parsed }));
+      form.setFieldsValue({
+        ...mcpConfigToFormValues({ config: parsed }),
+        canonical_name: metadata.canonical_name,
+        description: metadata.description,
+      });
       applyingJsonPreviewRef.current = false;
       setJsonPreviewError(null);
     } catch {

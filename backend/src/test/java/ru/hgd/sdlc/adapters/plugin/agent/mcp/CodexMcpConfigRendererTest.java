@@ -132,7 +132,10 @@ class CodexMcpConfigRendererTest {
                                   ]
                                 }
                                 """),
-                        List.of("MCP_DOCS_BEARER_TOKEN", "MCP_DOCS_X_API_KEY")
+                        List.of(
+                                "MCP_SECRET_00000000000000000000000000000001",
+                                "MCP_SECRET_00000000000000000000000000000002"
+                        )
                 )),
                 List.of("docs")
         ));
@@ -140,9 +143,13 @@ class CodexMcpConfigRendererTest {
         String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
         Assertions.assertTrue(toml.contains("[mcp_servers.docs]"));
         Assertions.assertTrue(toml.contains("url = \"https://mcp.example.com\""));
-        Assertions.assertTrue(toml.contains("bearer_token_env_var = \"MCP_DOCS_BEARER_TOKEN\""));
+        Assertions.assertTrue(toml.contains(
+                "bearer_token_env_var = \"MCP_SECRET_00000000000000000000000000000001\""
+        ));
         Assertions.assertTrue(toml.contains("http_headers = { \"X-Mode\" = \"readonly\" }"));
-        Assertions.assertTrue(toml.contains("env_http_headers = { \"X-Api-Key\" = \"MCP_DOCS_X_API_KEY\" }"));
+        Assertions.assertTrue(toml.contains(
+                "env_http_headers = { \"X-Api-Key\" = \"MCP_SECRET_00000000000000000000000000000002\" }"
+        ));
         Assertions.assertFalse(toml.contains("command = \"\""));
     }
 
