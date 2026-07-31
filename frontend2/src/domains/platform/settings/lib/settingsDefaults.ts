@@ -139,34 +139,3 @@ export const MCP_CANONICAL_NAME_RULES = [
     message: 'Use lowercase letters, digits, "-" or "_"',
   },
 ] as const;
-
-export const MCP_TRANSPORT_OPTIONS: ReadonlyArray<{ value: 'STDIO' | 'HTTP'; label: string }> = [
-  { value: 'STDIO', label: 'STDIO' },
-  { value: 'HTTP', label: 'HTTP' },
-];
-
-/** JSON-шаблон config по транспорту (контракт бэкенда McpSettingsValidator). */
-export function defaultMcpConfigTemplate(transport: 'STDIO' | 'HTTP' = 'STDIO'): string {
-  if (transport === 'HTTP') {
-    return '{\n  "url": "https://mcp.example.com",\n  "bearer_token_env_var": "MCP_TOKEN",\n  "static_headers": {},\n  "env_headers": {}\n}\n';
-  }
-  return '{\n  "command": "npx",\n  "args": ["-y", "@modelcontextprotocol/server-github"],\n  "cwd": "${PROJECT_ROOT}",\n  "env_vars": ["GITHUB_TOKEN"]\n}\n';
-}
-
-/** Pretty-print сохранённого config, иначе — шаблон по транспорту. */
-export function formatMcpConfigJson(
-  value: unknown,
-  fallbackTransport: 'STDIO' | 'HTTP' = 'STDIO',
-): string {
-  if (!value) {
-    return defaultMcpConfigTemplate(fallbackTransport);
-  }
-  if (typeof value === 'string') {
-    return value;
-  }
-  try {
-    return `${JSON.stringify(value, null, 2)}\n`;
-  } catch {
-    return defaultMcpConfigTemplate(fallbackTransport);
-  }
-}

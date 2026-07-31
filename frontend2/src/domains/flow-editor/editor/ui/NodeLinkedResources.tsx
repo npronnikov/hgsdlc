@@ -1,5 +1,5 @@
 /**
- * NodeLinkedResources — state-less секция NodeEditPanel: linked skills/subagents
+ * NodeLinkedResources — state-less секция NodeEditPanel: linked skills/subagents/MCP servers
  * (AI only). Select + List с описаниями.
  *
  * Все данные/хендлеры из `editor`. Никаких hooks.
@@ -37,11 +37,33 @@ function renderItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.El
   );
 }
 
+function renderMcpItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.Element {
+  const server = catalog.find((entry) => entry.canonical === ref);
+  return (
+    <List.Item className="linked-item">
+      <div className="linked-rule-row">
+        <span className="mono linked-rule-name">{ref}</span>
+        {server && server.enabled === false ? <Text type="secondary">disabled</Text> : null}
+      </div>
+      {server?.description && (
+        <Text type="secondary" className="linked-rule-description">
+          {server.description}
+        </Text>
+      )}
+    </List.Item>
+  );
+}
+
 export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.Element | null {
   const {
     selectedNode, selectedNodeKind,
     isReadOnly,
-    skillOptions, subagentOptions, skillsCatalog, subagentsCatalog,
+    skillOptions,
+    subagentOptions,
+    mcpServerOptions,
+    skillsCatalog,
+    subagentsCatalog,
+    mcpServersCatalog,
     updateSelectedNode,
   } = editor;
 
@@ -89,6 +111,25 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           dataSource={(data.subagentRefs as string[]) || []}
           locale={{ emptyText: 'No linked subagents' }}
           renderItem={(ref: string) => renderItemRow(ref, subagentsCatalog)}
+        />
+      </div>
+      <div className="flow-section linked-block">
+        <div className="linked-header">
+          <Title level={5}>MCP refs</Title>
+          <Text className="muted">AI only</Text>
+        </div>
+        <Select
+          mode="tags"
+          options={mcpServerOptions}
+          value={(data.mcpRefs as string[]) || []}
+          disabled={isReadOnly}
+          onChange={(value: string[]) => updateSelectedNode({ mcpRefs: value })}
+          placeholder="Select or enter MCP server names"
+        />
+        <List
+          dataSource={(data.mcpRefs as string[]) || []}
+          locale={{ emptyText: 'No MCP refs' }}
+          renderItem={(ref: string) => renderMcpItemRow(ref, mcpServersCatalog)}
         />
       </div>
     </>

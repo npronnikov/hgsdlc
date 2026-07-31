@@ -14,32 +14,62 @@ import java.util.regex.Pattern;
 public class McpSettingsValidator {
     private static final Pattern CANONICAL_NAME = Pattern.compile("[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
-    private static final Set<String> STDIO_FIELDS = Set.of("command", "args", "cwd", "env_vars", "env");
-    private static final Set<String> HTTP_FIELDS = Set.of("url", "bearer_token_env_var", "static_headers", "env_headers");
+    private static final Set<String> ROOT_FIELDS = Set.of("server_name", "connection", "environment", "headers");
+    private static final Set<String> AUTH_FIELDS = Set.of("type", "token");
+    private static final Set<String> VALUE_FIELDS = Set.of("kind", "value", "secret_id");
 
-    public void validate(String canonicalName, McpTransport transport, JsonNode config) {
+    public void validate(String canonicalName, JsonNode config) {
         validateCanonicalName(canonicalName);
-        if (transport == null) {
-            throw new ValidationException("transport is required");
-        }
         if (config == null || !config.isObject()) {
             throw new ValidationException("config must be an object");
         }
-        if (transport == McpTransport.STDIO) {
-            validateFields(config, STDIO_FIELDS);
-            requireText(config, "command");
-            validateStringArray(config, "args");
-            validateStringArray(config, "env_vars");
-            validateStringObject(config, "env");
-            validateCwd(config.get("cwd"));
+        validateFields(config, ROOT_FIELDS);
+        JsonNode connection = config.get("connection");
+        if (connection == null || !connection.isObject()) {
+            throw new ValidationException("connection is required");
+        }
+        String type = requireText(connection, "type").toUpperCase();
+        if ("LOCAL_COMMAND".equals(type)) {
+            requireText(connection, "command");
+            validateStringArray(connection, "args");
+            validateCwd(connection.get("cwd"));
+        } else if ("REMOTE_ENDPOINT".equals(type)) {
+            requireText(connection, "url");
+            validateAuth(connection.get("auth"));
+            validateHeaders(config.get("headers"));
+        } else {
+            throw new ValidationException("connection.type must be LOCAL_COMMAND or REMOTE_ENDPOINT");
+        }
+        validateEnvironment(config.get("environment"));
+    }
+
+    public McpTransport resolveTransport(JsonNode config) {
+        String type = config == null ? "" : config.path("connection").path("type").asText("").trim().toUpperCase();
+        if ("LOCAL_COMMAND".equals(type)) {
+            return McpTransport.STDIO;
+        }
+        if ("REMOTE_ENDPOINT".equals(type)) {
+            return McpTransport.HTTP;
+        }
+        throw new ValidationException("connection.type must be LOCAL_COMMAND or REMOTE_ENDPOINT");
+    }
+
+    private void validateAuth(JsonNode auth) {
+        if (auth == null || auth.isNull()) {
             return;
         }
-        validateFields(config, HTTP_FIELDS);
-        requireText(config, "url");
-        validateEnvName(config.get("bearer_token_env_var"), "bearer_token_env_var", false);
-        validateStringObject(config, "static_headers");
-        validateStringObject(config, "env_headers");
-        validateEnvHeaders(config.get("env_headers"));
+        if (!auth.isObject()) {
+            throw new ValidationException("connection.auth must be an object");
+        }
+        validateFields(auth, AUTH_FIELDS);
+        String type = requireText(auth, "type").toUpperCase();
+        if ("NONE".equals(type)) {
+            return;
+        }
+        if (!"BEARER".equals(type)) {
+            throw new ValidationException("connection.auth.type must be NONE or BEARER");
+        }
+        validateValue(auth.get("token"), "connection.auth.token", true);
     }
 
     private void validateCanonicalName(String canonicalName) {
@@ -59,11 +89,12 @@ public class McpSettingsValidator {
         }
     }
 
-    private void requireText(JsonNode config, String fieldName) {
+    private String requireText(JsonNode config, String fieldName) {
         JsonNode node = config.get(fieldName);
         if (node == null || !node.isTextual() || node.asText().trim().isEmpty()) {
             throw new ValidationException(fieldName + " is required");
         }
+        return node.asText().trim();
     }
 
     private void validateStringArray(JsonNode config, String fieldName) {
@@ -79,31 +110,68 @@ public class McpSettingsValidator {
                 throw new ValidationException(fieldName + " entries must be strings");
             }
         });
-        if ("env_vars".equals(fieldName)) {
-            node.forEach(item -> validateEnvName(item, fieldName, true));
-        }
     }
 
-    private void validateStringObject(JsonNode config, String fieldName) {
-        JsonNode node = config.get(fieldName);
-        if (node == null || node.isNull()) {
+    private void validateEnvironment(JsonNode environment) {
+        if (environment == null || environment.isNull()) {
             return;
         }
-        if (!node.isObject()) {
-            throw new ValidationException(fieldName + " must be an object");
+        if (!environment.isArray()) {
+            throw new ValidationException("environment must be an array");
         }
-        node.fields().forEachRemaining(entry -> {
-            if (!entry.getValue().isTextual()) {
-                throw new ValidationException(fieldName + " values must be strings");
+        environment.forEach(entry -> {
+            if (!entry.isObject()) {
+                throw new ValidationException("environment entries must be objects");
             }
+            validateEnvName(entry.get("name"), "environment.name", true);
+            validateValue(entry.get("value"), "environment.value", true);
         });
     }
 
-    private void validateEnvHeaders(JsonNode node) {
-        if (node == null || node.isNull()) {
+    private void validateHeaders(JsonNode headers) {
+        if (headers == null || headers.isNull()) {
             return;
         }
-        node.fields().forEachRemaining(entry -> validateEnvName(entry.getValue(), "env_headers." + entry.getKey(), true));
+        if (!headers.isArray()) {
+            throw new ValidationException("headers must be an array");
+        }
+        headers.forEach(entry -> {
+            if (!entry.isObject()) {
+                throw new ValidationException("headers entries must be objects");
+            }
+            requireText(entry, "name");
+            validateValue(entry.get("value"), "headers.value", true);
+        });
+    }
+
+    private void validateValue(JsonNode value, String fieldName, boolean required) {
+        if (value == null || value.isNull()) {
+            if (required) {
+                throw new ValidationException(fieldName + " is required");
+            }
+            return;
+        }
+        if (!value.isObject()) {
+            throw new ValidationException(fieldName + " must be an object");
+        }
+        validateFields(value, VALUE_FIELDS);
+        JsonNode kindNode = value.get("kind");
+        if (kindNode == null || !kindNode.isTextual() || kindNode.asText().trim().isEmpty()) {
+            throw new ValidationException(fieldName + ".kind is required");
+        }
+        String kind = kindNode.asText().trim().toUpperCase();
+        if ("PLAIN".equals(kind)) {
+            requireText(value, "value");
+            return;
+        }
+        if (!"SECRET".equals(kind)) {
+            throw new ValidationException(fieldName + ".kind must be PLAIN or SECRET");
+        }
+        boolean hasInlineValue = value.hasNonNull("value") && value.get("value").isTextual() && !value.get("value").asText().isBlank();
+        boolean hasSecretId = value.hasNonNull("secret_id") && value.get("secret_id").isTextual() && !value.get("secret_id").asText().isBlank();
+        if (!hasInlineValue && !hasSecretId) {
+            throw new ValidationException(fieldName + " secret value is required");
+        }
     }
 
     private void validateEnvName(JsonNode node, String fieldName, boolean required) {

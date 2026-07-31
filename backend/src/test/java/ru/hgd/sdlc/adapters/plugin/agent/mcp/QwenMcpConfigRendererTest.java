@@ -26,22 +26,38 @@ class QwenMcpConfigRendererTest {
                         McpTransport.HTTP,
                         objectMapper.readTree("""
                                 {
-                                  "url": "https://mcp.example.com",
-                                  "bearer_token_env_var": "MCP_TOKEN",
-                                  "static_headers": { "X-Mode": "readonly" },
-                                  "env_headers": { "X-Api-Key": "MCP_API_KEY" }
+                                  "server_name": "docs",
+                                  "connection": {
+                                    "type": "REMOTE_ENDPOINT",
+                                    "url": "https://mcp.example.com",
+                                    "auth": {
+                                      "type": "BEARER",
+                                      "token": { "kind": "SECRET", "secret_id": "00000000-0000-0000-0000-000000000001" }
+                                    }
+                                  },
+                                  "headers": [
+                                    { "name": "X-Mode", "value": { "kind": "PLAIN", "value": "readonly" } },
+                                    { "name": "X-Api-Key", "value": { "kind": "SECRET", "secret_id": "00000000-0000-0000-0000-000000000002" } }
+                                  ]
                                 }
                                 """),
-                        List.of("MCP_TOKEN", "MCP_API_KEY")
+                        List.of(
+                                "MCP_SECRET_00000000000000000000000000000001",
+                                "MCP_SECRET_00000000000000000000000000000002"
+                        )
                 )),
                 List.of("docs")
         ));
 
         String json = rendered.filesToWrite().get(Path.of(".qwen/settings.json"));
         Assertions.assertTrue(json.contains("\"httpUrl\":\"https://mcp.example.com\""));
-        Assertions.assertTrue(json.contains("\"Authorization\":\"Bearer ${MCP_TOKEN}\""));
+        Assertions.assertTrue(json.contains(
+                "\"Authorization\":\"Bearer ${MCP_SECRET_00000000000000000000000000000001}\""
+        ));
         Assertions.assertTrue(json.contains("\"X-Mode\":\"readonly\""));
-        Assertions.assertTrue(json.contains("\"X-Api-Key\":\"${MCP_API_KEY}\""));
+        Assertions.assertTrue(json.contains(
+                "\"X-Api-Key\":\"${MCP_SECRET_00000000000000000000000000000002}\""
+        ));
         Assertions.assertFalse(json.contains("\"command\":\"\""));
     }
 }

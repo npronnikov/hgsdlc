@@ -5,6 +5,8 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.adapters.plugin.agent.mcp.CodexMcpConfigRenderer;
 import ru.hgd.sdlc.adapters.plugin.agent.mcp.QwenMcpConfigRenderer;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -17,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 class McpWorkspaceMaterializerTest {
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
@@ -32,12 +35,12 @@ class McpWorkspaceMaterializerTest {
                 Map.of(
                         "github", new McpRunSnapshot.Setting(
                                 McpTransport.STDIO,
-                                objectMapper.readTree("{\"command\":\"npx\"}"),
+                                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}"),
                                 List.of()
                         ),
                         "docs", new McpRunSnapshot.Setting(
                                 McpTransport.STDIO,
-                                objectMapper.readTree("{\"command\":\"docs-mcp\"}"),
+                                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"docs-mcp\"}}"),
                                 List.of()
                         )
                 ),
@@ -80,7 +83,7 @@ class McpWorkspaceMaterializerTest {
                 Instant.parse("2026-07-21T00:00:00Z"),
                 Map.of("meta-skill-qwen-coder", new McpRunSnapshot.Setting(
                         McpTransport.STDIO,
-                        objectMapper.readTree("{\"command\":\"npx\",\"args\":[\"-y\",\"github:Pkadelante/meta_skill_qwen_coder\"]}"),
+                        objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\",\"args\":[\"-y\",\"github:Pkadelante/meta_skill_qwen_coder\"]}}"),
                         List.of()
                 )),
                 Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(
@@ -129,19 +132,37 @@ class McpWorkspaceMaterializerTest {
                 Instant.parse("2026-07-21T00:00:00Z"),
                 Map.of("github", new McpRunSnapshot.Setting(
                         McpTransport.STDIO,
-                        objectMapper.readTree("{\"command\":\"npx\",\"env_vars\":[\"GITHUB_TOKEN\"]}"),
+                        objectMapper.readTree("""
+                                {
+                                  "connection": {
+                                    "type": "LOCAL_COMMAND",
+                                    "command": "npx"
+                                  },
+                                  "environment": [
+                                    {
+                                      "name": "GITHUB_TOKEN",
+                                      "value": {
+                                        "kind": "SECRET",
+                                        "secret_id": "00000000-0000-0000-0000-000000000001"
+                                      }
+                                    }
+                                  ]
+                                }
+                                """),
                         List.of("GITHUB_TOKEN")
                 )),
                 Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(List.of("github"), List.of("github"), List.of())),
                 List.of()
         );
         RunEntity run = RunEntity.builder()
-                .environmentJson("{\"GITHUB_TOKEN\":\"secret\"}")
                 .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
                 .build();
         McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
                 objectMapper,
-                List.of(new QwenMcpConfigRenderer())
+                List.of(new QwenMcpConfigRenderer()),
+                secretId -> "00000000-0000-0000-0000-000000000001".equals(secretId.toString())
+                        ? java.util.Optional.of("secret")
+                        : java.util.Optional.empty()
         );
 
         RenderedMcpConfig rendered = materializer.materialize(
@@ -156,6 +177,112 @@ class McpWorkspaceMaterializerTest {
         Assertions.assertFalse(rendered.fingerprint().isBlank());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "",
+            "not-a-uuid",
+            "00000000-0000-0000-0000-000000000099"
+    })
+    void unavailableSnapshotSecretFailsBeforeConfigIsWritten(String secretId) throws Exception {
+        String idField = secretId.isBlank() ? "" : ", \"secret_id\": \"" + secretId + "\"";
+        McpRunSnapshot snapshot = new McpRunSnapshot(
+                1,
+                Instant.parse("2026-07-21T00:00:00Z"),
+                Map.of("foo-bar", new McpRunSnapshot.Setting(
+                        McpTransport.HTTP,
+                        objectMapper.readTree("""
+                                {
+                                  "server_name": "foo-bar",
+                                  "connection": {
+                                    "type": "REMOTE_ENDPOINT",
+                                    "url": "https://mcp.example.com",
+                                    "auth": {
+                                      "type": "BEARER",
+                                      "token": { "kind": "SECRET" %s }
+                                    }
+                                  }
+                                }
+                                """.formatted(idField)),
+                        List.of()
+                )),
+                Map.of("ai", new McpRunSnapshot.NodeBinding(
+                        List.of("foo-bar"),
+                        List.of("foo-bar"),
+                        List.of()
+                )),
+                List.of()
+        );
+        RunEntity run = RunEntity.builder()
+                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
+                .build();
+        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
+                objectMapper,
+                List.of(new QwenMcpConfigRenderer()),
+                ignored -> Optional.empty()
+        );
+
+        ru.hgd.sdlc.domain.shared.ValidationException ex = Assertions.assertThrows(
+                ru.hgd.sdlc.domain.shared.ValidationException.class,
+                () -> materializer.materialize(
+                        run,
+                        FlowModel.builder().codingAgent("qwen").build(),
+                        NodeModel.builder().id("ai").type("ai").build(),
+                        tempDir,
+                        tempDir
+                )
+        );
+
+        Assertions.assertTrue(ex.getMessage().contains("foo-bar"));
+        Assertions.assertTrue(ex.getMessage().contains("auth:bearer"));
+        Assertions.assertFalse(Files.exists(tempDir.resolve(".qwen/settings.json")));
+    }
+
+    @Test
+    void normalizedServerNameCollisionKeepsHttpSecretsIsolated() throws Exception {
+        McpRunSnapshot snapshot = new McpRunSnapshot(
+                1,
+                Instant.parse("2026-07-21T00:00:00Z"),
+                Map.of(
+                        "foo-bar", httpBearerSetting("foo-bar", "00000000-0000-0000-0000-000000000001"),
+                        "foo_bar", httpBearerSetting("foo_bar", "00000000-0000-0000-0000-000000000002")
+                ),
+                Map.of("ai", new McpRunSnapshot.NodeBinding(
+                        List.of("foo-bar", "foo_bar"),
+                        List.of("foo-bar", "foo_bar"),
+                        List.of()
+                )),
+                List.of()
+        );
+        RunEntity run = RunEntity.builder()
+                .mcpSnapshotJson(objectMapper.writeValueAsString(snapshot))
+                .build();
+        McpWorkspaceMaterializer materializer = new McpWorkspaceMaterializer(
+                objectMapper,
+                List.of(new QwenMcpConfigRenderer()),
+                secretId -> Optional.of(switch (secretId.toString()) {
+                    case "00000000-0000-0000-0000-000000000001" -> "first-secret";
+                    case "00000000-0000-0000-0000-000000000002" -> "second-secret";
+                    default -> throw new AssertionError("Unexpected secret id: " + secretId);
+                })
+        );
+
+        RenderedMcpConfig rendered = materializer.materialize(
+                run,
+                FlowModel.builder().codingAgent("qwen").build(),
+                NodeModel.builder().id("ai").type("ai").build(),
+                tempDir,
+                tempDir
+        );
+
+        Assertions.assertEquals(Map.of(
+                "MCP_SECRET_00000000000000000000000000000001", "first-secret",
+                "MCP_SECRET_00000000000000000000000000000002", "second-secret"
+        ), rendered.environment());
+        String settingsJson = Files.readString(tempDir.resolve(".qwen/settings.json"));
+        Assertions.assertTrue(settingsJson.contains("${MCP_SECRET_00000000000000000000000000000001}"));
+        Assertions.assertTrue(settingsJson.contains("${MCP_SECRET_00000000000000000000000000000002}"));
+    }
+
     @Test
     void materializesCodexConfigIntoAgentWorkingRoot() throws Exception {
         Path runWorkspaceRoot = tempDir.resolve("run");
@@ -166,7 +293,7 @@ class McpWorkspaceMaterializerTest {
                 Instant.parse("2026-07-21T00:00:00Z"),
                 Map.of("github", new McpRunSnapshot.Setting(
                         McpTransport.STDIO,
-                        objectMapper.readTree("{\"command\":\"npx\",\"args\":[\"-y\",\"@modelcontextprotocol/server-github\"]}"),
+                        objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\",\"args\":[\"-y\",\"@modelcontextprotocol/server-github\"]}}"),
                         List.of()
                 )),
                 Map.of("ai-with-mcp", new McpRunSnapshot.NodeBinding(
@@ -197,5 +324,25 @@ class McpWorkspaceMaterializerTest {
         Assertions.assertFalse(Files.exists(projectRoot.resolve(".codex-home/config.toml")));
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".codex/config.toml")));
         Assertions.assertTrue(rendered.additionalCliArgs().isEmpty());
+    }
+
+    private McpRunSnapshot.Setting httpBearerSetting(String serverName, String secretId) throws Exception {
+        return new McpRunSnapshot.Setting(
+                McpTransport.HTTP,
+                objectMapper.readTree("""
+                        {
+                          "server_name": "%s",
+                          "connection": {
+                            "type": "REMOTE_ENDPOINT",
+                            "url": "https://mcp.example.com/%s",
+                            "auth": {
+                              "type": "BEARER",
+                              "token": { "kind": "SECRET", "secret_id": "%s" }
+                            }
+                          }
+                        }
+                        """.formatted(serverName, serverName, secretId)),
+                List.of()
+        );
     }
 }

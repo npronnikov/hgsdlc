@@ -428,6 +428,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
       retryPolicy: null,
       skillRefs: [],
       subagentRefs: [],
+      mcpRefs: [],
       allowedRoles: [],
       responseSchema: '',
       producedArtifacts: [],

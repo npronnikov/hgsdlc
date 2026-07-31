@@ -105,3 +105,30 @@ describe('flowValidator cyclic on_success max_loop_count', () => {
     ).toBe(false);
   });
 });
+
+describe('flowValidator mcp refs', () => {
+  it('allows mcp_refs only for AI nodes', () => {
+    const errors = validateFlow(
+      [
+        {
+          id: 'prepare-context',
+          position: { x: 0, y: 0 },
+          data: {
+            type: 'command' as never,
+            mcpRefs: ['github'],
+            onSuccess: 'end',
+            executionContext: [],
+            expectedMutations: [],
+            producedArtifacts: [],
+          },
+        } as FlowGraphNode,
+        terminalNode(),
+      ],
+      baseMeta({ startNodeId: 'prepare-context', failureNodeId: 'end' }),
+      [],
+      [],
+    );
+
+    expect(errors).toContain('mcp_refs are allowed only for AI nodes: prepare-context');
+  });
+});

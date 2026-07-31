@@ -6,12 +6,20 @@ export {
   OUTBOUND_EVENT_OPTIONS,
   HTTP_METHOD_OPTIONS,
   MCP_CANONICAL_NAME_RULES,
-  MCP_TRANSPORT_OPTIONS,
   defaultAgentLaunchCommand,
   defaultAgentSettingsJsonTemplate,
-  defaultMcpConfigTemplate,
-  formatMcpConfigJson,
   defaultSettingsFormValues,
   runtimeDataToFormValues,
   type SettingsSectionMeta,
 } from './settingsDefaults';
+export {
+  DEFAULT_MCP_FORM_VALUES,
+  MCP_SECRET_MASK,
+  buildMcpConfigFromForm,
+  mcpConfigToFormValues,
+  formatMcpConfigJson,
+  type McpConfig,
+  type McpConnectionConfig,
+  type McpNamedValueConfig,
+  type McpValueConfig,
+} from './mcpConfigBuilder';

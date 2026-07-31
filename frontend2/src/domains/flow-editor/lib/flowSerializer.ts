@@ -298,6 +298,7 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
     customHandlers,
     skillRefs: (node.skill_refs ?? node.skillRefs ?? []) as string[],
     subagentRefs: (node.subagent_refs ?? node.subagentRefs ?? []) as string[],
+    mcpRefs: (node.mcp_refs ?? node.mcpRefs ?? []) as string[],
     allowedRoles: (node.allowed_roles ?? node.allowedRoles ?? []) as string[],
     responseSchema: node.response_schema ? JSON.stringify(node.response_schema, null, 2) : '',
     producedArtifacts,

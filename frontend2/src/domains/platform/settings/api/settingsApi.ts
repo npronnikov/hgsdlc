@@ -23,6 +23,8 @@ import type {
   AcpStatus,
   McpServer,
   McpServerPayload,
+  McpServerPreview,
+  McpServerPreviewPayload,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -251,6 +253,14 @@ export async function listMcpServers(): Promise<McpServer[]> {
 /** POST /settings/mcp-servers. */
 export function createMcpServer(payload: McpServerPayload): Promise<McpServer> {
   return apiRequest<McpServer>('/settings/mcp-servers', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** POST /settings/mcp-servers/render-preview. */
+export function renderMcpServerPreview(payload: McpServerPreviewPayload): Promise<McpServerPreview> {
+  return apiRequest<McpServerPreview>('/settings/mcp-servers/render-preview', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

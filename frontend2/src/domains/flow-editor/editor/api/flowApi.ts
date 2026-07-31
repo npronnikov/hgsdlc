@@ -1,10 +1,10 @@
 /**
- * API-слой editor'а flow: loadFlow, query* (skills/subagents/versions), saveFlow
+ * API-слой editor'а flow: loadFlow, query* (skills/subagents/MCP/versions), saveFlow
  * (POST-мутация с idempotency), publishFlow, fetchVersions, createFlowDraft,
  * deleteDraft. В UI/hooks — НЕТ apiRequest (только отсюда).
  *
  * Порт сетевых вызовов из useFlowEditor.js (loadFlow/loadSkillsCatalog/
- * loadSubagentsCatalog/loadFlowVersions/handleVersionSelect/saveFlow/
+ * loadSubagentsCatalog/loadMcpServersCatalog/loadFlowVersions/handleVersionSelect/saveFlow/
  * deleteCurrentDraft) с централизацией idempotency-заголовка через shared.
  */
 
@@ -128,6 +128,27 @@ export async function querySubagents(): Promise<CatalogItem[]> {
     version: String(subagent.version ?? ''),
     canonical: String(subagent.canonical_name ?? ''),
   }));
+}
+
+/** Query-список MCP servers (GET /settings/mcp-servers). */
+export async function queryMcpServers(): Promise<CatalogItem[]> {
+  const data = await apiRequest<Array<Record<string, unknown>>>('/settings/mcp-servers');
+  return data.map((server) => {
+    const canonical = String(server.canonical_name ?? '');
+    const transport = String(server.transport ?? '');
+    const enabled = server.enabled !== false;
+    return {
+      key: String(server.id ?? canonical),
+      name: canonical,
+      description: String(server.description ?? ''),
+      scope: 'organization',
+      status: enabled ? 'enabled' : 'disabled',
+      version: '',
+      canonical,
+      enabled,
+      transport,
+    };
+  });
 }
 
 /** Применить draft flow как сохранение (POST /flows/:id/save с publish=false). */

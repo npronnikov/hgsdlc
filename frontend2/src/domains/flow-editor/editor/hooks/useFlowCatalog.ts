@@ -1,8 +1,9 @@
 /**
- * useFlowCatalog — срез skills/subagents каталога для NodeEditPanel.
+ * useFlowCatalog — срез skills/subagents/MCP каталога для NodeEditPanel.
  *
- * Загружает /skills и /subagents один раз и предоставляет отфильтрованные
- * опции (по coding_agent/lifecycle) и исходные каталоги (для description-сниппетов).
+ * Загружает /skills, /subagents и /settings/mcp-servers один раз и предоставляет
+ * отфильтрованные опции (по coding_agent/lifecycle) и исходные каталоги
+ * (для description-сниппетов).
  *
  * Срез из useFlowEditor.js (loadSkillsCatalog/loadSubagentsCatalog +
  * filteredSkills/filteredSubagents/skillOptions/subagentOptions).
@@ -12,7 +13,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { message } from '@shared/index';
 
-import { querySkills, querySubagents } from '../api';
+import { queryMcpServers, querySkills, querySubagents } from '../api';
 import type { CatalogItem, SelectOption } from '../../lib/types';
 
 export interface UseFlowCatalogDeps {
@@ -22,22 +23,26 @@ export interface UseFlowCatalogDeps {
 export interface UseFlowCatalogResult {
   skillsCatalog: CatalogItem[];
   subagentsCatalog: CatalogItem[];
+  mcpServersCatalog: CatalogItem[];
   skillOptions: SelectOption[];
   subagentOptions: SelectOption[];
+  mcpServerOptions: SelectOption[];
   reload: () => void;
 }
 
 export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCatalogResult {
   const [skillsCatalog, setSkillsCatalog] = useState<CatalogItem[]>([]);
   const [subagentsCatalog, setSubagentsCatalog] = useState<CatalogItem[]>([]);
+  const [mcpServersCatalog, setMcpServersCatalog] = useState<CatalogItem[]>([]);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([querySkills(), querySubagents()])
-      .then(([skills, subagents]) => {
+    Promise.all([querySkills(), querySubagents(), queryMcpServers()])
+      .then(([skills, subagents, mcpServers]) => {
         if (cancelled) return;
         setSkillsCatalog(skills);
         setSubagentsCatalog(subagents);
+        setMcpServersCatalog(mcpServers);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -72,11 +77,20 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
     }));
   }, [subagentsCatalog, codingAgent]);
 
+  const mcpServerOptions = useMemo<SelectOption[]>(() => (
+    mcpServersCatalog.map((server) => ({
+      value: server.canonical,
+      label: `${server.canonical}${server.transport ? ` · ${server.transport}` : ''}`,
+      disabled: server.enabled === false,
+    }))
+  ), [mcpServersCatalog]);
+
   const reload = (): void => {
-    Promise.all([querySkills(), querySubagents()])
-      .then(([skills, subagents]) => {
+    Promise.all([querySkills(), querySubagents(), queryMcpServers()])
+      .then(([skills, subagents, mcpServers]) => {
         setSkillsCatalog(skills);
         setSubagentsCatalog(subagents);
+        setMcpServersCatalog(mcpServers);
       })
       .catch((err: unknown) => {
         message.errorFrom(err, 'Failed to load catalog');
@@ -86,8 +100,10 @@ export function useFlowCatalog({ codingAgent }: UseFlowCatalogDeps): UseFlowCata
   return {
     skillsCatalog,
     subagentsCatalog,
+    mcpServersCatalog,
     skillOptions,
     subagentOptions,
+    mcpServerOptions,
     reload,
   };
 }

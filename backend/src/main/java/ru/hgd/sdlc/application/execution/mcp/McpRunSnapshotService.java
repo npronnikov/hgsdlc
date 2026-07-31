@@ -14,7 +14,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 @Service
 public class McpRunSnapshotService {
@@ -38,7 +37,6 @@ public class McpRunSnapshotService {
         Map<String, McpRunSnapshot.Setting> settings = new LinkedHashMap<>();
         Map<String, McpRunSnapshot.NodeBinding> nodeBindings = new LinkedHashMap<>();
         List<McpRunWarning> warnings = new ArrayList<>();
-        Set<String> environmentNames = launchEnvironment == null ? Set.of() : launchEnvironment.keySet();
 
         for (NodeModel node : flowModel == null || flowModel.getNodes() == null ? List.<NodeModel>of() : flowModel.getNodes()) {
             if (!NodeKind.AI.equals(normalizeKind(node))) {
@@ -53,20 +51,6 @@ public class McpRunSnapshotService {
                 if (setting == null) {
                     String code = registry.disabledContains(normalizedRef) ? "MCP_REF_DISABLED" : "MCP_REF_NOT_FOUND";
                     warnings.add(warning(node.getId(), normalizedRef, code));
-                    skipped.add(normalizedRef);
-                    continue;
-                }
-                List<String> missingEnv = setting.requiredEnv().stream()
-                        .filter(name -> !environmentNames.contains(name))
-                        .toList();
-                if (!missingEnv.isEmpty()) {
-                    warnings.add(new McpRunWarning(
-                            node.getId(),
-                            normalizedRef,
-                            "MCP_REQUIRED_ENV_MISSING",
-                            "MCP ref '" + normalizedRef + "' skipped because required environment variables are missing: "
-                                    + String.join(", ", missingEnv)
-                    ));
                     skipped.add(normalizedRef);
                     continue;
                 }

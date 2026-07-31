@@ -32,10 +32,36 @@ class GigacodeMcpConfigRendererTest {
         Assertions.assertTrue(root.path("mcpServers").has("github"));
     }
 
+    @Test
+    void gigacodeSettingsIncludesCustomConnectionFields() throws Exception {
+        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+                "gigacode",
+                Path.of("/tmp/project"),
+                Path.of("/tmp/project"),
+                Map.of("github", new McpRunSnapshot.Setting(
+                        McpTransport.STDIO,
+                        objectMapper.readTree("""
+                                {
+                                  "connection": {
+                                    "type": "LOCAL_COMMAND",
+                                    "command": "npx",
+                                    "timeout": "30"
+                                  }
+                                }
+                                """),
+                        List.of()
+                )),
+                List.of("github")
+        ));
+
+        JsonNode root = objectMapper.readTree(rendered.filesToWrite().get(Path.of(".gigacode/settings.json")));
+        Assertions.assertEquals("30", root.path("mcpServers").path("github").path("timeout").asText());
+    }
+
     private McpRunSnapshot.Setting setting() throws Exception {
         return new McpRunSnapshot.Setting(
                 McpTransport.STDIO,
-                objectMapper.readTree("{\"command\":\"npx\"}"),
+                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}"),
                 List.of()
         );
     }

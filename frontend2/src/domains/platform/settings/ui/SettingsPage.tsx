@@ -261,7 +261,7 @@ export function SettingsPage(): JSX.Element {
           )}
 
           {!isFormSection && !loading && activeSection === 'MCP Servers' && (
-            <McpServersSection readOnly={isReadOnlyMcpSettings} monacoTheme={monacoTheme} />
+            <McpServersSection readOnly={isReadOnlyMcpSettings} />
           )}
 
           {!isFormSection &&
