@@ -14,9 +14,8 @@ export const DEFAULT_MCP_FORM_VALUES: McpServerFormValues = {
   canonical_name: '',
   description: '',
   connection_type: 'LOCAL_COMMAND',
-  command: 'npx',
-  arguments: [{ value: '-y' }, { value: '@modelcontextprotocol/server-github' }],
-  cwd: '${PROJECT_ROOT}',
+  command: '',
+  arguments: [],
   url: 'https://mcp.example.com',
   auth_type: 'NONE',
   auth_token: '',
@@ -40,7 +39,6 @@ export interface McpConnectionConfig {
   type: McpConnectionType;
   command?: string;
   args?: string[];
-  cwd?: string;
   url?: string;
   auth?: {
     type: McpAuthType;
@@ -72,7 +70,6 @@ export function buildMcpConfigFromForm(values: Partial<McpServerFormValues> = {}
     ? values.arguments.map((item) => item?.value).filter(isNonEmptyString)
     : [];
   if (args.length > 0) config.connection.args = args;
-  if (values.cwd) config.connection.cwd = values.cwd;
   appendCustomConnectionFields(config.connection, values.custom_fields || []);
   const environment = buildMcpNamedValues(values.environment || []);
   if (environment.length > 0) config.environment = environment;
@@ -92,9 +89,8 @@ export function mcpConfigToFormValues(server: Pick<McpServer, 'canonical_name' |
     canonical_name: textValue((server as McpServer | null)?.canonical_name) || '',
     description: textValue((server as McpServer | null)?.description) || '',
     connection_type: connectionType,
-    command: textValue(connection.command) || DEFAULT_MCP_FORM_VALUES.command,
+    command: textValue(connection.command),
     arguments: arrayValue(connection.args).map((value) => ({ value: textValue(value) })).filter((item) => item.value),
-    cwd: textValue(connection.cwd) || DEFAULT_MCP_FORM_VALUES.cwd,
     url: textValue(connection.url) || DEFAULT_MCP_FORM_VALUES.url,
     auth_type: normalizeAuthType(textValue(auth.type) || 'NONE'),
     auth_token: textValue(token.secret_id) ? MCP_SECRET_MASK : textValue(token.value) || '',
@@ -159,7 +155,7 @@ function namedValueToForm(entryValue: unknown): McpNamedValueFormEntry {
 }
 
 function connectionCustomFieldsToForm(connection: Record<string, unknown>): McpCustomFieldFormEntry[] {
-  const standard = new Set(['type', 'command', 'args', 'cwd', 'url', 'auth']);
+  const standard = new Set(['type', 'command', 'args', 'url', 'auth']);
   return Object.entries(connection)
     .filter(([key]) => !standard.has(key))
     .map(([name, value]) => ({ name, value: value == null ? '' : String(value) }));

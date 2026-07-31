@@ -14,12 +14,11 @@ describe('buildMcpConfigFromForm', () => {
       connection_type: 'LOCAL_COMMAND',
       command: 'npx',
       arguments: [{ value: '-y' }, { value: '@modelcontextprotocol/server-github' }],
-      cwd: '${PROJECT_ROOT}',
       environment: [
         { name: 'GITHUB_TOKEN', kind: 'SECRET', value: 'ghp_secret' },
         { name: 'LOG_LEVEL', kind: 'PLAIN', value: 'info' },
       ],
-      custom_fields: [{ name: 'timeout', value: '30' }],
+      custom_fields: [{ name: 'cwd', value: '${PROJECT_ROOT}' }, { name: 'timeout', value: '30' }],
     });
 
     expect(config).toEqual({
@@ -105,6 +104,7 @@ describe('mcpConfigToFormValues', () => {
       connection_type: 'LOCAL_COMMAND',
       command: 'npx',
       arguments: [{ value: '-y' }, { value: '@modelcontextprotocol/server-github' }],
+      custom_fields: [{ name: 'cwd', value: '${PROJECT_ROOT}' }],
       environment: [
         {
           name: 'GITHUB_TOKEN',

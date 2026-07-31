@@ -231,7 +231,6 @@ export interface McpServerFormValues {
   connection_type: McpConnectionType;
   command: string;
   arguments: McpArgumentFormEntry[];
-  cwd: string;
   url: string;
   auth_type: McpAuthType;
   auth_token: string;

@@ -121,8 +121,28 @@ describe('McpServersSection', () => {
     expect(within(dialog).getByText('Arguments')).toBeInTheDocument();
     expect(within(dialog).getByText('Environment')).toBeInTheDocument();
     expect(within(dialog).getByText('Custom fields')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Command')).toHaveValue('');
+    expect(within(dialog).queryByLabelText('Working directory')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-arguments-section')).queryByDisplayValue('-y')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-arguments-section')).queryByDisplayValue('@modelcontextprotocol/server-github')).not.toBeInTheDocument();
     expect(within(dialog).queryByLabelText('monaco-editor')).not.toBeInTheDocument();
     expect(within(dialog).queryByText('Enabled')).not.toBeInTheDocument();
+  });
+
+  it('adds arguments, environment, and custom fields without placeholders', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Add MCP server' }));
+    await user.click(screen.getByRole('button', { name: /Add argument/ }));
+    await user.click(screen.getByRole('button', { name: /Add env/ }));
+    await user.click(screen.getByRole('button', { name: /Add field/ }));
+
+    expect(within(screen.getByTestId('mcp-arguments-section')).queryByPlaceholderText('-y')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-environment-section')).queryByPlaceholderText('GITHUB_TOKEN')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-environment-section')).queryByPlaceholderText('Value')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-custom-fields-section')).queryByPlaceholderText('timeout')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-custom-fields-section')).queryByPlaceholderText('Value')).not.toBeInTheDocument();
   });
 
   it('shows line numbers in the editable generated JSON preview', async () => {
@@ -223,9 +243,11 @@ describe('McpServersSection', () => {
     }) } });
 
     expect(screen.getByLabelText('Command')).toHaveValue('uvx');
-    expect(screen.getByLabelText('Working directory')).toHaveValue('${PROJECT_ROOT}/tools');
+    expect(screen.queryByLabelText('Working directory')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('mcp-arguments-section')).getByDisplayValue('mcp-server')).toBeInTheDocument();
     expect(within(screen.getByTestId('mcp-environment-section')).getByDisplayValue('API_TOKEN')).toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-custom-fields-section')).getByDisplayValue('cwd')).toBeInTheDocument();
+    expect(within(screen.getByTestId('mcp-custom-fields-section')).getByDisplayValue('${PROJECT_ROOT}/tools')).toBeInTheDocument();
     expect(within(screen.getByTestId('mcp-custom-fields-section')).getByDisplayValue('timeout')).toBeInTheDocument();
   });
 

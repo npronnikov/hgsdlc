@@ -296,20 +296,11 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
               </Form.Item>
               {connectionType === 'LOCAL_COMMAND' && (
                 <>
-                  <Row gutter={16}>
-                    <Col xs={24} md={12}>
-                      <Form.Item label="Command" name="command" rules={[{ required: true, message: 'Enter command' }]}>
-                        <Input placeholder="npx" />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} md={12}>
-                      <Form.Item label="Working directory" name="cwd">
-                        <Input placeholder="${PROJECT_ROOT}" />
-                      </Form.Item>
-                    </Col>
-                  </Row>
+                  <Form.Item label="Command" name="command" rules={[{ required: true, message: 'Enter command' }]}>
+                    <Input placeholder="npx" />
+                  </Form.Item>
                   <McpArgumentsEditor />
-                  <McpNamedValuesEditor title="Environment" name="environment" valueLabel="Value" addLabel="Add env" testId="mcp-environment-section" />
+                  <McpNamedValuesEditor title="Environment" name="environment" addLabel="Add env" testId="mcp-environment-section" />
                   <McpCustomFieldsEditor />
                 </>
               )}
@@ -331,7 +322,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
                       <Input.Password placeholder={form.getFieldValue('auth_secret_id') ? 'Configured' : 'Token value'} visibilityToggle={false} />
                     </Form.Item>
                   )}
-                  <McpNamedValuesEditor title="Headers" name="headers" valueLabel="Header value" addLabel="Add header" testId="mcp-headers-section" />
+                  <McpNamedValuesEditor title="Headers" name="headers" addLabel="Add header" testId="mcp-headers-section" />
                   <McpCustomFieldsEditor />
                 </>
               )}
@@ -420,7 +411,7 @@ function McpArgumentsEditor(): JSX.Element {
             <div key={key} className="mcp-inline-row mcp-inline-row--single">
               <div className="mcp-inline-cell">
                 <Form.Item {...restField} name={[fieldName, 'value']} noStyle>
-                  <Input placeholder="-y" />
+                  <Input />
                 </Form.Item>
               </div>
               <Button className="mcp-inline-row-remove" aria-label="Remove argument" icon={<DeleteOutlined />} size="small" danger onClick={() => remove(fieldName)} />
@@ -478,7 +469,6 @@ function McpCustomFieldsEditor(): JSX.Element {
     <McpNamedValuesEditor
       title="Custom fields"
       name="custom_fields"
-      valueLabel="Value"
       addLabel="Add field"
       testId="mcp-custom-fields-section"
       plainOnly
@@ -489,14 +479,12 @@ function McpCustomFieldsEditor(): JSX.Element {
 function McpNamedValuesEditor({
   title,
   name,
-  valueLabel,
   addLabel,
   testId,
   plainOnly = false,
 }: {
   title: string;
   name: 'environment' | 'headers' | 'custom_fields';
-  valueLabel: string;
   addLabel: string;
   testId: string;
   plainOnly?: boolean;
@@ -515,7 +503,7 @@ function McpNamedValuesEditor({
             <div key={key} className={`mcp-inline-row ${plainOnly ? 'mcp-inline-row--custom' : 'mcp-inline-row--named'}`}>
               <div className="mcp-inline-cell mcp-inline-cell-name">
                 <Form.Item {...restField} name={[fieldName, 'name']} rules={[{ required: true, message: 'Name required' }]} noStyle>
-                  <Input placeholder={name === 'headers' ? 'X-Api-Key' : name === 'custom_fields' ? 'timeout' : 'GITHUB_TOKEN'} />
+                  <Input />
                 </Form.Item>
               </div>
               {!plainOnly && (
@@ -537,8 +525,8 @@ function McpNamedValuesEditor({
                     return (
                       <Form.Item {...restField} name={[fieldName, 'value']} noStyle>
                         {kind === 'SECRET'
-                          ? <Input.Password placeholder="Secret value" visibilityToggle={false} />
-                          : <Input placeholder={valueLabel} />}
+                          ? <Input.Password visibilityToggle={false} />
+                          : <Input />}
                       </Form.Item>
                     );
                   }}
