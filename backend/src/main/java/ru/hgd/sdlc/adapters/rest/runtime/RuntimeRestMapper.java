@@ -73,6 +73,7 @@ public class RuntimeRestMapper {
             UUID teamId,
             String teamName,
             List<RunRepositoryEntity> repositories,
+            List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata
     ) {
         return RuntimeController.RunResponse.from(
@@ -84,6 +85,7 @@ public class RuntimeRestMapper {
                 teamName,
                 runRepositories(repositories),
                 mcpWarnings(run.getMcpSnapshotJson()),
+                retryableNodeErrorCodes,
                 includeAcpProcessMetadata
         );
     }
@@ -94,6 +96,7 @@ public class RuntimeRestMapper {
             UUID teamId,
             String teamName,
             List<RunRepositoryEntity> repositories,
+            List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata
     ) {
         return RuntimeController.RunResponse.from(
@@ -105,6 +108,7 @@ public class RuntimeRestMapper {
                 teamName,
                 runRepositories(repositories),
                 mcpWarnings(run.getMcpSnapshotJson()),
+                retryableNodeErrorCodes,
                 includeAcpProcessMetadata
         );
     }

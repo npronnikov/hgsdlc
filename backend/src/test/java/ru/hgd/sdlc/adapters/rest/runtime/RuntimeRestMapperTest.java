@@ -60,6 +60,7 @@ class RuntimeRestMapperTest {
                 null,
                 null,
                 List.of(),
+                List.of(),
                 false
         );
 
@@ -79,6 +80,7 @@ class RuntimeRestMapperTest {
                 null,
                 null,
                 null,
+                List.of(),
                 List.of(),
                 true
         );
@@ -113,13 +115,29 @@ class RuntimeRestMapperTest {
                 {"warnings":[{"node_id":"implement","mcp_ref":"github","code":"MCP_REF_DISABLED","message":"disabled"}]}
                 """);
 
-        RuntimeController.RunResponse response = mapper.toRunResponse(run, null, null, null, List.of(), false);
+        RuntimeController.RunResponse response = mapper.toRunResponse(run, null, null, null, List.of(), List.of(), false);
 
         Assertions.assertEquals("MCP_REF_DISABLED", ((List<?>) response.mcpWarnings()).stream()
                 .map(item -> (Map<?, ?>) item)
                 .findFirst()
                 .orElseThrow()
                 .get("code"));
+    }
+
+    @Test
+    void runResponseIncludesRetryableNodeErrorCodes() {
+        RuntimeController.RunResponse response = mapper.toRunResponse(
+                baseRun(),
+                null,
+                null,
+                null,
+                List.of(),
+                List.of("ACP_TIMEOUT", "AGENT_EXECUTION_FAILED"),
+                false
+        );
+
+
+        Assertions.assertEquals(List.of("ACP_TIMEOUT", "AGENT_EXECUTION_FAILED"), response.retryableNodeErrorCodes());
     }
 
     private RunEntity runWithAcpProcessMetadata() {

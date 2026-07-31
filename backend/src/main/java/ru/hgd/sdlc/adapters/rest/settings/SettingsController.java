@@ -396,6 +396,7 @@ public class SettingsController {
             @JsonProperty("local_git_username") String localGitUsername,
             @JsonProperty("local_git_email") String localGitEmail,
             @JsonProperty("scm_providers") List<ScmProviderOptionResponse> scmProviders,
+            @JsonProperty("retryable_node_error_codes") List<String> retryableNodeErrorCodes,
             @JsonProperty("updated_at") Instant updatedAt,
             @JsonProperty("updated_by") String updatedBy
     ) {}

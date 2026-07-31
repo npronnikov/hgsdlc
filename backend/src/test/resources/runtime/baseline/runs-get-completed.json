@@ -166,6 +166,7 @@
       "work_branch" : "run/<uuid>"
     } ],
     "resource_version" : 9,
+    "retryable_node_error_codes" : [ "NODE_VALIDATION_FAILED", "AGENT_EXECUTION_FAILED", "AGENT_SESSION_RESUME_FAILED", "ACP_REQUEST_FAILED", "ACP_TIMEOUT", "NODE_SUMMARY_VALIDATION_FAILED", "MAX_LOOP_COUNT_EXCEEDED", "COMMAND_EXECUTION_FAILED" ],
     "run_id" : "<uuid>",
     "run_session_id" : null,
     "started_at" : "<instant>",

@@ -12,5 +12,7 @@ import java.util.UUID;
 public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
     List<RunRepositoryEntity> findRunRepositories(UUID runId);
 
+    List<String> retryableNodeErrorCodes();
+
     AcpRuntimeStatusSnapshot getAcpProcessesStatus();
 }

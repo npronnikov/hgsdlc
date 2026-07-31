@@ -66,6 +66,15 @@ catalog:
     default-branch: main
 
 runtime:
+  retryable-node-error-codes:
+    - NODE_VALIDATION_FAILED
+    - AGENT_EXECUTION_FAILED
+    - AGENT_SESSION_RESUME_FAILED
+    - ACP_REQUEST_FAILED
+    - ACP_TIMEOUT
+    - NODE_SUMMARY_VALIDATION_FAILED
+    - MAX_LOOP_COUNT_EXCEEDED
+    - COMMAND_EXECUTION_FAILED
   # Approximate budget for all execution_context artifact_ref entries with transfer_mode=by_value per node run.
   max-inline-artifact-tokens: 16384
   scheduler:
