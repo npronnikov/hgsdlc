@@ -62,7 +62,6 @@ public class SeedUserInitializer implements ApplicationRunner {
                             existing.setTeamId(seed.teamId());
                             existing.setRole(seed.role());
                             existing.setRoles(seed.roles());
-                            existing.setPasswordHash(passwordEncoder.encode(seed.password()));
                             existing.setEnabled(true);
                             if (existing.getCreatedAt() == null) {
                                 existing.setCreatedAt(now);
