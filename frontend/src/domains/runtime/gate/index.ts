@@ -57,6 +57,8 @@ export {
   type ProducedArtifactFocus,
 } from './model/gateUtils';
 
+export { normalizeModelOptions, normalizeSessionOptions, type SelectOption } from './model/chatOptions';
+
 export type {
   EditorRange,
   GateArtifact,
@@ -80,3 +82,5 @@ export type {
   TakeoverStartMode,
   SubmittingKind,
 } from './model/types';
+
+export type { ChatModelsResponse } from './api/gateApi';

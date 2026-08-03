@@ -11,6 +11,7 @@ import {
   RequireProjectSettings,
 } from '@shared/index';
 import { AppShell } from '@app/shell';
+import { AssistantOverlay } from '@domains/assistant';
 
 // После редеплоя устаревшая вкладка может ссылаться на уже удалённый чанк
 // (assets/index-<hash>.js); lazy import() тогда падает с "Failed to fetch
@@ -107,6 +108,7 @@ export function AppRoutes(): JSX.Element {
         element={
           <RequireAuth>
             <AppShell />
+            <AssistantOverlay />
           </RequireAuth>
         }
       >

@@ -2,6 +2,7 @@ import { Button, Drawer, Input, Select, Typography } from 'antd';
 import { SendOutlined } from '@ant-design/icons';
 import { MarkdownPreview } from '@shared/index';
 import type { ChatMessage, ChatModelOption, ChatSessionOption } from '../model/types';
+import { normalizeModelOptions, normalizeSessionOptions } from '../model/chatOptions';
 
 const { Text } = Typography;
 const EMPTY_AGENT_MESSAGE =
@@ -50,42 +51,8 @@ export function GateChat({
   bottomRef,
   getContainer,
 }: GateChatProps): JSX.Element {
-  const normalizedModelOptions = (Array.isArray(modelOptions) ? modelOptions : [])
-    .map((option) => {
-      const value = option?.model_id || option?.modelId || option?.value || '';
-      if (!value) {
-        return null;
-      }
-      return {
-        value,
-        label: option?.name || option?.label || value,
-        title: option?.description || option?.name || value,
-      };
-    })
-    .filter((option): option is { value: string; label: string; title: string } => option !== null);
-  const selectOptions =
-    model && !normalizedModelOptions.some((option) => option.value === model)
-      ? [{ value: model, label: model, title: model }, ...normalizedModelOptions]
-      : normalizedModelOptions;
-  const normalizedSessionOptions = (Array.isArray(sessionOptions) ? sessionOptions : [])
-    .map((option) => {
-      const value = option?.session_id || option?.sessionId || option?.value || '';
-      if (!value) {
-        return null;
-      }
-      return {
-        value,
-        label:
-          option?.label ||
-          `${option?.node_id || option?.nodeId || 'ai'} · attempt ${option?.attempt_no || option?.attemptNo || 1}`,
-        title: value,
-      };
-    })
-    .filter((option): option is { value: string; label: string; title: string } => option !== null);
-  const sessionSelectOptions =
-    session && !normalizedSessionOptions.some((option) => option.value === session)
-      ? [{ value: session, label: session, title: session }, ...normalizedSessionOptions]
-      : normalizedSessionOptions;
+  const selectOptions = normalizeModelOptions(modelOptions, model);
+  const sessionSelectOptions = normalizeSessionOptions(sessionOptions, session);
 
   return (
     <Drawer

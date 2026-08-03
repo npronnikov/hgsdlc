@@ -36,7 +36,7 @@ export function loadChatHistory(gateId: string): Promise<ChatMessage[]> {
   return apiRequest<ChatMessage[]>(`/gates/${gateId}/chat`);
 }
 
-interface ChatModelsResponse {
+export interface ChatModelsResponse {
   available_models?: ChatModelOption[];
   available_sessions?: ChatSessionOption[];
   current_model_id?: string;

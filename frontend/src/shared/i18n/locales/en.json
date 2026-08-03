@@ -10,6 +10,14 @@
     "loading": "Loading...",
     "save": "Save"
   },
+  "assistant": {
+    "title": "AI Assistant",
+    "launch": "AI Assistant",
+    "placeholder": "Ask anything…",
+    "send": "Send",
+    "empty": "Ask a question to start the conversation",
+    "clear": "Clear chat"
+  },
   "brand": {
     "name": "SDLC",
     "tagline": "Control Tower",
