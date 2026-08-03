@@ -5,7 +5,7 @@ Human Guided SDLC — платформа для управляемого вып�
 ## Что в репозитории
 
 - `backend/` — Spring Boot (Java 21), REST API, Liquibase, JPA.
-- `frontend2/` — UI на React + TypeScript + Vite (доменная архитектура, i18n-каркас RU/EN).
+- `frontend/` — UI на React + TypeScript + Vite (доменная архитектура, i18n-каркас RU/EN).
 - `deploy/` — production compose/Dockerfiles/scripts.
 - `docs/` — проектная документация.
 

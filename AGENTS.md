@@ -4,7 +4,7 @@
 - `backend/`: Spring Boot (Java 21) API, domain/application/runtime layers, Liquibase, and persistence adapters.
 - `backend/src/main/resources/`: app config, DB changelogs, JSON schemas, runtime assets, templates.
 - `backend/src/test/java/`: JUnit 5 tests (unit, integration, architecture).
-- `frontend2/`: React + TypeScript + Vite app (доменная архитектура `src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`).
+- `frontend/`: React + TypeScript + Vite app (доменная архитектура `src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`).
 - `deploy/`: Dockerfiles, compose files, deploy/rollback scripts.
 - `docs/`: architecture notes, plans, onboarding, and test strategy.
 
@@ -13,8 +13,8 @@
 - Backend build: `cd backend && ./gradlew build`
 - Backend tests: `cd backend && ./gradlew test`
 - Single backend test: `cd backend && ./gradlew test --tests "ru.hgd.sdlc.api.ApiSmokeTest"`
-- Frontend dev server: `cd frontend2 && npm install && npm run dev`
-- Frontend production build: `cd frontend2 && npm run build`
+- Frontend dev server: `cd frontend && npm install && npm run dev`
+- Frontend production build: `cd frontend && npm run build`
 - Local Postgres stack: `docker compose -f deploy/compose.dev.yaml up -d`
 
 ## Coding Style & Naming Conventions
@@ -29,7 +29,7 @@
 - Name tests `*Test.java`; use descriptive method names (`scenarioExpectedOutcome`).
 - Prefer unit tests for services and focused integration tests for REST/controllers.
 - Run full backend suite before PR: `cd backend && ./gradlew test`.
-- Frontend tests: `cd frontend2 && npm test` (vitest); typecheck: `cd frontend2 && npm run typecheck`.
+- Frontend tests: `cd frontend && npm test` (vitest); typecheck: `cd frontend && npm run typecheck`.
 
 ## Commit & Pull Request Guidelines
 - Use Conventional Commits: `type(scope): short summary`.

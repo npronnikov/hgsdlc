@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Стек
 
 - **Backend**: Spring Boot 3.3 / Java 21, JPA (Hibernate), Liquibase, PostgreSQL (профиль `postgres`) / H2 (дефолт)
-- **Frontend** (`frontend2/`): React + TypeScript + Vite; доменная архитектура `domains/<name>/<feature>/{api,model,ui,hooks}`; i18n-каркас (react-i18next RU/EN) с локализацией shell (навигация/хлебные крошки); библиотеки — Ant Design, ReactFlow
+- **Frontend** (`frontend/`): React + TypeScript + Vite; доменная архитектура `domains/<name>/<feature>/{api,model,ui,hooks}`; i18n-каркас (react-i18next RU/EN) с локализацией shell (навигация/хлебные крошки); библиотеки — Ant Design, ReactFlow
 - **Build**: Gradle (backend), npm (frontend)
 - **Auth**: токен-сессии, seed-пользователь `admin / admin`
 
@@ -28,9 +28,9 @@ cd backend && SPRING_PROFILES_ACTIVE=postgres ./gradlew bootRun
 cd backend && ./gradlew bootRun
 
 # Frontend (TypeScript)
-cd frontend2 && npm run dev
+cd frontend && npm run dev
 # → http://localhost:5173, API → http://localhost:8080
-# typecheck: cd frontend2 && npm run typecheck
+# typecheck: cd frontend && npm run typecheck
 ```
 
 ## Тесты
@@ -114,7 +114,7 @@ Hibernate работает в режиме `validate` — если таблиц�
 - Репозитории — Spring Data JPA интерфейсы
 - Исключения из `ru.hgd.sdlc.common.*` (NotFoundException, ValidationException, ConflictException, ForbiddenException)
 - `@ExceptionHandler` локально в контроллере, не глобальный `@ControllerAdvice`
-- Frontend: фичи в `frontend2/src/domains/<name>/<feature>/` (слои `api/model/ui/hooks`); API через `apiRequest()` из `frontend2/src/shared/api/request.ts` (Bearer-токен автоматически); есть `npm run typecheck` (`tsc --noEmit`); машинные границы импортов — в `frontend2/eslint.config.js`
+- Frontend: фичи в `frontend/src/domains/<name>/<feature>/` (слои `api/model/ui/hooks`); API через `apiRequest()` из `frontend/src/shared/api/request.ts` (Bearer-токен автоматически); есть `npm run typecheck` (`tsc --noEmit`); машинные границы импортов — в `frontend/eslint.config.js`
 
 ## Соглашение о названиях коммитов
 

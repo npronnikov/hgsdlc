@@ -38,8 +38,8 @@ find backend/src/main/java -name "*.java" -exec wc -l {} + | tail -1  # стро
 find backend/src/test/java -name "*Test.java" | wc -l    # тесты
 
 # Frontend (TypeScript)
-find frontend2/src -name "*.ts" -o -name "*.tsx" | wc -l
-find frontend2/src \( -name "*.ts" -o -name "*.tsx" \) | xargs wc -l 2>/dev/null | tail -1
+find frontend/src -name "*.ts" -o -name "*.tsx" | wc -l
+find frontend/src \( -name "*.ts" -o -name "*.tsx" \) | xargs wc -l 2>/dev/null | tail -1
 
 # База данных
 find backend/src/main/resources/db/changelog -name "*.sql" | wc -l
@@ -68,11 +68,11 @@ find backend/src/main/java/.../adapters -name "*.java" | wc -l
 ### Шаг 4: Анализ фронтенда
 ```bash
 # Доменная архитектура: src/domains/<name>/<feature>/{api,model,ui,hooks}
-ls frontend2/src/domains
+ls frontend/src/domains
 
 # Подсчет компонентов (.tsx) и хуков (.ts) по доменам
-find frontend2/src/domains -name "*.tsx" | wc -l
-find frontend2/src/domains -name "use*.ts" | wc -l
+find frontend/src/domains -name "*.tsx" | wc -l
+find frontend/src/domains -name "use*.ts" | wc -l
 ```
 
 **Что искать:**
@@ -87,7 +87,7 @@ cat backend/build.gradle или build.gradle.kts
 cat backend/pom.xml  # если Maven
 
 # Frontend
-cat frontend2/package.json
+cat frontend/package.json
 ```
 
 **Что извлечь:**
@@ -100,7 +100,7 @@ cat frontend2/package.json
 ```bash
 # Тестовое покрытие
 find backend/src/test -name "*Test.java" | wc -l
-find frontend2/src -name "*.test.*" -o -name "*.spec.*" | wc -l
+find frontend/src -name "*.test.*" -o -name "*.spec.*" | wc -l
 
 # Документация спецификаций
 find docs/spec -type f -name "*.md" | wc -l

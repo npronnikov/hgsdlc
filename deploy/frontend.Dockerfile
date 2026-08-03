@@ -2,9 +2,9 @@ ARG NODE_VERSION=23.5.0
 FROM node:${NODE_VERSION}-alpine AS builder
 
 WORKDIR /app
-COPY frontend2/package.json frontend2/package-lock.json ./
+COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
-COPY frontend2/ ./
+COPY frontend/ ./
 RUN npm run build
 
 FROM nginx:1.27-alpine AS runtime
