@@ -3,13 +3,9 @@ package ru.hgd.sdlc.application.settings;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Autowired;
-import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -60,10 +56,6 @@ public class RuntimeSettingsAssembler {
                 ? launchRaw
                 : agentTemplateLoader.defaultAgentLaunchCommand(codingAgent);
 
-        String scmProvider = normalizer.normalizeScmProvider(str(all, SettingsService.CATALOG_SCM_PROVIDER_KEY, null));
-        String scmApiBaseUrl = normalizer.normalizeScmApiBaseUrl(
-                scmProvider, str(all, SettingsService.CATALOG_SCM_API_BASE_URL_KEY, null));
-
         SystemSetting latest = systemSettingStore.latestOf(all.values());
 
         return new SettingsService.RuntimeSettings(
@@ -89,12 +81,7 @@ public class RuntimeSettingsAssembler {
                 strOr(all, SettingsService.CATALOG_GIT_SSH_PASSPHRASE, ""),
                 strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE, ""),
                 strOr(all, SettingsService.CATALOG_GIT_CERTIFICATE_KEY, ""),
-                strOr(all, SettingsService.CATALOG_GIT_USERNAME_KEY, ""),
-                "",
                 uuidOrNull(str(all, SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, null)),
-                scmProvider,
-                scmApiBaseUrl,
-                normalizer.trimToEmpty(str(all, SettingsService.CATALOG_SCM_API_TOKEN_KEY, "")),
                 normalizer.normalizeLocalGitUsername(str(all, SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY, null)),
                 normalizer.normalizeLocalGitEmail(str(all, SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY, null)),
                 latest == null ? null : latest.getUpdatedAt(),
@@ -115,22 +102,6 @@ public class RuntimeSettingsAssembler {
                 systemSettingStore.getRuntimeAgentSettingsJsonTemplate(normalizedAgent),
                 systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent)
         );
-    }
-
-    @Transactional(readOnly = true)
-    public List<SettingsService.PublishModeOption> listAvailablePublishModes(String contextRaw) {
-        String context = contextRaw == null ? "" : contextRaw.trim().toLowerCase(Locale.ROOT);
-        boolean debugContext = "debug".equals(context);
-        boolean prAvailable = isPrPublishModeAvailable();
-        List<SettingsService.PublishModeOption> options = new ArrayList<>();
-        if (debugContext) {
-            options.add(option(RunPublishMode.LOCAL, true));
-        } else {
-            options.add(option(RunPublishMode.BRANCH, true));
-            options.add(option(RunPublishMode.DIRECT_PUSH, true));
-            options.add(option(RunPublishMode.PR, prAvailable));
-        }
-        return List.copyOf(options);
     }
 
     @Transactional
@@ -216,12 +187,7 @@ public class RuntimeSettingsAssembler {
             String gitSshPassphrase,
             String gitCertificate,
             String gitCertificateKey,
-            String gitUsername,
-            String gitPasswordOrPat,
             UUID catalogScmProviderId,
-            String scmProvider,
-            String scmApiBaseUrl,
-            String scmApiToken,
             String localGitUsername,
             String localGitEmail,
             String actorId
@@ -250,9 +216,6 @@ public class RuntimeSettingsAssembler {
         String resolvedGitCertificateKey = gitCertificateKey == null
                 ? currentSettingValue(SettingsService.CATALOG_GIT_CERTIFICATE_KEY)
                 : gitCertificateKey;
-        String resolvedGitUsername = gitUsername == null
-                ? currentSettingValue(SettingsService.CATALOG_GIT_USERNAME_KEY)
-                : gitUsername.trim();
         UUID resolvedCatalogScmProviderId = catalogScmProviderId == null
                 ? uuidOrNull(currentSettingValue(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY))
                 : catalogScmProviderId;
@@ -260,18 +223,6 @@ public class RuntimeSettingsAssembler {
             scmProviderConfigService.getRequired(resolvedCatalogScmProviderId);
         }
 
-        String resolvedScmProvider = scmProvider == null
-                ? systemSettingStore.getCatalogScmProvider()
-                : normalizer.normalizeScmProvider(scmProvider);
-        String resolvedScmApiBaseUrl = scmApiBaseUrl == null
-                ? systemSettingStore.getCatalogScmApiBaseUrl()
-                : normalizer.normalizeScmApiBaseUrl(resolvedScmProvider, scmApiBaseUrl);
-        String resolvedScmTokenSource = scmApiToken != null
-                ? scmApiToken
-                : gitPasswordOrPat;
-        String resolvedScmApiToken = resolvedScmTokenSource == null
-                ? systemSettingStore.getCatalogScmApiToken()
-                : normalizer.trimToEmpty(resolvedScmTokenSource);
         String resolvedLocalGitUsername = localGitUsername == null
                 ? systemSettingStore.getCatalogLocalGitUsername()
                 : normalizer.normalizeLocalGitUsername(localGitUsername);
@@ -300,38 +251,17 @@ public class RuntimeSettingsAssembler {
                 resolvedGitCertificate, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_GIT_CERTIFICATE_KEY,
                 resolvedGitCertificateKey, actorId);
-        systemSettingStore.upsert(SettingsService.CATALOG_GIT_USERNAME_KEY,
-                resolvedGitUsername, actorId);
-        systemSettingStore.upsert(SettingsService.CATALOG_GIT_PASSWORD_KEY, "", actorId);
         systemSettingStore.upsert(
                 SettingsService.CATALOG_SCM_PROVIDER_ID_KEY,
                 resolvedCatalogScmProviderId == null ? "" : resolvedCatalogScmProviderId.toString(),
                 actorId
         );
-        systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_KEY, resolvedScmProvider, actorId);
-        systemSettingStore.upsert(SettingsService.CATALOG_SCM_API_BASE_URL_KEY,
-                resolvedScmApiBaseUrl, actorId);
-        systemSettingStore.upsert(SettingsService.CATALOG_SCM_API_TOKEN_KEY, resolvedScmApiToken, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY,
                 resolvedLocalGitUsername, actorId);
         systemSettingStore.upsert(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY,
                 resolvedLocalGitEmail, actorId);
 
         return getRuntimeSettings();
-    }
-
-    private boolean isPrPublishModeAvailable() {
-        String apiBaseUrl = normalizer.trimToEmpty(
-                systemSettingStore.findSetting(SettingsService.CATALOG_SCM_API_BASE_URL_KEY)
-                        .map(SystemSetting::getSettingValue).orElse(""));
-        String apiToken = normalizer.trimToEmpty(
-                systemSettingStore.findSetting(SettingsService.CATALOG_SCM_API_TOKEN_KEY)
-                        .map(SystemSetting::getSettingValue).orElse(""));
-        return !apiBaseUrl.isBlank() && !apiToken.isBlank();
-    }
-
-    private SettingsService.PublishModeOption option(RunPublishMode mode, boolean enabled) {
-        return new SettingsService.PublishModeOption(mode.apiValue(), mode.label(), enabled);
     }
 
     private UUID uuidOrNull(String value) {

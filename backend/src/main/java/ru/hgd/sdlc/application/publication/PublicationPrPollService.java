@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
@@ -24,6 +25,7 @@ import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -43,7 +45,7 @@ public class PublicationPrPollService {
     private final SkillRepository skillRepository;
     private final SubagentRepository subagentRepository;
     private final WorkflowRepository workflowRepository;
-    private final SettingsService settingsService;
+    private final CatalogScmProviderResolver catalogScmProviderResolver;
     private final SettingsRepository systemSettingRepository;
     private final CatalogGitClient catalogGitClient;
     private final ScmProviderRegistry scmProviderRegistry;
@@ -54,7 +56,7 @@ public class PublicationPrPollService {
             SkillRepository skillRepository,
             SubagentRepository subagentRepository,
             WorkflowRepository workflowRepository,
-            SettingsService settingsService,
+            CatalogScmProviderResolver catalogScmProviderResolver,
             SettingsRepository systemSettingRepository,
             CatalogGitClient catalogGitClient,
             ScmProviderRegistry scmProviderRegistry,
@@ -64,7 +66,7 @@ public class PublicationPrPollService {
         this.skillRepository = skillRepository;
         this.subagentRepository = subagentRepository;
         this.workflowRepository = workflowRepository;
-        this.settingsService = settingsService;
+        this.catalogScmProviderResolver = catalogScmProviderResolver;
         this.systemSettingRepository = systemSettingRepository;
         this.catalogGitClient = catalogGitClient;
         this.scmProviderRegistry = scmProviderRegistry;
@@ -82,15 +84,15 @@ public class PublicationPrPollService {
             return;
         }
 
-        SettingsService.RuntimeSettings runtimeSettings = settingsService.getRuntimeSettings();
-        String provider = scmProviderRegistry.normalizeScmProvider(runtimeSettings.scmProvider());
+        ScmProviderConfig providerConfig = catalogScmProviderResolver.resolveRequired();
+        String provider = scmProviderRegistry.normalizeScmProvider(providerConfig.getScmProvider());
         String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(
                 provider,
-                runtimeSettings.scmApiBaseUrl()
+                providerConfig.getApiBaseUrl()
         );
-        String token = runtimeSettings.scmApiToken() == null ? "" : runtimeSettings.scmApiToken();
+        String token = providerConfig.getApiToken() == null ? "" : providerConfig.getApiToken();
         String defaultBranch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
-        String gitUsername = runtimeSettings.gitUsername();
+        String gitUsername = providerConfig.getUsername();
         for (PublicationRequest request : publishing) {
             Optional<String> prUrlOpt = latestPrUrl(request.getId());
             if (prUrlOpt.isEmpty()) {

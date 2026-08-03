@@ -75,6 +75,37 @@ class ScmProviderUsageServiceTest {
         Assertions.assertEquals("API base URL and API token are required for PR publishing", ex.getMessage());
     }
 
+    @Test
+    void prAvailabilityUsesSelectedProjectProviderCredentials() {
+        UUID providerId = UUID.randomUUID();
+        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        Mockito.when(providerService.getRequired(providerId)).thenReturn(provider("git-user", "token"));
+        ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
+
+        Assertions.assertTrue(service.isPrPublishingAvailable(project(providerId)));
+    }
+
+    @Test
+    void prAvailabilityRejectsIncompleteSelectedProjectProvider() {
+        UUID providerId = UUID.randomUUID();
+        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        Mockito.when(providerService.getRequired(providerId)).thenReturn(provider("git-user", ""));
+        ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
+
+        Assertions.assertFalse(service.isPrPublishingAvailable(project(providerId)));
+    }
+
+    @Test
+    void validateProjectPublishModeAcceptsCompleteSelectedProvider() {
+        UUID providerId = UUID.randomUUID();
+        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfig provider = provider("git-user", "token");
+        Mockito.when(providerService.getRequired(providerId)).thenReturn(provider);
+        ScmProviderUsageService service = new ScmProviderUsageService(providerService, new ScmGitAuthService());
+
+        Assertions.assertSame(provider, service.validateProjectPublishMode(project(providerId), RunPublishMode.PR));
+    }
+
     private ScmProviderUsageService service() {
         return new ScmProviderUsageService(Mockito.mock(ScmProviderConfigService.class), new ScmGitAuthService());
     }

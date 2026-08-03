@@ -67,10 +67,6 @@ describe('Settings read-only mode for non-admin users', () => {
           catalog_repo_url: 'https://github.com/npronnikov/catalog.git',
           catalog_default_branch: 'main',
           catalog_verify_checksum: true,
-          git_username: 'git-bot',
-          scm_provider: 'github',
-          scm_api_base_url: 'https://api.github.com',
-          scm_api_token: 'secret',
           local_git_username: 'hgsdlc',
           local_git_email: 'hgsdlc@example.com',
           scm_providers: [

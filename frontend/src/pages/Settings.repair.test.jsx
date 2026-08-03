@@ -64,9 +64,6 @@ describe('Settings catalog repair', () => {
           catalog_repo_url: 'https://github.com/org/catalog.git',
           catalog_default_branch: 'main',
           catalog_verify_checksum: true,
-          git_username: 'git-bot',
-          scm_provider: 'github',
-          scm_api_base_url: 'https://api.github.com',
           local_git_username: 'hgsdlc',
           local_git_email: 'hgsdlc@example.com',
         };

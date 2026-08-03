@@ -15,6 +15,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
@@ -27,6 +29,7 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -58,6 +61,8 @@ public class RunScheduleService {
     private final ObjectMapper objectMapper;
     private final ClockPort clockPort;
     private final IdentityPort identityPort;
+    private final ProjectRepository projectRepository;
+    private final ScmProviderUsageService scmProviderUsageService;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -67,7 +72,9 @@ public class RunScheduleService {
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
             ClockPort clockPort,
-            IdentityPort identityPort
+            IdentityPort identityPort,
+            ProjectRepository projectRepository,
+            ScmProviderUsageService scmProviderUsageService
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
@@ -77,6 +84,8 @@ public class RunScheduleService {
         this.objectMapper = objectMapper;
         this.clockPort = clockPort;
         this.identityPort = identityPort;
+        this.projectRepository = projectRepository;
+        this.scmProviderUsageService = scmProviderUsageService;
     }
 
     @Transactional
@@ -90,7 +99,7 @@ public class RunScheduleService {
         String targetBranch = createRunValidator.normalizeBranch(command.targetBranch());
         String workBranch = normalizeWorkBranch(command.workBranch(), targetBranch);
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
-        createRunValidator.validatePublishModeAvailability(publishMode);
+        scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(
                 publishMode,
@@ -149,7 +158,7 @@ public class RunScheduleService {
         String cronExpr = normalizeCron(command.cronExpr());
         ZoneId zoneId = parseZone(command.timezone());
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
-        createRunValidator.validatePublishModeAvailability(publishMode);
+        scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         PrCommitStrategy prCommitStrategy = createRunValidator.resolvePrCommitStrategy(
                 publishMode,
@@ -349,6 +358,11 @@ public class RunScheduleService {
     private RunScheduleEntity getSchedule(UUID scheduleId) {
         return scheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+    }
+
+    private Project resolveProject(UUID projectId) {
+        return projectRepository.findById(projectId)
+                .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
     }
 
     private void validateCreateCommand(CreateRunScheduleCommand command) {

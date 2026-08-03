@@ -142,7 +142,7 @@ export default function Schedule() {
   const [projectFilter, setProjectFilter] = useState(null);
   const [searchText, setSearchText] = useState('');
   const [, setRuntimeCodingAgent] = useState(null);
-  const publishModeOptions = usePublishModes('schedule');
+  const publishModeOptions = usePublishModes('schedule', selectedProjectId);
   const publishModeValue = Form.useWatch('publish_mode', form);
   const repositoryAliasesValue = Form.useWatch('repository_aliases', form);
   const selectedRepositoryAliasList = useMemo(

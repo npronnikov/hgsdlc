@@ -604,12 +604,12 @@ public class RunPublishService {
         if (repoUrl == null) {
             throw new PublishException("push", "PUSH_REPO_URL_MISSING", "Repository repo_url is empty");
         }
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
         Path root = repository.root();
         List<String> command = new ArrayList<>(List.of("git", "-C", root.toString()));
-        String token = TextUtil.trimToNull(settings.scmApiToken());
+        ScmProviderConfig provider = resolveRunScmProvider(run);
+        String token = TextUtil.trimToNull(provider.getApiToken());
         if (isHttpRepoUrl(repoUrl) && token != null) {
-            String username = TextUtil.trimToNull(settings.gitUsername());
+            String username = TextUtil.trimToNull(provider.getUsername());
             if (username == null) {
                 username = DEFAULT_PUSH_USER;
             }

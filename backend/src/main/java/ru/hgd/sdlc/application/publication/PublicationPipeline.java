@@ -4,7 +4,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
@@ -30,7 +30,7 @@ public class PublicationPipeline {
     private final CatalogGitClient catalogGitClient;
     private final ScmPrService scmPrService;
     private final SettingsService settingsService;
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final CatalogScmProviderResolver catalogScmProviderResolver;
 
     public PublicationPipeline(
             PublicationRepository publicationRepository,
@@ -38,14 +38,14 @@ public class PublicationPipeline {
             CatalogGitClient catalogGitClient,
             ScmPrService scmPrService,
             SettingsService settingsService,
-            ScmProviderConfigService scmProviderConfigService
+            CatalogScmProviderResolver catalogScmProviderResolver
     ) {
         this.publicationRepository = publicationRepository;
         this.catalogYamlWriter = catalogYamlWriter;
         this.catalogGitClient = catalogGitClient;
         this.scmPrService = scmPrService;
         this.settingsService = settingsService;
-        this.scmProviderConfigService = scmProviderConfigService;
+        this.catalogScmProviderResolver = catalogScmProviderResolver;
     }
 
     public PublishResult publishSkill(SkillVersion skill, PublicationJob job) throws IOException, InterruptedException {
@@ -143,17 +143,11 @@ public class PublicationPipeline {
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
         String repoUrl = trimToEmpty(settings.catalogRepoUrl());
         String branch = trimToEmpty(settings.catalogDefaultBranch());
-        String gitUsername = trimToEmpty(settings.gitUsername());
-        String scmProvider = trimToEmpty(settings.scmProvider());
-        String scmApiBaseUrl = trimToEmpty(settings.scmApiBaseUrl());
-        String scmApiToken = trimToEmpty(settings.scmApiToken());
-        if (settings.catalogScmProviderId() != null) {
-            ScmProviderConfig provider = scmProviderConfigService.getRequired(settings.catalogScmProviderId());
-            gitUsername = trimToEmpty(provider.getUsername());
-            scmProvider = trimToEmpty(provider.getScmProvider());
-            scmApiBaseUrl = trimToEmpty(provider.getApiBaseUrl());
-            scmApiToken = trimToEmpty(provider.getApiToken());
-        }
+        ScmProviderConfig provider = catalogScmProviderResolver.resolveRequired();
+        String gitUsername = trimToEmpty(provider.getUsername());
+        String scmProvider = trimToEmpty(provider.getScmProvider());
+        String scmApiBaseUrl = trimToEmpty(provider.getApiBaseUrl());
+        String scmApiToken = trimToEmpty(provider.getApiToken());
         String workspaceRoot = trimToEmpty(settings.workspaceRoot());
 
         if (repoUrl.isBlank()) {

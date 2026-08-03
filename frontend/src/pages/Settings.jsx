@@ -1146,10 +1146,6 @@ export default function Settings() {
       apiRequest('/runtime/acp/processes').then(setAcpStatus).catch(() => setAcpStatus(null));
       const configuredProviders = await apiRequest('/settings/scm-providers').catch(() => []);
       const providers = Array.isArray(data?.scm_providers) ? data.scm_providers : [];
-      const selectedProvider = providers.find((provider) => provider.value === data?.scm_provider)
-        || providers.find((provider) => provider.default_provider)
-        || providers[0]
-        || null;
       const nextAgentSettingsJson = typeof data?.agent_settings_json === 'string' ? data.agent_settings_json : '';
       const nextAgentSettingsJsonEnabled = Boolean(data?.agent_settings_json_enabled);
       const values = {
@@ -1169,10 +1165,6 @@ export default function Settings() {
         catalog_default_branch: data?.catalog_default_branch || 'main',
         catalog_verify_checksum: data?.catalog_verify_checksum ?? true,
         catalog_scm_provider_id: data?.catalog_scm_provider_id || '',
-        git_username: data?.git_username || '',
-        scm_provider: data?.scm_provider || selectedProvider?.value || '',
-        scm_api_base_url: data?.scm_api_base_url || selectedProvider?.default_api_base_url || '',
-        scm_api_token: data?.scm_api_token || '',
         local_git_username: data?.local_git_username || '',
         local_git_email: data?.local_git_email || '',
       };
@@ -1203,10 +1195,6 @@ export default function Settings() {
         catalog_default_branch: 'main',
         catalog_verify_checksum: true,
         catalog_scm_provider_id: '',
-        git_username: '',
-        scm_provider: '',
-        scm_api_base_url: '',
-        scm_api_token: '',
         local_git_username: '',
         local_git_email: '',
       };

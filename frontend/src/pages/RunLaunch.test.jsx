@@ -189,7 +189,14 @@ nodes:
 `;
 
 describe('RunLaunch multirepository selection', () => {
-  function mockLaunchData({ project = multirepoProject, flowYaml = multirepoFlowYaml, flows, runResponse, mcpServers = [] } = {}) {
+  function mockLaunchData({
+    project = multirepoProject,
+    flowYaml = multirepoFlowYaml,
+    flows,
+    runResponse,
+    mcpServers = [],
+    publishModes = [{ code: 'local', label: 'Local', enabled: true }],
+  } = {}) {
     const flowList = flows || [{
       flow_id: 'flow-1',
       canonical_name: 'multi@1.0',
@@ -218,9 +225,12 @@ describe('RunLaunch multirepository selection', () => {
       if (path === '/settings/publish-modes?context=run_launch') {
         return {
           options: [
-            { code: 'local', label: 'Local', enabled: true },
+            { code: 'branch', label: 'Branch', enabled: true },
           ],
         };
+      }
+      if (path === `/settings/publish-modes?context=run_launch&project_id=${project.id}`) {
+        return { options: publishModes };
       }
       if (path === '/flows/flow-1') {
         return flowList.find((flow) => flow.flow_id === 'flow-1') || {
@@ -377,6 +387,33 @@ describe('RunLaunch multirepository selection', () => {
     expect(payload.repository_aliases).toEqual(['main', 'api']);
     expect(payload.repository_alias_mapping).toEqual({ api: 'api' });
     expect(payload.target_branch).toBeUndefined();
+  });
+
+  it('enables PR from publish modes for the selected project', async () => {
+    const user = userEvent.setup();
+    mockLaunchData({
+      publishModes: [
+        { code: 'branch', label: 'Branch', enabled: true },
+        { code: 'pr', label: 'PR', enabled: true },
+      ],
+    });
+    renderPage();
+
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
+      '/settings/publish-modes?context=run_launch&project_id=project-1'
+    ));
+    const flowField = within(screen.getByText('Flow').closest('.ant-form-item'));
+    fireEvent.mouseDown(flowField.getByRole('combobox'));
+    await user.click(await screen.findByText('multi@1.0'));
+    await user.type(screen.getByLabelText('Feature request'), 'Open a pull request');
+
+    const publishModeField = within(screen.getByText('Publish mode').closest('.ant-form-item'));
+    fireEvent.mouseDown(publishModeField.getByRole('combobox'));
+    const prOption = (await screen.findAllByText('PR'))
+      .find((node) => node.closest('.ant-select-item-option'));
+    await user.click(prOption.closest('.ant-select-item-option'));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Launch/i })).toBeEnabled());
   });
 
   it('shows MCP warnings returned by run creation', async () => {

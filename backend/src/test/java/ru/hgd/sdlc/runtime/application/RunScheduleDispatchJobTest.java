@@ -14,6 +14,8 @@ import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -54,7 +56,9 @@ class RunScheduleDispatchJobTest {
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
                 clockPort,
-                identityPort
+                identityPort,
+                Mockito.mock(ProjectRepository.class),
+                Mockito.mock(ScmProviderUsageService.class)
         );
         job = new RunScheduleDispatchJob(scheduleRepository, runScheduleService, clockPort);
     }
