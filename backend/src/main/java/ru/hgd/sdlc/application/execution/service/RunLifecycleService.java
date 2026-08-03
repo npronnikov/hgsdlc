@@ -279,11 +279,11 @@ public class RunLifecycleService {
             throw new ValidationException("primary repository target branch is required");
         }
         if (!debugMode && !settingsService.isAllowParallelRuns()) {
-            boolean activeRunExists = runRepository.existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+            Optional<ExecutionRunRepository.BlockingRun> blockingRun = runRepository.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
                     project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses()
             );
-            if (activeRunExists) {
-                throw new ConflictException("Active run already exists for project and target branch");
+            if (blockingRun.isPresent()) {
+                throw new ConflictException(blockingRunMessage(blockingRun.get()));
             }
         }
 
@@ -562,6 +562,13 @@ public class RunLifecycleService {
         String actorId = identityPort.resolveActorId(user);
         runStateTxService.resetCrashedRunForRecovery(runId, actorId);
         return getRunEntity(runId);
+    }
+
+    private String blockingRunMessage(ExecutionRunRepository.BlockingRun run) {
+        return "Cannot start run for target branch '" + run.targetBranch()
+                + "': blocking run " + run.id()
+                + " is in status " + run.status().name().toLowerCase(Locale.ROOT)
+                + ". Retry publish or cancel the blocking run, then start a new run.";
     }
 
     private void runTickSafely(UUID runId) {

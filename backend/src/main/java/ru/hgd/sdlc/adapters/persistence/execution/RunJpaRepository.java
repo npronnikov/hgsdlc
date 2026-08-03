@@ -103,18 +103,20 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     );
 
     @Query("""
-            select (count(r) > 0)
+            select r
             from RunEntity r
             where r.projectId = :projectId
               and r.targetBranch = :targetBranch
               and r.status in :statuses
               and r.flowCanonicalName not like 'benchmark:%'
               and r.debugMode = false
+            order by r.createdAt desc, r.id desc
             """)
-    boolean existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+    List<RunEntity> findActiveNonBenchmarkNonDebugRunsByProjectBranchAndStatuses(
             @Param("projectId") UUID projectId,
             @Param("targetBranch") String targetBranch,
-            @Param("statuses") Collection<RunStatus> statuses
+            @Param("statuses") Collection<RunStatus> statuses,
+            Pageable pageable
     );
 
     @Query("""

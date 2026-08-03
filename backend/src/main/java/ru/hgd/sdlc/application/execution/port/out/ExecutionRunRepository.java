@@ -46,11 +46,13 @@ public interface ExecutionRunRepository {
             Collection<RunStatus> statuses
     );
 
-    boolean existsActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+    Optional<BlockingRun> findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
             UUID projectId,
             String targetBranch,
             Collection<RunStatus> statuses
     );
+
+    record BlockingRun(UUID id, RunStatus status, String targetBranch) {}
 
     List<UUID> findOldestQueuedRunIds(int limit);
 
