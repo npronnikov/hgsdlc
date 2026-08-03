@@ -9,7 +9,7 @@
 #   e2e_v2/scripts/run-local.sh                        # be :18080, fe :14173
 #   e2e_v2/scripts/run-local.sh -i 1                   # be :18081, fe :14174
 #   e2e_v2/scripts/run-local.sh -- tests/gate-rework   # аргументы в playwright
-#   e2e_v2/scripts/run-local.sh --skip-build           # переиспользовать frontend/dist
+#   e2e_v2/scripts/run-local.sh --skip-build           # переиспользовать frontend2/dist
 #   e2e_v2/scripts/run-local.sh --keep-up              # не останавливать стенд (отладка)
 #
 set -euo pipefail
@@ -40,7 +40,7 @@ run-local.sh — изолированный стенд e2e_v2 (backend H2, пр�
   -i, --instance N        Индекс стенда (по умолчанию 0). Порты = base + N.
   -b, --backend-port P    Явный порт backend (перекрывает --instance).
   -f, --frontend-port P   Явный порт vite preview (перекрывает --instance).
-      --skip-build        Не пересобирать frontend (использовать frontend/dist).
+      --skip-build        Не пересобирать frontend (использовать frontend2/dist).
       --skip-backend      Не поднимать backend (уже запущен на backend-port).
       --skip-frontend     Не поднимать preview (уже запущен на frontend-port).
       --keep-up           Не останавливать стенд после прогона (для отладки).
@@ -136,7 +136,7 @@ if [[ "$SKIP_FRONTEND" -eq 0 ]]; then
   fi
   echo "--- старт vite preview на :$FRONTEND_PORT (proxy /api → $BACKEND_URL) ---"
   (
-    cd "$REPO_ROOT/frontend"
+    cd "$REPO_ROOT/frontend2"
     exec env VITE_API_TARGET="$BACKEND_URL" VITE_PREVIEW_PORT="$FRONTEND_PORT" \
       npm run preview -- --port "$FRONTEND_PORT" --strictPort
   ) > "$RUN_DIR/frontend.log" 2>&1 &

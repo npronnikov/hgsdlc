@@ -4,7 +4,7 @@ import en from './locales/en.json';
 import ru from './locales/ru.json';
 
 /**
- * i18n-ядро приложения (frontend2).
+ * i18n-ядро приложения.
  *
  * Контракт:
  *   - Две локали: 'en' (по умолчанию) и 'ru'. Английский выбран базовым для единообразия
@@ -14,7 +14,7 @@ import ru from './locales/ru.json';
  *   - Переводы вшиты в бандл (никакой ленивой подгрузки) — объём словаря мал, а один бандл
  *     упрощает CI/тесты и совместим с shareable-URL: смену языка делаем мгновенно, без reload.
  *
- * Паритет с существующими утилитами shared/uiVersion.ts и shared/theme/ThemeContext.tsx:
+ * Паритет с утилитой shared/theme/ThemeContext.tsx:
  * тот же стиль resolveInitial-функции с приоритетом localStorage → browser-default.
  */
 

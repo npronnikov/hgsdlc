@@ -69,8 +69,6 @@ export { StatusTag, formatStatusLabel, type StatusTagProps } from '@shared/ui/St
 
 export { MarkdownPreview, type MarkdownPreviewProps } from '@shared/ui/MarkdownPreview';
 
-export { VersionSwitcher } from '@shared/ui/VersionSwitcher';
-
 export {
   type AppLocale,
   SUPPORTED_LOCALES,
@@ -166,13 +164,3 @@ export { toRussianError } from '@shared/lib/errorMessages';
 export { ensureCryptoRandomUUID } from '@shared/lib/ensureCryptoRandomUUID';
 
 export { TESTIDS, type TestIds } from '@shared/testids';
-
-export {
-  type UiVersion,
-  UI_VERSION_KEY,
-  UI_VERSION_QUERY,
-  DEFAULT_VERSION,
-  getUiVersion,
-  syncUrlWithVersion,
-  setUiVersionAndReload,
-} from '@shared/uiVersion';

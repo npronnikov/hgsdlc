@@ -149,7 +149,7 @@ e2e_v2/
 cd e2e_v2 && npm install && npx playwright install --with-deps chromium
 ./scripts/run-local.sh                       # все e2e-тесты (be :18080, fe :14173)
 ./scripts/run-local.sh -- tests/gate-rework  # один сценарий
-./scripts/run-local.sh --skip-build          # переиспользовать готовый frontend/dist
+./scripts/run-local.sh --skip-build          # переиспользовать готовый frontend2/dist
 ./scripts/run-local.sh --help                # порты, --keep-up, параллельные --instance
 ```
 

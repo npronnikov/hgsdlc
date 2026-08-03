@@ -6,27 +6,10 @@
  *   - 401 (кроме /auth/*) → событие UNAUTHORIZED_EVENT (подписан AuthProvider).
  */
 
-import { UI_VERSION_QUERY, getUiVersion } from '../uiVersion';
-
 const API_PREFIX = '/api';
 const TOKEN_KEY = 'authToken';
 
 export const UNAUTHORIZED_EVENT = 'auth:unauthorized';
-
-// Прокидывает ?ver=v1|v2 во все API-запросы (для аналитики/feature-flagов).
-// Бэкенд неизвестный параметр игнорирует — безопасно.
-function withVerParam(path: string): string {
-  if (!path) return path;
-  const version = getUiVersion();
-  if (!version) return path;
-  const sep = path.includes('?') ? '&' : '?';
-  // Если ?ver= уже есть в query — не дублируем. Проверяем через URLSearchParams:
-  // подстрока `${UI_VERSION_QUERY}=` ложно сработает на ?driver=, ?server=, ?cover=.
-  const qIdx = path.indexOf('?');
-  const hasVer = qIdx >= 0 && new URLSearchParams(path.slice(qIdx + 1)).has(UI_VERSION_QUERY);
-  if (hasVer) return path;
-  return `${path}${sep}${UI_VERSION_QUERY}=${version}`;
-}
 
 function notifyUnauthorized(path: string): void {
   if (typeof window === 'undefined') return;
@@ -57,7 +40,7 @@ export async function apiRequest<T = unknown>(
 
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetch(`${API_PREFIX}${withVerParam(path)}`, {
+  const response = await fetch(`${API_PREFIX}${path}`, {
     method: options.method,
     headers,
     body: toBody(options.body),
@@ -117,7 +100,7 @@ export async function apiRequestBlob(
   const headers: Record<string, string> = { ...((options.headers as Record<string, string>) ?? {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetch(`${API_PREFIX}${withVerParam(path)}`, {
+  const response = await fetch(`${API_PREFIX}${path}`, {
     method: options.method,
     headers,
     signal: options.signal,

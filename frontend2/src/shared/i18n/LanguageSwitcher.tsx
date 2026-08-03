@@ -1,12 +1,11 @@
 /**
  * Переключатель языка интерфейса (RU ↔ EN).
  *
- * Самодостаточный компонент (без props) — паттерн такой же, как у <VersionSwitcher/> и
- * <ThemeModeProvider/>: значение берёт из i18n.language, смену делает через setLocale()
- * (которая пишет localStorage и сразу меняет язык без reload). Монтируется в шапке AppShell
- * рядом с VersionSwitcher.
+ * Самодостаточный компонент (без props) — паттерн такой же, как у <ThemeModeProvider/>:
+ * значение берёт из i18n.language, смену делает через setLocale()
+ * (которая пишет localStorage и сразу меняет язык без reload). Монтируется в шапке AppShell.
  *
- * AntD Segmented выбран для визуальной консистентности с VersionSwitcher.
+ * AntD Segmented выбран для визуальной консистентности с остальными переключателями шапки.
  */
 import { useEffect, useState } from 'react';
 import { Segmented, Tooltip } from 'antd';

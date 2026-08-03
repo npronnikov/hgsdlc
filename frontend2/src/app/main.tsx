@@ -18,7 +18,6 @@ import {
   NotificationBootstrap,
   NOTIFICATION_CONFIG,
   ensureCryptoRandomUUID,
-  syncUrlWithVersion,
   i18n,
   initI18n,
   type AppLocale,
@@ -29,9 +28,6 @@ configureNotifications(NOTIFICATION_CONFIG);
 // i18n инициализируется один раз до первого рендера, чтобы useTranslation в любом
 // компоненте (включая AppShell) сразу получал готовый инстанс с актуальной локалью.
 initI18n();
-// Поднимаем ?ver=v1|v2 в URL из localStorage — чтобы nginx-роутинг и shareable-URL
-// были консистентны. Без reload, чисто history.replaceState.
-syncUrlWithVersion();
 
 const ANTD_LOCALES: Record<AppLocale, typeof enUS> = {
   en: enUS,

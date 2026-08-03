@@ -34,7 +34,6 @@ import {
   getUserRoles,
   useAuth,
   useThemeMode,
-  VersionSwitcher,
   type Role,
 } from '@shared/index';
 import { routeMeta } from './routeMeta';
@@ -512,7 +511,6 @@ export function AppShell(): JSX.Element {
             </Space>
             <div className="hg-header-right">
               <div id="hg-header-actions-root" className="hg-header-actions" />
-              <VersionSwitcher />
             </div>
           </Header>
           <Content className="hg-content">
