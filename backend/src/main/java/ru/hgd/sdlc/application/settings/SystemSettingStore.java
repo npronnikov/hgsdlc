@@ -240,31 +240,6 @@ public class SystemSettingStore {
         return repository.findById(SettingsService.CATALOG_PUBLISH_MODE_KEY);
     }
 
-    public String getCatalogScmProvider() {
-        return repository.findById(SettingsService.CATALOG_SCM_PROVIDER_KEY)
-                .map(SystemSetting::getSettingValue)
-                .map(normalizer::normalizeScmProvider)
-                .orElse("github");
-    }
-
-    public String getCatalogScmApiBaseUrl() {
-        String provider = getCatalogScmProvider();
-        return normalizer.normalizeScmApiBaseUrl(
-                provider,
-                repository.findById(SettingsService.CATALOG_SCM_API_BASE_URL_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse(null)
-        );
-    }
-
-    public String getCatalogScmApiToken() {
-        return normalizer.trimToEmpty(
-                repository.findById(SettingsService.CATALOG_SCM_API_TOKEN_KEY)
-                        .map(SystemSetting::getSettingValue)
-                        .orElse("")
-        );
-    }
-
     public String getCatalogLocalGitUsername() {
         return resolveSettingValue(
                 repository.findById(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY),

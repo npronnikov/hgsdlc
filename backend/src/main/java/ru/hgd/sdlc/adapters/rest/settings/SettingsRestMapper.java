@@ -23,8 +23,8 @@ public class SettingsRestMapper {
         this.runtimeRetryProperties = runtimeRetryProperties;
     }
 
-    public ListPublishModesQuery toListPublishModesQuery(String context) {
-        return new ListPublishModesQuery(context);
+    public ListPublishModesQuery toListPublishModesQuery(String context, java.util.UUID projectId) {
+        return new ListPublishModesQuery(context, projectId);
     }
 
     public UpdateRuntimeSettingsCommand toUpdateRuntimeSettingsCommand(
@@ -63,12 +63,7 @@ public class SettingsRestMapper {
                 request.gitSshPassphrase(),
                 request.gitCertificate(),
                 request.gitCertificateKey(),
-                request.gitUsername(),
-                request.gitPasswordOrPat(),
                 request.catalogScmProviderId(),
-                request.scmProvider(),
-                request.scmApiBaseUrl(),
-                request.scmApiToken(),
                 request.localGitUsername(),
                 request.localGitEmail(),
                 actorId
@@ -103,11 +98,7 @@ public class SettingsRestMapper {
                 maskSecret(settings.gitSshPassphrase()),
                 settings.gitCertificate(),
                 maskSecret(settings.gitCertificateKey()),
-                settings.gitUsername(),
                 settings.catalogScmProviderId(),
-                settings.scmProvider(),
-                settings.scmApiBaseUrl(),
-                maskSecret(settings.scmApiToken()),
                 settings.localGitUsername(),
                 settings.localGitEmail(),
                 scmProviderRegistry.availableProviders().stream()

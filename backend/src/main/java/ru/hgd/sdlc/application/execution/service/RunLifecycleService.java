@@ -254,7 +254,6 @@ public class RunLifecycleService {
         List<ProjectRepositoryEntity> selectedRepositories =
                 runRepositorySelectionService.resolveSelectedRepositories(project.getId(), command.repositoryAliases());
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
-        createRunValidator.validatePublishModeAvailability(publishMode);
         scmProviderUsageService.validateProjectRun(project, selectedRepositories, publishMode);
         Set<String> selectedAliases = selectedRepositories.stream()
                 .map(ProjectRepositoryEntity::getAlias)

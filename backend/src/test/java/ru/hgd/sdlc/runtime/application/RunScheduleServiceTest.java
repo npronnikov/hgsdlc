@@ -12,9 +12,16 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.PrCommitStrategy;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.project.Project;
 
 import java.time.Instant;
 import java.util.Map;
@@ -23,6 +30,9 @@ import java.util.UUID;
 class RunScheduleServiceTest {
 
     private ExecutionRunScheduleRepository scheduleRepository;
+    private CreateRunValidator createRunValidator;
+    private ProjectRepository projectRepository;
+    private ScmProviderUsageService scmProviderUsageService;
     private RunScheduleService service;
 
     @BeforeEach
@@ -30,12 +40,21 @@ class RunScheduleServiceTest {
         scheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionStartUseCase executionStartUseCase = Mockito.mock(ExecutionStartUseCase.class);
-        CreateRunValidator createRunValidator = Mockito.mock(CreateRunValidator.class);
+        createRunValidator = Mockito.mock(CreateRunValidator.class);
+        projectRepository = Mockito.mock(ProjectRepository.class);
+        scmProviderUsageService = Mockito.mock(ScmProviderUsageService.class);
         JsonPayloads jsonPayloads = new JsonPayloads(new ObjectMapper());
         ClockPort clockPort = Mockito.mock(ClockPort.class);
         IdentityPort identityPort = Mockito.mock(IdentityPort.class);
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-05-29T10:15:30Z"));
         Mockito.when(identityPort.resolveActorId(Mockito.any())).thenReturn("test-user");
+        Mockito.when(createRunValidator.normalizeBranch(Mockito.any())).thenReturn("main");
+        Mockito.when(createRunValidator.resolvePublishMode(Mockito.any())).thenReturn(RunPublishMode.PR);
+        Mockito.when(createRunValidator.resolveGateMode(Mockito.any())).thenReturn(RunGateMode.REQUIRE_ALL_GATES);
+        Mockito.when(createRunValidator.resolvePrCommitStrategy(Mockito.any(), Mockito.any()))
+                .thenReturn(PrCommitStrategy.SQUASH);
+        Mockito.when(createRunValidator.resolveAiSessionMode(Mockito.any()))
+                .thenReturn(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS);
 
         service = new RunScheduleService(
                 scheduleRepository,
@@ -45,7 +64,9 @@ class RunScheduleServiceTest {
                 jsonPayloads,
                 new ObjectMapper(),
                 clockPort,
-                identityPort
+                identityPort,
+                projectRepository,
+                scmProviderUsageService
         );
     }
 
@@ -75,5 +96,38 @@ class RunScheduleServiceTest {
 
         Assertions.assertThrows(ValidationException.class, () -> service.create(command, null));
         Mockito.verify(scheduleRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    void createScheduleValidatesPublishModeAgainstSelectedProjectProvider() {
+        UUID projectId = UUID.randomUUID();
+        Project project = new Project();
+        project.setId(projectId);
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(java.util.Optional.of(project));
+        CreateRunScheduleCommand command = new CreateRunScheduleCommand(
+                projectId,
+                "main",
+                "flow@test",
+                "Implement schedule",
+                "isolated_attempt_sessions",
+                "pr",
+                "require_all_gates",
+                null,
+                "squash",
+                Map.of(),
+                java.util.List.of(),
+                false,
+                "0 0 * * * *",
+                "Europe/Moscow",
+                "skip",
+                java.util.List.of(),
+                Map.of(),
+                null,
+                Map.of()
+        );
+
+        service.create(command, null);
+
+        Mockito.verify(scmProviderUsageService).validateProjectPublishMode(project, RunPublishMode.PR);
     }
 }

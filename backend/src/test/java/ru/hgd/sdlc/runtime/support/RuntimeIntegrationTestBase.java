@@ -50,6 +50,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.domain.team.TeamStatus;
 
@@ -73,6 +74,9 @@ public abstract class RuntimeIntegrationTestBase {
 
     @Autowired
     protected SettingsService settingsService;
+
+    @Autowired
+    protected ScmProviderConfigService scmProviderConfigService;
 
     @Autowired
     protected ProjectRepository projectRepository;
@@ -131,6 +135,13 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected void configureRuntime(Path workspaceRoot, String catalogRepoUrl) {
+        UUID catalogProviderId = scmProviderConfigService.create(
+                "Runtime Provider " + UUID.randomUUID(),
+                "github",
+                "https://api.github.com",
+                "Runtime Test",
+                "test-token"
+        ).id();
         settingsService.updateWorkspaceRoot(workspaceRoot.toAbsolutePath().toString(), "test");
         settingsService.updateRuntimeCodingAgent("codex", "test");
         settingsService.updateAiTimeoutSeconds(60, "test");
@@ -144,11 +155,7 @@ public abstract class RuntimeIntegrationTestBase {
                 "",
                 "",
                 "",
-                "",
-                "",
-                "github",
-                "https://api.github.com",
-                "test-token",
+                catalogProviderId,
                 "Runtime Test",
                 "runtime-test@example.com",
                 "test"

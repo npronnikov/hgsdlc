@@ -19,7 +19,11 @@ class SettingsServiceTest {
         AgentTemplateLoader agentTemplateLoader = new AgentTemplateLoader();
         SystemSettingStore systemSettingStore = new SystemSettingStore(repository, normalizer, agentTemplateLoader);
         RuntimeSettingsAssembler runtimeSettingsAssembler = new RuntimeSettingsAssembler(systemSettingStore, normalizer, agentTemplateLoader);
-        return new SettingsService(systemSettingStore, runtimeSettingsAssembler);
+        return new SettingsService(
+                systemSettingStore,
+                runtimeSettingsAssembler,
+                Mockito.mock(PublishModeAvailabilityService.class)
+        );
     }
 
     @Test
@@ -283,7 +287,7 @@ class SettingsServiceTest {
     }
 
     @Test
-    void updateCatalogSettingsKeepsExistingValuesWhenFieldsAreMissing() {
+    void updateCatalogSettingsKeepsExistingNonScmValuesWhenFieldsAreMissing() {
         Map<String, SystemSetting> storage = new HashMap<>();
         SettingsRepository repository = Mockito.mock(SettingsRepository.class);
         Mockito.when(repository.findById(Mockito.anyString()))
@@ -308,70 +312,26 @@ class SettingsServiceTest {
                 "passphrase",
                 "certificate",
                 "certificate-key",
-                "git-bot",
                 null,
-                "gitea",
-                "https://gitea.example.com/api/v1",
-                "token-1",
                 "local-user",
                 "local-user@example.com",
                 "tester"
         );
 
         service.updateCatalogSettings(
-                null, null, null, null, null, null, null, null, null, null,
-                null, null, null, "token-2", null, null, "tester2"
+                null, null, null, null, null, null, null, null, null,
+                null, null, null, "tester2"
         );
 
         Assertions.assertEquals("https://example.com/catalog.git", storage.get(SettingsService.CATALOG_REPO_URL_KEY).getSettingValue());
         Assertions.assertEquals("main", storage.get(SettingsService.CATALOG_DEFAULT_BRANCH_KEY).getSettingValue());
         Assertions.assertEquals("branch", storage.get(SettingsService.CATALOG_PUBLISH_MODE_KEY).getSettingValue());
         Assertions.assertEquals("private-key", storage.get(SettingsService.CATALOG_GIT_SSH_PRIVATE_KEY).getSettingValue());
-        Assertions.assertEquals("gitea", storage.get(SettingsService.CATALOG_SCM_PROVIDER_KEY).getSettingValue());
-        Assertions.assertEquals("https://gitea.example.com/api/v1", storage.get(SettingsService.CATALOG_SCM_API_BASE_URL_KEY).getSettingValue());
-        Assertions.assertEquals("token-2", storage.get(SettingsService.CATALOG_SCM_API_TOKEN_KEY).getSettingValue());
+        Assertions.assertFalse(storage.containsKey("catalog.scm.provider"));
+        Assertions.assertFalse(storage.containsKey("catalog.scm.api_base_url"));
+        Assertions.assertFalse(storage.containsKey("catalog.scm.api_token"));
         Assertions.assertEquals("local-user", storage.get(SettingsService.CATALOG_LOCAL_GIT_USERNAME_KEY).getSettingValue());
         Assertions.assertEquals("local-user@example.com", storage.get(SettingsService.CATALOG_LOCAL_GIT_EMAIL_KEY).getSettingValue());
-    }
-
-    @Test
-    void updateCatalogSettingsAcceptsBitbucketProvider() {
-        Map<String, SystemSetting> storage = new HashMap<>();
-        SettingsRepository repository = Mockito.mock(SettingsRepository.class);
-        Mockito.when(repository.findById(Mockito.anyString()))
-                .thenAnswer((invocation) -> Optional.ofNullable(storage.get(invocation.getArgument(0))));
-        Mockito.when(repository.findAll())
-                .thenAnswer((invocation) -> new ArrayList<>(storage.values()));
-        Mockito.when(repository.save(Mockito.any(SystemSetting.class)))
-                .thenAnswer((invocation) -> {
-                    SystemSetting setting = invocation.getArgument(0);
-                    storage.put(setting.getSettingKey(), setting);
-                    return setting;
-                });
-
-        SettingsService service = newService(repository);
-        service.updateCatalogSettings(
-                "https://example.com/catalog.git",
-                "main",
-                true,
-                "branch",
-                "private-key",
-                "public-key",
-                "passphrase",
-                "certificate",
-                "certificate-key",
-                "git-bot",
-                null,
-                "bitbucket",
-                "",
-                "token-1",
-                "local-user",
-                "local-user@example.com",
-                "tester"
-        );
-
-        Assertions.assertEquals("bitbucket", storage.get(SettingsService.CATALOG_SCM_PROVIDER_KEY).getSettingValue());
-        Assertions.assertEquals("", storage.get(SettingsService.CATALOG_SCM_API_BASE_URL_KEY).getSettingValue());
     }
 
     @Test
@@ -400,11 +360,7 @@ class SettingsServiceTest {
                 "",
                 "",
                 "",
-                "git-bot",
                 null,
-                "github",
-                "https://api.github.com",
-                "token-1",
                 "local-user",
                 "local-user@example.com",
                 "tester"
@@ -427,10 +383,6 @@ class SettingsServiceTest {
         Assertions.assertEquals("release", settings.catalogDefaultBranch());
         Assertions.assertFalse(settings.catalogVerifyChecksum());
         Assertions.assertEquals("pr", settings.publishMode());
-        Assertions.assertEquals("git-bot", settings.gitUsername());
-        Assertions.assertEquals("github", settings.scmProvider());
-        Assertions.assertEquals("https://api.github.com", settings.scmApiBaseUrl());
-        Assertions.assertEquals("token-1", settings.scmApiToken());
         Assertions.assertEquals("local-user", settings.localGitUsername());
         Assertions.assertEquals("local-user@example.com", settings.localGitEmail());
     }

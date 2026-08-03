@@ -64,7 +64,7 @@ export function getFirstEnabledPublishMode(options) {
   return list.find((item) => item.enabled !== false)?.value || null;
 }
 
-export function usePublishModes(context) {
+export function usePublishModes(context, projectId) {
   const [publishModeOptions, setPublishModeOptions] = useState([]);
 
   useEffect(() => {
@@ -73,7 +73,10 @@ export function usePublishModes(context) {
 
     const loadPublishModes = async () => {
       try {
-        const response = await apiRequest(`/settings/publish-modes?context=${encodeURIComponent(context || '')}`);
+        const projectQuery = projectId ? `&project_id=${encodeURIComponent(projectId)}` : '';
+        const response = await apiRequest(
+          `/settings/publish-modes?context=${encodeURIComponent(context || '')}${projectQuery}`
+        );
         if (!active) {
           return;
         }
@@ -91,7 +94,7 @@ export function usePublishModes(context) {
     return () => {
       active = false;
     };
-  }, [context]);
+  }, [context, projectId]);
 
   return publishModeOptions;
 }

@@ -90,11 +90,12 @@ public class SettingsController {
     @GetMapping("/publish-modes")
     public PublishModesResponse getAvailablePublishModes(
             @AuthenticationPrincipal User user,
-            @RequestParam(value = "context", required = false) String context
+            @RequestParam(value = "context", required = false) String context,
+            @RequestParam(value = "project_id", required = false) UUID projectId
     ) {
         authorizationService.requireSettingsView(user);
         return mapper.toPublishModesResponse(settingsQueryUseCase.listAvailablePublishModes(
-                mapper.toListPublishModesQuery(context)
+                mapper.toListPublishModesQuery(context, projectId)
         ));
     }
 
@@ -408,11 +409,7 @@ public class SettingsController {
             @JsonProperty("git_ssh_passphrase") String gitSshPassphrase,
             @JsonProperty("git_certificate") String gitCertificate,
             @JsonProperty("git_certificate_key") String gitCertificateKey,
-            @JsonProperty("git_username") String gitUsername,
             @JsonProperty("catalog_scm_provider_id") UUID catalogScmProviderId,
-            @JsonProperty("scm_provider") String scmProvider,
-            @JsonProperty("scm_api_base_url") String scmApiBaseUrl,
-            @JsonProperty("scm_api_token") String scmApiToken,
             @JsonProperty("local_git_username") String localGitUsername,
             @JsonProperty("local_git_email") String localGitEmail,
             @JsonProperty("scm_providers") List<ScmProviderOptionResponse> scmProviders,
@@ -456,12 +453,7 @@ public class SettingsController {
             @JsonProperty("git_ssh_passphrase") String gitSshPassphrase,
             @JsonProperty("git_certificate") String gitCertificate,
             @JsonProperty("git_certificate_key") String gitCertificateKey,
-            @JsonProperty("git_username") String gitUsername,
-            @JsonProperty("git_password_or_pat") String gitPasswordOrPat,
             @JsonProperty("catalog_scm_provider_id") UUID catalogScmProviderId,
-            @JsonProperty("scm_provider") String scmProvider,
-            @JsonProperty("scm_api_base_url") String scmApiBaseUrl,
-            @JsonProperty("scm_api_token") String scmApiToken,
             @JsonProperty("local_git_username") String localGitUsername,
             @JsonProperty("local_git_email") String localGitEmail
     ) {}

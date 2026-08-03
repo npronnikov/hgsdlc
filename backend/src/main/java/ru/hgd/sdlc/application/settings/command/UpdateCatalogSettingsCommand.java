@@ -12,12 +12,7 @@ public record UpdateCatalogSettingsCommand(
         String gitSshPassphrase,
         String gitCertificate,
         String gitCertificateKey,
-        String gitUsername,
-        String gitPasswordOrPat,
         UUID catalogScmProviderId,
-        String scmProvider,
-        String scmApiBaseUrl,
-        String scmApiToken,
         String localGitUsername,
         String localGitEmail,
         String actorId

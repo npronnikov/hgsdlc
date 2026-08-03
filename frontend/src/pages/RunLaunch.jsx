@@ -180,7 +180,7 @@ export default function RunLaunch() {
   const selectedRepositoryAliasesValue = Form.useWatch('repository_aliases', form);
   const flowRepositoryAliasValue = Form.useWatch('flow_repository_alias', form);
   const repositoryBranchOverridesValue = Form.useWatch('repository_branch_overrides', form);
-  const publishModeOptions = usePublishModes('run_launch');
+  const publishModeOptions = usePublishModes('run_launch', projectIdValue);
   const publishModeSelectOptions = useMemo(
     () => toPublishModeSelectOptions(publishModeOptions),
     [publishModeOptions]

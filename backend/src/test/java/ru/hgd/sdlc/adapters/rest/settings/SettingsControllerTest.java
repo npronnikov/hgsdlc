@@ -215,7 +215,7 @@ class SettingsControllerTest {
     }
 
     @Test
-    void runtimeResponsesMaskStoredCatalogSecrets() throws Exception {
+    void runtimeResponsesOmitLegacyScmCredentials() throws Exception {
         String token = loginAsAdmin();
         String payload = objectMapper.writeValueAsString(Map.ofEntries(
                 Map.entry("catalog_repo_url", "git@example.com:org/repo.git"),
@@ -244,7 +244,10 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data.git_ssh_public_key").value("public-key"))
                 .andExpect(jsonPath("$.data.git_ssh_passphrase").value("***"))
                 .andExpect(jsonPath("$.data.git_certificate_key").value("***"))
-                .andExpect(jsonPath("$.data.scm_api_token").value("***"));
+                .andExpect(jsonPath("$.data.git_username").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_provider").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_base_url").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_token").doesNotExist());
 
         mockMvc.perform(get("/api/settings/runtime")
                         .header("Authorization", "Bearer " + token))
@@ -253,7 +256,10 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data.git_ssh_public_key").value("public-key"))
                 .andExpect(jsonPath("$.data.git_ssh_passphrase").value("***"))
                 .andExpect(jsonPath("$.data.git_certificate_key").value("***"))
-                .andExpect(jsonPath("$.data.scm_api_token").value("***"));
+                .andExpect(jsonPath("$.data.git_username").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_provider").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_base_url").doesNotExist())
+                .andExpect(jsonPath("$.data.scm_api_token").doesNotExist());
     }
 
     @Test
@@ -274,6 +280,34 @@ class SettingsControllerTest {
                 .andExpect(jsonPath("$.data.options[?(@.code=='pr')].label")
                         .value(org.hamcrest.Matchers.hasItem("PR")))
                 .andExpect(jsonPath("$.data.options[?(@.code=='local')]").doesNotExist());
+    }
+
+    @Test
+    void publishModesUseSelectedProjectProviderInsteadOfLegacyCatalogCredentials() throws Exception {
+        String token = loginAsAdmin();
+        String providerId = createScmProvider(token, "Publish Modes Provider " + Instant.now().toEpochMilli());
+        UUID projectId = createProject(token, "Publish Modes Project " + Instant.now().toEpochMilli(), providerId);
+        String clearLegacyPayload = objectMapper.writeValueAsString(Map.of(
+                "catalog_repo_url", "git@example.com:org/catalog.git",
+                "catalog_default_branch", "main",
+                "catalog_scm_provider_id", providerId,
+                "scm_provider", "github",
+                "scm_api_base_url", "",
+                "scm_api_token", ""
+        ));
+        mockMvc.perform(put("/api/settings/catalog")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearLegacyPayload))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/settings/publish-modes")
+                        .header("Authorization", "Bearer " + token)
+                        .queryParam("context", "run_launch")
+                        .queryParam("project_id", projectId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.options[?(@.code=='pr')].enabled")
+                        .value(org.hamcrest.Matchers.hasItem(true)));
     }
 
     @Test

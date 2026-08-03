@@ -54,6 +54,13 @@ class PublicationApprovalPersistenceTest extends RuntimeIntegrationTestBase {
     @BeforeEach
     void setUpTestData() {
         resetRuntimeData();
+        UUID catalogProviderId = scmProviderConfigService.create(
+                "Publication Approval Provider",
+                "github",
+                "https://api.github.com",
+                "Runtime Test",
+                ""
+        ).id();
         settingsService.updateWorkspaceRoot(tempDir.toAbsolutePath().toString(), "test");
         settingsService.updateRuntimeCodingAgent("codex", "test");
         settingsService.updateAiTimeoutSeconds(60, "test");
@@ -67,11 +74,7 @@ class PublicationApprovalPersistenceTest extends RuntimeIntegrationTestBase {
                 "",
                 "",
                 "",
-                "",
-                "",
-                "github",
-                "https://api.github.com",
-                "",
+                catalogProviderId,
                 "Runtime Test",
                 "runtime-test@example.com",
                 "test"

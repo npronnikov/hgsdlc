@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import Schedule from './Schedule.jsx';
@@ -71,7 +71,7 @@ describe('Schedule page', () => {
       if (path === '/settings/runtime') {
         throw new Error('Only ADMIN and FLOW_CONFIGURATOR can edit settings');
       }
-      if (path === '/settings/publish-modes?context=schedule') {
+      if (path.startsWith('/settings/publish-modes?context=schedule')) {
         throw new Error('Only ADMIN and FLOW_CONFIGURATOR can view publish modes');
       }
       throw new Error(`Unexpected API path: ${path}`);
@@ -104,7 +104,7 @@ describe('Schedule page', () => {
       if (path === '/settings/runtime') {
         return { coding_agent: 'qwen' };
       }
-      if (path === '/settings/publish-modes?context=schedule') {
+      if (path.startsWith('/settings/publish-modes?context=schedule')) {
         return {
           options: [
             { code: 'branch', label: 'Branch', enabled: true },
@@ -119,6 +119,9 @@ describe('Schedule page', () => {
     renderPage();
 
     await screen.findByText('New schedule');
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith(
+      '/settings/publish-modes?context=schedule&project_id=project-1'
+    ));
     await user.click(screen.getByText('New schedule'));
 
     const publishModeField = within(screen.getByText('Publish mode').closest('.ant-form-item'));
@@ -185,7 +188,7 @@ describe('Schedule page', () => {
       if (path === '/settings/runtime') {
         return { coding_agent: 'qwen' };
       }
-      if (path === '/settings/publish-modes?context=schedule') {
+      if (path.startsWith('/settings/publish-modes?context=schedule')) {
         return { options: [{ code: 'local', label: 'Local', enabled: true }] };
       }
       throw new Error(`Unexpected API path: ${path}`);
@@ -268,7 +271,7 @@ describe('Schedule page', () => {
       if (path === '/settings/runtime') {
         return { coding_agent: 'qwen' };
       }
-      if (path === '/settings/publish-modes?context=schedule') {
+      if (path.startsWith('/settings/publish-modes?context=schedule')) {
         return { options: [{ code: 'local', label: 'Local', enabled: true }] };
       }
       throw new Error(`Unexpected API path: ${path}`);
@@ -345,7 +348,7 @@ describe('Schedule page', () => {
       if (path === '/settings/runtime') {
         return { coding_agent: 'qwen' };
       }
-      if (path === '/settings/publish-modes?context=schedule') {
+      if (path.startsWith('/settings/publish-modes?context=schedule')) {
         return { options: [{ code: 'local', label: 'Local', enabled: true }] };
       }
       throw new Error(`Unexpected API path: ${path}`);

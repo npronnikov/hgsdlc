@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -17,12 +16,6 @@ import java.util.UUID;
 
 @Component
 public class CreateRunValidator {
-
-    private final SettingsService settingsService;
-
-    public CreateRunValidator(SettingsService settingsService) {
-        this.settingsService = settingsService;
-    }
 
     public void validateCreateRunCommand(CreateRunCommand command) {
         if (command == null) {
@@ -97,18 +90,6 @@ public class CreateRunValidator {
             return PrCommitStrategy.SQUASH;
         }
         throw new ValidationException("pr_commit_strategy must be squash");
-    }
-
-    public void validatePublishModeAvailability(RunPublishMode publishMode) {
-        if (publishMode != RunPublishMode.PR) {
-            return;
-        }
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String scmApiBaseUrl = TextUtil.trimToNull(settings.scmApiBaseUrl());
-        String scmApiToken = TextUtil.trimToNull(settings.scmApiToken());
-        if (scmApiBaseUrl == null || scmApiBaseUrl.isBlank() || scmApiToken == null || scmApiToken.isBlank()) {
-            throw new ValidationException("publish_mode=pr is unavailable: configure scm_api_base_url and scm_api_token");
-        }
     }
 
     public AiSessionMode resolveAiSessionMode(String aiSessionModeRaw) {

@@ -31,6 +31,7 @@ import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 
 import java.nio.file.Path;
 import java.nio.file.Files;
@@ -40,6 +41,8 @@ import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Base64;
+import java.nio.charset.StandardCharsets;
 
 class RunPublishServiceTest {
 
@@ -180,6 +183,58 @@ class RunPublishServiceTest {
 
         Mockito.verify(publishPipelineTxService).markPublishPushSucceeded(runId);
         Mockito.verify(publishPipelineTxService).markPublishCompleted(runId);
+    }
+
+    @Test
+    void directPushUsesSelectedProjectProviderCredentials() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
+        UUID projectId = run.getProjectId();
+        UUID providerId = UUID.randomUUID();
+        Project project = baseProject(projectId);
+        project.setScmProviderId(providerId);
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("legacy-token");
+        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfig provider = new ScmProviderConfig();
+        provider.setId(providerId);
+        provider.setUsername("provider-user");
+        provider.setApiToken("provider-token");
+        Mockito.when(providerService.getRequired(providerId)).thenReturn(provider);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                Runnable::run,
+                Mockito.mock(ScmProviderRegistry.class),
+                Mockito.mock(ScmPrService.class),
+                workspacePaths(run),
+                defaultTemplateService(),
+                defaultStepContextResolver(),
+                Mockito.mock(RunBranchSyncService.class),
+                defaultRepositoryWorkspaceService(workspacePaths(run)),
+                Mockito.mock(RunRepositoryRepository.class),
+                providerService
+        );
+
+        service.publishRun(runId);
+
+        String expectedCredentials = Base64.getEncoder().encodeToString(
+                "provider-user:provider-token".getBytes(StandardCharsets.UTF_8)
+        );
+        Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(Mockito.argThat(request ->
+                request.command().contains("http.extraHeader=Authorization: Basic " + expectedCredentials)
+        ));
     }
 
     @Test
@@ -680,6 +735,47 @@ class RunPublishServiceTest {
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             RunRepositoryRepository runRepositoryRepository
     ) {
+        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfig provider = new ScmProviderConfig();
+        provider.setUsername("bot");
+        provider.setApiToken("token-1");
+        Mockito.when(providerService.getRequired(Mockito.any())).thenReturn(provider);
+        return newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                taskExecutor,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                projectPublicationTemplateService,
+                stepContextResolver,
+                runBranchSyncService,
+                runRepositoryWorkspaceService,
+                runRepositoryRepository,
+                providerService
+        );
+    }
+
+    private RunPublishService newService(
+            ExecutionRunRepository runRepository,
+            ProjectRepository projectRepository,
+            PublishPipelineTxService publishPipelineTxService,
+            ProcessExecutionPort processExecutionPort,
+            SettingsService settingsService,
+            TaskExecutor taskExecutor,
+            ScmProviderRegistry scmProviderRegistry,
+            ScmPrService scmPrService,
+            RunWorkspacePaths runWorkspacePaths,
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            StepContextResolver stepContextResolver,
+            RunBranchSyncService runBranchSyncService,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
+            RunRepositoryRepository runRepositoryRepository,
+            ScmProviderConfigService providerService
+    ) {
         return new RunPublishService(
                 runRepository,
                 projectRepository,
@@ -698,7 +794,7 @@ class RunPublishServiceTest {
                 new ObjectMapper(),
                 new InstructionTemplateRenderer(),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class),
-                Mockito.mock(ScmProviderConfigService.class)
+                providerService
         );
     }
 
@@ -786,6 +882,7 @@ class RunPublishServiceTest {
     private Project baseProject(UUID projectId) {
         return Project.builder()
                 .id(projectId)
+                .scmProviderId(UUID.randomUUID())
                 .name("demo")
                 .status(ProjectStatus.ACTIVE)
                 .createdAt(Instant.now())
@@ -800,8 +897,6 @@ class RunPublishServiceTest {
         Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettings);
         Mockito.when(runtimeSettings.localGitUsername()).thenReturn("bot");
         Mockito.when(runtimeSettings.localGitEmail()).thenReturn("bot@example.com");
-        Mockito.when(runtimeSettings.scmApiToken()).thenReturn(token);
-        Mockito.when(runtimeSettings.gitUsername()).thenReturn("bot");
         return settingsService;
     }
 

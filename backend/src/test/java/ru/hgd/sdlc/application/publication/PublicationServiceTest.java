@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.SettingsService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -19,6 +19,7 @@ import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -35,6 +36,7 @@ class PublicationServiceTest {
     private SubagentRepository subagentRepository;
     private WorkflowRepository workflowRepository;
     private SettingsService settingsService;
+    private CatalogScmProviderResolver catalogScmProviderResolver;
     private PublicationTxService publicationTxService;
     private PublicationService service;
 
@@ -45,6 +47,7 @@ class PublicationServiceTest {
         subagentRepository = Mockito.mock(SubagentRepository.class);
         workflowRepository = Mockito.mock(WorkflowRepository.class);
         settingsService = Mockito.mock(SettingsService.class);
+        catalogScmProviderResolver = Mockito.mock(CatalogScmProviderResolver.class);
         publicationTxService = Mockito.mock(PublicationTxService.class);
         PublicationPipeline publicationPipeline = new PublicationPipeline(
                 publicationRepository,
@@ -52,7 +55,7 @@ class PublicationServiceTest {
                 Mockito.mock(CatalogGitClient.class),
                 Mockito.mock(ScmPrService.class),
                 settingsService,
-                Mockito.mock(ScmProviderConfigService.class)
+                catalogScmProviderResolver
         );
         service = new PublicationService(
                 publicationRepository, skillRepository, subagentRepository, workflowRepository, publicationPipeline, publicationTxService
@@ -149,6 +152,7 @@ class PublicationServiceTest {
         Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-org", "1.0"))
                 .thenReturn(Optional.of(skill));
         Mockito.when(settingsService.getRuntimeSettings()).thenReturn(runtimeSettingsWithoutScmToken());
+        Mockito.when(catalogScmProviderResolver.resolveRequired()).thenReturn(scmProviderWithoutToken());
         stubApprovedRequest(request, approver.getUsername());
         PublicationJob job = runningJob(request.getId(), "skill-org", "1.0");
         stubStartedSkillPublish(skill, request, approver.getUsername(), job);
@@ -527,6 +531,7 @@ class PublicationServiceTest {
                 "codex",
                 60,
                 1800,
+                180,
                 4,
                 true,
                 "en",
@@ -544,15 +549,22 @@ class PublicationServiceTest {
                 null,
                 null,
                 null,
-                "git-user",
                 null,
-                "github",
-                "https://api.github.com",
-                "",
                 "Local User",
                 "local@example.com",
                 Instant.now(),
                 "test"
         );
+    }
+
+    private ScmProviderConfig scmProviderWithoutToken() {
+        return ScmProviderConfig.builder()
+                .id(UUID.randomUUID())
+                .name("catalog")
+                .scmProvider("github")
+                .apiBaseUrl("https://api.github.com")
+                .username("catalog-bot")
+                .apiToken("")
+                .build();
     }
 }

@@ -77,10 +77,6 @@ describe('Settings Git provider selection', () => {
           catalog_default_branch: 'main',
           catalog_verify_checksum: true,
           catalog_scm_provider_id: catalogProviderId,
-          git_username: 'git-bot',
-          scm_provider: 'github',
-          scm_api_base_url: 'https://api.github.com',
-          scm_api_token: 'secret',
           local_git_username: 'hgsdlc',
           local_git_email: 'hgsdlc@example.com',
           scm_providers: [
