@@ -70,7 +70,7 @@
 
 **Subagent** — provider-specific описание вспомогательного агента. Подключается к отдельной AI-ноде через `subagent_refs` и materialize в директорию выбранного coding agent.
 
-**Run** — один запуск flow на конкретном проекте. Имеет статус, текущую ноду, историю выполнения, артефакты.
+**Run** — один запуск flow на конкретном проекте и выбранном наборе его репозиториев. Имеет статус, текущую ноду, историю выполнения, артефакты, snapshot MCP-конфигурации и repository-aware состояние публикации.
 
 **Node (нода)** — один шаг в flow. Бывает пяти типов: `ai`, `human_approval`, `human_input`, `command`, `terminal`.
 
@@ -78,27 +78,41 @@
 
 **Artifact (артефакт)** — файл, созданный или изменённый в ходе выполнения ноды. Бывает `scope=project` (файл в рабочей директории проекта) или `scope=run` (временный файл конкретного запуска).
 
-**Checkpoint** — git-коммит, автоматически создаваемый перед запуском AI-ноды. Позволяет откатить workspace к состоянию «до агента» если результат не устроил.
+**Checkpoint** — скрытый git-коммит/ref, автоматически создаваемый перед AI- и command-нодой в каждом выбранном репозитории. Позволяет откатить workspace к состоянию до попытки ноды.
 
 **Catalog** — git-репозиторий с опубликованными версиями flow, skill и subagent. Артефакты в каталоге иммутабельны и версионированы.
 
-**Project** — проект (git-репозиторий) в котором будет весить разработка с применением данной системы.
+**Project** — team-scoped контейнер разработки. Проект содержит один или несколько Git-репозиториев, project rules, настройки публикации и историю runs.
+
+**Project Repository** — Git-репозиторий проекта с уникальным `alias`, URL и default branch. Alias используется в flow и при запуске, чтобы однозначно адресовать файлы и ветки.
+
+**Run Repository** — snapshot выбранного Project Repository для конкретного run: alias, URL, target/work branch, base SHA и отдельные состояния commit/push/PR.
+
+**SCM Provider** — управляемая конфигурация интеграции с GitHub, Bitbucket/Bitbucket Cloud, Gitea-совместимым GitVerse или Source Control: API base URL, пользователь и credentials. Проекты и каталог ссылаются на provider, а runtime использует его для push и pull request.
+
+**MCP Server** — глобальная конфигурация Model Context Protocol server. AI-нода подключает сервер через `mcp_refs`; runtime делает snapshot конфигурации и materialize provider-specific настройки в workspace.
+
+**ACP Process / ACP Session** — ACP server process выбранного coding agent и логическая сессия внутри него. Process может обслуживать run между нодами и gate chat, а session создаётся через `newSession` или восстанавливается через `loadSession`.
 
 ### Как понятия связаны между собой
 
 ```
 Catalog (git-repo)
-├── Flow@1.0  ──── node refs ──→  Skill@1.0
-│                                  Subagent@1.0
-│
-Project (git-repo с кодом)
-├── Project Rules ── materialize ──→ AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md
-└── Run  ──── исполняет ──→  Flow@1.0 (слепок на момент создания)
-      │
-      ├── Node: ai  ──→ project rules + skill_refs + subagent_refs + checkpoint + агент → Artifact
-      ├── Node: human_approval  ──→ Gate  ← оператор: approve / rework
-      ├── Node: human_input     ──→ Gate  ← оператор: вводит данные
-      └── Node: terminal  ──→  commit / PR
+├── Flow@1.0  ─── node refs ──→ Skill@1.0 / Subagent@1.0 / MCP Server
+└── SCM Provider ── push / PR ─→ catalog repository
+
+Project (team-scoped)
+├── Project Rules ── materialize ─→ AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md
+├── Repository alias=api ─────────→ git repository A
+├── Repository alias=web ─────────→ git repository B
+└── Run ── исполняет ─────────────→ Flow@1.0 (snapshot)
+      ├── Run Repository api ─────→ target/work branch + publish state
+      ├── Run Repository web ─────→ target/work branch + publish state
+      ├── Node: ai ───────────────→ rules + skill_refs + subagent_refs + mcp_refs + ACP
+      ├── Node: human_approval ───→ Gate Workbench: chat / review / takeover / approve / rework
+      ├── Node: human_input ──────→ Gate Workbench: ввод и редактирование артефактов
+      ├── Node: command ──────────→ shell/command_spec + checkpoint + Artifact
+      └── Node: terminal ─────────→ commit / push / PR по каждому Run Repository
 ```
 
 ---
@@ -128,6 +142,7 @@ Flow — это не просто «список шагов». Это спосо
 - model                — опциональная модель для конкретной AI-ноды
 - skill_refs           — какие инструкции дать агенту дополнительно
 - subagent_refs        — каких вспомогательных агентов materialize для этой ноды
+- mcp_refs             — какие MCP servers подключить к этой ноде
 - execution_context    — какие файлы/данные передать в контекст
 - produced_artifacts   — что агент должен создать
 - expected_mutations   — какие файлы должен изменить
@@ -174,17 +189,29 @@ Flow — это не просто «список шагов». Это спосо
 ```
 
 Как это работает технически:
-- значение `node.model` не меняет поведение агента само по себе;
-- runtime только подставляет его в шаблон launch/init-команды как `{{MODEL}}`;
-- значит в `Settings -> Runtime` команда запуска агента должна содержать placeholder `{{MODEL}}`.
+- runtime создаёт или восстанавливает ACP session через `newSession` / `loadSession`;
+- если `node.model` задан, `AcpRuntimeAdapter` вызывает `setModel(sessionId, model)`;
+- в `NodeExecutionEntity` сохраняются `requested_model`, `effective_model` и `model_selection_reason`;
+- если `node.model` пустой, используется current/default model, сообщённая ACP server;
+- если requested model отсутствует в списке доступных моделей, runtime продолжает с current model и сохраняет причину `fallback_current_model`.
 
-Например:
-- `qwen --model {{MODEL}} --approval-mode yolo --channel CI --output-format stream-json --include-partial-messages {{PROMPT}}`
-- `claude --model {{MODEL}} --dangerously-skip-permissions --output-format stream-json --verbose -p {{PROMPT}}`
+Launch-команда в `Settings -> Runtime` запускает **ACP server**, например `qwen --acp`, `opencode acp` или `npx -y @agentclientprotocol/codex-acp`. Model выбирается внутри ACP session, а не через placeholder launch-команды.
 
-Ограничение текущей реализации:
-- если у ноды `model` пустой, `{{MODEL}}` подставляется как пустая строка;
-- поэтому администратор runtime должен сам следить, чтобы шаблон launch-команды корректно переживал отсутствие значения или чтобы модель задавалась на уровне ноды явно.
+#### MCP servers для AI-ноды
+
+`mcp_refs` содержит canonical names включённых MCP servers из `Settings -> MCP Servers`.
+
+```yaml
+- id: ai-use-team-tools
+  type: ai
+  routing_type: static
+  mcp_refs:
+    - team-tools
+  on_success:
+    transition: review
+```
+
+При создании run runtime делает snapshot только реально используемых MCP definitions. Перед AI turn `McpWorkspaceMaterializer` разрешает secrets/environment bindings, формирует provider-specific config и дополнительные CLI arguments/environment. Неполная конфигурация попадает в run response как MCP warnings; secret values через REST обратно не выдаются.
 
 **`human_approval`** — точка ревью. Останавливает run, оператор видит git-diff, артефакты, лог. Решает: принять или отправить на доработку.
 
@@ -202,12 +229,19 @@ Flow — это не просто «список шагов». Это спосо
 - on_submit → нода после отправки
 ```
 
-**`command`** — выполнение shell-команды в рабочей директории. Например, запуск тестов или линтера.
+**`command`** — выполнение детерминированной команды в рабочей директории. Например, запуск тестов, линтера или генератора.
 
 ```
 Что задаётся:
-- instruction — команда (выполняется в bash -lc)
-- on_success  → нода при успехе (ошибка → run FAILED)
+- instruction         — команда fallback-режима (`bash -lc`)
+- command_engine      — имя command engine
+- command_spec        — структурированная команда (`shell` + `args`)
+- success_exit_codes  — допустимые exit codes, по умолчанию `[0]`
+- idempotent          — декларация идемпотентности ноды
+- execution_context / produced_artifacts / expected_mutations
+- on_success и dynamic `on_*` handlers
+
+При ошибке command runtime выполняет implicit failure transition в `failure_node_id`. Command-нода, как и AI-нода, получает pre-attempt checkpoint.
 ```
 
 **`terminal`** — завершение flow. При обычном завершении run публикует результаты (commit или PR) и завершается COMPLETED. При ошибках executor-нод runtime идёт в `failure_node_id` (это terminal), и run завершается FAILED.
@@ -254,6 +288,41 @@ Flow — это не просто «список шагов». Это спосо
 - `specs/<capability>/spec.md` может быть несколько;
 - значит в `execution_context` лучше передавать не `specs/*/spec.md`, а `specs-index.md`,
   который перечисляет активные spec-файлы текущего change.
+
+### Multirepository flow и пути `alias:path`
+
+Flow с `multirepository: true` может работать с несколькими репозиториями проекта. Для всех `scope=project` entries путь обязан начинаться с repository alias и двоеточия:
+
+```yaml
+coding_agent: qwen
+multirepository: true
+
+nodes:
+  - id: update-contract
+    type: ai
+    routing_type: static
+    execution_context:
+      - type: artifact_ref
+        scope: project
+        path: api:openapi.yaml
+        required: true
+        transfer_mode: by_ref
+    produced_artifacts:
+      - scope: project
+        path: web:src/generated/api.ts
+        required: true
+    on_success:
+      transition: review
+```
+
+Правила:
+- `api` и `web` — logical aliases flow, а не обязательно aliases проекта;
+- при запуске `repository_alias_mapping` сопоставляет logical aliases flow с Project Repositories;
+- `repository_aliases` фиксирует набор выбранных repositories;
+- `flow_repository_alias` задаёт repository, который является основным рабочим root для flow;
+- `repository_branch_overrides` переопределяет target branch отдельных repositories;
+- для single-repository flow префикс `alias:` запрещён;
+- checkpoints, changes, diff, takeover и publish группируются по фактическому repository alias.
 
 ### Пример минимального flow
 
@@ -347,9 +416,14 @@ stateDiagram-v2
     PENDING_APPROVAL --> APPROVED : Admin делает approve
     PENDING_APPROVAL --> REJECTED : Admin отклоняет
     REJECTED --> DRAFT : Разблокировать для правок
-    APPROVED --> PUBLISHED : Publication pipeline завершён\n(git push + PR создан)
+    APPROVED --> PUBLISHING : Publication job стартовал
+    PUBLISHING --> PUBLISHED : PR merged\nили merge ждать не требуется
+    PUBLISHING --> FAILED : push / PR / polling завершился ошибкой
+    FAILED --> APPROVED : Retry publication
     PUBLISHED --> [*] : Иммутабелен, доступен в каталоге
 ```
+
+Создание PR ещё не означает публикацию. Если SCM provider вернул `awaitingMerge=true`, request и версия остаются в `PUBLISHING`; `PublicationPrPollService` переводит их в `PUBLISHED` только после merge. Закрытый без merge PR или ошибка polling переводят публикацию в `FAILED`, после чего оператор может повторить её.
 
 ### Project Rules — bootstrap правил проекта
 
@@ -363,7 +437,7 @@ Project Rules — это Markdown bootstrap template проекта. Runtime с�
 | selected repositories run | Да | Определяют системную repository rules section |
 | coding agent run | Да | Определяет root rules file: `AGENTS.md`, `CLAUDE.md`, `QWEN.md` или `GIGACODE.md` |
 
-Как связывается с runtime: не через Flow YAML, а через страницу проекта `/projects/:projectId/rules`. Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md` (Codex/OpenCode), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
+Как связывается с runtime: не через Flow YAML, а через секцию Rules на `/projects/:projectId/settings` (старый маршрут `/projects/:projectId/rules` перенаправляет туда). Пользователь редактирует только bootstrap template. Runtime всегда добавляет неизменяемую секцию repository rules, которая перечисляет `AGENTS.md` (Codex/OpenCode), `CLAUDE.md`, `QWEN.md` и `GIGACODE.md` внутри выбранных репозиториев конкретного run.
 
 ### Skill — инструкция для конкретной задачи
 
@@ -383,6 +457,8 @@ Skill — Markdown-документ с узкоспециализированн�
 | дополнительные файлы | Нет | Skill может иметь несколько файлов (primary + attachments) |
 
 Как связывается с flow: `skill_refs: [write-unit-tests@1.0]` в конкретной ноде. Агент получает skill как отдельный файл рядом с промптом.
+
+Редактор может загрузить provider-specific starter через `GET /api/skill-templates/{provider}`: endpoint возвращает шаблон и краткое описание frontmatter, но сохранённая версия Skill всё равно проходит обычный catalog lifecycle.
 
 ### Subagent — вспомогательный агент для конкретной AI-ноды
 
@@ -413,6 +489,9 @@ title: Моё описание
 description: |
   Что делает этот flow.
 status: published                # draft | published
+coding_agent: qwen               # qwen | claude | gigacode | codex | opencode
+multirepository: false           # true → project paths обязаны быть alias:path
+response_schema: {}              # Опциональная JSON Schema результата flow
 
 # ── СТАРТОВАЯ НОДА ───────────────────────────────────────────────
 start_node_id: first-step
@@ -451,6 +530,9 @@ nodes:
     subagent_refs:               # Только для ai
       - reviewer@1.0
 
+    mcp_refs:                    # Только для ai; canonical names из Settings
+      - team-tools
+
     produced_artifacts:          # Что нода создаёт
       - path: src/Foo.java
         scope: project           # project | run
@@ -471,6 +553,27 @@ nodes:
       max_loop_count: 3
       keep_changes: true
       session_policy: resume_previous_session
+```
+
+Дополнительные поля по типам нод:
+
+| Тип | Поля |
+|-----|------|
+| `ai` | `model`, `skill_refs`, `subagent_refs`, `mcp_refs`, `retry_policy`, `response_schema` |
+| `command` | `command_engine`, `command_spec`, `success_exit_codes`, `idempotent`, `retry_policy`, `response_schema` |
+| `human_input` | `input_artifact`, `output_artifact`, `allowed_roles`, `allowed_actions`, `completion_policy`, `user_instructions`, `response_schema` |
+| `human_approval` | `review_artifacts`, `allowed_roles`, `allowed_actions`, `completion_policy`, `user_instructions`, `response_schema` |
+| `terminal` | `response_schema`; transitions запрещены |
+
+`command_spec` позволяет не собирать shell string вручную:
+
+```yaml
+command_engine: shell
+command_spec:
+  shell: bash
+  args: [-lc, "./gradlew test"]
+success_exit_codes: [0]
+idempotent: true
 ```
 
 Атрибуты dynamic routing (полный перечень для handler):
@@ -532,13 +635,24 @@ nodes:
 
 Если `allowed_roles` не указан, gate по умолчанию доступен роли `TEAM_MEMBER`. `ADMIN` и `FLOW_CONFIGURATOR` считаются platform operators и могут отвечать на gate независимо от `allowed_roles`.
 
+### Каналы запуска Run
+
+| Канал | Кто использует | Особенности |
+|-------|----------------|-------------|
+| **Product Pipeline / Idea to Dev** | `ADMIN`, `FLOW_CONFIGURATOR`, `PRODUCT_OWNER` | Product-oriented UI: проект, flow, repositories и запрос без доступа к operator console |
+| **Run Launch / Run Console** | `ADMIN`, `FLOW_CONFIGURATOR`, `TEAM_MEMBER` | Полный operator UI: session/gate/publish modes, branches, env, hooks, debug |
+| **External API** | API key | `POST /api/external/v1/runs/launch`, project allow-list и обязательный `Idempotency-Key` |
+| **Schedule** | Platform operator или `TEAM_MEMBER` своей команды | Cron + timezone, overlap strategy и snapshot repository selection/mapping/branch overrides |
+
+При любом способе создаётся один и тот же `RunEntity`. `launch_source` различает product UI и operator-style launch (`product_ui` / `run_console`; schedule и external API используют второй путь). Multirepository-параметры нормализуются до списка `RunRepositoryEntity`, поэтому дальнейший runtime не зависит от инициатора.
+
 ### Сквозной пример: «Добавь фичу с вопросами, требованиями и ревью»
 
 Допустим, есть flow из 7 нод. Вот что видит и делает оператор на каждом шаге:
 
 **Шаг 1. Запуск Run**
 
-Оператор открывает **RunLaunch** — выбирает проект, flow, вводит feature request:
+Оператор открывает **RunLaunch** — выбирает проект, flow, repository aliases и branch overrides, вводит feature request:
 ```
 Добавь кнопку "Экспорт" в таблицу пользователей.
 Кнопка должна скачивать CSV.
@@ -551,7 +665,7 @@ nodes:
 
 **Шаг 3. Gate: оператор отвечает на вопросы**
 
-Оператор открывает **GatesInbox** → видит открытый gate → открывает **HumanGate**. Перед ним файл `questions.md` для редактирования:
+Оператор открывает **GatesInbox** → видит открытый gate → открывает **HumanGate / Gate Workbench**. Перед ним файл `questions.md` для редактирования:
 
 ```markdown
 1. Нужна ли пагинация в CSV или весь список?
@@ -576,10 +690,18 @@ nodes:
 **Шаг 8. Gate: ревью кода**
 
 Оператор видит **полный git-diff** от checkpoint до текущего состояния:
+- Группы изменений по repository alias
 - Список изменённых файлов
 - Построчный diff по каждому файлу
 
 Если код устраивает — **Approve**. Если нет — **Rework (discard)**: workspace откатится к checkpoint, агент перезапустится с уточнением.
+
+В Gate Workbench дополнительно доступны:
+- **Ask Agent** — вопрос в ACP session последней AI-ноды; ответ может приходить NDJSON stream;
+- выбор модели из списка, сообщённого ACP server;
+- **Human Takeover (local)** — редактирование файлов во встроенном browser code editor;
+- **Human Takeover (IDE)** — работа во внешней ветке с последующим `takeover/continue`;
+- повторный repository-aware diff перед возвратом управления runtime.
 
 **Шаг 9. Завершение**
 
@@ -616,15 +738,17 @@ C4Context
 
     System(hgsdlc, "Human Guided SDLC", "Управляемый рантайм для AI coding-агентов.\nВерсионирует flow/skill/subagent, materialize project rules,\nобеспечивает человеческий контроль и аудит.")
 
-    System_Ext(agent, "Coding Agent", "AI coding agent — запускается как subprocess\n(Claude Code / Qwen / Gigacode / Codex / OpenCode)")
-    System_Ext(gitWorkspace, "Git Workspace", "Проектный git-репозиторий.\nРабочая директория агента.")
+    System_Ext(agent, "ACP Coding Agent", "ACP server выбранного coding agent\n(Claude Code / Qwen / Gigacode / Codex / OpenCode)")
+    System_Ext(gitWorkspace, "Git Repositories", "Один или несколько Git-репозиториев проекта.\nОтдельные workspace, branches и publish state.")
+    System_Ext(mcp, "MCP Servers", "Инструменты и данные, подключаемые\nк конкретным AI-нодам.")
     System_Ext(catalogRepo, "catalog-repo", "Git-каталог с опубликованными\nYAML-артефактами (flow/skill/subagent)")
-    System_Ext(github, "GitHub / GitLab", "Хостинг PR для публикаций\nи финальных merge")
+    System_Ext(github, "Git hosting / SCM", "Хостинг PR для публикаций\nи финальных merge")
 
     Rel(operator, hgsdlc, "Web UI: runs, gates, артефакты")
     Rel(admin, hgsdlc, "Web UI: публикации, настройки")
-    Rel(hgsdlc, agent, "Запускает subprocess с промптом и workspace")
-    Rel(hgsdlc, gitWorkspace, "checkout, checkpoint commits, push")
+    Rel(hgsdlc, agent, "ACP: process/session/model/prompt/cancel")
+    Rel(hgsdlc, mcp, "Materialize config, env и CLI args")
+    Rel(hgsdlc, gitWorkspace, "checkout, checkpoints, review, push по repository alias")
     Rel(hgsdlc, catalogRepo, "clone, write YAML, commit, push")
     Rel(hgsdlc, github, "Создаёт Pull Requests")
 ```
@@ -640,15 +764,19 @@ C4Container
     Container(frontend, "Frontend SPA", "React 18 + Vite + Ant Design", "Runs, flows, каталог, gates, публикации, аудит")
     Container(backend, "Backend API", "Java 21 + Spring Boot 3.3", "REST API, runtime-движок, publication pipeline, аутентификация")
     ContainerDb(db, "PostgreSQL 16", "База данных", "Runs, артефакты, gate instances, audit events, publication jobs, catalog versions")
-    Container(workspace, "Git Workspace", "Файловая система", "Проектный git-репозиторий.\nАгент пишет сюда код.")
+    Container(workspace, "Run Workspace", "Файловая система", "Run root с несколькими repository workspaces,\nnode outputs и provider config.")
     Container(catalogGit, "catalog-repo", "Git + YAML", "Иммутабельный каталог flow/skill/subagent")
-    Container(agent, "Coding Agent", "CLI subprocess", "AI coding agent (Claude Code / Qwen / Gigacode / Codex / OpenCode).\nЧитает AGENTS.md/CLAUDE.md/QWEN.md/GIGACODE.md и .<agent>/skills/")
+    Container(agent, "ACP Coding Agent", "ACP server process", "AI coding agent. Поддерживает sessions, model selection, streaming и cancellation;\nчитает rules, skills, subagents и MCP config из workspace.")
+    Container(mcp, "MCP Servers", "stdio / HTTP", "Node-scoped tools с secret/environment bindings.")
+    Container(scm, "SCM Provider API", "GitHub / Bitbucket / Source Control", "Pull requests, PR state polling и repository credentials.")
 
     Rel(user, frontend, "HTTPS, браузер")
     Rel(frontend, backend, "REST /api/*, Bearer token")
     Rel(backend, db, "JPA / JDBC (Hibernate + Liquibase)")
     Rel(backend, workspace, "WorkspacePort → DefaultWorkspaceAdapter (NIO)")
-    Rel(backend, agent, "ProcessExecutionPort → subprocess (stdin/stdout)")
+    Rel(backend, agent, "AcpRuntimePort → ACP process/session/prompt")
+    Rel(agent, mcp, "Provider-specific MCP config")
+    Rel(backend, scm, "SCM provider credentials, create/fetch PR")
     Rel(backend, catalogGit, "git clone / commit / push")
 ```
 
@@ -678,15 +806,27 @@ graph TB
         TRN["TerminalNodeExecutor"]
     end
 
-    subgraph agent["Agent Strategy"]
-        CAS["CodingAgentStrategy\ninterface — точка расширения"]
-        QAS["ClaudeCodingAgentStrategy\nQwenCodingAgentStrategy\nGigacodeCodingAgentStrategy\nCodexCodingAgentStrategy\nOpenCodeCodingAgentStrategy"]
-        APB["AgentPromptBuilder\nbuild prompt from template"]
+    subgraph agent["ACP Agent Runtime"]
+        CAP["CodingAgentPort\nabstract provider conventions"]
+        QAS["Claude / Qwen / Gigacode /\nCodex / OpenCode ports"]
+        ACP["AcpRuntimePort / AcpRuntimeAdapter\nsession + model + prompt"]
+        APM["AcpProcessManager\nlifecycle + capacity"]
+        ACS["AcpCapacityScheduler\nresume queued runs"]
+        APB["AgentPromptBuilder\nbuild prompt package"]
+    end
+
+    subgraph context["Workspace Context"]
+        RWS["RunRepositoryWorkspaceService\nrepository-aware paths"]
+        MRS["McpRunSnapshotService\nsnapshot definitions"]
+        MWM["McpWorkspaceMaterializer\nagent-specific config"]
     end
 
     subgraph gates["Gate Management"]
         GDS["GateDecisionService\napprove / rework / submit-input"]
         GRS["GitReviewService\ngit diff / PR comments"]
+        GAS["GateAskService\nACP chat / stream"]
+        HTS["HumanTakeoverService\nlocal / IDE takeover"]
+        RCV["RunCodeView/EditService\nbrowser code editor"]
     end
 
     subgraph publish["Publish Pipeline"]
@@ -694,16 +834,20 @@ graph TB
     end
 
     subgraph tx["Audit & TX"]
-        RTS["RuntimeStepTxService\naudit events — REQUIRES_NEW"]
+        RTS["AuditTxService\naudit events — REQUIRES_NEW"]
     end
 
     RC --> RS
     RS --> RLS & RSS
     RSS --> NER
     NER --> AIN & HAN & HIN & CMN & TRN
-    AIN --> CAS --> QAS --> APB
+    AIN --> CAP --> QAS --> APB
+    AIN --> ACP --> APM
+    ACS --> RSS
+    AIN --> MWM --> MRS
+    AIN --> RWS
     TRN --> RPS
-    RC --> GDS
+    RC --> GDS & GAS & HTS & RCV
     GDS --> GRS
     AIN & HAN & HIN --> RTS
 ```
@@ -719,7 +863,10 @@ ru.hgd.sdlc/
 │
 ├── application/   # Use cases, порты (port/in, port/out), команды, результаты
 │   ├── execution/
-│   │   ├── service/   # RunStepService, RunLifecycleService, GateDecisionService, ...
+│   │   ├── service/   # lifecycle, node execution, gates, takeover, code view/edit
+│   │   ├── acp/       # ACP contracts, model/session selection
+│   │   ├── mcp/       # MCP snapshot, resolution, materialization
+│   │   ├── support/   # repository workspaces, checkpoints, paths
 │   │   └── ...        # AgentPromptBuilder, AuditTxService, NodeExecutionTxService, ...
 │   ├── catalog/  auth/  benchmark/  publication/  settings/  webhook/  ...
 │
@@ -728,9 +875,9 @@ ru.hgd.sdlc/
 │   ├── persistence/   # JPA-репозитории и persistence-адаптеры
 │   └── plugin/
 │       ├── executor/  # AiNodeExecutor, CommandNodeExecutor, HumanApprovalNodeExecutor, ...
-│       ├── agent/     # ClaudeCodingAgentStrategy, QwenCodingAgentStrategy,
-│       │              # GigacodeCodingAgentStrategy, CodexCodingAgentStrategy,
-│       │              # OpenCodeCodingAgentStrategy
+│       ├── agent/     # provider-specific CodingAgentPort implementations
+│       │   ├── acp/   # AcpRuntimeAdapter, process manager/sweeper/capacity scheduler
+│       │   └── mcp/   # provider-specific MCP config renderers
 │       └── shared/    # DefaultWorkspaceAdapter, DefaultProcessExecutionAdapter
 │
 └── bootstrap/     # Инициализация приложения, seed-данные
@@ -744,6 +891,12 @@ ru.hgd.sdlc/
 ---
 
 ## 7. Runtime — движок исполнения
+
+### Общий ACP runtime
+
+Все поддерживаемые coding agents запускаются как ACP server processes. `AcpProcessManager` держит process на уровне run, `AcpRuntimeAdapter` управляет sessions/model/prompt/cancellation, а `AcpCapacityScheduler` возобновляет runs из `QUEUED`, когда освобождается slot.
+
+Runtime не парсит бизнес-ответ агента напрямую из обычного terminal stdout. ACP notifications пишутся в node log, итог шага читается из `step-summary.json`, а provider-specific token usage capture дополняет run/node metadata. Один и тот же ACP process используется для AI nodes и Ask Agent в gate, пока не истечёт соответствующий idle timeout.
 
 ### OpenCode runtime
 
@@ -777,19 +930,29 @@ stateDiagram-v2
     [*] --> CREATED : POST /api/runs
     CREATED --> RUNNING : startRun() — async after commit\ngit checkout work_branch
     RUNNING --> RUNNING : tick() — executor-нода выполнена\nadvance currentNodeId
+    RUNNING --> QUEUED : нет ACP capacity
+    QUEUED --> RUNNING : AcpCapacityScheduler освободил slot
     RUNNING --> WAITING_GATE : tick() — gate-нода открылась
     WAITING_GATE --> RUNNING : approve / submit-input / rework
+    WAITING_GATE --> HUMAN_TAKEOVER : takeover/start
+    HUMAN_TAKEOVER --> RUNNING : takeover/continue
     RUNNING --> WAITING_PUBLISH : terminal-нода (success-ветка)
     WAITING_PUBLISH --> COMPLETED : publish succeeded
     WAITING_PUBLISH --> PUBLISH_FAILED : publish error
     PUBLISH_FAILED --> WAITING_PUBLISH : POST /api/runs/{runId}/publish/retry
     RUNNING --> FAILED : terminal (failure-ветка)\nили unrecoverable error
-    FAILED --> RUNNING : POST /api/runs/{runId}/retry\nnote: only for retryable AI failures\nwith rollback to pre-attempt checkpoint
+    RUNNING --> CRASHED : backend restart reconciliation
+    CRASHED --> RUNNING : POST /api/runs/{runId}/recover
+    FAILED --> RUNNING : POST /api/runs/{runId}/retry\nconfigurable retryable error + rollback
     RUNNING --> CANCELLED : user cancel
+    QUEUED --> CANCELLED : user cancel
     WAITING_GATE --> CANCELLED : user cancel
+    HUMAN_TAKEOVER --> CANCELLED : user cancel
 ```
 
-> **Retry AI node** (`POST /api/runs/{runId}/retry`): доступен только когда `run.status=FAILED`, `run.error_code` равен `NODE_VALIDATION_FAILED`, `AGENT_EXECUTION_FAILED` или `AGENT_SESSION_RESUME_FAILED`, и последняя failed нода имеет `node_kind=ai`. Перед новой попыткой runtime делает rollback workspace к `pre_attempt_sha` этой ноды, затем создаёт новый `node_execution` с `attempt_no = previous + 1`. `run_id` не меняется.
+`QUEUED` — не ошибка: AI-нода ждёт свободного ACP process slot, ограниченного `acp_max_live_processes`. `AcpCapacityScheduler` возобновляет самые старые queued runs. `AcpProcessSweeper` освобождает idle processes по `acp_idle_timeout_seconds`; для открытого gate используется отдельный `acp_gate_idle_timeout_seconds`.
+
+> **Manual retry** (`POST /api/runs/{runId}/retry`): доступен для `FAILED`, если `run.error_code` входит в `runtime.retryable-node-error-codes`. Стандартный список включает validation/agent/session/ACP/summary/loop/command failures. Runtime находит последнюю failed execution, откатывает каждый repository к её `pre_attempt_sha` и создаёт новую попытку без изменения `run_id`. Flow-level автоматический retry настраивается отдельно через `retry_policy` AI-ноды.
 
 **Ключевые поля RunEntity:**
 
@@ -797,6 +960,7 @@ stateDiagram-v2
 |------|-----|----------|
 | `id` | UUID | Идентификатор run |
 | `flow_snapshot_json` | TEXT | Слепок YAML flow на момент создания (иммутабелен) |
+| `mcp_snapshot_json` | TEXT | Snapshot MCP definitions/secrets metadata, используемый run |
 | `status` | RunStatus | Текущий статус state machine |
 | `current_node_id` | String | ID текущей ноды |
 | `feature_request` | TEXT | Запрос пользователя — секция Task в промпте |
@@ -805,7 +969,16 @@ stateDiagram-v2
 | `target_branch` | String | Целевая ветка для финального PR |
 | `publish_mode` | Enum | LOCAL (только commit) / PR (commit + push + PR) |
 | `workspace_root` | String | Путь к рабочей директории проекта |
+| `launch_source` | Enum | `PRODUCT_UI` или `RUN_CONSOLE`; schedule/external используют operator path |
+| `ai_session_mode`, `run_session_id` | String | Политика ACP sessions и shared session id |
+| `acp_process_*` | поля process metadata | status, PID, command, started/last-seen timestamps |
+| `queued_reason`, `queued_at` | String / Instant | Причина и время ожидания capacity |
+| `environment_json` | TEXT | Run-scoped runtime variables |
+| `token_usage_json` | TEXT | Накопленное использование токенов |
+| `debug_mode`, `gate_mode` | boolean / Enum | Debug launch и политика пропуска/обязательности gates |
 | `resource_version` | long | Optimistic locking (@Version) |
+
+Repository-specific target/work branches, base SHA, commit/push/PR status и PR URL хранятся не в `RunEntity`, а в `RunRepositoryEntity` — по одной строке на выбранный repository.
 
 ### Tick-loop — основной цикл движка
 
@@ -877,7 +1050,7 @@ tick(runId):
 **Алгоритм сборки:**
 
 ```
-AiNodeExecutor.execute()
+AiNodeExecutionService.execute()
   │
   ├─ 1. resolveExecutionContext(run, node)
   │       artifact_ref, scope=project → файл из workspace root
@@ -886,25 +1059,30 @@ AiNodeExecutor.execute()
   │       transfer_mode=by_value → inline content в промпт (лимит 64KB)
   │
   ├─ 2. RunWorkspaceBootstrap.ensureWorkspacePrepared()
-  │       a. bootstrap rules → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md в run root
+  │       a. RunRepositoryWorkspaceService → готовит workspace каждого repository alias
+  │       b. bootstrap rules → пишет AGENTS.md / CLAUDE.md / QWEN.md / GIGACODE.md в working root
   │          audit: bootstrap_rules_materialized
-  │       b. agent settings json → пишет .<agent>/settings.json или opencode.json для OpenCode (если включено)
+  │       c. agent settings json → пишет .<agent>/settings.json или opencode.json для OpenCode (если включено)
   │          audit: agent_settings_json_materialized
   │
-  ├─ 3. CodingAgentStrategy.materializeWorkspace()
-  │       a. skill_refs ноды → читает SkillVersion.content → пишет .<agent>/skills/<canonical_name>/*
+  ├─ 3. McpWorkspaceMaterializer.materialize()
+  │       mcp_snapshot_json + mcp_refs → provider config / CLI args / environment
+  │       missing bindings → MCP warnings или validation error
+  │
+  ├─ 4. CodingAgentPort.materializeWorkspace()
+  │       a. skill_refs ноды → читает SkillVersion files → пишет .<agent>/skills/<canonical_name>/*
   │          audit: skills_materialized
   │       b. subagent_refs ноды → пишет .<agent>/agents/* или эквивалентную директорию провайдера
   │          audit: subagents_materialized
   │       c. AgentPromptBuilder.build(AgentInput) → итоговый промпт
-  │       Реализации: ClaudeCodingAgentStrategy / QwenCodingAgentStrategy /
-  │                   GigacodeCodingAgentStrategy / CodexCodingAgentStrategy /
-  │                   OpenCodeCodingAgentStrategy
+  │       Реализации: Claude / Qwen / Gigacode / Codex / OpenCode CodingAgentPort
   │
-  ├─ 4. DefaultProcessExecutionAdapter.execute(["qwen", ...], workDir)
-  │       stdout/stderr → .hgsdlc/nodes/<nodeId>/attempt-<n>/agent.*.log
+  ├─ 5. AcpRuntimePort.executeNodeTurn()
+  │       AcpProcessManager.ensureRunProcess()
+  │       → newSession/loadSession → setModel → prompt → streaming notifications
+  │       → stdout log + session/model metadata + token usage
   │
-  └─ 5. validateNodeOutputs()
+  └─ 6. validateNodeOutputs()
           required produced_artifacts → проверить наличие
           required expected_mutations → проверить checksum изменился
           → ArtifactVersionEntity в БД
@@ -919,36 +1097,39 @@ AiNodeExecutor.execute()
 
 ```
 [Создание Run]
-  └─ git checkout <work_branch>
+  ├─ выбрать Project Repositories и сохранить RunRepository snapshots
+  └─ для каждого alias: clone/fetch + checkout <work_branch>
 
-  ├─ git add -A
-  ├─ git commit -m "checkpoint: before <nodeId> attempt-<n>"
-  │     → NodeExecutionEntity.checkpointCommitSha = "abc123"
-  └─ запуск агента → агент меняет файлы
+[Перед AI/Command attempt]
+  └─ для каждого repository alias:
+       git add -A + hidden checkpoint commit/ref
+       → per-repository pre_attempt_sha в checkpoint metadata
+
+[AI/Command execution]
+  └─ агент/команда меняет один или несколько repository workspaces
 
 [Human Approval Gate]
-  ├─ GitReviewService: git diff <checkpointSha>..HEAD
-  └─ payload с diff → HumanGate.jsx (оператор видит изменения)
+  ├─ GitReviewService: diff каждого repository от checkpoint/base SHA
+  └─ repository-grouped payload → Gate Workbench
 
 [Approve]
   └─ workspace не меняется
 
 [Rework, keepChanges=false]
-  ├─ git reset --hard <checkpointCommitSha>
-  └─ git clean -fd     → workspace чистый, агент запустится заново
+  └─ каждый затронутый repository:
+       git reset --hard <preAttemptSha> + git clean -fd
 
 [Rework, keepChanges=true]
   └─ workspace не меняется, агент продолжит поверх
 
 [Terminal → Publish LOCAL]
-  ├─ git add -A
-  └─ git commit -m "hgsdlc: complete run <runId>"
+  └─ каждый repository с изменениями:
+       git add -A + final commit
 
 [Terminal → Publish PR]
-  ├─ git add -A
-  ├─ git commit -m "hgsdlc: complete run <runId>"
-  ├─ git push origin <work_branch>
-  └─ create PR: work_branch → target_branch
+  └─ каждый repository с изменениями:
+       final commit → push work_branch → create PR в target_branch
+       → RunRepositoryEntity.publish/push/pr status + PR URL
 ```
 
 **Ошибки при rework (discard):**
@@ -1000,9 +1181,19 @@ PublicationService.dispatchPublish():
   3. Записать YAML или Markdown
   4. git add + git commit
   5. git push origin <publication-branch>
-  6. Создать Pull Request (GitHub/GitLab API)
-  7. PublicationJob → status=COMPLETED, PR URL сохранён
+  6. Создать Pull Request через настроенный SCM API
+  7. PublicationJob → COMPLETED, PR URL сохранён
+  8. PublicationRequest:
+       - PUBLISHED сразу, если merge ждать не требуется
+       - PUBLISHING, если PR ожидает merge
+
+PublicationPrPollService (для PUBLISHING):
+  - PR merged → request и catalog version становятся PUBLISHED
+  - PR closed без merge / polling error → FAILED
+  - retry переводит FAILED обратно в APPROVED и запускает новый job
 ```
+
+`PublicationJob=COMPLETED` означает, что техническая доставка в SCM выполнена, но не обязательно что версия уже доступна как `PUBLISHED`. Для сценария с обязательным PR merge источником истины остаётся `PublicationRequest.status`.
 
 Структура catalog-repo после публикации:
 ```
@@ -1025,8 +1216,14 @@ catalog-repo/
 ### Workspace artifact paths
 
 ```
-<workspace_root>/<project_id>/              ← project root
-├── AGENTS.md                               ← runtime bootstrap rules для Codex/OpenCode
+<workspace_root>/<run_id>/                  ← run root / ACP working directory
+├── main/                                   ← Run Repository alias=main
+│   ├── .git/
+│   ├── AGENTS.md                           ← rules для Codex/OpenCode
+│   └── <project source code>
+├── api/                                    ← другой repository alias
+│   ├── .git/
+│   └── <project source code>
 ├── .codex/
 │   ├── skills/
 │   │   └── restore-c4-architecture@1.0/
@@ -1047,8 +1244,10 @@ catalog-repo/
 │               ├── questions.md
 │               ├── agent.stdout.log
 │               └── agent.stderr.log
-└── <project source code>                   ← scope=project артефакты
+└── <другие repository aliases>/
 ```
+
+`scope=run` всегда разрешается внутри `<run root>/.hgsdlc`. `scope=project` разрешается в конкретном repository root: для single-repository flow это `main/`, для multirepository flow repository выбирается префиксом `alias:`. Для обратной совместимости runtime умеет читать legacy single-repository workspace, где `.git` находится непосредственно в run root.
 
 ---
 
@@ -1063,13 +1262,29 @@ classDiagram
         +UUID projectId
         +String flowCanonicalName
         +String flowSnapshotJson
+        +String mcpSnapshotJson
         +RunStatus status
         +String currentNodeId
         +String featureRequest
         +String pendingReworkInstruction
         +String workBranch
         +RunPublishMode publishMode
+        +String runSessionId
+        +AcpProcessStatus acpProcessStatus
+        +String queuedReason
+        +String tokenUsageJson
         +long resourceVersion
+    }
+
+    class RunRepositoryEntity {
+        +UUID runId
+        +String alias
+        +String repoUrl
+        +String targetBranch
+        +String workBranch
+        +String baseHeadSha
+        +RunPublishStatus publishStatus
+        +String prUrl
     }
 
     class NodeExecutionEntity {
@@ -1108,7 +1323,7 @@ classDiagram
         +createRun(CreateRunCommand) RunEntity
         +startRun(UUID runId)
         +cancelRun(UUID runId)
-        +recoverStuckRuns()
+        +recoverActiveRuns()
     }
 
     class RunStepService {
@@ -1132,10 +1347,16 @@ classDiagram
         -validateNodeOutputs()
     }
 
-    class CodingAgentStrategy {
-        <<interface>>
+    class CodingAgentPort {
+        <<abstract>>
         +codingAgent() String
         +materializeWorkspace(MaterializationRequest) AgentInvocationContext
+    }
+
+    class AcpRuntimePort {
+        <<interface>>
+        +executeNodeTurn(NodeTurnRequest) AcpTurnResult
+        +executeAskTurn(AskTurnRequest, Listener) AcpTurnResult
     }
 
     class ClaudeCodingAgentStrategy {
@@ -1155,17 +1376,19 @@ classDiagram
     }
 
     RunEntity "1" --> "*" NodeExecutionEntity : runId
+    RunEntity "1" --> "*" RunRepositoryEntity : repositories
     RunEntity "1" --> "*" GateInstanceEntity : runId
     RunEntity "1" --> "*" AuditEventEntity : runId
     RunStepService --> NodeExecutionRouter
     NodeExecutionRouter --> NodeExecutor
     AiNodeExecutor ..|> NodeExecutor
-    AiNodeExecutor --> CodingAgentStrategy
-    ClaudeCodingAgentStrategy ..|> CodingAgentStrategy
-    QwenCodingAgentStrategy ..|> CodingAgentStrategy
-    GigacodeCodingAgentStrategy ..|> CodingAgentStrategy
-    CodexCodingAgentStrategy ..|> CodingAgentStrategy
-    OpenCodeCodingAgentStrategy ..|> CodingAgentStrategy
+    AiNodeExecutor --> CodingAgentPort
+    AiNodeExecutor --> AcpRuntimePort
+    ClaudeCodingAgentStrategy --|> CodingAgentPort
+    QwenCodingAgentStrategy --|> CodingAgentPort
+    GigacodeCodingAgentStrategy --|> CodingAgentPort
+    CodexCodingAgentStrategy --|> CodingAgentPort
+    OpenCodeCodingAgentStrategy --|> CodingAgentPort
     RunLifecycleService --> RunEntity
 ```
 
@@ -1173,14 +1396,14 @@ classDiagram
 
 ```mermaid
 classDiagram
-    class RuntimeStepTxService {
+    class NodeExecutionTxService {
         +markNodeExecutionStarted(runId, nodeId, attemptNo) NodeExecutionEntity
         +markNodeExecutionSucceeded(executionId, summary)
         +markNodeExecutionFailed(executionId, errorCode, message)
         +recordArtifact(runId, executionId, path, scope, kind, hash)
         +recordAuditEvent(runId, eventType, payload)
     }
-    note for RuntimeStepTxService "@Transactional(REQUIRES_NEW)\nКаждый audit-event фиксируется\nнезависимо от основной Tx"
+    note for NodeExecutionTxService "Короткие транзакции состояния node execution;\naudit фиксирует AuditTxService"
 
     class IdempotencyService {
         +executeIdempotent(key, requestHash, supplier) Response
@@ -1227,21 +1450,74 @@ classDiagram
         -String createPullRequest(RunEntity run, String commitSha)
     }
 
-    class CodingAgentStrategyImpl {
+    class CodingAgentPort {
         +AgentInvocationContext materializeWorkspace(MaterializationRequest)
         note: Claude / Qwen / Gigacode / Codex / OpenCode реализации
     }
 
-    CodingAgentStrategyImpl --> WorkspacePort : пишет runtime skills/subagents в .<agent>/
-    CodingAgentStrategyImpl --> ProcessExecutionPort : запускает agent subprocess
+    class AcpRuntimePort {
+        +AcpTurnResult executeNodeTurn(NodeTurnRequest)
+        +AcpTurnResult executeAskTurn(AskTurnRequest)
+    }
+
+    class RunRepositoryWorkspaceService {
+        +List~RunRepositoryWorkspace~ repositoriesForRun(RunEntity)
+    }
+
+    CodingAgentPort --> WorkspacePort : пишет runtime skills/subagents в .<agent>/
+    CodingAgentPort --> AcpRuntimePort : запускает ACP turn
     GitReviewService --> ProcessExecutionPort : git diff, git status
+    GitReviewService --> RunRepositoryWorkspaceService : группирует по alias
     RunPublishService --> ProcessExecutionPort : git add, commit, push
-    RunPublishService --> WorkspacePort : resolve paths
+    RunPublishService --> RunRepositoryWorkspaceService : publish каждого repository
 ```
 
 ---
 
 ## 10. Дополнительные модули
+
+### Overview, observability и debug
+
+`/overview` агрегирует доступные пользователю active/recent runs, ожидающие gates, catalog counters, audit/failed-run метрики и health indicator. Это team-scoped представление: backend `/api/overview` применяет authorization текущего пользователя.
+
+Для расследования конкретного run доступны несколько проекций одной runtime-модели:
+
+- **Runtime Audit / Agent Audit / Review Audit** читают `/api/runs/{runId}/audit`; UI показывает весь журнал, agent events или только `gate_approved`/`gate_rework_requested`;
+- **Artifacts** показывает версии артефактов run и загружает содержимое выбранной версии;
+- **Delta Summary** совместно показывает run, node executions и artifacts;
+- **Flow Debugger** редактирует draft YAML, запускает `debug_mode=true`, показывает graph/timeline/logs и позволяет retry/cancel/recover;
+- **Run tree, changes, diff, node log и file endpoints** питают Run Console, Gate Workbench и debugger.
+
+`/prompt-package` сейчас является статической демонстрационной страницей с примером `system_header`; фактический resolved prompt нужно искать в node log/audit и коде `AgentPromptBuilder`. Не следует воспринимать этот экран как live preview конкретного run.
+
+### Platform Settings
+
+Страница Settings объединяет эксплуатационные настройки платформы:
+
+- **Runtime** — coding agent, язык, launch command/settings, лимит параллельных runs, ACP process capacity и idle timeouts;
+- **Catalog** — URL/ref/credentials каталога, ветки публикации и repair/import;
+- **SCM Providers** — именованные API connections (`github`, `bitbucket`, `bitbucket-cloud`, `gitea`, `source-control`) для создания и отслеживания PR;
+- **MCP Servers** — canonical name, enabled flag и provider-neutral config, на которую ссылается `mcp_refs`;
+- **API Keys** и **Webhooks** — machine access и событийные интеграции;
+- **System Cleanup** — preview и удаление старых runs.
+
+Просмотр настроек доступен platform operators, а изменение защищено отдельными authorization checks. MCP-конфигурацию изменяет только `ADMIN`; preview показывает, как она будет материализована для выбранного coding agent.
+
+### SCM Providers и публикационные шаблоны проекта
+
+SCM provider хранит API base URL, username и token, используемые для PR-операций. Проект ссылается на provider из своих repository definitions; это позволяет одному project содержать несколько Git repositories с собственными `alias`, URL и default branch.
+
+На проекте отдельно настраиваются шаблоны:
+
+- commit при публикации результата run;
+- title и body Pull Request;
+- commit после решения `human_approval`.
+
+Шаблоны доступны через `/api/projects/{projectId}/publication-templates`. Фактическая публикация выполняется по каждому `Run Repository`: branch/commit/PR URL и ошибка хранятся repository-aware, а агрегированный статус run вычисляется поверх них.
+
+### MCP Servers
+
+MCP server создаётся в `/api/settings/mcp-servers` под устойчивым `canonical_name`. Flow перечисляет нужные серверы в `node.mcp_refs`; при создании run `McpRunSnapshotService` фиксирует их конфигурацию, поэтому последующее редактирование Settings не меняет уже запущенный run. Перед AI turn `McpWorkspaceMaterializer` формирует agent-specific config в workspace. Disabled или неизвестная ссылка даёт validation/warning до обращения к агенту; секреты не следует помещать в Flow YAML.
 
 ### Webhooks
 
@@ -1259,21 +1535,27 @@ classDiagram
 
 - Токен показывается один раз при создании, хранится только bcrypt-хэш
 - `key_prefix` (первые 16 hex-символов) — в открытом виде для быстрого lookup
-- Опциональная привязка к списку проектов (`allowed_project_ids`)
-- Ежедневный cleanup job удаляет истёкшие ключи
+- Обязательная привязка минимум к одному проекту (`allowed_project_ids`)
+- Ежедневный job в 03:00 удаляет только одновременно отозванные и истёкшие более 30 дней назад ключи
 
-Управление: роль Admin. Домен: `domain/settings/` (или отдельный пакет), REST: `adapters/rest/`.
+Создание и revoke требуют права управления пользователями. Домен: `domain/auth/`, application ports/services: `application/auth/`, REST endpoints находятся в `SettingsController`.
+
+### External API
+
+`POST /api/external/v1/runs/launch` запускает run по API key. Обязательны `project_id`, доступ ключа к этому проекту, `flow_canonical_name` и заголовок `Idempotency-Key`; повтор запроса с тем же ключом не должен создавать второй run. Payload поддерживает feature request, publish/gate/session modes, env, outbound hooks, debug и полный multirepository selection: `repository_aliases`, `repository_alias_mapping`, `flow_repository_alias`, `repository_branch_overrides`.
+
+External endpoint создаёт тот же `CreateRunCommand`, что и UI, поэтому использует общие validation, snapshot и runtime pipeline. Внутренний `launch_source` при этом записывается как `run_console` — отдельного enum-значения `external` сейчас нет.
 
 ### Runtime Variables в инструкциях нод
 
-Шаблонизация поля `instruction` у AI-нод через FreeMarker.
+Шаблонизация поля `instruction` у AI- и command-нод через FreeMarker.
 
 Доступны три пространства имён:
 - `run.*` — данные run (featureRequest и др.)
 - `step[nodeId].*` — поля из `step-summary.json` завершённых нод
 - `env.*` — runtime-переменные окружения
 
-Рендеринг выполняет `InstructionTemplateRenderer` перед каждым запуском AI-ноды.
+Рендеринг выполняет `InstructionTemplateRenderer` перед каждой попыткой ноды, поэтому rework/retry получает актуальные step outputs и env.
 
 ### Run Schedule
 
@@ -1283,6 +1565,31 @@ classDiagram
 - Стратегии при пересечении (overlap): `SKIP` / `QUEUE_ONE` / `START_ANYWAY`
 - Dispatcher (`RunScheduleDispatchJob`) периодически опрашивает расписания и создаёт runs
 - Ручной запуск вне расписания доступен через UI
+- Snapshot расписания включает repository aliases/mapping, flow repository, branch overrides, env, hooks и режимы публикации/gates/sessions
+
+### Product Pipeline / Idea to Dev
+
+`/product-pipeline` — упрощённый product-oriented launch path. Backend `/api/product-pipeline/flows` отдаёт только опубликованные, активные и совместимые с текущим runtime agent flow. Пользователь выбирает проект, flow, repositories и формулирует запрос; дальше создаётся обычный run с `launch_source=product_ui`. Этот экран не является отдельным движком и не обходит Flow validation или authorization.
+
+### Project Autonomy
+
+`/projects/:projectId/autonomy` и `GET /api/projects/{projectId}/autonomy?period=...` показывают, насколько процессы проекта обходятся без ручных gates. Summary и разбивка по flow сравнивают текущий и предыдущий периоды: успешные runs, структурный autonomy index, фактическое число input/approval gates, время ожидания gate и количество rework. Метрики считаются по сохранённой истории runs, а не по статическому YAML.
+
+### ACP процессы и token usage
+
+Platform operator видит живые ACP processes через `GET /api/runtime/acp/processes`: run, agent, process state, capacity и idle information. `acp_max_live_processes` ограничивает число процессов; избыточные AI runs переходят в `QUEUED`, scheduler возобновляет их после освобождения slot, sweeper завершает idle processes.
+
+Run и node execution сохраняют ACP session/model metadata и provider-specific token usage, когда adapter может её извлечь. Отсутствие usage от provider не должно ломать выполнение, поэтому потребители должны считать эти поля optional.
+
+### Users и Teams
+
+`ADMIN` управляет пользователями через `/api/admin/users`: создание, роли/team membership, блокировка/обновление, смена пароля и удаление. Команды создаются и архивируются через `/api/admin/teams`; `/api/teams` возвращает только доступные текущему пользователю команды. Team scope применяется к проектам, runs и gate authorization, а глобальные `ADMIN`/`FLOW_CONFIGURATOR` дают platform-level доступ согласно таблице ролей выше.
+
+### System Cleanup и версия приложения
+
+`POST /api/runs/purge` доступен platform operators и принимает `delete_before` плюс `dry_run`. Preview возвращает число затрагиваемых runs/workspaces/benchmark references; реальное выполнение удаляет связанные gate/chat/audit/artifact/webhook/repository records, benchmark runs и workspace directories, а также очищает ссылки из schedules/projects. Это необратимая административная операция — сначала используйте `dry_run=true`.
+
+`GET /api/health` используется для health check. `GET /api/system/version` возвращает version/build/release-note metadata, которое frontend использует для отображения версии и release notes.
 
 ### Benchmark
 
@@ -1292,10 +1599,9 @@ classDiagram
 
 **BenchmarkRun** — запускает flow два раза с разными конфигурациями. После завершения:
 - вычисляет `diff_of_diffs` — разницу между git-diff A и git-diff B
-- AI-судья выставляет автоматическую оценку (`judgeResult`)
 - Оператор выставляет `humanVerdict`: `A_BETTER` / `B_BETTER` / `TIE` с комментарием
 
-UI: страницы `Benchmark.jsx` и `BenchmarkLab.jsx`.
+Поле `judgeResult` зарезервировано в доменной модели, но текущий рабочий контур опирается на file comparison и человеческий verdict. UI: `BenchmarkPage.tsx` и `BenchmarkLabPage.tsx`.
 
 ---
 
@@ -1316,9 +1622,20 @@ cd frontend && npm install && npm run dev
 |-------------|------|
 | Lifecycle Run | [RunLifecycleService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java) |
 | Tick-loop | [RunStepService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java) |
+| Транзакционная фиксация попытки ноды | [NodeExecutionTxService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java) |
+| AI node orchestration | [AiNodeExecutionService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java) |
 | Сборка промпта | [AgentPromptBuilder.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/AgentPromptBuilder.java) |
-| Стратегия агента (пример) | [ClaudeCodingAgentStrategy.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/ClaudeCodingAgentStrategy.java) |
+| Provider conventions агента (пример) | [ClaudeCodingAgentStrategy.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/ClaudeCodingAgentStrategy.java) |
+| ACP protocol adapter | [AcpRuntimeAdapter.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpRuntimeAdapter.java) |
+| ACP process lifecycle/capacity | [AcpProcessManager.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java) |
+| MCP snapshot и materialization | [McpRunSnapshotService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpRunSnapshotService.java), [McpWorkspaceMaterializer.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpWorkspaceMaterializer.java) |
+| Multirepository workspace | [RunRepositoryWorkspaceService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/support/RunRepositoryWorkspaceService.java) |
 | Исполнители нод | [adapters/plugin/executor/](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
 | Gate decisions | [GateDecisionService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) |
+| Gate chat / Ask Agent | [GateAskService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateAskService.java) |
+| Human Takeover | [HumanTakeoverService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/HumanTakeoverService.java) |
+| Browser code view/edit | [RunCodeViewService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeViewService.java), [RunCodeEditService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeEditService.java) |
 | Publish pipeline | [RunPublishService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
+| Platform settings (runtime/catalog/MCP/SCM/API keys) | [SettingsController.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java) |
+| External run launch | [ExternalRuntimeController.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/external/ExternalRuntimeController.java) |
 | Реальный flow | [restore-architecture-flow/FLOW.yaml](../aidlc/flows/restore-architecture-flow/1.0/FLOW.yaml) |
