@@ -1,31 +1,32 @@
 import js from '@eslint/js';
-import globals from 'globals';
+import tseslint from 'typescript-eslint';
 import react from 'eslint-plugin-react';
 import reactHooks from 'eslint-plugin-react-hooks';
 import importPlugin from 'eslint-plugin-import';
+import globals from 'globals';
 
-// Flat-config (M3). Цель — ловить реальные баги (нарушения правил хуков,
-// циклические зависимости) как ошибки, а стилевые/exhaustive-deps замечания —
-// как warnings, чтобы конфиг был внедряем без вала ошибок на легаси-коде.
-export default [
-  {
-    ignores: ['dist/**', 'node_modules/**', 'src/**/*.test.mjs'],
-  },
+// Плоский конфиг. Реальные баги (rules-of-hooks, циклы, границы архитектуры) — ошибки;
+// стилевые/exhaustive-deps — предупреждения. Машинные границы — из 05-decision.md §5.6:
+//   * чужой домен импортируется только через витрину @domains/<name>;
+//   * ui не зовёт сеть напрямую; model остаётся чистой (без api/React).
+export default tseslint.config(
+  { ignores: ['dist/**', 'node_modules/**'] },
   js.configs.recommended,
+  ...tseslint.configs.recommended,
   {
-    files: ['src/**/*.{js,jsx}'],
+    files: ['src/**/*.{ts,tsx}'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
-      parserOptions: {
-        ecmaFeatures: { jsx: true },
-      },
-      globals: {
-        ...globals.browser,
-      },
+      parserOptions: { ecmaFeatures: { jsx: true } },
+      globals: { ...globals.browser },
     },
     settings: {
       react: { version: 'detect' },
+      'import/resolver': {
+        typescript: { project: './tsconfig.json' },
+        node: true,
+      },
     },
     plugins: {
       react,
@@ -33,39 +34,70 @@ export default [
       import: importPlugin,
     },
     rules: {
-      // Компоненты, используемые только внутри JSX, не считаем «unused»
       'react/jsx-uses-vars': 'error',
-      'react/jsx-uses-react': 'off',
-      // --- реальные баги: ошибки ---
+      'react/react-in-jsx-scope': 'off',
+      'react/prop-types': 'off',
       'react-hooks/rules-of-hooks': 'error',
-      'import/no-cycle': ['error', { maxDepth: 6 }],
-      'no-undef': 'error',
-      // --- качество: предупреждения (легаси-долг) ---
       'react-hooks/exhaustive-deps': 'warn',
-      'no-unused-vars': ['warn', {
-        args: 'after-used',
+      'import/no-cycle': ['error', { maxDepth: 6 }],
+      '@typescript-eslint/no-unused-vars': ['warn', {
         argsIgnorePattern: '^_',
         varsIgnorePattern: '^_',
-        caughtErrors: 'all',
         caughtErrorsIgnorePattern: '^_',
       }],
       'no-empty': ['warn', { allowEmptyCatch: true }],
-      // JSX-runtime: import React не обязателен, отключаем устаревшие правила
-      'react/react-in-jsx-scope': 'off',
-      'react/prop-types': 'off',
+
+      // === Машинные границы архитектуры (05-decision.md §5.6) ===
+      // Междоменная: чужой домен импортируется только через витрину — домен
+      // (@domains/<name>), фича/под-домен (@domains/<name>/<feature>) или доменный lib
+      // (@domains/<name>/lib). Глубокий импорт во внутренности (слой api/hooks/model/ui,
+      // файл внутри слоя или файл под lib) запрещён для ВСЕХ доменов одним regex.
+      // Внутридоменные импорты идут по бочкам, поэтому правило бьёт ровно по кросс-доменным
+      // глубоким импортам; тесты exempt (см. блок для *.test.* ниже).
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          regex: '^@domains/[^/]+/([^/]+/(api|hooks|model|ui)(/.*)?|lib/.+)$',
+          message: 'Глубокий импорт во внутренности чужого домена запрещён — только через витрину @domains/<name> (домен), @domains/<name>/<feature> (фича/под-домен) или @domains/<name>/lib (05-decision.md §5.6).',
+        }],
+      }],
+      // Послойная: ui не лезет в сеть; model — чистая.
+      'import/no-restricted-paths': ['error', {
+        zones: [
+          {
+            target: 'src/domains/**/ui/**',
+            from: 'src/domains/**/api/**',
+            message: 'ui не должен импортировать api напрямую — через hooks (05-decision.md §5.6).',
+          },
+          {
+            target: 'src/domains/**/ui/**',
+            from: 'src/shared/api/**',
+            message: 'ui не должен импортировать сетевой слой напрямую — через hooks (05-decision.md §5.6).',
+          },
+          {
+            target: 'src/domains/**/model/**',
+            from: 'src/domains/**/api/**',
+            message: 'model должен быть чистым — не импортирует api (05-decision.md §5.6).',
+          },
+          {
+            target: 'src/domains/**/model/**',
+            from: 'src/shared/api/**',
+            message: 'model должен быть чистым — не импортирует сетевой слой (05-decision.md §5.6).',
+          },
+        ],
+      }],
     },
   },
-  // Тест-файлы исполняются под Node (vitest/node:test) и легитимно используют
-  // node-globals (process, Buffer, __dirname…). Браузерный набор globals из блока
-  // выше их не покрывает — без этого no-undef падает на `process.cwd()` и т.п.
-  // globals мерджатся с основным блоком: тесты рендерят компоненты (нужен browser)
-  // и параллельно ходят в node:fs/process — поэтому добавляем node, а не заменяем.
   {
-    files: ['src/**/*.{test,spec}.{js,jsx}'],
-    languageOptions: {
-      globals: {
-        ...globals.node,
-      },
+    files: ['src/**/*.{test,spec}.{ts,tsx}'],
+    languageOptions: { globals: { ...globals.node } },
+  },
+  {
+    // Тесты мокают api-слой напрямую (vi.mock('@shared/api/request')) — это не нарушение
+    // послойности, а инструмент тестирования. Разрешаем импорт из ui/api в *.test.* файлах.
+    files: ['src/**/*.{test,spec}.{ts,tsx}'],
+    rules: {
+      'import/no-restricted-paths': 'off',
+      'no-restricted-imports': 'off',
     },
   },
-];
+);

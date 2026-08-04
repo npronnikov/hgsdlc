@@ -37,9 +37,9 @@ find backend/src/main/java -name "*.java" | wc -l        # файлы
 find backend/src/main/java -name "*.java" -exec wc -l {} + | tail -1  # строки
 find backend/src/test/java -name "*Test.java" | wc -l    # тесты
 
-# Frontend (JS/TS/JSX/TSX)
-find frontend/src -name "*.js" -o -name "*.jsx" -o -name "*.ts" -o -name "*.tsx" | wc -l
-find frontend/src -name "*.js" -o -name "*.jsx" | xargs wc -l 2>/dev/null | tail -1
+# Frontend (TypeScript)
+find frontend/src -name "*.ts" -o -name "*.tsx" | wc -l
+find frontend/src \( -name "*.ts" -o -name "*.tsx" \) | xargs wc -l 2>/dev/null | tail -1
 
 # База данных
 find backend/src/main/resources/db/changelog -name "*.sql" | wc -l
@@ -67,12 +67,12 @@ find backend/src/main/java/.../adapters -name "*.java" | wc -l
 
 ### Шаг 4: Анализ фронтенда
 ```bash
-# Основные директории
-ls frontend/src/{components,pages,hooks}
+# Доменная архитектура: src/domains/<name>/<feature>/{api,model,ui,hooks}
+ls frontend/src/domains
 
-# Подсчет компонентов
-find frontend/src/components -name "*.jsx" | wc -l
-ls frontend/src/pages | wc -l
+# Подсчет компонентов (.tsx) и хуков (.ts) по доменам
+find frontend/src/domains -name "*.tsx" | wc -l
+find frontend/src/domains -name "use*.ts" | wc -l
 ```
 
 **Что искать:**

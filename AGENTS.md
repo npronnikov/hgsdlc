@@ -4,7 +4,7 @@
 - `backend/`: Spring Boot (Java 21) API, domain/application/runtime layers, Liquibase, and persistence adapters.
 - `backend/src/main/resources/`: app config, DB changelogs, JSON schemas, runtime assets, templates.
 - `backend/src/test/java/`: JUnit 5 tests (unit, integration, architecture).
-- `frontend/`: React + Vite app (`src/pages`, `src/components`, `src/hooks`, `src/api`, `src/utils`).
+- `frontend/`: React + TypeScript + Vite app (доменная архитектура `src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`).
 - `deploy/`: Dockerfiles, compose files, deploy/rollback scripts.
 - `docs/`: architecture notes, plans, onboarding, and test strategy.
 
@@ -21,7 +21,7 @@
 - Follow `.editorconfig`: UTF-8, spaces, trim trailing whitespace, final newline.
 - Indentation: 4 spaces for `*.java`/`*.kt`, 2 spaces elsewhere (JS/JSX/Markdown/YAML).
 - Java: `PascalCase` classes, `camelCase` methods/fields, package root `ru.hgd.sdlc`.
-- React: component files in `PascalCase` (for example `FlowEditor.jsx`), hooks in `useX` form (for example `useRunPolling.js`).
+- React (TypeScript): component files in `PascalCase` (for example `FlowEditor.tsx`), hooks in `useX` form (for example `useRunPolling.ts`).
 - Keep controllers thin; place business rules in application/domain services.
 
 ## Testing Guidelines
@@ -29,7 +29,7 @@
 - Name tests `*Test.java`; use descriptive method names (`scenarioExpectedOutcome`).
 - Prefer unit tests for services and focused integration tests for REST/controllers.
 - Run full backend suite before PR: `cd backend && ./gradlew test`.
-- Frontend currently has no dedicated test runner in `package.json`; at minimum verify `npm run build` succeeds.
+- Frontend tests: `cd frontend && npm test` (vitest); typecheck: `cd frontend && npm run typecheck`.
 
 ## Commit & Pull Request Guidelines
 - Use Conventional Commits: `type(scope): short summary`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Pre-commit gate: фронтовый ESLint должен проходить.
-# Запускается только когда в индекс попали .js/.jsx из frontend/ — бэкенд-only
+# Запускается только когда в индекс попали .ts/.tsx из frontend/ — бэкенд-only
 # коммиты не тормозим. Если eslint вернул ошибку (exit != 0) — коммит отклоняется.
 #
 # Включается автоматически через `npm ci`/`npm install` в frontend (prepare-скрипт
@@ -8,7 +8,7 @@
 
 set -e
 
-staged=$(git diff --cached --name-only --diff-filter=ACMR -- frontend/ | grep -E '\.(js|jsx)$' || true)
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- frontend/ | grep -E '\.(ts|tsx)$' || true)
 if [ -z "$staged" ]; then
   exit 0
 fi

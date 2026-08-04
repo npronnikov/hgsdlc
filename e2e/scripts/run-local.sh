@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 #
-# Единый скрипт для локального запуска e2e (Playwright) на кастомных портах.
-# Поднимает ИЗОЛИРОВАННЫЙ стенд (backend H2 + vite preview), ждёт готовности,
-# гоняет Playwright и гасит стенд. Несколько экземпляров с разными --instance
-# запускаются параллельно и не конфликтуют по портам и по файлам состояния.
+# Единый скрипт локального запуска e2e (Playwright) на изолированных портах.
+# Поднимает стенд (backend H2, профиль e2e — активирует заглушку claude-агента —
+# + frontend vite preview с прокси /api), ждёт готовности, запускает Playwright,
+# останавливает стенд. Несколько --instance идут параллельно без конфликтов по портам/файлам.
 #
 # Примеры:
-#   e2e/scripts/run-local.sh                       # instance 0: be :18080, fe :14173
-#   e2e/scripts/run-local.sh -i 1                  # instance 1: be :18081, fe :14174
-#   e2e/scripts/run-local.sh -i 0 & e2e/scripts/run-local.sh -i 1 &   # два стенда параллельно
-#   e2e/scripts/run-local.sh -i 2 -- tests/rbac    # передать аргументы в playwright
-#   e2e/scripts/run-local.sh --skip-build          # переиспользовать готовый frontend/dist
-#   e2e/scripts/run-local.sh --keep-up             # не гасить стенд после тестов
+#   e2e/scripts/run-local.sh                        # be :18080, fe :14173
+#   e2e/scripts/run-local.sh -i 1                   # be :18081, fe :14174
+#   e2e/scripts/run-local.sh -- tests/gate-rework   # аргументы в playwright
+#   e2e/scripts/run-local.sh --skip-build           # переиспользовать frontend/dist
+#   e2e/scripts/run-local.sh --keep-up              # не останавливать стенд (отладка)
 #
 set -euo pipefail
 
@@ -19,7 +18,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 E2E_DIR="$(dirname "$SCRIPT_DIR")"
 REPO_ROOT="$(dirname "$E2E_DIR")"
 
-# --- defaults ---
 INSTANCE=0
 BACKEND_PORT=""
 FRONTEND_PORT=""
@@ -33,9 +31,7 @@ PW_ARGS=()
 
 usage() {
   cat <<'EOF'
-run-local.sh — изолированный стенд (backend H2 + vite preview) + Playwright.
-Поднимает стенд на кастомных портах, ждёт готовности, гоняет тесты, гасит стенд.
-Несколько прогонов с разными --instance работают параллельно без конфликтов.
+run-local.sh — изолированный стенд e2e (backend H2, профиль e2e + vite preview) + Playwright.
 
 Использование:
   e2e/scripts/run-local.sh [опции] [-- <аргументы playwright>]
@@ -47,7 +43,7 @@ run-local.sh — изолированный стенд (backend H2 + vite previe
       --skip-build        Не пересобирать frontend (использовать frontend/dist).
       --skip-backend      Не поднимать backend (уже запущен на backend-port).
       --skip-frontend     Не поднимать preview (уже запущен на frontend-port).
-      --keep-up           Не гасить стенд после прогона (для отладки).
+      --keep-up           Не останавливать стенд после прогона (для отладки).
   -h, --help              Показать эту справку.
   --                      Всё после -- уходит как аргументы в `playwright test`.
 EOF
@@ -72,21 +68,28 @@ done
 : "${FRONTEND_PORT:=$((FRONTEND_PORT_BASE + INSTANCE))}"
 
 RUN_DIR="$E2E_DIR/.run/inst-$INSTANCE"
-mkdir -p "$RUN_DIR/.auth" "$RUN_DIR/test-results" "$RUN_DIR/report"
+mkdir -p "$RUN_DIR/test-results" "$RUN_DIR/report"
 
 BACKEND_URL="http://localhost:$BACKEND_PORT"
 FRONTEND_URL="http://localhost:$FRONTEND_PORT"
 
+# JAVA_HOME: на этой машине java на PATH — системная заглушка macOS (открывает установщик);
+# gradlew без JAVA_HOME подхватит её и завершится с ошибкой. Если JAVA_HOME уже задан —
+# используем его, иначе берём homebrew JDK 21.
+if [[ -z "${JAVA_HOME:-}" ]]; then
+  export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+fi
+
 echo "=== e2e stand [instance $INSTANCE] ==="
-echo "  backend : $BACKEND_URL"
+echo "  backend : $BACKEND_URL  (profile e2e)"
 echo "  frontend: $FRONTEND_URL"
 echo "  run dir : $RUN_DIR"
+echo "  java    : $JAVA_HOME"
 
 PIDS=()
 
 kill_tree() {
   local pid="$1"
-  # Сначала дети, потом сам процесс (bootRun форкает JVM, preview — node).
   for child in $(pgrep -P "$pid" 2>/dev/null || true); do
     kill_tree "$child"
   done
@@ -107,16 +110,16 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# --- backend (H2, дефолтный профиль) ---
+# --- backend (H2, профиль e2e — заглушка claude-агента) ---
 if [[ "$SKIP_BACKEND" -eq 0 ]]; then
-  echo "--- старт backend на :$BACKEND_PORT ---"
-  # ВАЖНО: порт/лог передаём через env, а НЕ через --args. Приложение использует
+  echo "--- старт backend на :$BACKEND_PORT (SPRING_PROFILES_ACTIVE=e2e) ---"
+  # ВАЖНО: порт/профиль передаём через env, а НЕ через --args. Приложение использует
   # Spring Shell, чей NonInteractiveShellRunner трактует program arguments как
-  # shell-команду ("No command found for '--server.port=...'"). Env-переменные
-  # Spring Boot биндит в server.port / logging.file.name, а Spring Shell их не видит.
+  # shell-команду. Env-переменные Spring Boot биндит в server.port / spring.profiles.active,
+  # а Spring Shell их не видит.
   (
     cd "$REPO_ROOT/backend"
-    exec env SERVER_PORT="$BACKEND_PORT" LOGGING_FILE_NAME="$RUN_DIR/backend-app.log" \
+    exec env SERVER_PORT="$BACKEND_PORT" SPRING_PROFILES_ACTIVE=e2e \
       ./gradlew bootRun --no-daemon
   ) > "$RUN_DIR/backend.log" 2>&1 &
   PIDS+=("$!")
@@ -152,7 +155,6 @@ set +e
   cd "$E2E_DIR"
   E2E_BASE_URL="$FRONTEND_URL" \
   E2E_STORAGE_STATE="$RUN_DIR/storageState.json" \
-  E2E_AUTH_DIR="$RUN_DIR/.auth" \
   PLAYWRIGHT_HTML_REPORT="$RUN_DIR/report" \
     npx playwright test --output="$RUN_DIR/test-results" ${PW_ARGS[@]+"${PW_ARGS[@]}"}
 )
