@@ -86,16 +86,9 @@ export function buildUserColumns(
             onClick: ({ key }) => onAction(record, key as UserAction),
           }}
         >
-          <ButtonGhost />
+          <Button type="text" size="small" icon={<MoreOutlined />} />
         </Dropdown>
       ),
     },
   ];
-}
-
-/** Импортируем Button внутри render'а, чтобы не тащить его в buildUserColumns signature. */
-function ButtonGhost(): JSX.Element {
-  return (
-    <Button type="text" size="small" icon={<MoreOutlined />} />
-  );
 }
