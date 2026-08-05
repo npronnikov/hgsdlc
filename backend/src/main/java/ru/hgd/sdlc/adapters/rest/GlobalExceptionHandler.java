@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.domain.shared.*;
 
@@ -49,6 +50,11 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleCapacityUnavailable(CapacityUnavailableException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(ApiError.of(ex.getErrorCode(), ex.getMessage(), ex.getDetails()));
+    }
+
+    @ExceptionHandler(AcpRuntimeException.class)
+    public ResponseEntity<ApiError> handleAcpRuntime(AcpRuntimeException ex) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "acp_error", ex.getMessage());
     }
 
     @ExceptionHandler(ForbiddenException.class)

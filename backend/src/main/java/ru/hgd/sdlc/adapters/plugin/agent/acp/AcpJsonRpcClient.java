@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import ru.hgd.sdlc.application.execution.exception.AcpClientGoneException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 
 import java.io.BufferedReader;
@@ -110,7 +111,15 @@ public class AcpJsonRpcClient implements AutoCloseable {
                 } catch (JsonProcessingException ex) {
                     log.warn("Failed to dispatch ACP JSON-RPC line: {}", line, ex);
                 } catch (RuntimeException ex) {
-                    log.warn("ACP JSON-RPC handler failed: {}", line, ex);
+                    // AcpClientGoneException = the streaming HTTP client disconnected
+                    // and a chunk write failed. This is expected during teardown, so
+                    // downgrade the per-chunk log to DEBUG; the cancel bridge below
+                    // still runs unconditionally to free the turn slot.
+                    if (ex instanceof AcpClientGoneException) {
+                        log.debug("ACP client gone; completing pending turn");
+                    } else {
+                        log.warn("ACP JSON-RPC handler failed: {}", line, ex);
+                    }
                     completePendingExceptionally(ex);
                 }
             }
@@ -128,6 +137,20 @@ public class AcpJsonRpcClient implements AutoCloseable {
     private void completePendingExceptionally(Throwable ex) {
         pending.values().forEach(future -> future.completeExceptionally(ex));
         pending.clear();
+    }
+
+    /**
+     * Completes the in-flight request future (if any) exceptionally. Used by the
+     * abort path (heartbeat detecting a gone HTTP client mid-generation-pause) to
+     * unblock a {@code prompt()} that is otherwise stuck on {@code .join()}.
+     * During an active turn {@link #pending} holds exactly the one
+     * {@code session/prompt} future, so this frees the slot: {@code prompt()}
+     * then throws, fires a single {@code session/cancel} notify in its catch,
+     * and clears {@code activeTurn} in its finally. Idempotent and safe to call
+     * when nothing is pending.
+     */
+    public void abortPending(Throwable ex) {
+        completePendingExceptionally(ex);
     }
 
     private void drainStderr() {

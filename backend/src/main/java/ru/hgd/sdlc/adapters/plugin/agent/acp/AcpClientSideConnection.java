@@ -111,6 +111,25 @@ public class AcpClientSideConnection implements AutoCloseable {
         client.notify("session/cancel", Map.of("sessionId", sessionId));
     }
 
+    /**
+     * Abort the active turn (if any) by completing its pending
+     * {@code session/prompt} future exceptionally. The {@code prompt()} method,
+     * blocked on {@code .join()}, then throws and its catch fires a single
+     * {@code session/cancel} notify while its finally clears {@code activeTurn}.
+     * <p>
+     * Does NOT send {@code session/cancel} itself — {@code prompt()}'s catch
+     * already does that once; sending it here would double-notify. No-op when no
+     * turn is active.
+     *
+     * @param reason human-readable reason surfaced as the ACP error message
+     */
+    public void abortActiveTurn(String reason) {
+        if (activeTurn.get() == null) {
+            return;
+        }
+        client.abortPending(new AcpRuntimeException("ACP_CLIENT_GONE", reason));
+    }
+
     public boolean isAlive() {
         return client.isAlive();
     }

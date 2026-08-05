@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import {
-  sendAssistantMessage,
+  streamAssistantMessage,
   fetchGateChatModels,
   fetchGateChat,
   askGate,
@@ -158,31 +158,75 @@ export function useAssistantChat({
       abortRef.current = controller;
       const startedAt = Date.now();
 
+      let assistantPlaceholderId: string | null = null;
       try {
-        const reply =
-          mode === 'gate' && gateId
-            ? await askGate(
-                gateId,
-                { question: trimmed, model: model || undefined, sessionId: session || undefined },
-                controller.signal,
-              )
-            : (await sendAssistantMessage(trimmed, controller.signal)).reply;
-
-        if (Date.now() - startedAt < MIN_DELAY_MS) {
-          await delay(MIN_DELAY_MS - (Date.now() - startedAt));
-        }
-        // Append only if still on the same thread (user may have switched).
-        if (threadKey(mode, gateId) === k) {
+        if (mode === 'gate' && gateId) {
+          const reply = await askGate(
+            gateId,
+            { question: trimmed, model: model || undefined, sessionId: session || undefined },
+            controller.signal,
+          );
+          if (Date.now() - startedAt < MIN_DELAY_MS) {
+            await delay(MIN_DELAY_MS - (Date.now() - startedAt));
+          }
+          // Append only if still on the same thread (user may have switched).
+          if (threadKey(mode, gateId) === k) {
+            setMessages((prev) => {
+              const replyMsg: ChatMessage = { id: uuidv4(), role: 'assistant', text: reply };
+              const next = [...prev, replyMsg];
+              threadsRef.current.set(k, next);
+              return next;
+            });
+          }
+        } else {
+          // STUB mode теперь стримит через /api/assistant/chat/stream (NDJSON).
+          // Создаём оптимистичное user-сообщение (уже добавлено выше) и пустой
+          // assistant-плейсхолд, в который накапливаем чанки; isTyping=true крутит
+          // индикатор. gate-режим (askGate) выше оставлен без изменений.
+          assistantPlaceholderId = uuidv4();
+          const placeholderId = assistantPlaceholderId;
           setMessages((prev) => {
-            const replyMsg: ChatMessage = { id: uuidv4(), role: 'assistant', text: reply };
-            const next = [...prev, replyMsg];
+            const next = [
+              ...prev,
+              { id: placeholderId, role: 'assistant', text: '' } as ChatMessage,
+            ];
             threadsRef.current.set(k, next);
             return next;
+          });
+
+          // Выводим каждый чанк сразу, как пришёл — рвано, без сглаживания
+          // (без typewriter/батчинга). Переключение треда отменяет контроллер —
+          // чанки не должны попасть в новый тред.
+          await streamAssistantMessage(trimmed, controller.signal, (event) => {
+            if (controller.signal.aborted) return;
+            if (event.type === 'message' && typeof event.text === 'string') {
+              const chunk = event.text;
+              setMessages((prev) => {
+                const next = prev.map((m) =>
+                  m.id === placeholderId ? { ...m, text: m.text + chunk } : m,
+                );
+                threadsRef.current.set(k, next);
+                return next;
+              });
+            } else if (event.type === 'error') {
+              setError(event.message || event.code || 'stream failed');
+            }
+            // 'ping' — heartbeat-keepalive, no-op.
+            // 'done' — streamAssistantChat резолвится по терминалу; isTyping
+            // снимается в outer finally.
           });
         }
       } catch (e) {
         if ((e as Error)?.name !== 'AbortError') {
           setError((e as Error)?.message ?? 'request failed');
+        } else if (assistantPlaceholderId) {
+          // Убираем пустой плейсхолд, оставленный отменённым стримом.
+          const placeholderId = assistantPlaceholderId;
+          setMessages((prev) => {
+            const next = prev.filter((m) => !(m.id === placeholderId && m.text === ''));
+            if (next.length !== prev.length) threadsRef.current.set(k, next);
+            return next;
+          });
         }
       } finally {
         if (threadKey(mode, gateId) === k) setIsTyping(false);

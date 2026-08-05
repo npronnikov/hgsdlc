@@ -97,6 +97,8 @@ export {
   type ApiRequestOptions,
   apiRequest,
   apiRequestBlob,
+  type StreamAssistantEvent,
+  streamAssistantChat,
 } from '@shared/api/request';
 
 export {

@@ -1,4 +1,5 @@
-import { apiRequest, withIdempotencyKey } from '@shared/index';
+import { apiRequest, streamAssistantChat, withIdempotencyKey } from '@shared/index';
+import type { StreamAssistantEvent } from '@shared/index';
 import { v4 as uuidv4 } from 'uuid';
 import type { ChatModelsResponse } from '@domains/runtime/gate';
 import type { ChatMessage } from '../model';
@@ -22,6 +23,28 @@ export async function sendAssistantMessage(
     method: 'POST',
     body: { message },
     signal,
+  });
+}
+
+/**
+ * STUB mode (streaming): POST /api/assistant/chat/stream → application/x-ndjson.
+ * Each line is a StreamAssistantEvent: {"type":"message","text"} (per ACP chunk),
+ * {"type":"done","stopReason":"end_turn"} (once), or
+ * {"type":"error","code","message"} (in-band failure). apiRequest cannot stream
+ * (it awaits + unwraps the envelope), so this goes through the raw-fetch
+ * streamAssistantChat helper. The non-stream sendAssistantMessage above stays as
+ * a fallback path. Pass an AbortSignal to cancel (thread switch / stop button).
+ */
+export async function streamAssistantMessage(
+  message: string,
+  signal: AbortSignal,
+  onEvent: (event: StreamAssistantEvent) => void,
+): Promise<void> {
+  return streamAssistantChat({
+    url: '/api/assistant/chat/stream',
+    body: { message },
+    signal,
+    onEvent,
   });
 }
 
