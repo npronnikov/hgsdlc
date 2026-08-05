@@ -17,10 +17,15 @@ test('gate-takeover: start переводит ран в human_takeover, continue
     await new GateConsole(page).takeOver();
   });
 
-  await test.step('Тогда: ран переходит в human_takeover и рейл предлагает завершить перехват', async () => {
+  await test.step('Тогда: ран переходит в human_takeover и открывается браузерный редактор', async () => {
     await expect
       .poll(async () => (await world.getRun())?.status, { timeout: 30000, intervals: [1000] })
       .toBe('human_takeover');
+    await expect(page.getByTestId(TESTIDS.run.codeEditor)).toBeVisible({ timeout: 15000 });
+  });
+
+  await test.step('И: возврат на вкладку Gate открывает завершение перехвата', async () => {
+    await page.getByTestId(TESTIDS.run.centerTab('gate')).click();
     await expect(page.getByTestId(TESTIDS.gate.takeoverEnd)).toBeVisible({ timeout: 15000 });
   });
 

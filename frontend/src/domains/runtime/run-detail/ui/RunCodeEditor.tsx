@@ -14,6 +14,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { CodeChangesWorkbench, createRunCodeDataSource } from '@domains/runtime/code';
+import { TESTIDS } from '@shared/index';
 import type { RunCodeEditorProps } from '../model';
 
 const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled', 'crashed'];
@@ -46,7 +47,7 @@ export function RunCodeEditor({
     : 'readonly';
 
   return (
-    <div style={{ height: '100%', minHeight: 0 }}>
+    <div style={{ height: '100%', minHeight: 0 }} data-testid={TESTIDS.run.codeEditor}>
       <CodeChangesWorkbench
         dataSource={dataSource}
         refreshKey={refreshKey}
