@@ -98,6 +98,7 @@ interface MockOptions {
   run?: ReturnType<typeof baseRun>;
   changes?: ReturnType<typeof baseChanges>;
   extra?: {
+    startBehavior?: (body: NonNullable<MockState['takeoverStart']>, state: MockState) => unknown;
     continueBehavior?: (body: MockState['takeoverContinueCalls'] extends Array<infer T> ? T : never, state: MockState) => unknown;
   };
 }
@@ -127,7 +128,11 @@ function mockGateApi(options: MockOptions = {}): MockState {
       return { answer: 'Because tests require it.' };
     }
     if (path === '/gates/gate-1/takeover/start' && opts?.method === 'POST') {
-      state.takeoverStart = JSON.parse(opts.body as string);
+      const body = JSON.parse(opts.body as string) as NonNullable<MockState['takeoverStart']>;
+      state.takeoverStart = body;
+      if (extra.startBehavior) {
+        return extra.startBehavior(body, state);
+      }
       return {};
     }
     if (path === '/gates/gate-1/takeover/continue' && opts?.method === 'POST') {
@@ -218,7 +223,14 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       gate: baseGate({ status: 'awaiting_decision' }),
       run: baseRun({ status: 'waiting_gate' }),
     });
-    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    const onTakeoverStarted = vi.fn();
+    render(
+      <HumanGatePanel
+        runId="run-1"
+        gateId="gate-1"
+        onTakeoverStarted={onTakeoverStarted}
+      />,
+    );
     await screen.findByText('src/a.js');
 
     expect(screen.getByRole('button', { name: 'Human Takeover' })).toBeInTheDocument();
@@ -232,11 +244,43 @@ describe('HumanGatePanel — takeover (characterization)', () => {
 
     await waitFor(() => expect(state.takeoverStart).toBeTruthy());
     expect(state.takeoverStart).toEqual({ expected_gate_version: 3, comment: null, takeover_mode: 'local' });
+    await waitFor(() => expect(onTakeoverStarted).toHaveBeenCalledWith({ mode: 'local' }));
+  });
+
+  it('ошибка запуска Browser Editor не публикует событие takeover started', async () => {
+    const state = mockGateApi({
+      gate: baseGate({ status: 'awaiting_decision' }),
+      run: baseRun({ status: 'waiting_gate' }),
+      extra: {
+        startBehavior: () => {
+          throw new Error('takeover start failed');
+        },
+      },
+    });
+    const onTakeoverStarted = vi.fn();
+    render(
+      <HumanGatePanel
+        runId="run-1"
+        gateId="gate-1"
+        onTakeoverStarted={onTakeoverStarted}
+      />,
+    );
+    await screen.findByText('src/a.js');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Human Takeover' }));
+    fireEvent.click(await screen.findByText('Browser Editor'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Start takeover' }));
+
+    await waitFor(() => expect(state.takeoverStart).toBeTruthy());
+    expect(onTakeoverStarted).not.toHaveBeenCalled();
   });
 
   it('isTakeoverInProgress (gate.status takeover_in_progress): End Takeover -> continue шлёт POST /takeover/continue', async () => {
     const state = mockGateApi({
-      gate: baseGate({ status: 'takeover_in_progress' }),
+      gate: baseGate({
+        status: 'takeover_in_progress',
+        payload: { user_instructions: 'Review.', takeover_mode: 'ide', human_input_artifacts: [] },
+      }),
       run: baseRun({ status: 'human_takeover' }),
     });
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
@@ -262,6 +306,20 @@ describe('HumanGatePanel — takeover (characterization)', () => {
       expected_remote_head_sha: null,
       allow_unchanged_takeover: false,
     });
+  });
+
+  it('Browser Editor takeover скрывает Pull Diff', async () => {
+    mockGateApi({
+      gate: baseGate({
+        status: 'takeover_in_progress',
+        payload: { user_instructions: 'Review.', takeover_mode: 'local', human_input_artifacts: [] },
+      }),
+      run: baseRun({ status: 'human_takeover' }),
+    });
+    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByText('src/a.js');
+
+    expect(screen.queryByRole('button', { name: /Pull Diff/i })).not.toBeInTheDocument();
   });
 
   it('takeover continue конфликт "no new commits" -> Modal.confirm -> повтор с allow_unchanged_takeover: true', async () => {

@@ -12,6 +12,7 @@ import {
   formatStatusLabel,
   message,
   useFullscreen,
+  TESTIDS,
 } from '@shared/index';
 import { ACTIVE_RUN_STATUSES } from '@shared/lib/ACTIVE_RUN_STATUSES';
 import {
@@ -642,6 +643,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                     {centerTabs.map((tab) => (
                       <div
                         key={tab.key}
+                        data-testid={TESTIDS.run.centerTab(tab.key)}
                         style={{
                           padding: '8px 12px',
                           cursor: 'pointer',
@@ -691,6 +693,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                             setCenterTab('graph');
                           }}
                           onOpenCodeTab={() => setCenterTab('code')}
+                          onTakeoverStarted={({ mode }) => {
+                            if (mode === 'local') {
+                              setCenterTab('code');
+                            }
+                          }}
                           compact
                         />
                       </div>

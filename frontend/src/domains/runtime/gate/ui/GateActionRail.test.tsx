@@ -7,6 +7,7 @@ const base = {
   viewedCount: 1, totalFiles: 2,
   isGateWaitingForAnotherRole: false, isApproval: true, isInput: false, canUseRework: true,
   isTakeoverInProgress: false, canStartTakeover: true, canContinueTakeover: false,
+  showPullDiff: false,
   submitting: null, loading: false,
   onAskAgent: vi.fn(), onPullDiff: vi.fn(), onApproveOpen: vi.fn(), onReworkOpen: vi.fn(),
   onSubmitInput: vi.fn(), onTakeoverStart: vi.fn(), onTakeoverEnd: vi.fn(),
@@ -40,6 +41,16 @@ describe('GateActionRail', () => {
   it('waiting-for-another-role скрывает кнопки действий', () => {
     render(<GateActionRail {...base} isGateWaitingForAnotherRole />);
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('Browser Editor takeover скрывает Pull Diff', () => {
+    render(<GateActionRail {...base} isTakeoverInProgress showPullDiff={false} />);
+    expect(screen.queryByRole('button', { name: /Pull Diff/i })).not.toBeInTheDocument();
+  });
+
+  it('External IDE takeover показывает Pull Diff', () => {
+    render(<GateActionRail {...base} isTakeoverInProgress showPullDiff />);
+    expect(screen.getByRole('button', { name: /Pull Diff/i })).toBeInTheDocument();
   });
 
   it('approve-Drawer открыт → кнопка Approve внутри зовёт onApprove', () => {

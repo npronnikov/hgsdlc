@@ -1,7 +1,7 @@
 import {
   afterEach, beforeEach, describe, expect, it, vi,
 } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { JSX } from 'react';
 import { RunDetailView } from './RunDetailView';
 import { apiRequest } from '@shared/api/request';
@@ -25,6 +25,7 @@ vi.mock('@shared/index', async () => {
     ...actual,
     StatusTag: ({ value }: { value: string }) => <span>{value}</span>,
     formatStatusLabel: (value: string) => value,
+    message: { ...actual.message, info: vi.fn() },
     // useFullscreen здесь не используется в тестах, но реальный компонент его зовёт —
     // возвращаем стабильную заглушку, чтобы не зависеть от jsdom fullscreen API.
     useFullscreen: () => [false, vi.fn()],
@@ -33,7 +34,21 @@ vi.mock('@shared/index', async () => {
 
 vi.mock('@domains/runtime/run-detail', () => ({
   RunCodeEditor: () => <div>Run code editor</div>,
-  HumanGatePanel: () => <div>Human gate panel</div>,
+  HumanGatePanel: ({
+    onTakeoverStarted,
+  }: {
+    onTakeoverStarted?: (result: { mode: 'local' | 'ide' }) => void;
+  }) => (
+    <div>
+      <div>Human gate panel</div>
+      <button type="button" onClick={() => onTakeoverStarted?.({ mode: 'local' })}>
+        Start local takeover
+      </button>
+      <button type="button" onClick={() => onTakeoverStarted?.({ mode: 'ide' })}>
+        Start IDE takeover
+      </button>
+    </div>
+  ),
   NodeDetailPanel: ({ nodeModel }: { nodeModel: { id?: string } | null }) => (
     <div>Node detail panel: {nodeModel?.id || 'none'}</div>
   ),
@@ -60,6 +75,61 @@ function buildRunResponse(): Record<string, unknown> {
     flow_snapshot: { nodes: [] },
   };
 }
+
+function buildGateRunResponse(): Record<string, unknown> {
+  return {
+    ...buildRunResponse(),
+    status: 'waiting_gate',
+    current_node_id: 'review',
+    current_gate: {
+      gate_id: 'gate-1',
+      node_id: 'review',
+      gate_kind: 'human_approval',
+      status: 'awaiting_decision',
+      payload: {},
+    },
+  };
+}
+
+function mockGateRunApi(): void {
+  vi.mocked(apiRequest).mockImplementation(async (path) => {
+    if (path === '/runs/run-1') return buildGateRunResponse();
+    if (path === '/runs/run-1/nodes') return [];
+    if (path === '/settings/runtime') return { workspace_root: '/tmp/workspace' };
+    if (path === '/runs/run-1/audit/count') return { count: 0 };
+    throw new Error(`Unexpected API path: ${String(path)}`);
+  });
+}
+
+describe('RunDetailView takeover navigation', () => {
+  beforeEach(() => {
+    vi.mocked(apiRequest).mockReset();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('opens the existing Code tab after local takeover starts', async () => {
+    mockGateRunApi();
+    render(<RunDetailView runId="run-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Start local takeover' }));
+
+    expect(await screen.findByText('Run code editor')).toBeInTheDocument();
+  });
+
+  it('keeps the Gate tab open after IDE takeover starts', async () => {
+    mockGateRunApi();
+    render(<RunDetailView runId="run-1" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Start IDE takeover' }));
+
+    expect(screen.getByText('Human gate panel')).toBeInTheDocument();
+    expect(screen.queryByText('Run code editor')).not.toBeInTheDocument();
+  });
+});
 
 describe('RunDetailView run summary', () => {
   beforeEach(() => {

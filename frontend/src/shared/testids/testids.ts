@@ -64,9 +64,12 @@ export const TESTIDS = {
     team: 'project-team', // корень AntD Select для lib/antd.js
   },
 
-  /** Детальный вид рана (RunDetailView.jsx) — чип статуса рана в хедере. */
+  /** Детальный вид рана (RunDetailView.jsx) — чип статуса, вкладка Code (RunCodeEditor),
+   *  центральные вкладки Graph/Code/Gate (key — 'graph' | 'code' | 'gate'). */
   run: {
     status: 'run-status',
+    codeEditor: 'run-code-editor',
+    centerTab: (key: string) => `run-center-tab-${key}`,
   },
 
   /** Артефакты run'а (Artifacts.jsx). key — artifact_key (бизнес-стабильный). */

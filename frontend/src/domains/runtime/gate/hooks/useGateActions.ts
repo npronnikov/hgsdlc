@@ -17,7 +17,12 @@ import {
   takeoverStart,
 } from '../api/gateApi';
 import { composeReworkInstruction, isNoNewTakeoverCommitsConflict } from '../model/gateUtils';
-import type { ReworkRequest, SubmittingKind } from '../model/types';
+import type {
+  ReworkRequest,
+  StartTakeoverResult,
+  SubmittingKind,
+  TakeoverStartMode,
+} from '../model/types';
 
 export interface UseGateActionsArgs {
   gateId?: string | null;
@@ -58,7 +63,7 @@ export interface UseGateActionsArgs {
   // takeover-comment
   takeoverComment: string;
   takeoverExpectedRemoteHeadSha: string;
-  takeoverStartMode: string;
+  takeoverStartMode: TakeoverStartMode;
   // chat
   chatInput: string;
   chatModel: string;
@@ -79,7 +84,7 @@ export interface UseGateActionsResult {
   submitting: SubmittingKind;
   approve: () => Promise<boolean>;
   requestRework: () => Promise<boolean>;
-  startTakeover: (mode?: string) => Promise<boolean>;
+  startTakeover: (mode?: TakeoverStartMode) => Promise<StartTakeoverResult>;
   continueTakeover: (allowUnchangedTakeover?: boolean) => Promise<boolean>;
   submitInput: () => Promise<void>;
   sendChatMessage: () => Promise<void>;
@@ -183,8 +188,8 @@ export function useGateActions({
   ]);
 
   const startTakeover = useCallback(
-    async (mode = takeoverStartMode): Promise<boolean> => {
-      if (!gateId || gateExpectedVersion === undefined) return false;
+    async (mode = takeoverStartMode): Promise<StartTakeoverResult> => {
+      if (!gateId || gateExpectedVersion === undefined) return { status: 'failed' };
       setSubmitting('takeover-start');
       try {
         await takeoverStart(gateId, {
@@ -195,11 +200,11 @@ export function useGateActions({
         message.success('Human takeover started');
         setTakeoverPanelMode(null);
         await refresh();
-        return true;
+        return { status: 'started', mode };
       } catch (err) {
         message.errorFrom(err, 'Failed to start takeover');
         await refresh();
-        return false;
+        return { status: 'failed' };
       } finally {
         setSubmitting(null);
       }
