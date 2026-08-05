@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -63,7 +64,7 @@ public class McpServerPreviewService {
         Map.Entry<Path, String> previewFile = rendered.filesToWrite().entrySet().stream()
                 .findFirst()
                 .orElseThrow(() -> new ValidationException("MCP preview renderer returned no files"));
-        String path = previewFile.getKey().toString();
+        String path = LogicalPathUtil.toSlashString(previewFile.getKey());
         String format = formatFor(path);
         return new McpServerPreviewResult(
                 codingAgent,
@@ -97,7 +98,8 @@ public class McpServerPreviewService {
         }
         try {
             return objectMapper.writerWithDefaultPrettyPrinter()
-                    .writeValueAsString(objectMapper.readTree(content));
+                    .writeValueAsString(objectMapper.readTree(content))
+                    .replace("\r\n", "\n");
         } catch (JsonProcessingException ex) {
             throw new ValidationException("Failed to format MCP preview JSON");
         }

@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -132,13 +133,13 @@ class AcpProcessManagerTest {
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder().id(runId).build();
         ProcessBuilder builder = new ProcessBuilder("true");
-        Path workspaceRoot = Path.of("/tmp/run-root");
+        Path workspaceRoot = tempDir.resolve("run-root").toAbsolutePath().normalize();
 
         manager.configureProcessEnvironment(builder, run, "codex", workspaceRoot);
 
         Assertions.assertEquals(runId.toString(), builder.environment().get("HGSDLC_ACP_RUN_ID"));
-        Assertions.assertEquals("/tmp/run-root", builder.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
-        Assertions.assertEquals("/tmp/run-root/.codex-home", builder.environment().get("CODEX_HOME"));
+        Assertions.assertEquals(workspaceRoot.toString(), builder.environment().get("HGSDLC_ACP_WORKSPACE_ROOT"));
+        Assertions.assertEquals(workspaceRoot.resolve(".codex-home").toString(), builder.environment().get("CODEX_HOME"));
     }
 
     @Test
@@ -360,11 +361,9 @@ class AcpProcessManagerTest {
                 runRepository,
                 new ObjectMapper()
         );
-        Process orphan = new ProcessBuilder(
-                "bash",
-                "-lc",
+        Process orphan = new ProcessBuilder(ProcessShells.bashCommand(
                 "trap '' TERM; bash -lc \"trap '' TERM; sleep 30\" & wait"
-        ).start();
+        )).start();
         List<Long> descendantPids = List.of();
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -379,7 +378,7 @@ class AcpProcessManagerTest {
             Instant recordedStartedAt = orphan.info().startInstant().orElse(Instant.now());
             String recordedCommand = orphan.info()
                     .commandLine()
-                    .orElse(orphan.info().command().orElse("bash"));
+                    .orElse(orphan.info().command().orElse(ProcessShells.bashExecutable()));
 
             AcpProcessLifecyclePort.CleanupResult result = manager.cleanupOrphan(
                     runId,
@@ -417,7 +416,9 @@ class AcpProcessManagerTest {
                 runRepository,
                 new ObjectMapper()
         );
-        Process orphan = new ProcessBuilder("sleep", "30").start();
+        ProcessBuilder orphanBuilder = new ProcessBuilder(ProcessShells.bashCommand("sleep 30"));
+        ProcessShells.configureBashEnvironment(orphanBuilder);
+        Process orphan = orphanBuilder.start();
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
                 .id(runId)

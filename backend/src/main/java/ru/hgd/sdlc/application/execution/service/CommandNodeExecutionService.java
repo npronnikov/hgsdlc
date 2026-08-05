@@ -105,9 +105,10 @@ public class CommandNodeExecutionService {
                 run,
                 execution,
                 node.getProducedArtifacts());
+        List<String> command = resolveCommandArgs(node);
         CommandResult commandResult;
         try {
-            commandResult = executeCommand(run, flowModel, node, stdoutPath, stderrPath);
+            commandResult = executeCommand(run, flowModel, node, command, stdoutPath, stderrPath);
         } catch (RunCancelledException ex) {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
             return false;
@@ -126,7 +127,6 @@ public class CommandNodeExecutionService {
                 beforeExplicitProduced,
                 attemptArtifactPolicy
         );
-
         auditTxService.appendAudit(
                 run.getId(),
                 execution.getId(),
@@ -246,8 +246,14 @@ public class CommandNodeExecutionService {
         return List.of("bash", "-lc", instruction);
     }
 
-    private CommandResult executeCommand(RunEntity run, FlowModel flowModel, NodeModel node, Path stdoutPath, Path stderrPath) {
-        List<String> command = resolveCommandArgs(node);
+    private CommandResult executeCommand(
+            RunEntity run,
+            FlowModel flowModel,
+            NodeModel node,
+            List<String> command,
+            Path stdoutPath,
+            Path stderrPath
+    ) {
         if (command == null) {
             workspaceFs.writeFile(stdoutPath, new byte[0]);
             workspaceFs.writeFile(stderrPath, new byte[0]);

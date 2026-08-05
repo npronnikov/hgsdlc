@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.nio.file.Path;
@@ -65,7 +66,7 @@ public class ProjectWorkspacePathResolver {
             if (repoRelative.isBlank()) {
                 throw violation("Project path must point inside repository " + repository.alias() + ": " + rawPath);
             }
-            Path absolute = repository.root().resolve(repoRelative).normalize();
+            Path absolute = glob ? repository.root() : repository.root().resolve(repoRelative).normalize();
             if (!absolute.startsWith(repository.root())) {
                 throw violation("Path escapes repository root: " + rawPath);
             }
@@ -92,7 +93,7 @@ public class ProjectWorkspacePathResolver {
             throw violation("Project path must point inside primary repository: " + rawPath);
         }
         Path repoRoot = paths.resolveProjectRoot(run);
-        Path absolute = repoRoot.resolve(repoRelative).normalize();
+        Path absolute = glob ? repoRoot : repoRoot.resolve(repoRelative).normalize();
         if (!absolute.startsWith(repoRoot)) {
             throw violation("Path escapes repository root: " + rawPath);
         }
@@ -138,7 +139,7 @@ public class ProjectWorkspacePathResolver {
             throw violation("Project path must point inside repository " + alias + ": " + originalPath);
         }
         Path repoRoot = repository.root();
-        Path absolute = repoRoot.resolve(repoRelative).normalize();
+        Path absolute = glob ? repoRoot : repoRoot.resolve(repoRelative).normalize();
         if (!absolute.startsWith(repoRoot)) {
             throw violation("Path escapes repository root: " + originalPath);
         }
@@ -160,7 +161,7 @@ public class ProjectWorkspacePathResolver {
             throw violation("Path is required");
         }
         String slashNormalized = value.replace('\\', '/');
-        if (Path.of(slashNormalized).isAbsolute()) {
+        if (LogicalPathUtil.isAbsolutePathLike(slashNormalized)) {
             throw violation("Absolute path is forbidden: " + value);
         }
         while (slashNormalized.startsWith("./")) {
@@ -170,11 +171,10 @@ public class ProjectWorkspacePathResolver {
     }
 
     private String normalizeRelativePath(String value, String originalPath) {
-        String normalized = Path.of(value).normalize().toString().replace('\\', '/');
-        if (normalized.equals("..") || normalized.startsWith("../")) {
+        if (LogicalPathUtil.escapesRelativeRoot(value)) {
             throw violation("Path escapes repository root: " + originalPath);
         }
-        return normalized;
+        return LogicalPathUtil.normalizeRelative(value);
     }
 
     private RunStepService.NodeFailureException violation(String message) {

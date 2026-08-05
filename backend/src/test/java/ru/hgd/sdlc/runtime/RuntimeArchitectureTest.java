@@ -151,6 +151,17 @@ class RuntimeArchitectureTest {
     }
 
     @Test
+    void applicationSharedLayerMustNotUseProcessBuilder() {
+        noClasses()
+                .that()
+                .resideInAPackage("ru.hgd.sdlc.application.shared..")
+                .should()
+                .dependOnClassesThat()
+                .haveFullyQualifiedName("java.lang.ProcessBuilder")
+                .check(RUNTIME_CLASSES);
+    }
+
+    @Test
     void writeSideServicesDependOnSplitTxServices() {
         classes()
                 .that()

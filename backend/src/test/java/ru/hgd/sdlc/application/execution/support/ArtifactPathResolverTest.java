@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -144,6 +145,43 @@ class ArtifactPathResolverTest {
                 "openspec/changes/*/proposal.md");
 
         Assertions.assertEquals(currentProposal.toAbsolutePath().normalize(), resolved);
+    }
+
+    @Test
+    void projectExpectedMutationGlobFindsSlashSeparatedMatchOnWindows() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Path runRoot = tempDir.resolve(runId.toString());
+        Path projectRoot = runRoot.resolve("main");
+        Path requirements = projectRoot.resolve("features").resolve("alpha").resolve("requirements.md");
+        Files.createDirectories(requirements.getParent());
+        Files.writeString(requirements, "# Alpha\n", StandardCharsets.UTF_8);
+
+        ArtifactPathResolver resolver = resolver(
+                Mockito.mock(ExecutionArtifactVersionRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .flowCanonicalName("test-flow@1.0")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.RUNNING)
+                .currentNodeId("update-feature")
+                .featureRequest("test")
+                .workspaceRoot(runRoot.toString())
+                .createdBy("test")
+                .createdAt(Instant.now())
+                .build();
+
+        List<Path> matches = resolver.resolveExpectedMutationCandidatePaths(
+                run,
+                PathRequirement.builder()
+                        .scope("project")
+                        .path("features/*/requirements.md")
+                        .required(true)
+                        .build());
+
+        Assertions.assertEquals(List.of(requirements.toAbsolutePath().normalize()), matches);
     }
 
     private ArtifactPathResolver resolver(

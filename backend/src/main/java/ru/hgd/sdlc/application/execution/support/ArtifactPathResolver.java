@@ -17,13 +17,12 @@ import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
-import java.nio.file.FileSystems;
 import java.nio.file.Path;
-import java.nio.file.PathMatcher;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 @Component
 public class ArtifactPathResolver {
@@ -229,8 +228,7 @@ public class ArtifactPathResolver {
         }
         List<ArtifactVersionEntity> candidates =
                 artifactVersionRepository.findByRunIdAndNodeIdAndKind(runId, nodeId, ArtifactKind.PRODUCED);
-
-        PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + relativeGlobPattern);
+        var matcher = LogicalPathUtil.compileGlob(relativeGlobPattern);
 
         return candidates.stream()
                 .filter(av -> wasRecordedDuringExecution(av, sourceExecution))
@@ -238,7 +236,7 @@ public class ArtifactPathResolver {
                 .filter(abs -> abs.startsWith(projectRoot))
                 .filter(abs -> workspacePort.exists(abs) && !workspacePort.isDirectory(abs))
                 .map(abs -> projectRoot.relativize(abs))
-                .filter(matcher::matches)
+                .filter(rel -> matcher.test(rel.toString()))
                 .map(rel -> projectRoot.resolve(rel).normalize())
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new))
                 .stream()

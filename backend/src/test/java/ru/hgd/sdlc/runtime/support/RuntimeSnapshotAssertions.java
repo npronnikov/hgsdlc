@@ -37,7 +37,9 @@ public final class RuntimeSnapshotAssertions {
     ) throws Exception {
         JsonNode actualNode = objectMapper.readTree(actualJson);
         JsonNode sanitizedNode = sanitizeNode(objectMapper, actualNode, null, dynamicRoots == null ? List.of() : dynamicRoots);
-        String normalizedActual = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(sanitizedNode) + "\n";
+        String normalizedActual = objectMapper.writerWithDefaultPrettyPrinter()
+                .writeValueAsString(sanitizedNode)
+                .replace("\r\n", "\n") + "\n";
 
         Path snapshotPath = Path.of("src/test/resources").resolve(snapshotRelativePath);
         boolean updateSnapshots = Boolean.getBoolean("runtime.snapshot.update");
@@ -51,8 +53,12 @@ public final class RuntimeSnapshotAssertions {
                     + " (run with -Druntime.snapshot.update=true to generate)");
         }
 
-        String expected = Files.readString(snapshotPath, StandardCharsets.UTF_8);
-        Assertions.assertEquals(expected, normalizedActual, "Snapshot mismatch for " + snapshotRelativePath);
+        String expected = Files.readString(snapshotPath, StandardCharsets.UTF_8).replace("\r\n", "\n");
+        Assertions.assertEquals(
+                expected,
+                normalizedActual,
+                "Snapshot mismatch for " + snapshotRelativePath + firstDifference(expected, normalizedActual)
+        );
     }
 
     private static JsonNode sanitizeNode(
@@ -101,7 +107,7 @@ public final class RuntimeSnapshotAssertions {
         if (value == null) {
             return null;
         }
-        String result = value;
+        String result = value.replace("\r\n", "\n");
 
         for (Path root : dynamicRoots) {
             if (root == null) {
@@ -110,8 +116,14 @@ public final class RuntimeSnapshotAssertions {
             String prefix = root.toAbsolutePath().normalize().toString();
             if (!prefix.isBlank()) {
                 result = result.replace(prefix, "<path>");
-                result = result.replace(prefix.replace("\\", "/"), "<path>");
+                String slashPrefix = prefix.replace("\\", "/");
+                result = result.replace(slashPrefix, "<path>");
+                result = result.replace("/" + slashPrefix, "<path>");
             }
+        }
+        result = result.replace("file:///<path>", "file://<path>");
+        if (result.contains("<path>")) {
+            result = result.replace('\\', '/');
         }
 
         result = UUID_PATTERN.matcher(result).replaceAll("<uuid>");
@@ -123,6 +135,10 @@ public final class RuntimeSnapshotAssertions {
         }
         if (HEX_PATTERN.matcher(result).matches()) {
             return "<hex>";
+        }
+
+        if (isPathField(fieldName)) {
+            result = result.replace('\\', '/');
         }
 
         if ("patch".equals(fieldName)) {
@@ -155,5 +171,28 @@ public final class RuntimeSnapshotAssertions {
             return true;
         }
         return value.matches("^[A-Za-z]:\\\\.*");
+    }
+
+    private static String firstDifference(String expected, String actual) {
+        int max = Math.min(expected.length(), actual.length());
+        int index = 0;
+        while (index < max && expected.charAt(index) == actual.charAt(index)) {
+            index++;
+        }
+        if (index == expected.length() && index == actual.length()) {
+            return "";
+        }
+        return " (first diff at " + index
+                + ", expected near `" + snippet(expected, index)
+                + "`, actual near `" + snippet(actual, index) + "`)";
+    }
+
+    private static String snippet(String value, int index) {
+        int start = Math.max(0, index - 40);
+        int end = Math.min(value.length(), index + 80);
+        return value.substring(start, end)
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("`", "'");
     }
 }

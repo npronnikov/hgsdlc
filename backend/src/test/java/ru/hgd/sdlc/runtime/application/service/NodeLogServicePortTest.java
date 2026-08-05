@@ -39,7 +39,7 @@ class NodeLogServicePortTest {
                 workspacePort
         );
 
-        RunEntity run = RunEntity.builder().id(runId).workspaceRoot("/tmp/runtime-" + runId).build();
+        RunEntity run = RunEntity.builder().id(runId).workspaceRoot(workspaceRoot(runId).toString()).build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(nodeExecutionId)
                 .runId(runId)
@@ -87,7 +87,7 @@ class NodeLogServicePortTest {
                 workspacePort
         );
 
-        RunEntity run = RunEntity.builder().id(runId).workspaceRoot("/tmp/runtime-" + runId).build();
+        RunEntity run = RunEntity.builder().id(runId).workspaceRoot(workspaceRoot(runId).toString()).build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(nodeExecutionId)
                 .runId(runId)
@@ -139,7 +139,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"codex\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -207,7 +207,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"codex\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -267,7 +267,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"claude\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -337,7 +337,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"qwen\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -393,7 +393,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"qwen\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -454,7 +454,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"gigacode\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -512,7 +512,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"gigacode\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -573,7 +573,7 @@ class NodeLogServicePortTest {
 
         RunEntity run = RunEntity.builder()
                 .id(runId)
-                .workspaceRoot("/tmp/runtime-" + runId)
+                .workspaceRoot(workspaceRoot(runId).toString())
                 .flowSnapshotJson("{\"coding_agent\":\"gigacode\"}")
                 .build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
@@ -616,5 +616,9 @@ class NodeLogServicePortTest {
         );
         Assertions.assertEquals(bytes.length, result.offset());
         Assertions.assertTrue(result.running());
+    }
+
+    private Path workspaceRoot(UUID runId) {
+        return Path.of("build", "node-log-test", "runtime-" + runId).toAbsolutePath().normalize();
     }
 }

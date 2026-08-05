@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -333,12 +334,34 @@ public class AgentPromptBuilder {
             return null;
         }
         String normalized = path.replace('\\', '/');
+        String workspaceRootRaw = run == null ? null : TextUtil.trimToNull(run.getWorkspaceRoot());
+        if (workspaceRootRaw != null) {
+            String normalizedWorkspaceRoot = workspaceRootRaw.replace('\\', '/');
+            if (normalized.equals(normalizedWorkspaceRoot)) {
+                return ".";
+            }
+            String workspacePrefix = normalizedWorkspaceRoot.endsWith("/")
+                    ? normalizedWorkspaceRoot
+                    : normalizedWorkspaceRoot + "/";
+            if (normalized.startsWith(workspacePrefix)) {
+                String relative = normalized.substring(workspacePrefix.length());
+                if (!relative.isBlank() && !LogicalPathUtil.escapesRelativeRoot(relative)) {
+                    return LogicalPathUtil.normalizeRelative(relative);
+                }
+            }
+        }
+        int runScopeIndex = normalized.indexOf("/.hgsdlc/");
+        if (runScopeIndex >= 0) {
+            return normalized.substring(runScopeIndex + 1);
+        }
+        if (normalized.endsWith("/.hgsdlc")) {
+            return ".hgsdlc";
+        }
         try {
             Path inputPath = Path.of(path);
             if (!inputPath.isAbsolute()) {
                 return normalized;
             }
-            String workspaceRootRaw = run == null ? null : TextUtil.trimToNull(run.getWorkspaceRoot());
             if (workspaceRootRaw != null) {
                 Path workspaceRoot = Path.of(workspaceRootRaw).toAbsolutePath().normalize();
                 Path absoluteInputPath = inputPath.toAbsolutePath().normalize();
@@ -352,12 +375,8 @@ public class AgentPromptBuilder {
         } catch (Exception ignored) {
             // Keep the original path representation if normalization fails.
         }
-        int runScopeIndex = normalized.indexOf("/.hgsdlc/");
-        if (runScopeIndex >= 0) {
-            return normalized.substring(runScopeIndex + 1);
-        }
-        if (normalized.endsWith("/.hgsdlc")) {
-            return ".hgsdlc";
+        if (LogicalPathUtil.isAbsolutePathLike(normalized) && normalized.contains("/.hgsdlc/")) {
+            return normalized.substring(normalized.indexOf("/.hgsdlc/") + 1);
         }
         return normalized;
     }
