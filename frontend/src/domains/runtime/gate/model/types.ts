@@ -196,6 +196,11 @@ export type TakeoverPanelMode = 'start' | 'continue' | null;
 /** Режим начала takeover. */
 export type TakeoverStartMode = 'local' | 'ide';
 
+/** Результат команды запуска takeover. */
+export type StartTakeoverResult =
+  | { status: 'started'; mode: TakeoverStartMode }
+  | { status: 'failed' };
+
 /** Состояние submitting (какая мутация в полёте). */
 export type SubmittingKind =
   | 'approve'

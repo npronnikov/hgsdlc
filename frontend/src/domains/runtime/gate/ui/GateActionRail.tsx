@@ -36,6 +36,7 @@ export interface GateActionRailProps {
   isTakeoverInProgress: boolean;
   canStartTakeover: boolean;
   canContinueTakeover: boolean;
+  showPullDiff: boolean;
   submitting: SubmittingKind;
   loading: boolean;
   onAskAgent: () => void;
@@ -82,6 +83,7 @@ export function GateActionRail({
   isTakeoverInProgress,
   canStartTakeover,
   canContinueTakeover,
+  showPullDiff,
   submitting,
   loading,
   onAskAgent,
@@ -141,7 +143,7 @@ export function GateActionRail({
               <Button size="small" type="primary" icon={<CommentOutlined />} onClick={onAskAgent}>
                 Ask Agent
               </Button>
-              {isTakeoverInProgress && (
+              {isTakeoverInProgress && showPullDiff && (
                 <Button size="small" icon={<ReloadOutlined />} onClick={onPullDiff} loading={loading}>
                   Pull Diff
                 </Button>

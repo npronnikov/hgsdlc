@@ -691,6 +691,11 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                             setCenterTab('graph');
                           }}
                           onOpenCodeTab={() => setCenterTab('code')}
+                          onTakeoverStarted={({ mode }) => {
+                            if (mode === 'local') {
+                              setCenterTab('code');
+                            }
+                          }}
                           compact
                         />
                       </div>

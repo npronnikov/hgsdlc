@@ -9,6 +9,7 @@ import { RequestReworkModal } from './GateReworkPanel';
 import GateActionRail from './GateActionRail';
 import { useGate } from '../hooks/useGate';
 import { EMPTY_REQUEST_DRAFT, resolvePortalContainer, TAKEOVER_PANEL_CONFIG } from '../model/gateUtils';
+import type { TakeoverStartMode } from '../model/types';
 
 const { Title } = Typography;
 
@@ -18,6 +19,7 @@ export interface GatePanelProps {
   onResolved?: () => void | Promise<void>;
   compact?: boolean;
   onOpenCodeTab?: () => void;
+  onTakeoverStarted?: (result: { mode: TakeoverStartMode }) => void;
 }
 
 export function GatePanel({
@@ -26,6 +28,7 @@ export function GatePanel({
   onResolved,
   compact = false,
   onOpenCodeTab,
+  onTakeoverStarted,
 }: GatePanelProps): JSX.Element {
   const g = useGate({ runId, gateId, onResolved });
   const {
@@ -168,6 +171,7 @@ export function GatePanel({
           isTakeoverInProgress={isTakeoverInProgress}
           canStartTakeover={canStartTakeover}
           canContinueTakeover={canContinueTakeover}
+          showPullDiff={isTakeoverInProgress && activeTakeoverMode === 'ide'}
           submitting={submitting}
           loading={loading}
           onAskAgent={openChat}
@@ -293,9 +297,16 @@ export function GatePanel({
           onExpectedRemoteHeadShaChange={setTakeoverExpectedRemoteHeadSha}
           submitting={submitting}
           onClose={() => setTakeoverPanelMode(null)}
-          onSubmit={() =>
-            takeoverPanelMode === 'continue' ? continueTakeover() : startTakeover(takeoverStartMode)
-          }
+          onSubmit={async () => {
+            if (takeoverPanelMode === 'continue') {
+              await continueTakeover();
+              return;
+            }
+            const result = await startTakeover(takeoverStartMode);
+            if (result.status === 'started') {
+              onTakeoverStarted?.({ mode: result.mode });
+            }
+          }}
           getContainer={portalContainer || document.body}
         />
 
