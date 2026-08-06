@@ -6,7 +6,7 @@ import { AssistantMessageList } from './AssistantMessageList';
 import { AssistantInput } from './AssistantInput';
 import { AssistantToolbar } from './AssistantToolbar';
 import { AssistantConversationBar } from './AssistantConversationBar';
-import { useAssistantChat, useAssistantMode } from '../hooks';
+import { useAssistantChat, useAssistantMode, useAssistantPageContext } from '../hooks';
 
 const WIDTH = 380;
 const HEIGHT = 540;
@@ -22,7 +22,8 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const assistantMode = useAssistantMode();
-  const chat = useAssistantChat(assistantMode);
+  const pageCtx = useAssistantPageContext();
+  const chat = useAssistantChat({ ...assistantMode, pageCtx });
 
   const isStub = assistantMode.mode === 'stub';
   // In stub mode the trash button deletes the active conversation; in gate

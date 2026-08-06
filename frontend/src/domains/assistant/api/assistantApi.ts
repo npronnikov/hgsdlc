@@ -2,7 +2,7 @@ import { apiRequest, streamAssistantChat, withIdempotencyKey } from '@shared/ind
 import type { StreamAssistantEvent } from '@shared/index';
 import { v4 as uuidv4 } from 'uuid';
 import type { ChatModelsResponse } from '@domains/runtime/gate';
-import type { ChatMessage, ConversationSummary } from '../model';
+import type { ChatMessage, ConversationSummary, ChatContext, ChatChange, DerivedPageContext } from '../model';
 
 export type { ConversationSummary } from '../model';
 
@@ -74,19 +74,21 @@ export async function deleteConversation(
 }
 
 /**
- * NON-STREAM fallback: POST /api/assistant/conversations/{id}/chat { message }
+ * NON-STREAM fallback: POST /api/assistant/conversations/{id}/chat { ChatContext }
  * -> { reply, created_at }. Kept as a fallback path; the hook streams by default.
  */
 export async function sendAssistantMessage(
   conversationId: string,
-  message: string,
+  context: ChatContext,
   signal?: AbortSignal,
 ): Promise<AssistantReply> {
   return apiRequest<AssistantReply>(
     `/assistant/conversations/${encodeURIComponent(conversationId)}/chat`,
     {
       method: 'POST',
-      body: { message },
+      // ChatContext is a plain JSON DTO; cast satisfies apiRequest's
+      // Record<string, unknown> body shape (interfaces lack an index signature).
+      body: context as unknown as Record<string, unknown>,
       signal,
     },
   );
@@ -102,16 +104,38 @@ export async function sendAssistantMessage(
  */
 export async function streamAssistantMessage(
   conversationId: string,
-  message: string,
+  context: ChatContext,
   signal: AbortSignal,
   onEvent: (event: StreamAssistantEvent) => void,
 ): Promise<void> {
   return streamAssistantChat({
     url: `/api/assistant/conversations/${encodeURIComponent(conversationId)}/chat/stream`,
-    body: { message },
+    body: context,
     signal,
     onEvent,
   });
+}
+
+/**
+ * PURE: fold the URL-derived page context + user message into the flat DTO.
+ * `changes` ships [] in v1 (no dirty-state bridge yet). mode is included only
+ * when the page context provides one. No React import -> unit-testable.
+ */
+export function buildChatContext(
+  message: string,
+  pageCtx: DerivedPageContext,
+  changes: ChatChange[] = [],
+): ChatContext {
+  return {
+    message,
+    ui: {
+      screen: pageCtx.screen,
+      route: pageCtx.route,
+      ...(pageCtx.mode ? { mode: pageCtx.mode } : {}),
+    },
+    entity_ids: pageCtx.entity_ids,
+    changes,
+  };
 }
 
 // ───────── GATE mode (ask-agent parity) ─────────

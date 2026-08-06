@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import {
   streamAssistantMessage,
+  buildChatContext,
   fetchGateChatModels,
   fetchGateChat,
   askGate,
@@ -11,7 +12,7 @@ import {
   deleteConversation,
 } from '../api';
 import type { ConversationSummary } from '../api';
-import type { ChatMessage } from '../model';
+import type { ChatMessage, DerivedPageContext } from '../model';
 import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
 import type { AssistantMode } from './useAssistantMode';
 
@@ -29,6 +30,8 @@ export interface UseAssistantChatArgs {
   gateId: string | null;
   runId: string | null;
   resolving: boolean;
+  /** URL-derived page context, folded into the flat DTO on every stub send. */
+  pageCtx: DerivedPageContext;
 }
 
 export interface UseAssistantChat {
@@ -67,6 +70,7 @@ export function useAssistantChat({
   gateId,
   runId,
   resolving,
+  pageCtx,
 }: UseAssistantChatArgs): UseAssistantChat {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isTyping, setIsTyping] = useState(false);
@@ -317,7 +321,8 @@ export function useAssistantChat({
       try {
         // Выводим каждый чанк сразу, как пришёл; переключение треда отменяет
         // контроллер, поэтому чанки не должны попасть в другой тред.
-        await streamAssistantMessage(conversationId, trimmed, controller.signal, (event) => {
+        const ctx = buildChatContext(trimmed, pageCtx);
+        await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
           if (controller.signal.aborted) return;
           if (event.type === 'message' && typeof event.text === 'string') {
             const chunk = event.text;
@@ -351,7 +356,7 @@ export function useAssistantChat({
         abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, gateId, model, session, activeConversationId],
+    [isTyping, resolving, mode, gateId, model, session, activeConversationId, pageCtx],
   );
 
   const selectConversation = useCallback(

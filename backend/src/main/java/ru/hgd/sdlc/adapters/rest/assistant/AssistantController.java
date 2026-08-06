@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
@@ -146,15 +147,18 @@ public class AssistantController {
     // -------------------- chat (non-stream fallback) --------------------
 
     @PostMapping("/conversations/{id}/chat")
-    public ChatResponse chat(@PathVariable UUID id, @RequestBody ChatRequest request, Authentication authentication) {
-        if (request == null || request.message() == null || request.message().isBlank()) {
+    public ChatResponse chat(@PathVariable UUID id, @RequestBody ChatContext context, Authentication authentication) {
+        if (context == null || context.message() == null || context.message().isBlank()) {
             throw new ValidationException("message is required");
         }
         User user = (User) authentication.getPrincipal();
-        String message = request.message();
-        // Owner-check + compose prompt with history (throws NotFoundException -> 404 if not owned).
-        String composed = chatService.buildPromptWithHistory(id, user.getId(), message);
+        String message = context.message();
         String sessionKey = id.toString();
+        // Re-feed persisted history ONLY when the ACP session is cold — a warm
+        // session already holds the full thread in its server-side sessionId.
+        boolean includeHistory = !assistantAcpAdapter.hasAliveSession(sessionKey);
+        // Owner-check + compose prompt (throws NotFoundException -> 404 if not owned).
+        String composed = chatService.buildPromptWithHistory(id, user, context, includeHistory);
         String reply;
         try {
             reply = assistantAcpAdapter.ask(sessionKey, CODING_AGENT, composed);
@@ -179,10 +183,10 @@ public class AssistantController {
     @PostMapping(value = "/conversations/{id}/chat/stream", produces = "application/x-ndjson")
     public ResponseEntity<StreamingResponseBody> chatStream(
             @PathVariable UUID id,
-            @RequestBody ChatRequest request,
+            @RequestBody ChatContext context,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        String message = request == null || request.message() == null ? null : request.message();
+        String message = context == null || context.message() == null ? null : context.message();
 
         // Blank message: no bytes flushed yet, but to keep the client parser
         // uniform (always NDJSON), emit a single in-band error line and return.
@@ -193,11 +197,15 @@ public class AssistantController {
                             writeNdjsonLine(out, errorEvent("validation_error", "message is required")));
         }
 
-        // Owner-check + compose prompt with history BEFORE any stream byte is
-        // flushed: a missing/not-owned conversation throws NotFoundException
-        // (-> 404 JSON via GlobalExceptionHandler) on a clean response.
-        String composed = chatService.buildPromptWithHistory(id, user.getId(), message);
+        // Owner-check + compose prompt BEFORE any stream byte is flushed: a
+        // missing/not-owned conversation throws NotFoundException (-> 404 JSON
+        // via GlobalExceptionHandler), and a per-entity RBAC denial inside the
+        // builder throws ForbiddenException (-> 403) — both on a clean response
+        // before any NDJSON byte is written. History is re-fed ONLY when the
+        // ACP session is cold; a warm session already holds the full thread.
         String sessionKey = id.toString();
+        boolean includeHistory = !assistantAcpAdapter.hasAliveSession(sessionKey);
+        String composed = chatService.buildPromptWithHistory(id, user, context, includeHistory);
 
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body((StreamingResponseBody) out -> {
             // Collected agent text so we can persist the full/partial reply.
@@ -398,11 +406,7 @@ public class AssistantController {
         return msg == null ? ex.getClass().getSimpleName() : msg;
     }
 
-    // ---- Request / Response records (inline, per project convention) ----
-
-    public record ChatRequest(
-            @JsonProperty("message") String message
-    ) {}
+    // ---- Response records (inline, per project convention) ----
 
     public record ChatResponse(
             @JsonProperty("reply") String reply,

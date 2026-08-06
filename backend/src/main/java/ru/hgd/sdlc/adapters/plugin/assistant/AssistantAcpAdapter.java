@@ -61,4 +61,13 @@ public class AssistantAcpAdapter {
     public void evict(String sessionKey) {
         sessionStore.evict(sessionKey);
     }
+
+    /**
+     * True if a live (warm) ACP session is cached for {@code sessionKey}. A warm
+     * session already holds the full conversation thread server-side, so the
+     * caller can skip re-feeding persisted history into the prompt.
+     */
+    public boolean hasAliveSession(String sessionKey) {
+        return sessionStore.hasAliveSession(sessionKey);
+    }
 }

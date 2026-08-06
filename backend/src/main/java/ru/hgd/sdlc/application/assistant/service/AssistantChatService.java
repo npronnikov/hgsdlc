@@ -4,10 +4,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -38,6 +40,7 @@ public class AssistantChatService {
 
     private final AssistantConversationRepository conversationRepository;
     private final AssistantChatMessageRepository chatMessageRepository;
+    private final AssistantPromptBuilder assistantPromptBuilder;
 
     @Transactional(readOnly = true)
     public List<ConversationSummary> listConversations(UUID ownerUserId) {
@@ -73,25 +76,36 @@ public class AssistantChatService {
     }
 
     /**
-     * Build the prompt to send to the agent: re-feed the last
-     * {@link #HISTORY_TURNS_FED} stored messages (in chronological order) under
-     * a {@code "## CONVERSATION SO FAR"} header, then append the new user
-     * message. Side effect: if this is the first user message and the title is
-     * still the placeholder, set the title to a truncated form of the message.
+     * Build the prompt to send to the agent: delegate page-context inlining to
+     * {@link AssistantPromptBuilder} (run-centric fetch-and-inline, fenced
+     * {@code <page_data>}). Conversation history is re-fed as
+     * {@code "## CONVERSATION SO FAR"} ONLY when {@code includeHistory} is true
+     * — i.e. when the ACP session is cold/missing/dead. On a warm ACP session
+     * the agent already holds the full thread inside its server-side sessionId,
+     * so re-feeding would duplicate it; the caller passes {@code false} there.
+     * Side effect: if this is the first user message and the title is still the
+     * placeholder, set the title to a truncated form of the message (always
+     * fetched — the title check needs the recent history regardless).
      *
      * <p>Owner-checked: missing OR not-owned conversation throws
-     * {@link NotFoundException} (no cross-tenant leak).
+     * {@link NotFoundException} (no cross-tenant leak). Per-entity RBAC
+     * ({@code requireRunView}/{@code requireProjectView}) runs inside the
+     * builder BEFORE any fetch, so a denial surfaces here as
+     * ForbiddenException/NotFoundException before any NDJSON byte is flushed.
      */
     @Transactional
-    public String buildPromptWithHistory(UUID conversationId, UUID ownerUserId, String message) {
-        AssistantConversationEntity conversation = requireOwnedConversation(conversationId, ownerUserId);
+    public String buildPromptWithHistory(UUID conversationId, User user, ChatContext context, boolean includeHistory) {
+        AssistantConversationEntity conversation = requireOwnedConversation(conversationId, user.getId());
+        // Always fetched: needed for the first-message title side effect, and —
+        // only when includeHistory is true — re-fed into the prompt.
         List<AssistantChatMessageEntity> recent = chatMessageRepository
                 .findTop20ByConversationIdOrderByCreatedAtDesc(conversationId);
         List<AssistantChatMessageEntity> chronological = reverse(recent);
 
-        maybeSetTitleFromFirstMessage(conversation, chronological, message);
+        maybeSetTitleFromFirstMessage(conversation, chronological, context.message());
 
-        return buildPrompt(chronological, message);
+        List<AssistantChatMessageEntity> historyForPrompt = includeHistory ? chronological : Collections.emptyList();
+        return assistantPromptBuilder.build(historyForPrompt, context, user);
     }
 
     @Transactional
@@ -131,20 +145,6 @@ public class AssistantChatService {
         conversation.setTitle(TextUtil.truncate(titleSource, TITLE_MAX_LENGTH));
         conversation.setUpdatedAt(Instant.now());
         conversationRepository.save(conversation);
-    }
-
-    private String buildPrompt(List<AssistantChatMessageEntity> history, String message) {
-        StringBuilder sb = new StringBuilder();
-        if (history != null && !history.isEmpty()) {
-            sb.append("## CONVERSATION SO FAR\n");
-            for (AssistantChatMessageEntity msg : history) {
-                String roleLabel = "user".equals(msg.getRole()) ? "User" : "Agent";
-                sb.append(roleLabel).append(": ").append(msg.getContent()).append("\n\n");
-            }
-            sb.append("\n");
-        }
-        sb.append(message == null ? "" : message);
-        return sb.toString();
     }
 
     private void touchConversationUpdatedAt(UUID conversationId) {

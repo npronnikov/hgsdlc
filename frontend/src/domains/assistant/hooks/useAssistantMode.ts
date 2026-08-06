@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { fetchCurrentGateId } from '../api';
+import { derivePageContext, type DerivedPageContext } from '../model';
 
 export type AssistantMode = 'gate' | 'stub';
 
@@ -90,4 +91,18 @@ export function useAssistantMode(): AssistantContext {
     return { mode: gateId ? 'gate' : 'stub', gateId, runId, resolving: false };
   }
   return { mode: 'stub', gateId: null, runId: null, resolving: false };
+}
+
+/**
+ * Page context for the flat DTO: derives screen + route + mode + entity_ids
+ * purely from the current URL. Recomputed only when pathname/search change
+ * (the overlay is a sibling of AppShell, so useParams is empty — every id
+ * comes from useLocation, mirroring AppShell.tsx:120-139).
+ */
+export function useAssistantPageContext(): DerivedPageContext {
+  const location = useLocation();
+  return useMemo(
+    () => derivePageContext(location.pathname, location.search),
+    [location.pathname, location.search],
+  );
 }

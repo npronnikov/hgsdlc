@@ -132,6 +132,18 @@ public class AssistantAcpSessionStore {
     }
 
     /**
+     * Is there a live (warm) ACP session cached for {@code sessionKey}? A warm
+     * session already holds the conversation thread inside its server-side
+     * sessionId, so the caller can SKIP re-feeding persisted history into the
+     * prompt. Cold/missing/dead session → false → the caller must rebuild
+     * context from the persisted message history.
+     */
+    public boolean hasAliveSession(String sessionKey) {
+        Session s = sessions.get(sessionKey);
+        return s != null && s.getConnection().isAlive();
+    }
+
+    /**
      * Evict (close + remove) the cached session for {@code sessionKey}, e.g.
      * when the owning conversation is deleted. Unlike {@link #cancel} this
      * tears down the ACP process+session; the next turn for the key (if any)
