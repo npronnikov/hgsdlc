@@ -59,13 +59,13 @@ class AssistantChatServiceTest {
         // two prior messages, newest-first (as the repo returns them)
         when(chatMessageRepository.findTop20ByConversationIdOrderByCreatedAtDesc(convId))
                 .thenReturn(List.of(msg("agent", "second"), msg("user", "first")));
-        when(promptBuilder.build(any(), any(), any())).thenReturn("composed");
+        when(promptBuilder.build(any(), any(), any(), any())).thenReturn("composed");
 
-        service.buildPromptWithHistory(convId, user, context("hello?"), true);
+        service.buildPromptWithHistory(convId, user, context("hello?"), true, null);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<AssistantChatMessageEntity>> cap = ArgumentCaptor.forClass(List.class);
-        verify(promptBuilder, times(1)).build(cap.capture(), any(), any());
+        verify(promptBuilder, times(1)).build(cap.capture(), any(), any(), any());
         List<AssistantChatMessageEntity> fed = cap.getValue();
         assertEquals(2, fed.size(), "cold session must re-feed full history: " + fed);
         // chronological order: first -> second
@@ -84,13 +84,13 @@ class AssistantChatServiceTest {
         when(conversationRepository.findById(convId)).thenReturn(Optional.of(conv));
         when(chatMessageRepository.findTop20ByConversationIdOrderByCreatedAtDesc(convId))
                 .thenReturn(List.of(msg("agent", "second"), msg("user", "first")));
-        when(promptBuilder.build(any(), any(), any())).thenReturn("composed");
+        when(promptBuilder.build(any(), any(), any(), any())).thenReturn("composed");
 
-        service.buildPromptWithHistory(convId, user, context("hello?"), false);
+        service.buildPromptWithHistory(convId, user, context("hello?"), false, null);
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<AssistantChatMessageEntity>> cap = ArgumentCaptor.forClass(List.class);
-        verify(promptBuilder, times(1)).build(cap.capture(), any(), any());
+        verify(promptBuilder, times(1)).build(cap.capture(), any(), any(), any());
         assertTrue(cap.getValue().isEmpty(),
                 "warm session must NOT re-feed history (thread is in the ACP session): " + cap.getValue());
     }
@@ -107,10 +107,10 @@ class AssistantChatServiceTest {
         // no prior messages -> first message
         when(chatMessageRepository.findTop20ByConversationIdOrderByCreatedAtDesc(convId))
                 .thenReturn(List.of());
-        when(promptBuilder.build(any(), any(), any())).thenReturn("composed");
+        when(promptBuilder.build(any(), any(), any(), any())).thenReturn("composed");
 
         // warm session, but first message -> title side effect still fires
-        service.buildPromptWithHistory(convId, user, context("what is the run status?"), false);
+        service.buildPromptWithHistory(convId, user, context("what is the run status?"), false, null);
 
         verify(conversationRepository, times(1)).save(conv);
         assertTrue(conv.getTitle().startsWith("what is the run status"),

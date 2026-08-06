@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
+import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
@@ -25,8 +26,10 @@ import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -301,6 +304,73 @@ class AssistantPromptBuilderTest {
         assertTrue(composed.contains("[REDACTED:api_key]"), composed);
         assertFalse(composed.contains("sk-ant-auditsecret"), composed);
         assertWellFormedFences(composed);
+    }
+
+    // -------------------- per-session body-hash dedup --------------------
+
+    @Test
+    void dedupSkipsUnchangedBlocksAndReEmitsOnBodyChange() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.RUNNING)
+                .currentNodeId(null) // keep node-log out of the way
+                .flowCanonicalName("flow-A")
+                .createdAt(Instant.now())
+                .build();
+        Project project = Project.builder()
+                .id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+
+        ChatContext context = runContext(runId);
+        SimpleDedup dedup = new SimpleDedup();
+
+        // First build on a warm session: RUN + PROJECT + AUDIT emitted
+        // (no GATE: findCurrentGate empty; no NODE_LOG: currentNodeId null).
+        String composed1 = builder.build(List.of(), context, user, dedup);
+        int count1 = countOccurrences(composed1, "<page_data");
+        assertEquals(3, count1, "first build emits RUN/PROJECT/AUDIT: " + composed1);
+        assertWellFormedFences(composed1);
+
+        // Second build, SAME run + SAME dedup view -> every block already seen
+        // -> all skipped (warm-session re-injection suppressed, no budget used).
+        String composed2 = builder.build(List.of(), context, user, dedup);
+        int count2 = countOccurrences(composed2, "<page_data");
+        assertEquals(0, count2, "unchanged blocks must be skipped on warm session: " + composed2);
+
+        // Mutate the run so the RUN block body changes -> its hash changes ->
+        // RUN re-emits. PROJECT and AUDIT bodies are unchanged -> still seen
+        // -> skipped. So only the changed RUN block re-injects.
+        run.setStatus(RunStatus.WAITING_GATE);
+        String composed3 = builder.build(List.of(), context, user, dedup);
+        int count3 = countOccurrences(composed3, "<page_data");
+        assertEquals(1, count3, "only the changed RUN block re-emits: " + composed3);
+        assertTrue(composed3.contains("WAITING_GATE"), "re-emitted RUN carries new status: " + composed3);
+        assertWellFormedFences(composed3);
+    }
+
+    /** Minimal in-memory {@link ContextDedup} (HashSet-backed) for builder tests. */
+    private static final class SimpleDedup implements ContextDedup {
+        private final Set<String> seen = new HashSet<>();
+
+        @Override
+        public boolean seen(String hash) {
+            return hash != null && seen.contains(hash);
+        }
+
+        @Override
+        public void record(String hash) {
+            if (hash != null) {
+                seen.add(hash);
+            }
+        }
     }
 
     // -------------------- helpers --------------------

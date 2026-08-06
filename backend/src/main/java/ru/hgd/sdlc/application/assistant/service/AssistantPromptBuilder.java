@@ -89,6 +89,25 @@ public class AssistantPromptBuilder {
     }
 
     public String build(List<AssistantChatMessageEntity> history, ChatContext context, User user) {
+        return build(history, context, user, null);
+    }
+
+    /**
+     * Composed-prompt build with optional per-session block dedup. When
+     * {@code dedup} is non-null (warm ACP session), any {@code <page_data>}
+     * block whose capped body-content hash was already recorded for this
+     * session-lifetime is SKIPPED (no budget consumed); only changed (or never
+     * before seen) blocks are emitted, and each actually-emitted block is
+     * recorded back into {@code dedup}. The caller RESETS the dedup view when
+     * the session is cold so everything re-injects. A {@code null} dedup keeps
+     * the historical always-emit behavior.
+     */
+    public String build(
+            List<AssistantChatMessageEntity> history,
+            ChatContext context,
+            User user,
+            ContextDedup dedup
+    ) {
         Authorized authorized = authorizeAndCollect(context, user);
 
         StringBuilder blocks = new StringBuilder();
@@ -98,14 +117,14 @@ public class AssistantPromptBuilder {
 
         // STEP 2: fetch (already-authorized) + STEP 3 redact + STEP 4 fence + STEP 5 cap.
         for (RunEntity run : authorized.runsById.values()) {
-            appendRunBlock(blocks, run, user, budget, gateByRun, authorized, emittedProjectIds);
+            appendRunBlock(blocks, run, user, budget, gateByRun, authorized, emittedProjectIds, dedup);
         }
         // Standalone / explicit PROJECT blocks (dedup against run-derived ones).
         for (Project project : authorized.projectsById.values()) {
             if (project == null || !emittedProjectIds.add(project.getId())) {
                 continue;
             }
-            appendBlock(blocks, "PROJECT", String.valueOf(project.getId()), projectJson(project), budget);
+            appendBlock(blocks, "PROJECT", String.valueOf(project.getId()), projectJson(project), budget, dedup);
         }
 
         return assemble(history, context, authorized, gateByRun, blocks);
@@ -175,10 +194,11 @@ public class AssistantPromptBuilder {
             Budget budget,
             Map<UUID, GateInstanceEntity> gateByRun,
             Authorized authorized,
-            Set<UUID> emittedProjectIds
+            Set<UUID> emittedProjectIds,
+            ContextDedup dedup
     ) {
         UUID runId = run.getId();
-        appendBlock(blocks, "RUN", String.valueOf(runId), runScalarsJson(run), budget);
+        appendBlock(blocks, "RUN", String.valueOf(runId), runScalarsJson(run), budget, dedup);
         if (budget.exhausted()) {
             return;
         }
@@ -187,7 +207,7 @@ public class AssistantPromptBuilder {
         try {
             runtimeQueryService.findCurrentGate(runId).ifPresent(gate -> {
                 gateByRun.put(runId, gate);
-                appendBlock(blocks, "GATE", String.valueOf(gate.getId()), gateJson(gate), budget);
+                appendBlock(blocks, "GATE", String.valueOf(gate.getId()), gateJson(gate), budget, dedup);
             });
         } catch (RuntimeException ex) {
             log.debug("assistant context: findCurrentGate failed for run {}: {}", runId, ex.toString());
@@ -202,7 +222,7 @@ public class AssistantPromptBuilder {
             if (project != null) {
                 authorized.projectsById.putIfAbsent(project.getId(), project);
                 if (emittedProjectIds.add(project.getId())) {
-                    appendBlock(blocks, "PROJECT", String.valueOf(project.getId()), projectJson(project), budget);
+                    appendBlock(blocks, "PROJECT", String.valueOf(project.getId()), projectJson(project), budget, dedup);
                 }
             }
         } catch (RuntimeException ex) {
@@ -215,7 +235,7 @@ public class AssistantPromptBuilder {
         // recent audit events (exclude payloadJson).
         try {
             AuditQueryResult audit = runtimeQueryService.findAuditEvents(runId, null, null, null, null, AUDIT_LIMIT);
-            appendBlock(blocks, "AUDIT", String.valueOf(runId), auditJson(audit), budget);
+            appendBlock(blocks, "AUDIT", String.valueOf(runId), auditJson(audit), budget, dedup);
         } catch (RuntimeException ex) {
             log.debug("assistant context: findAuditEvents failed for run {}: {}", runId, ex.toString());
         }
@@ -234,7 +254,7 @@ public class AssistantPromptBuilder {
                         String content = readNodeLogContent(runId, nodeExec);
                         if (content != null && !content.isBlank()) {
                             appendBlock(blocks, "NODE_LOG", String.valueOf(nodeExec.getId()),
-                                    nodeLogJson(content), budget);
+                                    nodeLogJson(content), budget, dedup);
                         }
                     });
         } catch (RuntimeException ex) {
@@ -378,7 +398,14 @@ public class AssistantPromptBuilder {
 
     // -------------------- STEP 4 + 5: fence + cap --------------------
 
-    private void appendBlock(StringBuilder blocks, String source, String id, String body, Budget budget) {
+    private void appendBlock(
+            StringBuilder blocks,
+            String source,
+            String id,
+            String body,
+            Budget budget,
+            ContextDedup dedup
+    ) {
         if (budget.exhausted()) {
             return;
         }
@@ -386,11 +413,22 @@ public class AssistantPromptBuilder {
         if (cappedBody.length() > PER_BLOCK_CEILING) {
             cappedBody = "{\"truncated\":\"payload too large after cap\"}";
         }
+        // Per-session dedup: the hash is taken over the actual capped body that
+        // would be emitted (including the per-block-ceiling truncation marker),
+        // so an unchanged block re-injected on a warm session is skipped whole.
+        // SKIP before any fence/budget work — no budget is consumed for a hit.
+        String hash = blockHash(cappedBody);
+        if (dedup != null && dedup.seen(hash)) {
+            return;
+        }
         String open = "<page_data source=\"" + source + "\" id=\"" + (id == null ? "" : id) + "\">";
         String fenced = open + cappedBody + PAGE_DATA_CLOSE;
         if (fenced.length() <= budget.remaining()) {
             blocks.append(fenced).append('\n');
             budget.consume(fenced.length());
+            if (dedup != null) {
+                dedup.record(hash);
+            }
             return;
         }
         // would exceed total budget: emit one truncated marker (if it fits) then stop.
@@ -398,8 +436,22 @@ public class AssistantPromptBuilder {
         if (marker.length() <= budget.remaining()) {
             blocks.append(marker).append('\n');
             budget.consume(marker.length());
+            // Record the logical capped-body hash (not the marker text) so a
+            // later repeat of this capped body is treated as already injected.
+            if (dedup != null) {
+                dedup.record(hash);
+            }
         }
         budget.stop();
+    }
+
+    /**
+     * Stable-in-process body hash for dedup. Identical capped bodies yield the
+     * same hash within one JVM run (good enough for the session-scoped set,
+     * which is itself ephemeral and in-process — never persisted / cross-JVM).
+     */
+    private static String blockHash(String body) {
+        return Integer.toHexString(body.hashCode());
     }
 
     // -------------------- STEP 6: assemble --------------------

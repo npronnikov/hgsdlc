@@ -94,7 +94,13 @@ public class AssistantChatService {
      * ForbiddenException/NotFoundException before any NDJSON byte is flushed.
      */
     @Transactional
-    public String buildPromptWithHistory(UUID conversationId, User user, ChatContext context, boolean includeHistory) {
+    public String buildPromptWithHistory(
+            UUID conversationId,
+            User user,
+            ChatContext context,
+            boolean includeHistory,
+            ContextDedup dedup
+    ) {
         AssistantConversationEntity conversation = requireOwnedConversation(conversationId, user.getId());
         // Always fetched: needed for the first-message title side effect, and —
         // only when includeHistory is true — re-fed into the prompt.
@@ -105,7 +111,7 @@ public class AssistantChatService {
         maybeSetTitleFromFirstMessage(conversation, chronological, context.message());
 
         List<AssistantChatMessageEntity> historyForPrompt = includeHistory ? chronological : Collections.emptyList();
-        return assistantPromptBuilder.build(historyForPrompt, context, user);
+        return assistantPromptBuilder.build(historyForPrompt, context, user, dedup);
     }
 
     @Transactional

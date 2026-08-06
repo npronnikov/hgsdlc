@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.plugin.assistant;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 
 /**
@@ -69,5 +70,22 @@ public class AssistantAcpAdapter {
      */
     public boolean hasAliveSession(String sessionKey) {
         return sessionStore.hasAliveSession(sessionKey);
+    }
+
+    /**
+     * Drop the per-session body-hash set for {@code sessionKey} (cold rebuild):
+     * every {@code <page_data>} block re-injects on the next prompt build.
+     */
+    public void resetDedup(String sessionKey) {
+        sessionStore.resetDedup(sessionKey);
+    }
+
+    /**
+     * Hand out the per-session {@link ContextDedup} view bound to
+     * {@code sessionKey}. The caller threads it into the prompt builder so
+     * unchanged blocks are skipped on a warm session.
+     */
+    public ContextDedup dedupFor(String sessionKey) {
+        return sessionStore.dedupFor(sessionKey);
     }
 }

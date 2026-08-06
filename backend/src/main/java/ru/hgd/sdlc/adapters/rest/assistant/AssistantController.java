@@ -19,6 +19,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpClientGoneException;
@@ -156,9 +157,17 @@ public class AssistantController {
         String sessionKey = id.toString();
         // Re-feed persisted history ONLY when the ACP session is cold — a warm
         // session already holds the full thread in its server-side sessionId.
-        boolean includeHistory = !assistantAcpAdapter.hasAliveSession(sessionKey);
+        boolean cold = !assistantAcpAdapter.hasAliveSession(sessionKey);
+        boolean includeHistory = cold;
+        // Cold (fresh/missing/evicted) session -> reset the per-session dedup
+        // set so every page_data block re-injects. Warm -> reuse the live set
+        // so unchanged blocks are skipped.
+        if (cold) {
+            assistantAcpAdapter.resetDedup(sessionKey);
+        }
+        ContextDedup dedup = assistantAcpAdapter.dedupFor(sessionKey);
         // Owner-check + compose prompt (throws NotFoundException -> 404 if not owned).
-        String composed = chatService.buildPromptWithHistory(id, user, context, includeHistory);
+        String composed = chatService.buildPromptWithHistory(id, user, context, includeHistory, dedup);
         String reply;
         try {
             reply = assistantAcpAdapter.ask(sessionKey, CODING_AGENT, composed);
@@ -204,8 +213,14 @@ public class AssistantController {
         // before any NDJSON byte is written. History is re-fed ONLY when the
         // ACP session is cold; a warm session already holds the full thread.
         String sessionKey = id.toString();
-        boolean includeHistory = !assistantAcpAdapter.hasAliveSession(sessionKey);
-        String composed = chatService.buildPromptWithHistory(id, user, context, includeHistory);
+        boolean cold = !assistantAcpAdapter.hasAliveSession(sessionKey);
+        boolean includeHistory = cold;
+        // Cold session -> reset dedup so every block re-injects; warm -> reuse.
+        if (cold) {
+            assistantAcpAdapter.resetDedup(sessionKey);
+        }
+        ContextDedup dedup = assistantAcpAdapter.dedupFor(sessionKey);
+        String composed = chatService.buildPromptWithHistory(id, user, context, includeHistory, dedup);
 
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body((StreamingResponseBody) out -> {
             // Collected agent text so we can persist the full/partial reply.

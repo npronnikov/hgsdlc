@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
+import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -17,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -47,6 +49,15 @@ public class AssistantAcpSessionStore {
     private final ObjectMapper objectMapper;
 
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
+
+    /**
+     * Per session-key: the set of {@code <page_data>} block body-hashes already
+     * injected this session-lifetime. Backs the {@link ContextDedup} views handed
+     * out by {@link #dedupFor(String)} so the prompt builder can skip re-injecting
+     * unchanged blocks on a warm session. Cleared for a key on {@link #evict} /
+     * {@link #resetDedup} (cold rebuild) so everything re-injects.
+     */
+    private final ConcurrentHashMap<String, Set<String>> injectedHashes = new ConcurrentHashMap<>();
 
     /**
      * Ask the agent one question on the cached session for {@code sessionKey},
@@ -144,6 +155,27 @@ public class AssistantAcpSessionStore {
     }
 
     /**
+     * Drop the per-session body-hash set for {@code sessionKey}. Call this when
+     * the ACP session is cold (fresh / missing / evicted) so every block
+     * re-injects on the next rebuild — nothing is treated as already-seen.
+     */
+    public void resetDedup(String sessionKey) {
+        injectedHashes.remove(sessionKey);
+    }
+
+    /**
+     * Hand out a bound {@link ContextDedup} view over the per-session
+     * body-hash set for {@code sessionKey}. Backed by
+     * {@link #injectedHashes} (created lazily), so {@code seen(h)}/
+     * {@code record(h)} read/write the live set shared across calls on the
+     * same key. The view is stable for the session-lifetime of the key.
+     */
+    public ContextDedup dedupFor(String sessionKey) {
+        Set<String> hashes = injectedHashes.computeIfAbsent(sessionKey, k -> ConcurrentHashMap.newKeySet());
+        return new SessionDedup(hashes);
+    }
+
+    /**
      * Evict (close + remove) the cached session for {@code sessionKey}, e.g.
      * when the owning conversation is deleted. Unlike {@link #cancel} this
      * tears down the ACP process+session; the next turn for the key (if any)
@@ -156,6 +188,9 @@ public class AssistantAcpSessionStore {
         if (s != null) {
             closeQuiet(s);
         }
+        // The cached ACP process+session is gone, so any body-hash set for this
+        // key is meaningless (the next turn will rebuild context from history).
+        injectedHashes.remove(sessionKey);
     }
 
     private Session getOrCreate(String key, String codingAgent) {
@@ -223,6 +258,7 @@ public class AssistantAcpSessionStore {
             closeQuiet(s);
         }
         sessions.clear();
+        injectedHashes.clear();
     }
 
     private void closeQuiet(Session s) {
@@ -262,6 +298,31 @@ public class AssistantAcpSessionStore {
 
         void setLastUsedMillis(long lastUsedMillis) {
             this.lastUsedMillis = lastUsedMillis;
+        }
+    }
+
+    /**
+     * Bound {@link ContextDedup} view over one session-key's hash set in
+     * {@link #injectedHashes}. Shares the live set with any other view handed
+     * out for the same key (and with {@link #resetDedup}).
+     */
+    private static final class SessionDedup implements ContextDedup {
+        private final Set<String> hashes;
+
+        SessionDedup(Set<String> hashes) {
+            this.hashes = hashes;
+        }
+
+        @Override
+        public boolean seen(String hash) {
+            return hash != null && hashes.contains(hash);
+        }
+
+        @Override
+        public void record(String hash) {
+            if (hash != null) {
+                hashes.add(hash);
+            }
         }
     }
 }
