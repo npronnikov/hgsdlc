@@ -52,4 +52,13 @@ public class AssistantAcpAdapter {
     public void cancel(String sessionKey) {
         sessionStore.cancel(sessionKey);
     }
+
+    /**
+     * Close + remove the cached ACP process+session for {@code sessionKey}, e.g.
+     * when the owning conversation is deleted. The next turn for the key spawns
+     * fresh and re-feeds from persisted history.
+     */
+    public void evict(String sessionKey) {
+        sessionStore.evict(sessionKey);
+    }
 }

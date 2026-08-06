@@ -16,7 +16,7 @@
 | **1** | Минимальный реальный Claude (one-shot): `AssistantController` + `AssistantAcpAdapter` поверх переиспользованного `AcpClientSideConnection` | ✅ готово — UI прокси-цепь Vite:5173 → backend:8080 → Claude, «Hi there! 👋» |
 | **2** | Реюз процесса/сессии: `AssistantAcpSessionStore` (LRU-кэш ACP-процесс+сессия на user id, MAX_SESSIONS=8, TURN_TIMEOUT=3мин) — multi-turn память, нет cold-spawn на каждый turn | ✅ готово — BLUEFISH вспоминается между запросами; T2=6с < T1=10с |
 | **3** | Стриминг NDJSON: `POST /api/assistant/chat/stream` (StreamingResponseBody) + фронтовый `streamAssistantChat` (fetch+ReadableStream); отмена по disconnect; per-chunk вывод (рвано) | ✅ готово (+ баг-фиксы, см. ниже) |
-| **4** | Persistence (conversations/messages) | ⏳ не начата |
+| **4** | Persistence (conversations/messages): DB-источник истины, CRUD диалогов, per-conversation ACP-сессия, ре-фид истории | ✅ готово (uncommitted) — миграция 090, сущности, `AssistantChatService`, conversation-CRUD эндпоинты, multi-thread UI; см. §3 |
 | **5** | Frontend page-context wire (ассистент знает, с какой страницы его позвали) | ⏳ не начата |
 | **6** | RBAC hard-prerequisite (`requireRunView` перед любым чтением run-context) | ⏳ не начата — **блокирует** 5/8/10 |
 | **7** | Per-page skills (отдельная категория, не смешивать с 56 кодинг-скиллами) | ⏳ не начата |
@@ -57,12 +57,17 @@ cd frontend && npm run dev   # → :5173, API-прокси → :8080
 
 ## 3. Дорожная карта (оставшиеся задачи)
 
-### Phase 4 — Persistence (conversations/messages)
-- Liquibase-миграции **090+, 091+** (текущий max = `089-mcp-secret-history.sql`; регистрировать в `db.changelog-master.yaml`). Одна `ADD COLUMN` на `ALTER` для H2 (см. memory `h2-migration-multi-add-column`).
-- Сущности `Conversation` / `Message` (domain, без Spring/Jackson), репозитории, persistence-адаптер.
-- Сохранение истории чата (как минимум stub-режим; gate-режим уже персистится отдельно через `/gates/{id}/ask`).
-- Гидрация истории при открытии чата (фронт уже умеет для gate-режима — `fetchGateChat`).
-- **Лимит**: «next time» не определён сегодня (3 расходящихся lifetime: DB / in-memory AcpProcessManager / useRef) — зафиксировать в Phase 4 (см. gap-analysis P0).
+### Phase 4 — Persistence (conversations/messages) ✅ реализована (uncommitted)
+- Миграция `090-assistant-conversations.sql` (зарегистрирована в `db.changelog-master.yaml`): `assistant_conversations` (id, owner_user_id, title, created/updated_at) + `assistant_chat_messages` (id, conversation_id FK `ON DELETE CASCADE`, role VARCHAR(8), content TEXT, created_at). Только `CREATE TABLE/INDEX` → H2-совместимо. Одна миграция (вместо предполагавшихся «090+, 091+») несёт обе таблицы; `ALTER`-ов нет (memory `h2-migration-multi-add-column` — N/A).
+- `domain/assistant/` — `AssistantConversationEntity`, `AssistantChatMessageEntity` (без Spring/Jackson).
+- `application/assistant/` — порты `Assistant{Conversation,ChatMessage}Repository` + `AssistantChatService`: owner-checked CRUD, `buildPromptWithHistory` (ре-фид последних `HISTORY_TURNS_FED=20` сообщений под `## CONVERSATION SO FAR` + авто-title из первого сообщения), `saveMessage` + `touchUpdatedAt`.
+- `adapters/persistence/assistant/` — Spring Data JPA-репозитории + impl; бины в `PersistenceAdaptersConfig`.
+- `adapters/rest/assistant/AssistantController` — conversation-CRUD (`GET/POST /conversations`, `GET /{id}/messages`, `DELETE /{id}`) + `/conversations/{id}/chat` (не-стрим фолбэк) и `/conversations/{id}/chat/stream` (NDJSON; persist-once через `AtomicBoolean` поверх success/error/disconnect-race).
+- **Ключ ACP-сессии = `conversationId`** (раньше — user id): каждый диалог держит свой multi-turn ACP-процесс в LRU `AssistantAcpSessionStore` (`MAX_SESSIONS=8`, изоляция temp-воркспейса сохранена); `AssistantAcpAdapter.evict(conversationId)` при удалении диалога. Все записи/чтения owner-checked (`requireOwnedConversation` → 404 на чужой → без кросс-тенантной утечки).
+- Frontend: `useAssistantChat` (multi-thread — list/create/hydrate/delete, `selectConversation`, `newChat`, `clear` = удаление активного + пересоздание пустого, стриминг на активный диалог, `threadsRef` теперь кэш поверх сервера), `AssistantConversationBar` (lean Select + «New chat»), `assistantApi` (`listConversations`/`createConversation`/`fetchConversationMessages`/`deleteConversation`/`streamAssistantMessage`), i18n-ключи RU/EN. Gate-режим не тронут.
+- **Верификация**: `compileJava`+`compileTestJava` ✅, `npm run typecheck` ✅, `ArchitectureTest` (ArchUnit) ✅, контекст-лоад `@SpringBootTest` на H2 ✅ (миграция 090 накатывается, Hibernate `validate` проходит). `vite build` ✅.
+- **P0.8 (gap-analysis) resolved**: DB = источник истины; `agent_session_id` **НЕ** персистится (нет dangling-зомби из P0.8); при eviction/restart ACP-процесса — свежая сессия + ре-фид истории (20 ходов); фронтовый `threadsRef` — теперь кэш, на reload/switch подтягивается с сервера (`fetchConversationMessages`). Три расходящихся lifetime сведены к одному источнику.
+- **НЕ сделано (пробелы)**: backend-тесты на ассистент (`AssistantControllerTest`/`AssistantChatServiceTest` — owner-check 404, persist-на-turn, авто-title, гидрация) — по конвенции `@SpringBootTest`+MockMvc; главный пробел перед «закрыта». Отложено по дизайну (не Phase 4): P1.10 idempotency-key на стрим-пути, P2.4 `team_id`, и весь Phase 5/6 (page-context wire, RBAC `requireRunView`).
 
 ### Phase 5 — Frontend page-context wire
 - Ассистент должен знать, с какой страницы/контекста его позвали (flow-configurator, run-debug, gate, и т.д.), и передавать это в промпт.
@@ -116,7 +121,7 @@ cd frontend && npm run dev   # → :5173, API-прокси → :8080
 
 ---
 
-## 6. Файлы Phase 1–3 (для навигации)
+## 6. Файлы Phase 1–4 (для навигации)
 
 **Backend:**
 - `adapters/rest/assistant/AssistantController.java` — `/chat` (не-стрим фолбэк) + `/chat/stream` (StreamingResponseBody, heartbeat, content-type, in-band errors).
@@ -126,11 +131,13 @@ cd frontend && npm run dev   # → :5173, API-прокси → :8080
 - `adapters/plugin/agent/acp/AcpJsonRpcClient.java` — `abortPending` (public) + DEBUG-ветка для `AcpClientGoneException`.
 - `application/execution/exception/AcpClientGoneException.java` — NEW marker.
 - `adapters/rest/GlobalExceptionHandler.java` — `AcpRuntimeException` → 503.
+- **Phase 4 (persistence):** `domain/assistant/{AssistantConversationEntity,AssistantChatMessageEntity}`, `application/assistant/service/AssistantChatService` + `port/out/Assistant{Conversation,ChatMessage}Repository`, `adapters/persistence/assistant/*` (JPA + impl), `db/changelog/090-assistant-conversations.sql`; `AssistantController` расширен conversation-CRUD + `/conversations/{id}/chat[/stream]`; `AssistantAcpAdapter`/`AssistantAcpSessionStore` — ключ сессии = `conversationId` + `evict()`.
 
 **Frontend:**
 - `shared/api/request.ts` — `streamAssistantChat` (fetch+ReadableStream, terminal-event resolve, `reader.cancel()`).
 - `shared/index.ts` — реэкспорт `streamAssistantChat`/`StreamAssistantEvent`.
 - `domains/assistant/api/assistantApi.ts` — `streamAssistantMessage` → `/api/assistant/chat/stream`; `sendAssistantMessage` сохранён как фолбэк.
 - `domains/assistant/hooks/useAssistantChat.ts` — stub-branch стримит per-chunk (рвано); gate-режим не тронут.
+- **Phase 4 (persistence):** `domains/assistant/ui/AssistantConversationBar.tsx` (multi-thread переключатель); `useAssistantChat.ts` расширен list/create/hydrate/delete диалогов; `assistantApi.ts` — CRUD + `streamAssistantMessage` на `/conversations/{id}/chat/stream`; `model/messages.ts` — `ConversationSummary`; i18n-ключи в `en.json`/`ru.json`.
 
 **Smoke-скрипты (вне репо):** `/tmp/acp_smoke.js`, `/tmp/acp_granularity.js`, `/tmp/verify_stream_fix.js`, `/tmp/verify_stream_granular.js`.

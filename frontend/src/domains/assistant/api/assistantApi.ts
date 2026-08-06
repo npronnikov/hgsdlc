@@ -2,46 +2,112 @@ import { apiRequest, streamAssistantChat, withIdempotencyKey } from '@shared/ind
 import type { StreamAssistantEvent } from '@shared/index';
 import { v4 as uuidv4 } from 'uuid';
 import type { ChatModelsResponse } from '@domains/runtime/gate';
-import type { ChatMessage } from '../model';
+import type { ChatMessage, ConversationSummary } from '../model';
+
+export type { ConversationSummary } from '../model';
 
 export interface AssistantReply {
   reply: string;
-  /** ISO-8601 timestamp from the stub backend. */
+  /** ISO-8601 timestamp from the backend. */
   created_at: string;
 }
 
+/** Newly-created conversation row — server returns just the id. */
+export interface ConversationCreated {
+  id: string;
+}
+
+interface ConversationMessageDto {
+  id?: string;
+  role: 'user' | 'agent' | string;
+  content: string;
+}
+
 /**
- * STUB mode (no gate context): POST /api/assistant/chat { message } -> { reply }.
- * The { status:'ok', data } envelope is unwrapped by apiRequest. This is the
- * fallback transport used on non-gate tabs.
+ * Multi-thread switcher: list the user's conversations (owner-filtered server
+ * side), newest-first by updated_at. The { status:'ok', data } envelope is
+ * unwrapped by apiRequest.
  */
-export async function sendAssistantMessage(
-  message: string,
-  signal?: AbortSignal,
-): Promise<AssistantReply> {
-  return apiRequest<AssistantReply>('/assistant/chat', {
+export async function listConversations(signal?: AbortSignal): Promise<ConversationSummary[]> {
+  const rows = await apiRequest<ConversationSummary[]>('/assistant/conversations', { signal });
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** Create an empty conversation row; returns its id. Title is auto-derived
+ *  server-side from the first user message. */
+export async function createConversation(signal?: AbortSignal): Promise<ConversationCreated> {
+  return apiRequest<ConversationCreated>('/assistant/conversations', {
     method: 'POST',
-    body: { message },
     signal,
   });
 }
 
 /**
- * STUB mode (streaming): POST /api/assistant/chat/stream → application/x-ndjson.
+ * Owner-checked persisted history for a conversation, oldest → newest. Maps the
+ * server shape (role 'agent') onto the assistant ChatMessage (role 'assistant'),
+ * mirroring fetchGateChat below.
+ */
+export async function fetchConversationMessages(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ChatMessage[]> {
+  const history = await apiRequest<ConversationMessageDto[]>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}/messages`,
+    { signal },
+  );
+  return (Array.isArray(history) ? history : []).map((m) => ({
+    id: m.id || uuidv4(),
+    role: (m.role === 'user' ? 'user' : 'assistant') as ChatMessage['role'],
+    text: String(m.content ?? ''),
+  }));
+}
+
+/** Owner-checked delete (cascades messages server side). 204 → null. */
+export async function deleteConversation(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await apiRequest<void>(`/assistant/conversations/${encodeURIComponent(conversationId)}`, {
+    method: 'DELETE',
+    signal,
+  });
+}
+
+/**
+ * NON-STREAM fallback: POST /api/assistant/conversations/{id}/chat { message }
+ * -> { reply, created_at }. Kept as a fallback path; the hook streams by default.
+ */
+export async function sendAssistantMessage(
+  conversationId: string,
+  message: string,
+  signal?: AbortSignal,
+): Promise<AssistantReply> {
+  return apiRequest<AssistantReply>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}/chat`,
+    {
+      method: 'POST',
+      body: { message },
+      signal,
+    },
+  );
+}
+
+/**
+ * STREAMING: POST /api/assistant/conversations/{id}/chat/stream → application/x-ndjson.
  * Each line is a StreamAssistantEvent: {"type":"message","text"} (per ACP chunk),
  * {"type":"done","stopReason":"end_turn"} (once), or
  * {"type":"error","code","message"} (in-band failure). apiRequest cannot stream
  * (it awaits + unwraps the envelope), so this goes through the raw-fetch
- * streamAssistantChat helper. The non-stream sendAssistantMessage above stays as
- * a fallback path. Pass an AbortSignal to cancel (thread switch / stop button).
+ * streamAssistantChat helper. Pass an AbortSignal to cancel (thread switch / stop).
  */
 export async function streamAssistantMessage(
+  conversationId: string,
   message: string,
   signal: AbortSignal,
   onEvent: (event: StreamAssistantEvent) => void,
 ): Promise<void> {
   return streamAssistantChat({
-    url: '/api/assistant/chat/stream',
+    url: `/api/assistant/conversations/${encodeURIComponent(conversationId)}/chat/stream`,
     body: { message },
     signal,
     onEvent,

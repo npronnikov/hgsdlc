@@ -131,6 +131,21 @@ public class AssistantAcpSessionStore {
         }
     }
 
+    /**
+     * Evict (close + remove) the cached session for {@code sessionKey}, e.g.
+     * when the owning conversation is deleted. Unlike {@link #cancel} this
+     * tears down the ACP process+session; the next turn for the key (if any)
+     * will spawn fresh and re-feed from persisted history.
+     *
+     * @param sessionKey cache key (typically the conversation id)
+     */
+    public void evict(String sessionKey) {
+        Session s = sessions.remove(sessionKey);
+        if (s != null) {
+            closeQuiet(s);
+        }
+    }
+
     private Session getOrCreate(String key, String codingAgent) {
         Session existing = sessions.get(key);
         if (existing != null && existing.getConnection().isAlive()) {

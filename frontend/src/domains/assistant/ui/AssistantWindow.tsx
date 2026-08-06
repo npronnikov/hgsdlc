@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AssistantMessageList } from './AssistantMessageList';
 import { AssistantInput } from './AssistantInput';
 import { AssistantToolbar } from './AssistantToolbar';
+import { AssistantConversationBar } from './AssistantConversationBar';
 import { useAssistantChat, useAssistantMode } from '../hooks';
 
 const WIDTH = 380;
@@ -22,6 +23,12 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
   const { token } = theme.useToken();
   const assistantMode = useAssistantMode();
   const chat = useAssistantChat(assistantMode);
+
+  const isStub = assistantMode.mode === 'stub';
+  // In stub mode the trash button deletes the active conversation; in gate
+  // mode it stays "clear local view" (unchanged behavior).
+  const clearLabel = isStub ? t('assistant.delete_conversation') : t('assistant.clear');
+  const sendDisabled = chat.isTyping || assistantMode.resolving || !chat.ready;
 
   return (
     <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 999 }}>
@@ -69,7 +76,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
                   size="small"
                   type="text"
                   icon={<ClearOutlined />}
-                  aria-label={t('assistant.clear')}
+                  aria-label={clearLabel}
                   onClick={chat.clear}
                   onMouseDown={(e) => e.stopPropagation()}
                 />
@@ -83,6 +90,17 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
                 />
               </span>
             </header>
+
+            {isStub && (
+              <AssistantConversationBar
+                conversations={chat.conversations}
+                activeId={chat.activeConversationId}
+                loading={chat.conversationsLoading}
+                disabled={chat.isTyping}
+                onSelect={chat.selectConversation}
+                onNew={chat.newChat}
+              />
+            )}
 
             <AssistantMessageList
               messages={chat.messages}
@@ -100,13 +118,10 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
               onSessionChange={chat.setSession}
               selectorsReady={chat.selectorsReady}
               contextHint={chat.contextHint}
-              disabled={chat.isTyping || assistantMode.resolving}
+              disabled={sendDisabled}
             />
 
-            <AssistantInput
-              onSend={chat.send}
-              disabled={chat.isTyping || assistantMode.resolving}
-            />
+            <AssistantInput onSend={chat.send} disabled={sendDisabled} />
           </div>
         </Rnd>
       </div>

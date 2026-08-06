@@ -169,3 +169,5 @@ databaseChangeLog:
       file: db/changelog/088-mcp-server-secrets.sql
   - include:
       file: db/changelog/089-mcp-secret-history.sql
+  - include:
+      file: db/changelog/090-assistant-conversations.sql

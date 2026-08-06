@@ -8,41 +8,51 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpClientGoneException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * In-UI AI-assistant chat endpoint.
+ * In-UI AI-assistant chat endpoints.
  *
- * <p>Phase 2: each authenticated user gets its OWN cached ACP process+session
- * (keyed by user id) so the conversation has multi-turn memory and there is no
- * ~10s cold-spawn per turn. The non-streaming contract is unchanged
- * ({@code {message}} → {@code {reply, created_at}}) and kept as a fallback.
+ * <p>Phase 4: conversations are persisted (multi-thread, per-conversation ACP
+ * session). The ACP session key is now the {@code conversationId} (not the user
+ * id) so each conversation keeps its own multi-turn ACP process, bounded by the
+ * store's LRU. All reads/writes are owner-checked via {@link AssistantChatService}.
  *
- * <p>Phase 3: adds {@code POST /api/assistant/chat/stream}, an NDJSON stream
+ * <p>Streaming contract is unchanged NDJSON
  * ({@code application/x-ndjson}) — one JSON object per line, flushed per line:
  * <pre>
  *   {"type":"message","text":"&lt;chunk&gt;"}                  // incremental agent text
+ *   {"type":"ping"}                                            // heartbeat / dead-socket probe
  *   {"type":"done","stopReason":"end_turn"}                    // exactly once at the end
  *   {"type":"error","code":"&lt;code&gt;","message":"&lt;msg&gt;"}     // instead of done, on failure
  * </pre>
@@ -50,6 +60,11 @@ import java.util.concurrent.atomic.AtomicReference;
  * flushed a servlet-level JSON error (e.g. from {@code GlobalExceptionHandler})
  * would corrupt the stream, so {@link AcpRuntimeException} is caught here and
  * serialized as a line rather than rethrown.
+ *
+ * <p>Exactly-once persist: a one-shot {@link AtomicBoolean} guarantees the user
+ * message + agent message are written exactly once across the success / error /
+ * client-disconnect races (the heartbeat thread can {@code cancel()} the turn
+ * concurrently with the listener detecting a dead socket).
  *
  * <p>Non-stream errors: {@link ValidationException} → 400,
  * {@link AcpRuntimeException} → 503 (mapped in {@code GlobalExceptionHandler}).
@@ -61,6 +76,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class AssistantController {
 
     private final AssistantAcpAdapter assistantAcpAdapter;
+    private final AssistantChatService chatService;
     private final ObjectMapper objectMapper;
 
     /**
@@ -80,33 +96,92 @@ public class AssistantController {
 
     /** Heartbeat interval: bounds worst-case disconnect detection to ~1s. */
     private static final long HEARTBEAT_INTERVAL_MILLIS = 750L;
+    private static final String CODING_AGENT = "claude";
 
     @PreDestroy
     void shutdownHeartbeat() {
         heartbeatExecutor.shutdownNow();
     }
 
-    @PostMapping("/chat")
-    public ChatResponse chat(@RequestBody ChatRequest request, Authentication authentication) {
+    // -------------------- conversation CRUD --------------------
+
+    @GetMapping("/conversations")
+    public List<ConversationListItem> listConversations(Authentication authentication) {
+        User user = (User) authentication.getPrincipal();
+        return chatService.listConversations(user.getId()).stream()
+                .map(c -> new ConversationListItem(
+                        c.id().toString(),
+                        c.title(),
+                        c.updatedAt() == null ? null : c.updatedAt().toString()))
+                .toList();
+    }
+
+    @PostMapping("/conversations")
+    public CreateConversationResponse createConversation(Authentication authentication) {
+        User user = (User) authentication.getPrincipal();
+        UUID id = chatService.createConversation(user.getId());
+        return new CreateConversationResponse(id.toString());
+    }
+
+    @GetMapping("/conversations/{id}/messages")
+    public List<ChatMessageResponse> messages(@PathVariable UUID id, Authentication authentication) {
+        User user = (User) authentication.getPrincipal();
+        return chatService.getMessages(id, user.getId()).stream()
+                .map(m -> new ChatMessageResponse(
+                        m.getRole(),
+                        m.getContent(),
+                        m.getCreatedAt() == null ? null : m.getCreatedAt().toString()))
+                .toList();
+    }
+
+    @DeleteMapping("/conversations/{id}")
+    public ResponseEntity<Void> deleteConversation(@PathVariable UUID id, Authentication authentication) {
+        User user = (User) authentication.getPrincipal();
+        chatService.deleteConversation(id, user.getId());
+        // Close + drop the cached ACP process for this conversation.
+        assistantAcpAdapter.evict(id.toString());
+        return ResponseEntity.noContent().build();
+    }
+
+    // -------------------- chat (non-stream fallback) --------------------
+
+    @PostMapping("/conversations/{id}/chat")
+    public ChatResponse chat(@PathVariable UUID id, @RequestBody ChatRequest request, Authentication authentication) {
         if (request == null || request.message() == null || request.message().isBlank()) {
             throw new ValidationException("message is required");
         }
         User user = (User) authentication.getPrincipal();
-        String sessionKey = user.getId().toString();
-        String reply = assistantAcpAdapter.ask(sessionKey, "claude", request.message());
-        return new ChatResponse(reply, java.time.Instant.now().toString());
+        String message = request.message();
+        // Owner-check + compose prompt with history (throws NotFoundException -> 404 if not owned).
+        String composed = chatService.buildPromptWithHistory(id, user.getId(), message);
+        String sessionKey = id.toString();
+        String reply;
+        try {
+            reply = assistantAcpAdapter.ask(sessionKey, CODING_AGENT, composed);
+        } catch (RuntimeException ex) {
+            // Persist the user's question + error note so the turn isn't lost, then rethrow
+            // (GlobalExceptionHandler maps AcpRuntimeException -> 503).
+            persistTurn(id, message, null, errorMessage(ex));
+            throw ex;
+        }
+        persistTurn(id, message, reply, null);
+        return new ChatResponse(reply == null ? "" : reply, Instant.now().toString());
     }
 
+    // -------------------- chat (stream) --------------------
+
     /**
-     * Streaming chat: same cached per-user ACP session as {@link #chat}, but
-     * the agent's reply is streamed incrementally as NDJSON {@code message}
+     * Streaming chat: same cached per-conversation ACP session as {@link #chat},
+     * but the agent's reply is streamed incrementally as NDJSON {@code message}
      * lines (one per {@code agent_message_chunk}), terminated by a single
      * {@code done} line (or an {@code error} line on failure).
      */
-    @PostMapping(value = "/chat/stream", produces = "application/x-ndjson")
-    public ResponseEntity<StreamingResponseBody> chatStream(@RequestBody ChatRequest request, Authentication authentication) {
+    @PostMapping(value = "/conversations/{id}/chat/stream", produces = "application/x-ndjson")
+    public ResponseEntity<StreamingResponseBody> chatStream(
+            @PathVariable UUID id,
+            @RequestBody ChatRequest request,
+            Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        String sessionKey = user.getId().toString();
         String message = request == null || request.message() == null ? null : request.message();
 
         // Blank message: no bytes flushed yet, but to keep the client parser
@@ -118,7 +193,23 @@ public class AssistantController {
                             writeNdjsonLine(out, errorEvent("validation_error", "message is required")));
         }
 
+        // Owner-check + compose prompt with history BEFORE any stream byte is
+        // flushed: a missing/not-owned conversation throws NotFoundException
+        // (-> 404 JSON via GlobalExceptionHandler) on a clean response.
+        String composed = chatService.buildPromptWithHistory(id, user.getId(), message);
+        String sessionKey = id.toString();
+
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body((StreamingResponseBody) out -> {
+            // Collected agent text so we can persist the full/partial reply.
+            StringBuilder collected = new StringBuilder();
+            // One-shot guard: user+agent are written exactly once across the
+            // success / caught-exception / client-disconnect races (the separate
+            // heartbeat thread can cancel() the turn concurrently).
+            AtomicBoolean persisted = new AtomicBoolean(false);
+            // Set by the heartbeat when its write fails (dead socket) so the
+            // catch block treats the resulting abort as a client disconnect.
+            AtomicBoolean clientGone = new AtomicBoolean(false);
+
             // onMessage fires on the ACP notification thread while prompt()
             // blocks below; all writes are synchronized on `out` so chunks, pings
             // and the terminal done/error line never interleave.
@@ -130,8 +221,10 @@ public class AssistantController {
 
                 @Override
                 public void onMessage(String chunk) {
+                    String safe = chunk == null ? "" : chunk;
+                    collected.append(safe);
                     try {
-                        writeNdjsonLine(out, messageEvent(chunk));
+                        writeNdjsonLine(out, messageEvent(safe));
                     } catch (IOException ex) {
                         // client gone / disconnect — surface so the cancel bridge
                         // fires. The marker lets AcpJsonRpcClient log this at DEBUG
@@ -158,6 +251,7 @@ public class AssistantController {
                     // askStreaming below unblocks and the slot frees. Self-cancel
                     // so we don't keep probing during the teardown window.
                     log.debug("assistant stream heartbeat: write failed (client gone), aborting turn");
+                    clientGone.set(true);
                     assistantAcpAdapter.cancel(sessionKey);
                     ScheduledFuture<?> self = heartbeatRef.get();
                     if (self != null) {
@@ -168,20 +262,82 @@ public class AssistantController {
             heartbeatRef.set(heartbeat);
 
             try {
-                String stopReason = assistantAcpAdapter.askStreaming(sessionKey, "claude", message, listener);
+                String stopReason = assistantAcpAdapter.askStreaming(sessionKey, CODING_AGENT, composed, listener);
+                // success: persist user + full agent text exactly once
+                if (persisted.compareAndSet(false, true)) {
+                    persistTurnQuiet(id, message, collected.toString(), null);
+                }
                 writeNdjsonLine(out, doneEvent(stopReason));
             } catch (Exception ex) {
                 log.warn("assistant stream turn failed: {}", ex.toString());
+                boolean gone = clientGone.get() || isClientGone(ex);
+                // caught exception / client-disconnect: persist user + (partial | error note) exactly once
+                if (persisted.compareAndSet(false, true)) {
+                    if (gone) {
+                        persistTurnQuiet(id, message, collected.toString(), null);
+                    } else {
+                        persistTurnQuiet(id, message, collected.toString(), errorMessage(ex));
+                    }
+                }
                 // DO NOT rethrow — GlobalExceptionHandler would emit JSON over the stream.
-                try {
-                    writeNdjsonLine(out, errorEvent(errorCode(ex), errorMessage(ex)));
-                } catch (IOException ioEx) {
-                    log.debug("assistant stream: failed to write error line (client gone?)", ioEx);
+                if (!gone) {
+                    try {
+                        writeNdjsonLine(out, errorEvent(errorCode(ex), errorMessage(ex)));
+                    } catch (IOException ioEx) {
+                        log.debug("assistant stream: failed to write error line (client gone?)", ioEx);
+                    }
                 }
             } finally {
                 heartbeat.cancel(false);
             }
         });
+    }
+
+    // ---- persist helpers ----
+
+    /** Non-stream path: persist user + agent; on error use {@code errorNote} as the agent content. */
+    private void persistTurn(UUID conversationId, String message, String agentReply, String errorNote) {
+        chatService.saveMessage(conversationId, "user", message);
+        if (errorNote != null) {
+            chatService.saveMessage(conversationId, "agent", errorNote);
+        } else {
+            String reply = TextUtil.trimToNull(agentReply);
+            chatService.saveMessage(conversationId, "agent", reply == null ? "" : reply);
+        }
+    }
+
+    /**
+     * Stream-path persist (best-effort, swallow): user message + agent message
+     * built clone-of-persistAskError style — if {@code errorNote} is non-null
+     * the agent row is {@code partial + "\n\n" + errorNote} (or just the note
+     * when nothing was collected); otherwise the agent row is the trimmed reply
+     * (or empty).
+     */
+    private void persistTurnQuiet(UUID conversationId, String message, String collectedReply, String errorNote) {
+        try {
+            chatService.saveMessage(conversationId, "user", message);
+            String partial = TextUtil.trimToNull(collectedReply);
+            String agentContent;
+            if (errorNote != null) {
+                agentContent = partial == null ? errorNote : partial + "\n\n" + errorNote;
+            } else {
+                agentContent = partial == null ? "" : partial;
+            }
+            chatService.saveMessage(conversationId, "agent", agentContent);
+        } catch (RuntimeException persistEx) {
+            log.warn("assistant stream: failed to persist turn", persistEx);
+        }
+    }
+
+    private static boolean isClientGone(Throwable ex) {
+        Throwable current = ex;
+        while (current != null) {
+            if (current instanceof AcpClientGoneException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     // ---- NDJSON helpers ----
@@ -250,6 +406,22 @@ public class AssistantController {
 
     public record ChatResponse(
             @JsonProperty("reply") String reply,
+            @JsonProperty("created_at") String createdAt
+    ) {}
+
+    public record CreateConversationResponse(
+            @JsonProperty("id") String id
+    ) {}
+
+    public record ConversationListItem(
+            @JsonProperty("id") String id,
+            @JsonProperty("title") String title,
+            @JsonProperty("updated_at") String updatedAt
+    ) {}
+
+    public record ChatMessageResponse(
+            @JsonProperty("role") String role,
+            @JsonProperty("content") String content,
             @JsonProperty("created_at") String createdAt
     ) {}
 }

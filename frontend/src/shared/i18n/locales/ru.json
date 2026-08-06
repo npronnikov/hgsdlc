@@ -16,7 +16,12 @@
     "placeholder": "Спросите что угодно…",
     "send": "Отправить",
     "empty": "Задайте вопрос, чтобы начать разговор",
-    "clear": "Очистить чат"
+    "clear": "Очистить чат",
+    "new_chat": "Новый чат",
+    "no_conversations": "Нет чатов",
+    "select_conversation": "Выберите чат",
+    "untitled_chat": "Без названия",
+    "delete_conversation": "Удалить чат"
   },
   "brand": {
     "name": "SDLC",

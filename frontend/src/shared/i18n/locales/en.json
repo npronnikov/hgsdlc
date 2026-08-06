@@ -16,7 +16,12 @@
     "placeholder": "Ask anything…",
     "send": "Send",
     "empty": "Ask a question to start the conversation",
-    "clear": "Clear chat"
+    "clear": "Clear chat",
+    "new_chat": "New chat",
+    "no_conversations": "No conversations",
+    "select_conversation": "Select conversation",
+    "untitled_chat": "Untitled",
+    "delete_conversation": "Delete conversation"
   },
   "brand": {
     "name": "SDLC",
