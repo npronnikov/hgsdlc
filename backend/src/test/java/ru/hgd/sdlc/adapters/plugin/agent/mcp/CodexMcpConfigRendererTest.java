@@ -38,16 +38,18 @@ class CodexMcpConfigRendererTest {
 
     @Test
     void codexTomlResolvesProjectRootPlaceholderInCwd() throws Exception {
+        Path projectRoot = Path.of("/tmp/project");
         RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
                 "codex",
-                Path.of("/tmp/project"),
+                projectRoot,
                 Path.of("/tmp/run"),
                 Map.of("github", setting("npx", "${PROJECT_ROOT}/tools")),
                 List.of("github")
         ));
 
         String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
-        Assertions.assertTrue(toml.contains("cwd = \"/tmp/project/tools\""));
+        String expectedCwd = projectRoot.toAbsolutePath().normalize().toString().replace('\\', '/') + "/tools";
+        Assertions.assertTrue(toml.contains("cwd = \"" + expectedCwd + "\""));
         Assertions.assertFalse(toml.contains("${PROJECT_ROOT}"));
     }
 

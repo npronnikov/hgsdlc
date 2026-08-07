@@ -79,6 +79,18 @@ class ProjectWorkspacePathResolverPhase0Test {
         Assertions.assertTrue(result.glob());
     }
 
+    @Test
+    void globWithWildcardIsNormalizedWithoutHostPathParsing() {
+        TestFixture fixture = fixture();
+
+        ProjectWorkspacePathResolution result = fixture.resolver.resolveProjectGlob(
+                fixture.run, "./openspec/changes/*/../*/proposal.md");
+
+        Assertions.assertEquals("openspec/changes/*/proposal.md", result.repoRelativePath());
+        Assertions.assertEquals("main/openspec/changes/*/proposal.md", result.workspacePath());
+        Assertions.assertTrue(result.glob());
+    }
+
     private TestFixture fixture() {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(new DefaultWorkspaceAdapter());

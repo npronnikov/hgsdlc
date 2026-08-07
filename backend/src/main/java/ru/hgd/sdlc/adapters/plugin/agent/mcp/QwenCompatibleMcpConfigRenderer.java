@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -32,7 +33,7 @@ abstract class QwenCompatibleMcpConfigRenderer implements AgentMcpConfigRenderer
         return new RenderedMcpConfig(
                 Map.of(settingsPath, AgentMcpJson.write(objectMapper, root)),
                 List.of(),
-                Map.of("mcp_config_path", settingsPath.toString(), "mcp_refs", request.selectedRefs())
+                Map.of("mcp_config_path", LogicalPathUtil.toSlashString(settingsPath), "mcp_refs", request.selectedRefs())
         );
     }
 

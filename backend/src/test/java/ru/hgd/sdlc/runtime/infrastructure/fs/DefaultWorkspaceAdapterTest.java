@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -44,6 +45,16 @@ class DefaultWorkspaceAdapterTest {
         DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
         Path missing = tempDir.resolve("missing.txt");
         Assertions.assertThrows(IOException.class, () -> adapter.readString(missing, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void globMatchesSlashSeparatedPatternsOnHostFileSystem() throws Exception {
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path target = tempDir.resolve("openspec").resolve("changes").resolve("feature").resolve("tasks.md");
+        adapter.createDirectories(target.getParent());
+        adapter.write(target, "# Tasks\n".getBytes(StandardCharsets.UTF_8));
+
+        Assertions.assertEquals(List.of(target), adapter.glob(tempDir, "openspec/changes/*/tasks.md"));
     }
 }
 

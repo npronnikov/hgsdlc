@@ -73,6 +73,55 @@ class AgentPromptBuilderTest {
     }
 
     @Test
+    void buildDoesNotRelativizeInputPathThatEscapesWorkspace() {
+        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
+        AgentPromptBuilder builder = new AgentPromptBuilder(
+                new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"),
+                new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settingsService
+        );
+
+        String workspaceRoot = "/tmp/workspace/run-1";
+        RunEntity run = RunEntity.builder()
+                .id(UUID.randomUUID())
+                .workspaceRoot(workspaceRoot)
+                .featureRequest("Build plan")
+                .build();
+        FlowModel flowModel = FlowModel.builder()
+                .startNodeId("ai-plan")
+                .build();
+        NodeModel node = NodeModel.builder()
+                .id("ai-plan")
+                .instruction("Create implementation plan")
+                .build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                .nodeId("ai-plan")
+                .attemptNo(1)
+                .build();
+        String escapingPath = workspaceRoot + "/../secret.md";
+
+        AgentPromptBuilder.AgentPromptPackage promptPackage = builder.build(
+                run,
+                flowModel,
+                node,
+                execution,
+                List.of(Map.of(
+                        "type", "artifact_ref",
+                        "artifact_key", "questions",
+                        "path", escapingPath,
+                        "transfer_mode", "by_ref"
+                )),
+                List.of()
+        );
+
+        String prompt = promptPackage.prompt();
+        Assertions.assertFalse(prompt.contains("questions: ../secret.md"));
+        Assertions.assertTrue(prompt.contains("questions: " + escapingPath));
+    }
+
+    @Test
     void buildFallsBackToRunScopePrefixWhenWorkspaceRootMissing() {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");

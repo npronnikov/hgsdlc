@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.mcp.McpEnvironmentNameUtil;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -63,7 +64,7 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
         return new RenderedMcpConfig(
                 Map.of(configPath, toml.toString()),
                 List.of(),
-                Map.of("mcp_config_path", configPath.toString(), "mcp_refs", request.selectedRefs())
+                Map.of("mcp_config_path", LogicalPathUtil.toSlashString(configPath), "mcp_refs", request.selectedRefs())
         );
     }
 
@@ -75,7 +76,7 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
         if (value == null) {
             return "";
         }
-        return value.replace("${PROJECT_ROOT}", projectRoot.toAbsolutePath().normalize().toString());
+        return value.replace("${PROJECT_ROOT}", LogicalPathUtil.toSlashString(projectRoot.toAbsolutePath().normalize()));
     }
 
     private void appendHttpServer(StringBuilder toml, String ref, McpRunSnapshot.Setting setting) {

@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -8,6 +9,8 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -92,6 +95,63 @@ class DefaultProcessExecutionAdapterTest {
     }
 
     @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void windowsBashCommandWithPositionalArgumentsPreservesBashSemantics() throws Exception {
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        Path stdout = tempDir.resolve("bash-args/stdout.log");
+        Path stderr = tempDir.resolve("bash-args/stderr.log");
+
+        ProcessExecutionPort.ProcessExecutionResult result = adapter.execute(
+                new ProcessExecutionPort.ProcessExecutionRequest(
+                        null,
+                        List.of(
+                                ProcessShells.bashExecutable(),
+                                "-c",
+                                "printf '%s' \"$1\"",
+                                "command-name",
+                                "preserved-value"
+                        ),
+                        tempDir,
+                        5,
+                        stdout,
+                        stderr,
+                        false
+                )
+        );
+
+        Assertions.assertEquals(0, result.exitCode());
+        Assertions.assertEquals("preserved-value", result.stdout());
+    }
+
+    @Test
+    void windowsThreeElementLoginCommandPreservesBashSemantics() throws Exception {
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository, () -> true);
+        Path stdout = tempDir.resolve("bash-login/stdout.log");
+        Path stderr = tempDir.resolve("bash-login/stderr.log");
+
+        ProcessExecutionPort.ProcessExecutionResult result = adapter.execute(
+                new ProcessExecutionPort.ProcessExecutionRequest(
+                        null,
+                        List.of(
+                                ProcessShells.bashExecutable(),
+                                "-lc",
+                                "printf '%s|%s|%s' \"$0\" \"$#\" \"$(shopt -q login_shell && echo login || echo nonlogin)\""
+                        ),
+                        tempDir,
+                        5,
+                        stdout,
+                        stderr,
+                        false
+                )
+        );
+
+        Assertions.assertEquals(0, result.exitCode(), result.stderr());
+        Assertions.assertEquals("bash|0|login", result.stdout());
+    }
+
+    @Test
     void throwsOnTimeout() {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
@@ -113,6 +173,8 @@ class DefaultProcessExecutionAdapterTest {
                 )
         );
         Assertions.assertTrue(ex.getMessage().contains("Process timeout"));
+        Assertions.assertDoesNotThrow(() -> Files.deleteIfExists(stdout));
+        Assertions.assertDoesNotThrow(() -> Files.deleteIfExists(stderr));
     }
 
     private List<String> javaCommand(String mode) {

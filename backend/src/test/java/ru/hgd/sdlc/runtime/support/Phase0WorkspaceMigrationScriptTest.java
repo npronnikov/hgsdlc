@@ -3,6 +3,7 @@ package ru.hgd.sdlc.runtime.support;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -89,14 +90,15 @@ class Phase0WorkspaceMigrationScriptTest {
 
     private ProcessResult runScript(Path workspaceRoot, String... args) throws Exception {
         List<String> command = new ArrayList<>();
-        command.add("bash");
+        command.add(ProcessShells.bashExecutable());
         command.add(SCRIPT.toString());
         command.add("--workspace-root");
         command.add(workspaceRoot.toString());
         command.addAll(Arrays.asList(args));
-        Process process = new ProcessBuilder(command)
-                .directory(Path.of("").toAbsolutePath().toFile())
-                .start();
+        ProcessBuilder builder = new ProcessBuilder(command)
+                .directory(Path.of("").toAbsolutePath().toFile());
+        ProcessShells.configureBashEnvironment(builder);
+        Process process = builder.start();
         String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
         int exitCode = process.waitFor();

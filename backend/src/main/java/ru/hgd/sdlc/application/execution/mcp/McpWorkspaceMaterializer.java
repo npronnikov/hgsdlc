@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSecretRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -122,7 +123,7 @@ public class McpWorkspaceMaterializer {
     }
 
     private String mergeExistingSettingsIfNeeded(Path path, Map.Entry<Path, String> entry) throws IOException {
-        String relativePath = entry.getKey().toString();
+        String relativePath = LogicalPathUtil.toSlashString(entry.getKey());
         if (!relativePath.equals(".qwen/settings.json") && !relativePath.equals(".gigacode/settings.json")) {
             return entry.getValue();
         }
@@ -219,7 +220,7 @@ public class McpWorkspaceMaterializer {
             rendered.filesToWrite().entrySet().stream()
                     .sorted(Map.Entry.comparingByKey())
                     .forEach(entry -> {
-                        digest.update(entry.getKey().toString().getBytes(StandardCharsets.UTF_8));
+                        digest.update(LogicalPathUtil.toSlashString(entry.getKey()).getBytes(StandardCharsets.UTF_8));
                         digest.update((byte) 0);
                         digest.update(entry.getValue().getBytes(StandardCharsets.UTF_8));
                         digest.update((byte) 0);

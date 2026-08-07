@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -77,11 +78,11 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         if (!Files.isDirectory(base)) {
             return List.of();
         }
-        PathMatcher matcher = base.getFileSystem().getPathMatcher("glob:" + pattern);
+        var matcher = LogicalPathUtil.compileGlob(pattern);
         try (var stream = Files.walk(base)) {
             return stream
                     .filter(Files::isRegularFile)
-                    .filter(p -> matcher.matches(base.relativize(p)))
+                    .filter(p -> matcher.test(base.relativize(p).toString()))
                     .toList();
         }
     }

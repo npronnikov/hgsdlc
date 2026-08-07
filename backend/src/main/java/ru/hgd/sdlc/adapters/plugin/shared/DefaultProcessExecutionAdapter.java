@@ -9,17 +9,25 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
     private static final int CANCEL_POLL_INTERVAL_SECONDS = 5;
     private final ExecutionRunRepository runRepository;
+    private final BooleanSupplier windowsDetector;
     private final ConcurrentMap<java.util.UUID, ReentrantLock> runGitLocks = new ConcurrentHashMap<>();
     public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository) {
+        this(runRepository, DefaultProcessExecutionAdapter::isWindowsHost);
+    }
+    DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector) {
         this.runRepository = runRepository;
+        this.windowsDetector = windowsDetector;
     }
     @Override
     public ProcessExecutionResult execute(ProcessExecutionRequest request) throws IOException {
@@ -30,10 +38,12 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
         if (request.stderrPath() != null && request.stderrPath().getParent() != null) {
             Files.createDirectories(request.stderrPath().getParent());
         }
-        ProcessBuilder pb = new ProcessBuilder(request.command());
+        PreparedCommand preparedCommand = materializeWindowsBashScriptIfNeeded(request.command());
+        ProcessBuilder pb = new ProcessBuilder(preparedCommand.command());
         if (!request.environment().isEmpty()) {
             pb.environment().putAll(request.environment());
         }
+        ProcessShells.configureBashEnvironment(pb);
         if (request.workingDirectory() != null) {
             pb.directory(request.workingDirectory().toFile());
         }
@@ -47,7 +57,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                 while (process.isAlive()) {
                     long remainingMs = deadlineMs - System.currentTimeMillis();
                     if (remainingMs <= 0) {
-                        process.destroyForcibly();
+                        destroyForciblyAndWait(process);
                         throw new IOException("Process timeout after " + request.timeoutSeconds() + "s");
                     }
                     long pollMs = Math.min(CANCEL_POLL_INTERVAL_SECONDS * 1000L, remainingMs);
@@ -60,7 +70,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                                 .map(RunEntity::getStatus)
                                 .orElse(null);
                         if (currentStatus == RunStatus.CANCELLED) {
-                            process.destroyForcibly();
+                            destroyForciblyAndWait(process);
                             throw new ProcessCancelledException("Run cancelled by user");
                         }
                     }
@@ -78,9 +88,62 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                     request.stderrPath().toString()
             );
         } finally {
+            deleteTemporaryScript(preparedCommand.temporaryScript());
             releaseGitLock(request.runId(), gitLock);
         }
     }
+    private PreparedCommand materializeWindowsBashScriptIfNeeded(List<String> command) throws IOException {
+        if (!isWindows() || command == null || command.size() != 3 || !isBashCommand(command.getFirst())) {
+            return new PreparedCommand(command, null);
+        }
+        String mode = command.get(1);
+        if (!"-lc".equals(mode) && !"-c".equals(mode)) {
+            return new PreparedCommand(command, null);
+        }
+        Path scriptPath = Files.createTempFile("hgsdlc-command-", ".sh");
+        Files.writeString(scriptPath, command.get(2).replace("\r\n", "\n"), StandardCharsets.UTF_8);
+        return new PreparedCommand(
+                List.of(
+                        ProcessShells.resolveShellExecutable(command.getFirst()),
+                        mode,
+                        "script=$1; shift; source \"$script\"",
+                        "bash",
+                        scriptPath.toString()
+                ),
+                scriptPath
+        );
+    }
+
+    private void deleteTemporaryScript(Path temporaryScript) {
+        if (temporaryScript == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(temporaryScript);
+        } catch (IOException ignored) {
+            // Best-effort cleanup; a stale temp script must not fail the command result.
+        }
+    }
+
+    private boolean isBashCommand(String executable) {
+        if (executable == null || executable.isBlank()) {
+            return false;
+        }
+        String normalized = executable.trim().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+        return "bash".equals(normalized) || normalized.endsWith("/bash") || normalized.endsWith("/bash.exe");
+    }
+
+    private boolean isWindows() {
+        return windowsDetector.getAsBoolean();
+    }
+
+    private static boolean isWindowsHost() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+    }
+
+    private record PreparedCommand(List<String> command, Path temporaryScript) {
+    }
+
     private ReentrantLock acquireGitLock(java.util.UUID runId, List<String> command) {
         if (runId == null || command == null || command.isEmpty() || !isGitCommand(command.getFirst())) {
             return null;
@@ -105,6 +168,52 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
         String normalized = executable.trim().toLowerCase(java.util.Locale.ROOT);
         return "git".equals(normalized) || normalized.endsWith("/git");
     }
+
+    private void destroyForciblyAndWait(Process process) throws InterruptedException {
+        List<ProcessHandle> descendants = new ArrayList<>(process.descendants().toList());
+        Collections.reverse(descendants);
+        try {
+            process.destroyForcibly();
+            descendants.forEach(ProcessHandle::destroyForcibly);
+            process.waitFor();
+            waitForDescendants(descendants);
+        } finally {
+            closeProcessStreams(process);
+        }
+    }
+
+    private void waitForDescendants(List<ProcessHandle> descendants) throws InterruptedException {
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        for (ProcessHandle descendant : descendants) {
+            while (descendant.isAlive()) {
+                descendant.destroyForcibly();
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0) {
+                    return;
+                }
+                TimeUnit.NANOSECONDS.sleep(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(25)));
+            }
+        }
+    }
+
+    private void closeProcessStreams(Process process) {
+        try {
+            process.getOutputStream().close();
+        } catch (IOException ignored) {
+            // The process is already terminated; stream cleanup is best-effort.
+        }
+        try {
+            process.getInputStream().close();
+        } catch (IOException ignored) {
+            // The process is already terminated; stream cleanup is best-effort.
+        }
+        try {
+            process.getErrorStream().close();
+        } catch (IOException ignored) {
+            // The process is already terminated; stream cleanup is best-effort.
+        }
+    }
+
     private String readFile(Path path) throws IOException {
         if (path == null || !Files.exists(path)) {
             return "";

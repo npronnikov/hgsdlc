@@ -104,7 +104,7 @@ class CommandNodeExecutionServiceTest {
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
         Assertions.assertEquals(
-                List.of("bash", "-lc", "echo Implement template rendering"),
+                defaultShellCommand("echo Implement template rendering"),
                 requestCaptor.getValue().command()
         );
         Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
@@ -162,7 +162,7 @@ class CommandNodeExecutionServiceTest {
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
         Assertions.assertEquals(
-                List.of("bash", "-lc", "echo rendered-from-summary"),
+                defaultShellCommand("echo rendered-from-summary"),
                 requestCaptor.getValue().command()
         );
         Assertions.assertEquals(Path.of("/tmp/run-workspace/main"), requestCaptor.getValue().workingDirectory());
@@ -199,7 +199,7 @@ class CommandNodeExecutionServiceTest {
 
         Assertions.assertEquals("COMMAND_EXECUTION_FAILED", ex.getErrorCode());
         Assertions.assertEquals(
-                List.of("bash", "-lc", "cat .hgsdlc/nodes/draft/attempt-1/report.md"),
+                defaultShellCommand("cat .hgsdlc/nodes/draft/attempt-1/report.md"),
                 requestCaptor.getValue().command()
         );
         Assertions.assertEquals(Path.of("/tmp/run-workspace"), requestCaptor.getValue().workingDirectory());
@@ -278,5 +278,9 @@ class CommandNodeExecutionServiceTest {
                 .status(NodeExecutionStatus.RUNNING)
                 .startedAt(Instant.now())
                 .build();
+    }
+
+    private List<String> defaultShellCommand(String instruction) {
+        return List.of("bash", "-lc", instruction);
     }
 }

@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -120,12 +121,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
         try {
             Files.createDirectories(workspaceRoot);
-            ProcessBuilder builder = new ProcessBuilder("bash", "-lc", command);
+            ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
             builder.directory(workspaceRoot.toFile());
             configureProcessEnvironment(builder, run, codingAgent, workspaceRoot);
             if (environment != null) {
                 builder.environment().putAll(environment);
             }
+            ProcessShells.configureBashEnvironment(builder);
             Process process = builder.start();
             AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
             connection.initialize();

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import ch.qos.logback.classic.LoggerContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
@@ -32,16 +33,21 @@ class ApplicationLoggingConfigurationTest {
 
         LoggingSystem loggingSystem = LoggingSystem.get(getClass().getClassLoader());
         loggingSystem.cleanUp();
-        loggingSystem.beforeInitialize();
-        loggingSystem.initialize(new LoggingInitializationContext(environment), null, LogFile.get(environment));
+        try {
+            loggingSystem.beforeInitialize();
+            loggingSystem.initialize(new LoggingInitializationContext(environment), null, LogFile.get(environment));
 
-        LoggerFactory.getLogger("application-logging-test").info("application_logging_test_marker");
-        waitForLogLine(appLog, "application_logging_test_marker");
+            LoggerFactory.getLogger("application-logging-test").info("application_logging_test_marker");
+            waitForLogLine(appLog, "application_logging_test_marker");
 
-        assertTrue(Files.exists(appLog), "Expected app.log to be created");
-        assertTrue(Files.readString(appLog, StandardCharsets.UTF_8).contains("application_logging_test_marker"));
-
-        loggingSystem.cleanUp();
+            assertTrue(Files.exists(appLog), "Expected app.log to be created");
+            assertTrue(Files.readString(appLog, StandardCharsets.UTF_8).contains("application_logging_test_marker"));
+        } finally {
+            loggingSystem.cleanUp();
+            if (LoggerFactory.getILoggerFactory() instanceof LoggerContext loggerContext) {
+                loggerContext.stop();
+            }
+        }
     }
 
     private void waitForLogLine(Path appLog, String marker) throws IOException, InterruptedException {
