@@ -74,7 +74,7 @@ function FieldInput({ field, onChange, readOnly }: FieldInputProps): JSX.Element
       return (
         <Input.TextArea
           data-testid={`human-input-input-${id}`}
-          rows={4}
+          autoSize={{ minRows: 4, maxRows: 12 }}
           value={(value as string) || ''}
           onChange={(e) => onChange(id, e.target.value)}
         />
