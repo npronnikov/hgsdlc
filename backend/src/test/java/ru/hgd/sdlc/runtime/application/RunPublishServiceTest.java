@@ -563,13 +563,84 @@ class RunPublishServiceTest {
         ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> captor =
                 ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
         Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(captor.capture());
-        boolean commitMessageRendered = captor.getAllValues().stream()
+        List<String> commitCommand = captor.getAllValues().stream()
                 .map(ProcessExecutionPort.ProcessExecutionRequest::command)
-                .anyMatch(command -> command.contains("commit")
-                        && command.contains("-m")
-                        && command.contains("HG-42: flow@1.0"));
-        org.junit.jupiter.api.Assertions.assertTrue(commitMessageRendered);
+                .filter(command -> command.contains("commit") && command.contains("--allow-empty"))
+                .findFirst()
+                .orElseThrow();
+        int fileOptionIndex = commitCommand.indexOf("--file");
+        org.junit.jupiter.api.Assertions.assertTrue(fileOptionIndex > -1);
+        String commitMessage = Files.readString(Path.of(commitCommand.get(fileOptionIndex + 1)));
+        org.junit.jupiter.api.Assertions.assertTrue(commitMessage.contains("HG-42: flow@1.0"));
         Mockito.verify(publishPipelineTxService).markPublishCommitSucceeded(runId, "abc123");
+    }
+
+    @Test
+    void finalCommitUsesMessageFileForMultilinePublishTemplate() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.LOCAL);
+        run.setFeatureRequest("""
+                события об отклонении сделки ЦКП через Фабрику ККСБ
+
+                thirdPartyUri: /v1/deal/ks/update
+                thirdParty.method: DealUpdateKsService.update
+
+                audit:
+                  description: Пользователь отклоняет сделку ЦКП
+                """);
+        UUID projectId = run.getProjectId();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        SettingsService settingsService = runtimeSettingsService("token-1");
+        RunWorkspacePaths runWorkspacePaths = workspacePaths(run);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("rev-parse")) {
+                return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
+            }
+            return ok();
+        });
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                settingsService,
+                Runnable::run,
+                Mockito.mock(ScmProviderRegistry.class),
+                Mockito.mock(ScmPrService.class),
+                runWorkspacePaths
+        );
+
+        service.publishRun(runId);
+
+        ArgumentCaptor<ProcessExecutionPort.ProcessExecutionRequest> captor =
+                ArgumentCaptor.forClass(ProcessExecutionPort.ProcessExecutionRequest.class);
+        Mockito.verify(processExecutionPort, Mockito.atLeastOnce()).execute(captor.capture());
+        List<String> commitCommand = captor.getAllValues().stream()
+                .map(ProcessExecutionPort.ProcessExecutionRequest::command)
+                .filter(command -> command.contains("commit") && command.contains("--allow-empty"))
+                .findFirst()
+                .orElseThrow();
+        int fileOptionIndex = commitCommand.indexOf("--file");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                fileOptionIndex > -1,
+                "publish commit message must be passed through --file"
+        );
+        org.junit.jupiter.api.Assertions.assertFalse(
+                commitCommand.contains("-m"),
+                "publish commit must not pass multiline message via -m"
+        );
+        String message = Files.readString(Path.of(commitCommand.get(fileOptionIndex + 1)));
+        org.junit.jupiter.api.Assertions.assertTrue(message.contains("thirdPartyUri: /v1/deal/ks/update"));
+        org.junit.jupiter.api.Assertions.assertTrue(message.contains("Пользователь отклоняет сделку ЦКП"));
     }
 
     @Test

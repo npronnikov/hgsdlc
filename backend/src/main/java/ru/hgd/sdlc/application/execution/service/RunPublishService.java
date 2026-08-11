@@ -36,6 +36,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -300,7 +301,7 @@ public class RunPublishService {
         }
         List<String> commitCommand = new ArrayList<>(List.of("git", "-C", root.toString(), "commit"));
         commitCommand.add("--allow-empty");
-        commitCommand.addAll(List.of("-m", renderPublishCommitMessage(run)));
+        commitCommand.addAll(List.of("--file", writePublishCommitMessage(run, repository)));
         runGitOrThrow(run, root, "final_commit", commitCommand, "commit");
         CommandResult sha = runGitOrThrow(
                 run,
@@ -314,6 +315,30 @@ public class RunPublishService {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
         return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String writePublishCommitMessage(RunEntity run, RunRepositoryWorkspace repository) {
+        Path messagePath = resolvePublishOperationRoot(run)
+                .resolve("final-commit-message-" + safeFileToken(repository.alias()) + ".txt");
+        try {
+            Files.createDirectories(messagePath.getParent());
+            Files.writeString(messagePath, renderPublishCommitMessage(run), StandardCharsets.UTF_8);
+            return messagePath.toString();
+        } catch (IOException ex) {
+            throw new PublishException(
+                    "commit",
+                    "PUBLISH_COMMIT_MESSAGE_WRITE_FAILED",
+                    "Failed to write publish commit message: " + ex.getMessage()
+            );
+        }
+    }
+
+    private String safeFileToken(String value) {
+        String normalized = TextUtil.trimToNull(value);
+        if (normalized == null) {
+            return "repository";
+        }
+        return normalized.replaceAll("[^A-Za-z0-9._-]", "_");
     }
 
     private void pushWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
