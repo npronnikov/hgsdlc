@@ -4,6 +4,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -27,6 +28,11 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
     }
 
     @Override
+    public Optional<AssistantConversationEntity> findByGateId(UUID gateId) {
+        return repository.findByGateId(gateId);
+    }
+
+    @Override
     public List<AssistantConversationEntity> findByOwnerUserIdOrderByUpdatedAtDesc(UUID ownerUserId) {
         return repository.findByOwnerUserIdOrderByUpdatedAtDesc(ownerUserId);
     }
@@ -34,5 +40,12 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
     @Override
     public void deleteById(UUID id) {
         repository.deleteById(id);
+    }
+
+    @Override
+    public void deleteByGateIdIn(Collection<UUID> gateIds) {
+        if (gateIds != null && !gateIds.isEmpty()) {
+            repository.deleteByGateIdIn(gateIds);
+        }
     }
 }

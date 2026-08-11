@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { FloatButton } from 'antd';
 import { MessageOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { TESTIDS } from '@shared/index';
 import { AssistantWindow } from './AssistantWindow';
 
 /**
@@ -20,6 +21,7 @@ export function AssistantOverlay(): JSX.Element {
           icon={<MessageOutlined />}
           tooltip={t('assistant.launch')}
           onClick={() => setOpen(true)}
+          data-testid={TESTIDS.assistant.launcher}
         />
       )}
       {open && <AssistantWindow onClose={() => setOpen(false)} />}

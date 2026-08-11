@@ -1,0 +1,154 @@
+package ru.hgd.sdlc.assistant;
+
+import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Drives the real classpath skills through the materializer API
+ * ({@link PageSkillResolver#materializeInto},
+ * {@link PageSkillResolver#materializeRunSkills},
+ * {@link PageSkillResolver#globalGuidance}) using the production
+ * {@link DefaultWorkspaceAdapter} (a {@link WorkspacePort} over
+ * {@link java.nio.file.Files}) against a throwaway temp dir.
+ *
+ * <p>Pins three invariants:
+ * <ul>
+ *   <li>{@code _global.md} guidance is exposed separately and is non-empty;</li>
+ *   <li>{@code materializeInto} writes one frontmatter {@code <stem>/SKILL.md}
+ *       per non-underscore skill (and never for {@code _global}/{@code _default});</li>
+ *   <li>{@code materializeRunSkills} writes exactly the five
+ *       {@link PageSkillResolver#RUN_SKILL_STEMS} subdirs and nothing else.</li>
+ * </ul>
+ */
+class PageSkillResolverTest {
+
+    /** NON-underscore {@code .md} files in src/main/resources/assistant/skills/. */
+    private static final int EXPECTED_ALL_SKILL_COUNT = 24;
+
+    private static final Set<String> RUN_STEMS = Set.of(
+            "run", "run-status-triage", "run-node-error-codes",
+            "run-publish-codes", "run-actions-and-symptoms");
+
+    private final WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+    private final PageSkillResolver resolver = new PageSkillResolver(workspacePort);
+
+    @Test
+    void globalGuidanceReturnsGlobalBody() {
+        Optional<String> guidance = resolver.globalGuidance();
+        assertTrue(guidance.isPresent(), "_global.md must be on the classpath");
+        assertFalse(guidance.get().isBlank(), "_global.md body must be non-empty");
+    }
+
+    @Test
+    void materializeIntoCreatesOneFrontmatterSkillPerNonUnderscoreFile() throws IOException {
+        Path tmp = Files.createTempDirectory("page-skill-resolver-test");
+        try {
+            resolver.materializeInto(tmp);
+
+            Set<String> materialized;
+            try (Stream<Path> children = Files.list(tmp)) {
+                materialized = children.filter(Files::isDirectory)
+                        .map(p -> p.getFileName().toString())
+                        .collect(Collectors.toSet());
+            }
+            assertEquals(EXPECTED_ALL_SKILL_COUNT, materialized.size(),
+                    "one subdir per non-underscore skill, got " + materialized);
+
+            for (String stem : materialized) {
+                assertSkillFileHasFrontmatter(tmp.resolve(stem), stem);
+            }
+
+            assertFalse(materialized.contains("_global"),
+                    "_global must not be materialized as a skill subdir");
+            assertFalse(materialized.contains("_default"),
+                    "_default must not be materialized as a skill subdir");
+        } finally {
+            deleteRecursively(tmp);
+        }
+    }
+
+    @Test
+    void materializeRunSkillsCreatesExactlyTheRunSubset() throws IOException {
+        assertEquals(RUN_STEMS, PageSkillResolver.RUN_SKILL_STEMS,
+                "RUN_SKILL_STEMS must be exactly the five run stems");
+
+        Path tmp = Files.createTempDirectory("page-skill-resolver-test");
+        try {
+            resolver.materializeRunSkills(tmp);
+
+            Set<String> materialized;
+            try (Stream<Path> children = Files.list(tmp)) {
+                materialized = children.filter(Files::isDirectory)
+                        .map(p -> p.getFileName().toString())
+                        .collect(Collectors.toSet());
+            }
+            assertEquals(RUN_STEMS, materialized,
+                    "materializeRunSkills must materialize exactly the 5 run stems, got " + materialized);
+            assertEquals(5, materialized.size(),
+                    "run subset size must be exactly 5, got " + materialized.size());
+
+            for (String stem : RUN_STEMS) {
+                assertSkillFileHasFrontmatter(tmp.resolve(stem), stem);
+            }
+        } finally {
+            deleteRecursively(tmp);
+        }
+    }
+
+    private static void assertSkillFileHasFrontmatter(Path dir, String stem) throws IOException {
+        Path skillFile = dir.resolve("SKILL.md");
+        assertTrue(Files.isRegularFile(skillFile), "SKILL.md missing for skill " + stem);
+
+        String content = Files.readString(skillFile, StandardCharsets.UTF_8);
+        String[] lines = content.split("\n", -1);
+        assertEquals("---", lines[0], "first line must open frontmatter for " + stem);
+
+        String nameLine = null;
+        String descLine = null;
+        for (String line : lines) {
+            if (nameLine == null && line.startsWith("name:")) {
+                nameLine = line.substring("name:".length()).trim();
+            }
+            if (descLine == null && line.startsWith("description:")) {
+                descLine = line.substring("description:".length()).trim();
+            }
+        }
+        assertEquals(stem, nameLine, "frontmatter name must equal stem for " + stem);
+        assertTrue(descLine != null && descLine.length() >= 2
+                        && descLine.startsWith("\"") && descLine.endsWith("\""),
+                "description must be a quoted value for " + stem + ": " + descLine);
+        String inner = descLine.substring(1, descLine.length() - 1);
+        assertFalse(inner.isBlank(), "description must be non-empty for " + stem);
+    }
+
+    private static void deleteRecursively(Path root) throws IOException {
+        if (!Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(root)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                    // best-effort cleanup of the temp dir (skills are written read-only)
+                }
+            });
+        }
+    }
+}

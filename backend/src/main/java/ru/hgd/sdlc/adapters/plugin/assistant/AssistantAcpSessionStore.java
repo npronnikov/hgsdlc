@@ -9,10 +9,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,8 +48,20 @@ public class AssistantAcpSessionStore {
     /** Read-only turn: the assistant may not mutate the workspace. */
     private static final AcpTurnListener READ_ONLY_LISTENER = () -> AcpTurnPolicy.ASK_AGENT;
 
+    /**
+     * Coding-agent ids that resolve to themselves in
+     * {@link AgentTemplateLoader#defaultAgentLaunchCommand}; any other setting
+     * falls through to {@code qwen} there, so only these (plus the blank→claude
+     * default) can be the agent actually launched — and thus the only
+     * {@code .<id>/skills} dirs ever read. Keep in sync with that fallthrough.
+     */
+    private static final Set<String> SUPPORTED_AGENTS =
+            Set.of("claude", "qwen", "gigacode", "codex", "opencode");
+
     private final AgentTemplateLoader agentTemplateLoader;
     private final ObjectMapper objectMapper;
+    private final PageSkillResolver pageSkillResolver;
+    private final SettingsService settingsService;
 
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
 
@@ -65,11 +80,10 @@ public class AssistantAcpSessionStore {
      * via a {@link AcpTurnListener} and returns it.
      *
      * @param sessionKey   cache key (typically the user id)
-     * @param codingAgent  e.g. {@code "claude"}; blank/null falls back to claude
      * @param message      user question
      * @return assistant reply text
      */
-    public String ask(String sessionKey, String codingAgent, String message) {
+    public String ask(String sessionKey, String message) {
         StringBuilder collected = new StringBuilder();
         AcpTurnListener collector = new AcpTurnListener() {
             @Override
@@ -84,7 +98,7 @@ public class AssistantAcpSessionStore {
                 }
             }
         };
-        askStreaming(sessionKey, codingAgent, message, collector);
+        askStreaming(sessionKey, message, collector);
         return collected.toString();
     }
 
@@ -96,7 +110,6 @@ public class AssistantAcpSessionStore {
      * client as they arrive.
      *
      * @param sessionKey   cache key (typically the user id)
-     * @param codingAgent  e.g. {@code "claude"}; blank/null falls back to claude
      * @param message      user question
      * @param listener     caller-supplied tap; {@code onMessage} fires per chunk.
      *                     {@code turnPolicy()} is not used on the hot path
@@ -104,8 +117,8 @@ public class AssistantAcpSessionStore {
      *                     sane impl should return {@link AcpTurnPolicy#ASK_AGENT}.
      * @return the turn's {@code stopReason} (e.g. {@code end_turn})
      */
-    public String askStreaming(String sessionKey, String codingAgent, String message, AcpTurnListener listener) {
-        Session s = getOrCreate(sessionKey, codingAgent);
+    public String askStreaming(String sessionKey, String message, AcpTurnListener listener) {
+        Session s = getOrCreate(sessionKey);
         try {
             String stopReason = s.getConnection()
                     .prompt(s.getSessionId(), message, AcpTurnPolicy.ASK_AGENT, listener, TURN_TIMEOUT)
@@ -193,7 +206,7 @@ public class AssistantAcpSessionStore {
         injectedHashes.remove(sessionKey);
     }
 
-    private Session getOrCreate(String key, String codingAgent) {
+    private Session getOrCreate(String key) {
         Session existing = sessions.get(key);
         if (existing != null && existing.getConnection().isAlive()) {
             touch(existing);
@@ -205,7 +218,7 @@ public class AssistantAcpSessionStore {
         if (sessions.size() >= MAX_SESSIONS) {
             evictOldest();
         }
-        Session created = createSession(codingAgent);
+        Session created = createSession();
         Session prev = sessions.putIfAbsent(key, created); // race-safe; if lost, close the loser
         if (prev != null) {
             closeQuiet(created);
@@ -214,13 +227,28 @@ public class AssistantAcpSessionStore {
         return created;
     }
 
-    private Session createSession(String codingAgent) {
+    private Session createSession() {
         try {
-            String command = agentTemplateLoader.defaultAgentLaunchCommand(
-                    (codingAgent == null || codingAgent.isBlank()) ? "claude" : codingAgent);
-            // Isolated temp workspace — NOT under any repo, so Claude Code cannot walk up
+            // Resolve the coding agent from system settings (runtime.coding_agent);
+            // blank → claude. Only consulted at cold-spawn. The skills dir must
+            // match the agent whose command defaultAgentLaunchCommand actually
+            // picks, so an unsupported value falls back to qwen here too
+            // (see SUPPORTED_AGENTS) — same rule, one materialized dir.
+            String codingAgent = TextUtil.trimToNull(settingsService.getRuntimeCodingAgent());
+            String agent = codingAgent == null
+                    ? "claude"
+                    : SUPPORTED_AGENTS.contains(codingAgent) ? codingAgent : "qwen";
+            String command = agentTemplateLoader.defaultAgentLaunchCommand(agent);
+            // Isolated temp workspace — NOT under any repo, so the agent cannot walk up
             // to a project CLAUDE.md and leak repo context into the assistant turn.
             Path workspace = Files.createTempDirectory("hgsdlc-assistant-");
+            // Deliver every trusted page-skill (read-only) into the launched agent's
+            // own convention dir (.<agent>/skills) — only that one is ever read.
+            try {
+                pageSkillResolver.materializeInto(workspace.resolve("." + agent).resolve("skills"));
+            } catch (RuntimeException ex) {
+                log.debug("assistant page-skill materialize failed: {}", ex.toString());
+            }
             Process process = new ProcessBuilder("bash", "-lc", command)
                     .directory(workspace.toFile())
                     .start();

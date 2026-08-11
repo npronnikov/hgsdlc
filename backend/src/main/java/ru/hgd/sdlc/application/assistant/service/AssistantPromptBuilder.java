@@ -75,17 +75,20 @@ public class AssistantPromptBuilder {
     private final RuntimeQueryService runtimeQueryService;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ObjectMapper objectMapper;
+    private final PageSkillResolver pageSkillResolver;
 
     public AssistantPromptBuilder(
             AuthorizationService authorizationService,
             RuntimeQueryService runtimeQueryService,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            PageSkillResolver pageSkillResolver
     ) {
         this.authorizationService = authorizationService;
         this.runtimeQueryService = runtimeQueryService;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.objectMapper = objectMapper;
+        this.pageSkillResolver = pageSkillResolver;
     }
 
     public String build(List<AssistantChatMessageEntity> history, ChatContext context, User user) {
@@ -127,7 +130,7 @@ public class AssistantPromptBuilder {
             appendBlock(blocks, "PROJECT", String.valueOf(project.getId()), projectJson(project), budget, dedup);
         }
 
-        return assemble(history, context, authorized, gateByRun, blocks);
+        return assemble(history, context, authorized, gateByRun, blocks, dedup);
     }
 
     // -------------------- STEP 1: RBAC (the IDOR gate) --------------------
@@ -461,10 +464,26 @@ public class AssistantPromptBuilder {
             ChatContext context,
             Authorized authorized,
             Map<UUID, GateInstanceEntity> gateByRun,
-            StringBuilder blocks
+            StringBuilder blocks,
+            ContextDedup dedup
     ) {
+        AssistantScreen screen = (context != null && context.ui() != null && context.ui().screen() != null)
+                ? context.ui().screen() : AssistantScreen.UNKNOWN;
         StringBuilder out = new StringBuilder();
         out.append(DATA_RULE_LINE).append("\n\n");
+        // Per-page skill guidance: OUTSIDE the page_data fence (it IS guidance, not
+        // data). The biggest static block per turn, so route it through the same
+        // per-session dedup as page_data blocks — skip-if-seen on a warm ACP session.
+        String guidance = pageSkillResolver.globalGuidance().orElse(null);
+        if (guidance != null) {
+            String guidanceHash = blockHash(guidance);
+            if (dedup == null || !dedup.seen(guidanceHash)) {
+                out.append("## ASSISTANT GUIDANCE FOR THIS PAGE\n").append(guidance).append("\n\n");
+                if (dedup != null) {
+                    dedup.record(guidanceHash);
+                }
+            }
+        }
         if (blocks.length() > 0) {
             out.append(blocks).append('\n');
         }
@@ -480,8 +499,6 @@ public class AssistantPromptBuilder {
             out.append('\n');
         }
 
-        AssistantScreen screen = (context != null && context.ui() != null && context.ui().screen() != null)
-                ? context.ui().screen() : AssistantScreen.UNKNOWN;
         String route = (context != null && context.ui() != null) ? context.ui().route() : null;
         String mode = (context != null && context.ui() != null && context.ui().mode() != null)
                 ? context.ui().mode() : "view";

@@ -168,13 +168,6 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public ExecutionGateChatMessageRepository executionGateChatMessageRepository(
-            GateChatMessageJpaRepository gateChatMessageRepository
-    ) {
-        return new GateChatMessageRepositoryImpl(gateChatMessageRepository);
-    }
-
-    @Bean
     public AssistantConversationRepository assistantConversationRepository(
             AssistantConversationJpaRepository assistantConversationRepository
     ) {

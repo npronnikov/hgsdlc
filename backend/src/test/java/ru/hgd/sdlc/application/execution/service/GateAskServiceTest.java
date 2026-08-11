@@ -6,13 +6,15 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.core.io.ByteArrayResource;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -23,7 +25,9 @@ import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.domain.execution.GateChatMessageEntity;
+import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
+import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -44,65 +48,9 @@ class GateAskServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         UUID gateExecutionId = UUID.randomUUID();
-        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        ExecutionGateChatMessageRepository chatRepository = Mockito.mock(ExecutionGateChatMessageRepository.class);
-        AcpRuntimePort acpRuntimePort = Mockito.mock(AcpRuntimePort.class);
-        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        GateAskService service = new GateAskService(
-                gateRepository,
-                nodeExecutionRepository,
-                runRepository,
-                chatRepository,
-                acpRuntimePort,
-                workspacePort,
-                settingsService,
-                new ObjectMapper(),
-                runWorkspacePaths,
-                new ByteArrayResource("Instruction: {NODE_INSTRUCTION}\nQuestion: {QUESTION}".getBytes()),
-                new ByteArrayResource("Вопрос: {QUESTION}".getBytes())
-        );
-        GateInstanceEntity gate = GateInstanceEntity.builder()
-                .id(gateId)
-                .runId(runId)
-                .nodeExecutionId(gateExecutionId)
-                .build();
-        NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
-                .id(UUID.randomUUID())
-                .runId(runId)
-                .nodeId("draft")
-                .nodeKind("ai")
-                .status(NodeExecutionStatus.SUCCEEDED)
-                .agentSessionId("session-1")
-                .startedAt(Instant.parse("2026-07-15T00:00:00Z"))
-                .build();
-        NodeExecutionEntity gateExecution = NodeExecutionEntity.builder()
-                .id(gateExecutionId)
-                .runId(runId)
-                .nodeId("review")
-                .nodeKind("human_approval")
-                .status(NodeExecutionStatus.SUCCEEDED)
-                .startedAt(Instant.parse("2026-07-15T00:01:00Z"))
-                .build();
-        RunEntity run = RunEntity.builder()
-                .id(runId)
-                .flowSnapshotJson("""
-                        {"coding_agent":"codex","nodes":[{"id":"review","node_kind":"human_approval","instruction":"Review it"}]}
-                        """)
-                .workspaceRoot("/tmp/run-" + runId)
-                .build();
-        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
-        Mockito.when(nodeExecutionRepository.findById(gateExecutionId)).thenReturn(Optional.of(gateExecution));
-        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
-                .thenReturn(List.of(aiExecution, gateExecution));
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-        Mockito.when(chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
-        Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-" + runId));
-        Mockito.when(acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+
+        Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
             ru.hgd.sdlc.application.execution.acp.AcpTurnListener listener = invocation.getArgument(1);
             listener.onMessage("answer");
             return new AcpTurnResult(
@@ -113,19 +61,20 @@ class GateAskServiceTest {
             );
         });
 
-        GateAskResult result = service.ask(gateId, "What changed?", null, "o4-mini");
+        GateAskResult result = fixture.service().ask(gateId, "What changed?", null, "o4-mini");
 
         Assertions.assertEquals("answer", result.answer());
         ArgumentCaptor<AcpRuntimePort.AskTurnRequest> requestCaptor =
                 ArgumentCaptor.forClass(AcpRuntimePort.AskTurnRequest.class);
-        Mockito.verify(acpRuntimePort).executeAskTurn(requestCaptor.capture(), Mockito.any());
+        Mockito.verify(fixture.acpRuntimePort).executeAskTurn(requestCaptor.capture(), Mockito.any());
         Assertions.assertEquals("session-1", requestCaptor.getValue().sessionId());
         Assertions.assertEquals("o4-mini", requestCaptor.getValue().requestedModel());
         Assertions.assertEquals("codex", requestCaptor.getValue().codingAgent());
-        ArgumentCaptor<GateChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(GateChatMessageEntity.class);
-        Mockito.verify(chatRepository, Mockito.times(2)).save(messageCaptor.capture());
+        ArgumentCaptor<AssistantChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(AssistantChatMessageEntity.class);
+        Mockito.verify(fixture.assistantChatMessageRepository, Mockito.times(2)).save(messageCaptor.capture());
         Assertions.assertEquals("user", messageCaptor.getAllValues().get(0).getRole());
         Assertions.assertEquals("What changed?", messageCaptor.getAllValues().get(0).getContent());
+        Assertions.assertNotNull(messageCaptor.getAllValues().get(0).getConversationId());
         Assertions.assertEquals("agent", messageCaptor.getAllValues().get(1).getRole());
         Assertions.assertEquals("answer", messageCaptor.getAllValues().get(1).getContent());
     }
@@ -135,74 +84,20 @@ class GateAskServiceTest {
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
         UUID gateExecutionId = UUID.randomUUID();
-        ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        ExecutionGateChatMessageRepository chatRepository = Mockito.mock(ExecutionGateChatMessageRepository.class);
-        AcpRuntimePort acpRuntimePort = Mockito.mock(AcpRuntimePort.class);
-        WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        GateAskService service = new GateAskService(
-                gateRepository,
-                nodeExecutionRepository,
-                runRepository,
-                chatRepository,
-                acpRuntimePort,
-                workspacePort,
-                settingsService,
-                new ObjectMapper(),
-                runWorkspacePaths,
-                new ByteArrayResource("Instruction: {NODE_INSTRUCTION}\nQuestion: {QUESTION}".getBytes()),
-                new ByteArrayResource("Вопрос: {QUESTION}".getBytes())
-        );
-        GateInstanceEntity gate = GateInstanceEntity.builder()
-                .id(gateId)
-                .runId(runId)
-                .nodeExecutionId(gateExecutionId)
-                .build();
-        NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
-                .id(UUID.randomUUID())
-                .runId(runId)
-                .nodeId("draft")
-                .nodeKind("ai")
-                .status(NodeExecutionStatus.SUCCEEDED)
-                .agentSessionId("session-1")
-                .startedAt(Instant.parse("2026-07-15T00:00:00Z"))
-                .build();
-        NodeExecutionEntity gateExecution = NodeExecutionEntity.builder()
-                .id(gateExecutionId)
-                .runId(runId)
-                .nodeId("review")
-                .nodeKind("human_approval")
-                .status(NodeExecutionStatus.SUCCEEDED)
-                .startedAt(Instant.parse("2026-07-15T00:01:00Z"))
-                .build();
-        RunEntity run = RunEntity.builder()
-                .id(runId)
-                .flowSnapshotJson("""
-                        {"coding_agent":"codex","nodes":[{"id":"review","node_kind":"human_approval","instruction":"Review it"}]}
-                        """)
-                .workspaceRoot("/tmp/run-" + runId)
-                .build();
-        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
-        Mockito.when(nodeExecutionRepository.findById(gateExecutionId)).thenReturn(Optional.of(gateExecution));
-        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
-                .thenReturn(List.of(aiExecution, gateExecution));
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-" + runId));
-        Mockito.when(acpRuntimePort.loadSessionModels(Mockito.any())).thenReturn(new AcpSessionModels(
+        TestFixture fixture = fixture(gateId, runId, gateExecutionId);
+
+        Mockito.when(fixture.acpRuntimePort.loadSessionModels(Mockito.any())).thenReturn(new AcpSessionModels(
                 List.of(new AcpModelInfo("acp-gpt", "ACP GPT", "reported by runtime")),
                 "acp-gpt"
         ));
 
-        GateChatModelStateResult result = service.getChatModelState(gateId);
+        GateChatModelStateResult result = fixture.service().getChatModelState(gateId);
 
         Assertions.assertEquals("acp-gpt", result.currentModelId());
         Assertions.assertEquals("ACP GPT", result.availableModels().get(0).name());
         ArgumentCaptor<AcpRuntimePort.SessionModelsRequest> requestCaptor =
                 ArgumentCaptor.forClass(AcpRuntimePort.SessionModelsRequest.class);
-        Mockito.verify(acpRuntimePort).loadSessionModels(requestCaptor.capture());
+        Mockito.verify(fixture.acpRuntimePort).loadSessionModels(requestCaptor.capture());
         Assertions.assertEquals("session-1", requestCaptor.getValue().sessionId());
         Assertions.assertEquals("codex", requestCaptor.getValue().codingAgent());
     }
@@ -299,7 +194,6 @@ class GateAskServiceTest {
 
         Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
                 .thenReturn(List.of(firstAi, latestAi, fixture.gateExecution()));
-        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
         Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
             ru.hgd.sdlc.application.execution.acp.AcpTurnListener listener = invocation.getArgument(1);
             listener.onMessage("answer from selected session");
@@ -346,7 +240,6 @@ class GateAskServiceTest {
 
         Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
                 .thenReturn(List.of(aiExecution, fixture.gateExecution()));
-        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
         Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenReturn(new AcpTurnResult(
                 "session-1",
                 new AcpModelSelection(null, null, "agent_default"),
@@ -360,8 +253,8 @@ class GateAskServiceTest {
                 "Ask agent cannot modify files from this chat. Use Request Rework or Human Takeover to change files.",
                 result.answer()
         );
-        ArgumentCaptor<GateChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(GateChatMessageEntity.class);
-        Mockito.verify(fixture.chatRepository, Mockito.times(2)).save(messageCaptor.capture());
+        ArgumentCaptor<AssistantChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(AssistantChatMessageEntity.class);
+        Mockito.verify(fixture.assistantChatMessageRepository, Mockito.times(2)).save(messageCaptor.capture());
         Assertions.assertEquals("agent", messageCaptor.getAllValues().get(1).getRole());
         Assertions.assertEquals(result.answer(), messageCaptor.getAllValues().get(1).getContent());
     }
@@ -414,7 +307,6 @@ class GateAskServiceTest {
                 .build();
         Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
                 .thenReturn(List.of(aiExecution, fixture.gateExecution()));
-        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
         Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
             ru.hgd.sdlc.application.execution.acp.AcpTurnListener listener = invocation.getArgument(1);
             listener.onMessage("partial");
@@ -463,7 +355,6 @@ class GateAskServiceTest {
                 .build();
         Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
                 .thenReturn(List.of(aiExecution, fixture.gateExecution()));
-        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
         Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any()))
                 .thenThrow(new AcpProcessLimitReachedException(
                         "ACP process limit reached",
@@ -476,9 +367,9 @@ class GateAskServiceTest {
         );
 
         Assertions.assertEquals("ACP_CAPACITY_UNAVAILABLE", ex.getErrorCode());
-        ArgumentCaptor<GateChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(GateChatMessageEntity.class);
-        Mockito.verify(fixture.chatRepository, Mockito.times(1)).save(messageCaptor.capture());
-        Assertions.assertEquals(gateId, messageCaptor.getValue().getGateId());
+        ArgumentCaptor<AssistantChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(AssistantChatMessageEntity.class);
+        Mockito.verify(fixture.assistantChatMessageRepository, Mockito.times(1)).save(messageCaptor.capture());
+        Assertions.assertNotNull(messageCaptor.getValue().getConversationId());
         Assertions.assertEquals("user", messageCaptor.getValue().getRole());
         Assertions.assertEquals("Question", messageCaptor.getValue().getContent());
     }
@@ -501,7 +392,6 @@ class GateAskServiceTest {
                 .build();
         Mockito.when(fixture.nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
                 .thenReturn(List.of(aiExecution, fixture.gateExecution()));
-        Mockito.when(fixture.chatRepository.findByGateIdOrderByCreatedAtAsc(gateId)).thenReturn(List.of());
         Mockito.when(fixture.acpRuntimePort.executeAskTurn(Mockito.any(), Mockito.any()))
                 .thenThrow(new AcpProcessLimitReachedException(
                         "ACP process limit reached",
@@ -513,9 +403,9 @@ class GateAskServiceTest {
 
         Assertions.assertEquals(1, events.size());
         Assertions.assertEquals("capacity", events.get(0).type());
-        ArgumentCaptor<GateChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(GateChatMessageEntity.class);
-        Mockito.verify(fixture.chatRepository, Mockito.times(1)).save(messageCaptor.capture());
-        Assertions.assertEquals(gateId, messageCaptor.getValue().getGateId());
+        ArgumentCaptor<AssistantChatMessageEntity> messageCaptor = ArgumentCaptor.forClass(AssistantChatMessageEntity.class);
+        Mockito.verify(fixture.assistantChatMessageRepository, Mockito.times(1)).save(messageCaptor.capture());
+        Assertions.assertNotNull(messageCaptor.getValue().getConversationId());
         Assertions.assertEquals("user", messageCaptor.getValue().getRole());
         Assertions.assertEquals("Question", messageCaptor.getValue().getContent());
     }
@@ -524,7 +414,9 @@ class GateAskServiceTest {
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        ExecutionGateChatMessageRepository chatRepository = Mockito.mock(ExecutionGateChatMessageRepository.class);
+        AssistantConversationRepository conversationRepository = Mockito.mock(AssistantConversationRepository.class);
+        AssistantChatMessageRepository assistantChatMessageRepository = Mockito.mock(AssistantChatMessageRepository.class);
+        UserRepository userRepository = Mockito.mock(UserRepository.class);
         AcpRuntimePort acpRuntimePort = Mockito.mock(AcpRuntimePort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
@@ -533,7 +425,9 @@ class GateAskServiceTest {
                 gateRepository,
                 nodeExecutionRepository,
                 runRepository,
-                chatRepository,
+                conversationRepository,
+                assistantChatMessageRepository,
+                userRepository,
                 acpRuntimePort,
                 workspacePort,
                 settingsService,
@@ -546,6 +440,15 @@ class GateAskServiceTest {
                 .id(gateId)
                 .runId(runId)
                 .nodeExecutionId(gateExecutionId)
+                .build();
+        NodeExecutionEntity aiExecution = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .nodeId("draft")
+                .nodeKind("ai")
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .agentSessionId("session-1")
+                .startedAt(Instant.parse("2026-07-15T00:00:00Z"))
                 .build();
         NodeExecutionEntity gateExecution = NodeExecutionEntity.builder()
                 .id(gateExecutionId)
@@ -563,16 +466,36 @@ class GateAskServiceTest {
                         """)
                 .workspaceRoot("/tmp/run-" + runId)
                 .build();
+        User owner = Mockito.mock(User.class);
+        Mockito.when(owner.getId()).thenReturn(UUID.randomUUID());
         Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
         Mockito.when(nodeExecutionRepository.findById(gateExecutionId)).thenReturn(Optional.of(gateExecution));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(aiExecution, gateExecution));
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-" + runId));
         Mockito.when(settingsService.getPromptLanguage()).thenReturn("en");
+        // Gate conversation (lazy create): no prior conversation, save returns the entity with its generated id.
+        Mockito.when(conversationRepository.findByGateId(gateId)).thenReturn(Optional.empty());
+        Mockito.when(conversationRepository.save(Mockito.any(AssistantConversationEntity.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Mockito.when(conversationRepository.findById(Mockito.any(UUID.class)))
+                .thenAnswer(invocation -> Optional.of(AssistantConversationEntity.builder()
+                        .id(invocation.getArgument(0))
+                        .ownerUserId(UUID.randomUUID())
+                        .gateId(gateId)
+                        .title("Gate chat")
+                        .createdAt(Instant.now())
+                        .updatedAt(Instant.now())
+                        .build()));
+        Mockito.when(userRepository.findAllByOrderByCreatedAtAsc()).thenReturn(List.of(owner));
+        Mockito.when(assistantChatMessageRepository.findByConversationIdOrderByCreatedAtAsc(Mockito.any(UUID.class)))
+                .thenReturn(List.of());
         return new TestFixture(
                 service,
                 gateExecution,
                 nodeExecutionRepository,
-                chatRepository,
+                assistantChatMessageRepository,
                 acpRuntimePort
         );
     }
@@ -581,7 +504,7 @@ class GateAskServiceTest {
             GateAskService service,
             NodeExecutionEntity gateExecution,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
-            ExecutionGateChatMessageRepository chatRepository,
+            AssistantChatMessageRepository assistantChatMessageRepository,
             AcpRuntimePort acpRuntimePort
     ) {
     }

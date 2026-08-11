@@ -2,6 +2,7 @@ import { Rnd } from 'react-rnd';
 import { Button, theme } from 'antd';
 import { ClearOutlined, CloseOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { TESTIDS } from '@shared/index';
 import { AssistantMessageList } from './AssistantMessageList';
 import { AssistantInput } from './AssistantInput';
 import { AssistantToolbar } from './AssistantToolbar';
@@ -47,6 +48,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
           dragHandleClassName="assistant-drag-handle"
         >
           <div
+            data-testid={TESTIDS.assistant.window}
             style={{
               display: 'flex',
               flexDirection: 'column',
@@ -76,6 +78,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
                 <Button
                   size="small"
                   type="text"
+                  data-testid={TESTIDS.assistant.clear}
                   icon={<ClearOutlined />}
                   aria-label={clearLabel}
                   onClick={chat.clear}
@@ -84,6 +87,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
                 <Button
                   size="small"
                   type="text"
+                  data-testid={TESTIDS.assistant.close}
                   icon={<CloseOutlined />}
                   aria-label={t('common.close')}
                   onClick={onClose}

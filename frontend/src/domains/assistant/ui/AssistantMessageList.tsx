@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Alert, Empty, Spin, theme } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { TESTIDS } from '@shared/index';
 import type { ChatMessage } from '../model';
 
 interface Props {
@@ -19,7 +20,7 @@ export function AssistantMessageList({ messages, isTyping, error }: Props): JSX.
 
   if (messages.length === 0 && !isTyping && !error) {
     return (
-      <div style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 16 }}>
+      <div data-testid={TESTIDS.assistant.empty} style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 16 }}>
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('assistant.empty')} />
       </div>
     );
@@ -52,6 +53,7 @@ function Bubble({ role, text }: { role: ChatMessage['role']; text: string }): JS
   return (
     <div style={{ display: 'flex', justifyContent: isUser ? 'flex-end' : 'flex-start' }}>
       <div
+        data-testid={TESTIDS.assistant.bubble(role)}
         style={{
           maxWidth: '80%',
           padding: '8px 12px',
@@ -74,6 +76,7 @@ function TypingBubble(): JSX.Element {
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
       <div
+        data-testid={TESTIDS.assistant.typing}
         style={{
           padding: '10px 14px',
           borderRadius: token.borderRadiusLG,

@@ -26,12 +26,11 @@ public class AssistantAcpAdapter {
      * Ask the agent one question on the cached session for {@code sessionKey}.
      *
      * @param sessionKey   cache key (typically the user id)
-     * @param codingAgent  e.g. {@code "claude"}; blank/null falls back to claude
      * @param message      user question
      * @return assistant reply text
      */
-    public String ask(String sessionKey, String codingAgent, String message) {
-        return sessionStore.ask(sessionKey, codingAgent, message);
+    public String ask(String sessionKey, String message) {
+        return sessionStore.ask(sessionKey, message);
     }
 
     /**
@@ -41,8 +40,8 @@ public class AssistantAcpAdapter {
      *
      * @return the turn's {@code stopReason} (e.g. {@code end_turn})
      */
-    public String askStreaming(String sessionKey, String codingAgent, String message, AcpTurnListener listener) {
-        return sessionStore.askStreaming(sessionKey, codingAgent, message, listener);
+    public String askStreaming(String sessionKey, String message, AcpTurnListener listener) {
+        return sessionStore.askStreaming(sessionKey, message, listener);
     }
 
     /**

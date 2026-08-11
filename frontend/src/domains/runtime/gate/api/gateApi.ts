@@ -15,7 +15,6 @@ import type {
   GateRun,
   ChatModelOption,
   ChatSessionOption,
-  ChatMessage,
 } from '../model/types';
 
 // ───────── GET ─────────
@@ -32,21 +31,12 @@ export function loadGateChanges(gateId: string): Promise<GateChangesResponse> {
   return apiRequest<GateChangesResponse>(`/gates/${gateId}/changes`);
 }
 
-export function loadChatHistory(gateId: string): Promise<ChatMessage[]> {
-  return apiRequest<ChatMessage[]>(`/gates/${gateId}/chat`);
-}
-
 export interface ChatModelsResponse {
   available_models?: ChatModelOption[];
   available_sessions?: ChatSessionOption[];
   current_model_id?: string;
   current_session_id?: string;
   [k: string]: unknown;
-}
-
-export function loadChatModels(gateId: string, sessionId = ''): Promise<ChatModelsResponse> {
-  const suffix = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
-  return apiRequest<ChatModelsResponse>(`/gates/${gateId}/chat/models${suffix}`);
 }
 
 // ───────── POST ─────────
@@ -127,29 +117,6 @@ export function takeoverEnd(gateId: string, params: TakeoverEndRequest): Promise
       comment: params.comment,
       expected_remote_head_sha: params.expectedRemoteHeadSha,
       allow_unchanged_takeover: params.allowUnchangedTakeover,
-    }),
-  });
-}
-
-export interface AskAgentRequest {
-  question: string;
-  model?: string;
-  sessionId?: string;
-}
-
-export interface AskAgentResponse {
-  answer: string;
-  [k: string]: unknown;
-}
-
-export function askAgent(gateId: string, params: AskAgentRequest): Promise<AskAgentResponse> {
-  return apiRequest<AskAgentResponse>(`/gates/${gateId}/ask`, {
-    method: 'POST',
-    headers: withIdempotencyKey(),
-    body: JSON.stringify({
-      question: params.question,
-      ...(params.model ? { model: params.model } : {}),
-      ...(params.sessionId ? { session_id: params.sessionId } : {}),
     }),
   });
 }

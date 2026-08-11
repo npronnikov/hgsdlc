@@ -6,7 +6,7 @@ import ru.hgd.sdlc.application.benchmark.port.out.BenchmarkRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
-import ru.hgd.sdlc.application.execution.port.out.ExecutionGateChatMessageRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -38,7 +38,7 @@ import java.util.UUID;
 public class RunCleanupService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
-    private final ExecutionGateChatMessageRepository gateChatMessageRepository;
+    private final AssistantConversationRepository gateConversationRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
@@ -54,7 +54,7 @@ public class RunCleanupService {
     public RunCleanupService(
             ExecutionRunRepository runRepository,
             ExecutionGateInstanceRepository gateInstanceRepository,
-            ExecutionGateChatMessageRepository gateChatMessageRepository,
+            AssistantConversationRepository gateConversationRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionArtifactVersionRepository artifactVersionRepository,
             ExecutionAuditEventRepository auditEventRepository,
@@ -69,7 +69,7 @@ public class RunCleanupService {
     ) {
         this.runRepository = runRepository;
         this.gateInstanceRepository = gateInstanceRepository;
-        this.gateChatMessageRepository = gateChatMessageRepository;
+        this.gateConversationRepository = gateConversationRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.artifactVersionRepository = artifactVersionRepository;
         this.auditEventRepository = auditEventRepository;
@@ -118,7 +118,7 @@ public class RunCleanupService {
         Instant now = clockPort.now();
         clearRunReferences(schedules, projects, now);
         if (!gateIds.isEmpty()) {
-            gateChatMessageRepository.deleteByGateIdIn(gateIds);
+            gateConversationRepository.deleteByGateIdIn(gateIds);
         }
         webhookRepository.deleteRunDataByRunIds(runIds);
         auditEventRepository.deleteByRunIdIn(runIds);

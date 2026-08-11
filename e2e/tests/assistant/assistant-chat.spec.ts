@@ -1,0 +1,62 @@
+import { test, expect } from '@playwright/test';
+import { World } from '../../fixtures/api-world';
+import { AssistantConsole } from '../../pages/AssistantConsole';
+import { RunConsolePage } from '../../pages/RunConsolePage';
+import { TESTIDS } from '../../../frontend/src/shared/testids/testids';
+
+/**
+ * Единственный стабильный (стаб-агент) e2e ассистента: главный сценарий,
+ * показывающий, что чат есть и работает. Гоняется в обычном CI e2e (профиль
+ * `e2e` → StubAcpRuntimeAdapter), без реального coding-агента.
+ *
+ * flow-editor UI-smoke: на странице редактирования flow оверлей открывается,
+ * окно/input/send видны (чат присутствует на этой странице). Полный ход тут
+ * не делается — regular (page-context) чат не застаблен: AssistantAcpSessionStore
+ * сам спавнит реальный CLI агента (bash -lc), мимо StubAcpRuntimeAdapter. Этот
+ * путь покрывают shelved real-agent specs (e2e/shelved/assistant-real-agent/).
+ *
+ * gate-ask (полный ход): ран с AI-нодой доходит до approval-гейта, оператор
+ * спрашивает → canned-ответ стаба непустой и персистится в чате гейта.
+ * GateAskService идёт через StubAcpRuntimeAdapter.executeAskTurn; ему достаточно
+ * STUB_SESSION_ID на AI-ноде, чтобы resolveAskSessionContext нашёл upstream-сессию.
+ */
+test('assistant: чат есть и работает — flow-editor UI + gate-ask ход', async ({ page, request }) => {
+  const world = new World(request);
+  const assistant = new AssistantConsole(page);
+  let flowId = '';
+  let gateId = '';
+
+  await test.step('Дано: создан проект и flow ai-gate-smoke', async () => {
+    await world.withProject();
+    await world.importFlow('ai-gate-smoke');
+    flowId = (world.flowCanonicalName ?? '').split('@')[0];
+  });
+
+  await test.step('Когда открыт редактор flow — оверлей ассистента открывается, окно/input/send видны', async () => {
+    await page.goto(`/#/flows/${flowId}`);
+    await assistant.open();
+    await expect(page.getByTestId(TESTIDS.assistant.window)).toBeVisible();
+    await expect(page.getByTestId(TESTIDS.assistant.input)).toBeVisible();
+    await expect(page.getByTestId(TESTIDS.assistant.send)).toBeVisible();
+    await assistant.close();
+  });
+
+  await test.step('И когда ран дошёл до approval-гейта, оператор спросил ассистента — ответ непустой', async () => {
+    await world.launchRun();
+    await world.waitForGate('human_approval', 60000);
+    gateId = await world.currentGateId();
+    await new RunConsolePage(page).open(world.runId!);
+    await assistant.open();
+    await expect(page.getByTestId(TESTIDS.assistant.sessionSelect)).toBeVisible({ timeout: 15000 });
+    const reply = await assistant.ask('Что было изменено в этом ране?');
+    expect(reply.trim().length, 'ответ ассистента непустой').toBeGreaterThan(0);
+  });
+
+  await test.step('Тогда ход персистирован в чате гейта: есть user-вопрос и agent-ответ', async () => {
+    const res = await request.get(`/api/gates/${gateId}/chat`, { headers: world.authHeaders() });
+    const body = (await res.json()) as { data?: { role: string; content: string }[] };
+    const messages = body.data ?? [];
+    expect(messages.filter((m) => m.role === 'user' && m.content.trim().length > 0).length).toBeGreaterThan(0);
+    expect(messages.filter((m) => m.role === 'agent' && m.content.trim().length > 0).length).toBeGreaterThan(0);
+  });
+});

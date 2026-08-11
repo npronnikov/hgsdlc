@@ -1,4 +1,5 @@
 import { Select, Spin, theme } from 'antd';
+import { TESTIDS } from '@shared/index';
 import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
 import { normalizeModelOptions, normalizeSessionOptions } from '@domains/runtime/gate';
 import type { AssistantMode } from '../hooks/useAssistantMode';
@@ -44,6 +45,7 @@ export function AssistantToolbar({
         {isGate && (
           <Select
             showSearch
+            data-testid={TESTIDS.assistant.sessionSelect}
             value={session || undefined}
             onChange={(value) => onSessionChange(value || '')}
             placeholder="Session"
@@ -57,6 +59,7 @@ export function AssistantToolbar({
         <Select
           allowClear
           showSearch
+          data-testid={TESTIDS.assistant.modelSelect}
           value={model || undefined}
           onChange={(value) => onModelChange(value || '')}
           placeholder="Default model"

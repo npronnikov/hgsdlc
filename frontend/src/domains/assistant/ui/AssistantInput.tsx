@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, Input, theme } from 'antd';
 import { SendOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { TESTIDS } from '@shared/index';
 
 interface Props {
   onSend: (text: string) => void;
@@ -32,6 +33,7 @@ export function AssistantInput({ onSend, disabled }: Props): JSX.Element {
       }}
     >
       <Input.TextArea
+        data-testid={TESTIDS.assistant.input}
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder={t('assistant.placeholder')}
@@ -47,6 +49,7 @@ export function AssistantInput({ onSend, disabled }: Props): JSX.Element {
       />
       <Button
         type="primary"
+        data-testid={TESTIDS.assistant.send}
         icon={<SendOutlined />}
         onClick={submit}
         disabled={disabled || !value.trim()}

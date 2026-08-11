@@ -7406,65 +7406,6 @@ body {
   padding-bottom: 12px;
 }
 
-.gate-chat-message-markdown {
-  line-height: 1.45;
-}
-
-.gate-chat-message-markdown > :first-child {
-  margin-top: 0;
-}
-
-.gate-chat-message-markdown > :last-child {
-  margin-bottom: 0;
-}
-
-.gate-chat-message-markdown p,
-.gate-chat-message-markdown ul,
-.gate-chat-message-markdown ol,
-.gate-chat-message-markdown pre,
-.gate-chat-message-markdown table {
-  margin: 0 0 8px;
-}
-
-.gate-chat-message-markdown ul,
-.gate-chat-message-markdown ol {
-  padding-left: 18px;
-}
-
-.gate-chat-message-markdown code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text) 8%, transparent);
-  font-size: 12px;
-}
-
-.gate-chat-message-markdown pre {
-  max-width: 100%;
-  overflow-x: auto;
-  padding: 8px;
-  border-radius: 6px;
-  background: var(--surface);
-}
-
-.gate-chat-message-markdown pre code {
-  padding: 0;
-  background: transparent;
-}
-
-.gate-chat-message-markdown table {
-  width: max-content;
-  max-width: 100%;
-  border-collapse: collapse;
-  overflow-x: auto;
-  display: block;
-}
-
-.gate-chat-message-markdown th,
-.gate-chat-message-markdown td {
-  padding: 4px 6px;
-  border: 1px solid var(--border);
-}
-
 .human-gate-drawer-hero {
   display: grid;
   gap: 8px;

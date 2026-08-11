@@ -98,7 +98,6 @@ public class AssistantController {
 
     /** Heartbeat interval: bounds worst-case disconnect detection to ~1s. */
     private static final long HEARTBEAT_INTERVAL_MILLIS = 750L;
-    private static final String CODING_AGENT = "claude";
 
     @PreDestroy
     void shutdownHeartbeat() {
@@ -170,7 +169,7 @@ public class AssistantController {
         String composed = chatService.buildPromptWithHistory(id, user, context, includeHistory, dedup);
         String reply;
         try {
-            reply = assistantAcpAdapter.ask(sessionKey, CODING_AGENT, composed);
+            reply = assistantAcpAdapter.ask(sessionKey, composed);
         } catch (RuntimeException ex) {
             // Persist the user's question + error note so the turn isn't lost, then rethrow
             // (GlobalExceptionHandler maps AcpRuntimeException -> 503).
@@ -285,7 +284,7 @@ public class AssistantController {
             heartbeatRef.set(heartbeat);
 
             try {
-                String stopReason = assistantAcpAdapter.askStreaming(sessionKey, CODING_AGENT, composed, listener);
+                String stopReason = assistantAcpAdapter.askStreaming(sessionKey, composed, listener);
                 // success: persist user + full agent text exactly once
                 if (persisted.compareAndSet(false, true)) {
                     persistTurnQuiet(id, message, collected.toString(), null);

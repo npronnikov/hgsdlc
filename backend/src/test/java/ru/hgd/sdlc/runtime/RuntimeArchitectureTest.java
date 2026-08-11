@@ -40,6 +40,9 @@ class RuntimeArchitectureTest {
                 if (packageName.startsWith("ru.hgd.sdlc.domain.execution")) {
                     return true;
                 }
+                if (packageName.startsWith("ru.hgd.sdlc.domain.assistant")) {
+                    return true;
+                }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution")
                         && ("ExecutionCommandUseCase".equals(simpleName)
                         || "ExecutionQueryUseCase".equals(simpleName))) {

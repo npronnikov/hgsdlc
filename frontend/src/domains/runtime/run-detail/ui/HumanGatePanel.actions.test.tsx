@@ -88,7 +88,6 @@ interface MockState {
   calls: Array<[string, unknown]>;
   approve?: { expected_gate_version: number; comment: string; reviewed_artifact_version_ids: string[] };
   rework?: { keep_changes: boolean; session_policy: string; instruction: string; comment: string };
-  ask?: { question: string };
   takeoverStart?: { expected_gate_version: number; comment: string | null; takeover_mode: string };
   takeoverContinueCalls?: Array<{ expected_gate_version: number; comment: string | null; expected_remote_head_sha: string | null; allow_unchanged_takeover: boolean }>;
 }
@@ -114,7 +113,6 @@ function mockGateApi(options: MockOptions = {}): MockState {
     if (path === '/runs/run-1') return { ...run, current_gate: gate };
     if (path === '/gates/gate-1/changes') return changes;
     if (path.startsWith('/gates/gate-1/diff')) return { original_content: 'x', modified_content: 'y', patch: 'p' };
-    if (path === '/gates/gate-1/chat' && !opts) return [];
     if (path === '/gates/gate-1/approve' && opts?.method === 'POST') {
       state.approve = JSON.parse(opts.body as string);
       return {};
@@ -122,10 +120,6 @@ function mockGateApi(options: MockOptions = {}): MockState {
     if (path === '/gates/gate-1/request-rework' && opts?.method === 'POST') {
       state.rework = JSON.parse(opts.body as string);
       return {};
-    }
-    if (path === '/gates/gate-1/ask' && opts?.method === 'POST') {
-      state.ask = JSON.parse(opts.body as string);
-      return { answer: 'Because tests require it.' };
     }
     if (path === '/gates/gate-1/takeover/start' && opts?.method === 'POST') {
       const body = JSON.parse(opts.body as string) as NonNullable<MockState['takeoverStart']>;
@@ -180,30 +174,6 @@ describe('HumanGatePanel — approve (characterization)', () => {
       reviewed_artifact_version_ids: [],
     });
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
-  });
-});
-
-describe('HumanGatePanel — ask agent / chat (characterization)', () => {
-  beforeEach(() => {
-    authState.user = { roles: ['TEAM_MEMBER', 'PRODUCT_OWNER'] };
-    vi.mocked(apiRequest).mockReset();
-  });
-  afterEach(() => { vi.clearAllMocks(); });
-
-  it('Ask Agent -> вопрос -> Send шлёт POST /gates/gate-1/ask и добавляет ответ агента в историю', async () => {
-    const state = mockGateApi();
-    render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
-    await screen.findByText('src/a.js');
-
-    fireEvent.click(screen.getByRole('button', { name: /Ask Agent/i }));
-    const input = await screen.findByPlaceholderText(/Ask about the changes/i);
-    fireEvent.change(input, { target: { value: 'why did this change?' } });
-    fireEvent.click(screen.getByRole('button', { name: /send/i }));
-
-    await waitFor(() => expect(state.ask).toEqual({ question: 'why did this change?' }));
-    expect(await screen.findByText('Because tests require it.')).toBeInTheDocument();
-    // Вопрос пользователя тоже остаётся в истории.
-    expect(screen.getByText('why did this change?')).toBeInTheDocument();
   });
 });
 

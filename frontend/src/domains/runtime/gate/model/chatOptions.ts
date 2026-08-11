@@ -1,7 +1,6 @@
 /**
- * Pure normalizers for the gate chat model/session selectors. Extracted from
- * GateChat so the global assistant toolbar shares ONE implementation and the
- * option labels/titles cannot drift between the two surfaces. No React/network.
+ * Pure normalizers for the gate chat model/session selectors, consumed by the
+ * global assistant toolbar (gate mode). No React/network.
  */
 import type { ChatModelOption, ChatSessionOption } from './types';
 

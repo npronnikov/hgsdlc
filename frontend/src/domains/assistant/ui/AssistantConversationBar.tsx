@@ -1,6 +1,7 @@
 import { Button, Select, theme } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { TESTIDS } from '@shared/index';
 import type { ConversationSummary } from '../model';
 
 interface Props {
@@ -44,6 +45,7 @@ export function AssistantConversationBar({
       <div style={{ display: 'flex', gap: 8 }}>
         <Select
           showSearch
+          data-testid={TESTIDS.assistant.convoSelect}
           value={activeId ?? undefined}
           onChange={(value) => onSelect(String(value))}
           placeholder={t('assistant.select_conversation')}
@@ -56,6 +58,7 @@ export function AssistantConversationBar({
           style={{ flex: 1, minWidth: 0 }}
         />
         <Button
+          data-testid={TESTIDS.assistant.newChat}
           icon={<PlusOutlined />}
           onClick={onNew}
           disabled={disabled}

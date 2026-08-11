@@ -24,8 +24,8 @@ import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
+import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.GateChatMessageEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.util.List;
@@ -107,7 +107,7 @@ public class RuntimeCommandService implements
         gateAskService.streamAsk(gateId, question, selectedDiff, model, sessionId, eventConsumer);
     }
 
-    public List<GateChatMessageEntity> getGateChatHistory(UUID gateId) {
+    public List<AssistantChatMessageEntity> getGateChatHistory(UUID gateId) {
         return gateAskService.getChatHistory(gateId);
     }
 

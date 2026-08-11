@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
+import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
@@ -52,6 +53,7 @@ class AssistantPromptBuilderTest {
     private RuntimeQueryService runtimeQueryService;
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ObjectMapper objectMapper;
+    private PageSkillResolver pageSkillResolver;
     private AssistantPromptBuilder builder;
 
     @BeforeEach
@@ -60,8 +62,11 @@ class AssistantPromptBuilderTest {
         runtimeQueryService = mock(RuntimeQueryService.class);
         nodeExecutionRepository = mock(ExecutionNodeExecutionRepository.class);
         objectMapper = new ObjectMapper();
+        pageSkillResolver = mock(PageSkillResolver.class);
+        // No global guidance by default -> existing prompt-shape assertions stay valid.
+        when(pageSkillResolver.globalGuidance()).thenReturn(Optional.empty());
         builder = new AssistantPromptBuilder(authorizationService, runtimeQueryService,
-                nodeExecutionRepository, objectMapper);
+                nodeExecutionRepository, objectMapper, pageSkillResolver);
     }
 
     // -------------------- THE IDOR INVARIANT --------------------
@@ -354,6 +359,41 @@ class AssistantPromptBuilderTest {
         assertEquals(1, count3, "only the changed RUN block re-emits: " + composed3);
         assertTrue(composed3.contains("WAITING_GATE"), "re-emitted RUN carries new status: " + composed3);
         assertWellFormedFences(composed3);
+    }
+
+    // -------------------- global skill guidance injection + dedup --------------------
+
+    @Test
+    void pageSkillGuidanceIsInjectedOutsideFenceAndDedupedPerSession() {
+        when(pageSkillResolver.globalGuidance()).thenReturn(Optional.of("PAGE-SKILL-MARKER"));
+        User user = user();
+        // No RUN/PROJECT entity ids -> no <page_data> blocks, so the only injected
+        // block is the skill guidance: isolates the GUIDANCE section + its dedup.
+        ChatContext context = new ChatContext(
+                "help",
+                new ChatContext.UiContext(AssistantScreen.RUN_CONSOLE, "/runs", "view", null, null),
+                List.of(),
+                List.of());
+
+        // First build on a warm session: guidance emitted and recorded.
+        SimpleDedup dedup = new SimpleDedup();
+        String composed1 = builder.build(List.of(), context, user, dedup);
+        assertTrue(composed1.contains("## ASSISTANT GUIDANCE FOR THIS PAGE"), composed1);
+        assertTrue(composed1.contains("PAGE-SKILL-MARKER"), composed1);
+        // Guidance is OUTSIDE the page_data fence: it must not add a data block.
+        assertEquals(0, countOccurrences(composed1, "<page_data"), composed1);
+
+        // Second build, SAME dedup view -> skill body hash already seen -> SKIPPED.
+        String composed2 = builder.build(List.of(), context, user, dedup);
+        assertFalse(composed2.contains("PAGE-SKILL-MARKER"),
+                "warm session must skip unchanged skill guidance: " + composed2);
+        assertFalse(composed2.contains("## ASSISTANT GUIDANCE FOR THIS PAGE"), composed2);
+
+        // Null dedup (cold / no-dedup path) -> always re-emitted.
+        String composed3 = builder.build(List.of(), context, user);
+        assertTrue(composed3.contains("PAGE-SKILL-MARKER"),
+                "null dedup must always emit the skill: " + composed3);
+        assertTrue(composed3.contains("## ASSISTANT GUIDANCE FOR THIS PAGE"), composed3);
     }
 
     /** Minimal in-memory {@link ContextDedup} (HashSet-backed) for builder tests. */

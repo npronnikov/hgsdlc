@@ -105,14 +105,6 @@ export interface GateRun {
   [k: string]: unknown;
 }
 
-/** Одна запись истории чата. */
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'agent' | string;
-  content: string;
-  [k: string]: unknown;
-}
-
 /** Опция списка моделей (chat/models). */
 export interface ChatModelOption {
   model_id?: string;

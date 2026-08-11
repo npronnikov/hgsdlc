@@ -1,0 +1,91 @@
+id: e2e-ai-gate-smoke2
+version: "0.1"
+canonical_name: e2e-ai-gate-smoke2@0.1
+title: E2E AI→gate smoke (real agent upstream session for gate-ask)
+description: >
+  Флоу с реальной AI-нодой ДО гейта, чтобы у gate-ask была upstream ACP-сессия
+  кодинг-агента. command-seed сеет ревьюабельный файл, ai-refine дорабатывает его
+  кодинг-агентом (создаёт ACP-сессию на NodeExecution), затем human_approval-гейт
+  ревьюит работу. Rework на гейте → ai-rework (вторая AI-нода, новый session) →
+  обратно на гейт (цикл, поэтому max_loop_count). Happy-path: approve → terminal.
+start_node_id: command-seed
+failure_node_id: terminal-done
+fail_on_missing_declared_output: false
+fail_on_missing_expected_mutation: false
+
+nodes:
+  # 1) Сеем ревьюабельный файл для AI-ноды и гейта.
+  - id: command-seed
+    title: Засеять файл для доработки агентом
+    type: command
+    routing_type: static
+    execution_context: []
+    instruction: |
+      set -e
+      mkdir -p src/work
+      cat > src/work/notes.md <<'EOF'
+      # Work notes
+      Draft for the coding agent to refine.
+      EOF
+      printf 'STEP_SUMMARY:\n```json\n'
+      cat <<'EOF'
+      {
+        "step_id": "command-seed",
+        "attempt": 1,
+        "status": "done",
+        "route": "on_success",
+        "exit_code": 0,
+        "actions": ["Seeded src/work/notes.md"]
+      }
+      EOF
+      printf '\n```\n'
+    produced_artifacts:
+      - { scope: run, path: src/work/notes.md, required: true }
+    expected_mutations: []
+    on_success:
+      transition: ai-refine
+
+  # 2) Реальная AI-нода: агент правит файл и создаёт ACP-сессию (agentSessionId).
+  #    Также цель on_rework гейта: requestRework требует, чтобы целевая нода уже
+  #    выполнялась (pre_attempt_sha), поэтому rework возвращается сюда (цикл).
+  - id: ai-refine
+    title: Доработать notes.md кодинг-агентом (создаёт ACP-сессию)
+    type: ai
+    routing_type: static
+    execution_context:
+      - { type: artifact_ref, required: true, scope: run, transfer_mode: by_ref,
+          node_id: command-seed, path: src/work/notes.md, modifiable: true }
+    instruction: |
+      <#assign rw = step["approval-review"]!{} />
+      <#if rw.rework_instruction?has_content>
+      Примени правку рецензента к файлу src/work/notes.md. Инструкция: ${rw.rework_instruction}
+      <#else>
+      Открой файл src/work/notes.md и допиши в конец отдельной строкой: Refined by agent.
+      </#if>
+      Сохрани файл и заверши работу.
+    produced_artifacts: []
+    expected_mutations: []
+    on_success:
+      transition: approval-review
+
+  # 3) human_approval-гейт: ревью работы агента (есть upstream ACP-сессия для ask).
+  - id: approval-review
+    title: Ревью работы агента
+    type: human_approval
+    execution_context:
+      - { type: artifact_ref, required: true, scope: run, transfer_mode: by_ref,
+          node_id: command-seed, path: src/work/notes.md }
+    review_artifacts: []
+    allowed_actions: [approve, rework]
+    on_approve:
+      transition: terminal-done
+    on_rework:
+      transition: ai-refine
+
+  # 4) Терминал.
+  - id: terminal-done
+    title: Завершение
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

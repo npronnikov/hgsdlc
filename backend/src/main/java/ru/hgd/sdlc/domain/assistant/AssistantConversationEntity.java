@@ -25,6 +25,16 @@ public class AssistantConversationEntity {
     @Column(name = "owner_user_id", nullable = false, updatable = false)
     private UUID ownerUserId;
 
+    /**
+     * When non-null, this conversation is the chat thread for a specific gate
+     * (1:1). Gate-driven Q&A persists here as assistant messages; access is
+     * gated by gate-RBAC ({@code requireGateRespond}), not the owner check.
+     * Plain scalar UUID — house style per {@code AuditEventEntity.gateId} (no
+     * FK, so the conversation outlives the gate).
+     */
+    @Column(name = "gate_id")
+    private UUID gateId;
+
     @Column(length = 120)
     private String title;
 
