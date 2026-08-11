@@ -8,6 +8,7 @@
  *   - TESTIDS.admin.teamSelect        → Select "Team"
  */
 
+import { useEffect, useMemo } from 'react';
 import { Form, Input, Modal, Select, Switch } from 'antd';
 import { UserOutlined } from '@ant-design/icons';
 import { TESTIDS } from '@shared/index';
@@ -45,24 +46,45 @@ export function UserFormSection({
 }: UserFormSectionProps): JSX.Element {
   const [form] = Form.useForm<UserFormValues>();
 
-  // Когда модалка открывается, мы должны заполнить форму нужными значениями.
-  // Parent прокидывает editingUser; мы синхронизируем form значениями при открытии.
-  // Чтобы избежать race condition, используем destroyOnHidden и initialValues.
-  const initialValues: Partial<UserFormValues> | undefined = editingUser
-    ? {
-        display_name: editingUser.display_name || undefined,
-        account_type: editingUser.global_role ? 'global' : 'team',
-        global_role: editingUser.global_role || undefined,
-        team_role: editingUser.team_role || undefined,
-        team_id: editingUser.team_id || undefined,
-        enabled: editingUser.enabled,
-      }
-    : {
-        // Создание: pre-fill из текущего workspace-контекста (порт Users.jsx:336-347).
-        account_type: defaultAccountType,
-        team_id: defaultTeamId,
-        enabled: true,
-      };
+  // Parent прокидывает editingUser; при каждом открытии синхронизируем form-store,
+  // потому что экземпляр Form.useForm переживает destroyOnHidden у Modal.
+  const initialValues: Partial<UserFormValues> = useMemo(
+    () =>
+      editingUser
+        ? {
+            display_name: editingUser.display_name || undefined,
+            account_type: editingUser.global_role ? 'global' : 'team',
+            global_role: editingUser.global_role || undefined,
+            team_role: editingUser.team_role || undefined,
+            team_id: editingUser.team_id || undefined,
+            enabled: editingUser.enabled,
+          }
+        : {
+            // Создание: pre-fill из текущего workspace-контекста (порт Users.jsx:336-347).
+            account_type: defaultAccountType,
+            team_id: defaultTeamId,
+            enabled: true,
+          },
+    [defaultAccountType, defaultTeamId, editingUser],
+  );
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    form.setFieldsValue({
+      username: undefined,
+      password: undefined,
+      display_name: undefined,
+      account_type: undefined,
+      global_role: undefined,
+      team_role: undefined,
+      team_id: undefined,
+      enabled: undefined,
+      ...initialValues,
+    });
+  }, [form, initialValues, open]);
 
   return (
     <Modal
