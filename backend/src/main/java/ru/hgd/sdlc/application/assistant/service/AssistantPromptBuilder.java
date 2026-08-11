@@ -10,16 +10,22 @@ import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.AuditQueryResult;
+import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.project.Project;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -55,12 +61,18 @@ public class AssistantPromptBuilder {
     private static final int NODE_LOG_MAX_BYTES = 16 * 1024;
     /** How many recent audit events to inline (user-facing contract: "10 latest"). */
     private static final int AUDIT_LIMIT = 10;
+    /** Raised audit window on the runtime-audit screen (denser table view). */
+    private static final int AUDIT_RUNTIME_LIMIT = 50;
     /** Per-event cap on an audit payload's redacted text (keeps the AUDIT block under the block ceiling). */
     private static final int AUDIT_PAYLOAD_MAX_CHARS = 1024;
     /** Cap on each redacted Run-Info free-text field (featureRequest / errorMessage / acpProcessCommand). */
     private static final int RUN_TEXT_FIELD_MAX_CHARS = 1000;
     private static final int PER_BLOCK_CEILING = 24 * 1024;
     private static final int TOTAL_PAGE_DATA_BUDGET = 48 * 1024;
+    private static final int NODE_EXEC_LIST_CAP = 50;
+    private static final int ARTIFACT_LIST_CAP = 20;
+    private static final int RUN_REPO_CAP = 10;
+    private static final int GATE_CHANGE_CAP = 50;
 
     private static final String PAGE_DATA_CLOSE = "</page_data>";
     // Note: deliberately avoids a literal "<page_data>" token in the prose so it
@@ -76,19 +88,22 @@ public class AssistantPromptBuilder {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ObjectMapper objectMapper;
     private final PageSkillResolver pageSkillResolver;
+    private final AssistantPageContextService pageContextService;
 
     public AssistantPromptBuilder(
             AuthorizationService authorizationService,
             RuntimeQueryService runtimeQueryService,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ObjectMapper objectMapper,
-            PageSkillResolver pageSkillResolver
+            PageSkillResolver pageSkillResolver,
+            AssistantPageContextService pageContextService
     ) {
         this.authorizationService = authorizationService;
         this.runtimeQueryService = runtimeQueryService;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.objectMapper = objectMapper;
         this.pageSkillResolver = pageSkillResolver;
+        this.pageContextService = pageContextService;
     }
 
     public String build(List<AssistantChatMessageEntity> history, ChatContext context, User user) {
@@ -117,10 +132,12 @@ public class AssistantPromptBuilder {
         Budget budget = new Budget(TOTAL_PAGE_DATA_BUDGET);
         Map<UUID, GateInstanceEntity> gateByRun = new LinkedHashMap<>();
         Set<UUID> emittedProjectIds = new LinkedHashSet<>();
+        AssistantScreen screen = (context != null && context.ui() != null && context.ui().screen() != null)
+                ? context.ui().screen() : AssistantScreen.UNKNOWN;
 
         // STEP 2: fetch (already-authorized) + STEP 3 redact + STEP 4 fence + STEP 5 cap.
         for (RunEntity run : authorized.runsById.values()) {
-            appendRunBlock(blocks, run, user, budget, gateByRun, authorized, emittedProjectIds, dedup);
+            appendRunBlock(blocks, run, user, screen, budget, gateByRun, authorized, emittedProjectIds, dedup);
         }
         // Standalone / explicit PROJECT blocks (dedup against run-derived ones).
         for (Project project : authorized.projectsById.values()) {
@@ -128,6 +145,16 @@ public class AssistantPromptBuilder {
                 continue;
             }
             appendBlock(blocks, "PROJECT", String.valueOf(project.getId()), projectJson(project), budget, dedup);
+        }
+        // Screen-keyed page blocks (catalog lists/editors, dashboards, queues, admin).
+        // Every body is fenced + capped + deduped through the same appendBlock path.
+        if (screen != AssistantScreen.UNKNOWN) {
+            for (AssistantPageContextService.ContextBlock block : pageContextService.resolve(screen, context, user)) {
+                appendBlock(blocks, block.source(), block.id(), block.body(), budget, dedup);
+                if (budget.exhausted()) {
+                    break;
+                }
+            }
         }
 
         return assemble(history, context, authorized, gateByRun, blocks, dedup);
@@ -194,6 +221,7 @@ public class AssistantPromptBuilder {
             StringBuilder blocks,
             RunEntity run,
             User user,
+            AssistantScreen screen,
             Budget budget,
             Map<UUID, GateInstanceEntity> gateByRun,
             Authorized authorized,
@@ -235,15 +263,82 @@ public class AssistantPromptBuilder {
             return;
         }
 
-        // recent audit events (exclude payloadJson).
+        // recent audit events (screen-aware lens; payloads redacted).
         try {
-            AuditQueryResult audit = runtimeQueryService.findAuditEvents(runId, null, null, null, null, AUDIT_LIMIT);
-            appendBlock(blocks, "AUDIT", String.valueOf(runId), auditJson(audit), budget, dedup);
+            int auditLimit = screen == AssistantScreen.AUDIT_RUNTIME ? AUDIT_RUNTIME_LIMIT : AUDIT_LIMIT;
+            String auditActorType = screen == AssistantScreen.AUDIT_AGENT ? "AGENT" : null;
+            AuditQueryResult audit = runtimeQueryService.findAuditEvents(runId, null, null, auditActorType, null, auditLimit);
+            long auditTotal = countAuditSafe(runId);
+            appendBlock(blocks, "AUDIT", String.valueOf(runId), auditJson(audit, auditTotal), budget, dedup);
         } catch (RuntimeException ex) {
             log.debug("assistant context: findAuditEvents failed for run {}: {}", runId, ex.toString());
         }
         if (budget.exhausted()) {
             return;
+        }
+
+        // node-execution timeline (which node failed / routing / attempts).
+        try {
+            List<NodeExecutionEntity> execs = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+            if (execs != null && !execs.isEmpty()) {
+                appendBlock(blocks, "NODE_EXECUTIONS", String.valueOf(runId),
+                        nodeExecutionsJson(execs), budget, dedup);
+            }
+        } catch (RuntimeException ex) {
+            log.debug("assistant context: node-execution list failed for run {}: {}", runId, ex.toString());
+        }
+        if (budget.exhausted()) {
+            return;
+        }
+
+        // produced artifacts (metadata only — paths omitted, no content bodies).
+        try {
+            List<ArtifactVersionEntity> artifacts = runtimeQueryService.findArtifacts(runId);
+            if (artifacts != null && !artifacts.isEmpty()) {
+                appendBlock(blocks, "ARTIFACTS_LIST", String.valueOf(runId),
+                        artifactsJson(artifacts), budget, dedup);
+            }
+        } catch (RuntimeException ex) {
+            log.debug("assistant context: artifacts list failed for run {}: {}", runId, ex.toString());
+        }
+        if (budget.exhausted()) {
+            return;
+        }
+
+        // per-repo publish/pr status (the only source of commit sha / pr url / pr number).
+        try {
+            List<RunRepositoryEntity> repos = runtimeQueryService.findRunRepositories(runId);
+            if (repos != null && !repos.isEmpty()) {
+                appendBlock(blocks, "RUN_REPOSITORIES", String.valueOf(runId),
+                        runRepositoriesJson(repos), budget, dedup);
+            }
+        } catch (RuntimeException ex) {
+            log.debug("assistant context: run repositories failed for run {}: {}", runId, ex.toString());
+        }
+        if (budget.exhausted()) {
+            return;
+        }
+
+        // gate review surface: the ask instructions + (HUMAN_GATE only) the change manifest under review.
+        GateInstanceEntity gate = gateByRun.get(runId);
+        if (gate != null) {
+            try {
+                String ask = extractGateAsk(gate.getPayloadJson());
+                if (ask != null && !ask.isBlank()) {
+                    appendBlock(blocks, "GATE_ASK", String.valueOf(gate.getId()),
+                            gateAskJson(ask), budget, dedup);
+                }
+            } catch (RuntimeException ex) {
+                log.debug("assistant context: gate ask failed for run {}: {}", runId, ex.toString());
+            }
+            if (!budget.exhausted() && screen == AssistantScreen.HUMAN_GATE) {
+                try {
+                    appendBlock(blocks, "GATE_CHANGES", String.valueOf(gate.getId()),
+                            gateChangesJson(runtimeQueryService.findGateChanges(gate.getId(), user)), budget, dedup);
+                } catch (RuntimeException ex) {
+                    log.debug("assistant context: gate changes failed for run {}: {}", runId, ex.toString());
+                }
+            }
         }
 
         // current node log: only if a clean (runId, currentNodeId) lookup resolves.
@@ -341,7 +436,7 @@ public class AssistantPromptBuilder {
      * nodeExecutionId / gateId are included so the assistant can correlate events
      * with the graph and the current gate.
      */
-    private String auditJson(AuditQueryResult audit) {
+    private String auditJson(AuditQueryResult audit, long auditTotal) {
         List<Map<String, Object>> events = new ArrayList<>();
         if (audit != null && audit.events() != null) {
             for (AuditEventEntity e : audit.events()) {
@@ -361,7 +456,182 @@ public class AssistantPromptBuilder {
             }
         }
         Map<String, Object> root = new LinkedHashMap<>();
+        if (auditTotal >= 0) {
+            root.put("total", auditTotal);
+        }
         root.put("events", events);
+        return toJson(root);
+    }
+
+    private long countAuditSafe(UUID runId) {
+        try {
+            return runtimeQueryService.countAuditEvents(runId);
+        } catch (RuntimeException ex) {
+            return -1L;
+        }
+    }
+
+    private String nodeExecutionsJson(List<NodeExecutionEntity> executions) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        int n = 0;
+        if (executions != null) {
+            for (NodeExecutionEntity e : executions) {
+                if (e == null || n >= NODE_EXEC_LIST_CAP) {
+                    n++;
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("nodeId", e.getNodeId());
+                m.put("nodeKind", e.getNodeKind());
+                m.put("attemptNo", e.getAttemptNo());
+                m.put("status", e.getStatus() == null ? null : e.getStatus().name());
+                m.put("startedAt", e.getStartedAt() == null ? null : e.getStartedAt().toString());
+                m.put("finishedAt", e.getFinishedAt() == null ? null : e.getFinishedAt().toString());
+                m.put("durationMs", durationMs(e));
+                m.put("errorCode", e.getErrorCode());
+                items.add(m);
+                n++;
+            }
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("count", items.size());
+        root.put("truncated", n > NODE_EXEC_LIST_CAP);
+        root.put("nodes", items);
+        return toJson(root);
+    }
+
+    private static long durationMs(NodeExecutionEntity e) {
+        if (e == null || e.getStartedAt() == null || e.getFinishedAt() == null) {
+            return -1L;
+        }
+        return Duration.between(e.getStartedAt(), e.getFinishedAt()).toMillis();
+    }
+
+    private String artifactsJson(List<ArtifactVersionEntity> artifacts) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        int n = 0;
+        if (artifacts != null) {
+            for (ArtifactVersionEntity a : artifacts) {
+                if (a == null || n >= ARTIFACT_LIST_CAP) {
+                    n++;
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("artifactKey", a.getArtifactKey());
+                m.put("nodeId", a.getNodeId());
+                m.put("scope", a.getScope() == null ? null : a.getScope().name());
+                m.put("kind", a.getKind() == null ? null : a.getKind().name());
+                m.put("sizeBytes", a.getSizeBytes());
+                m.put("versionNo", a.getVersionNo());
+                m.put("createdAt", a.getCreatedAt() == null ? null : a.getCreatedAt().toString());
+                items.add(m);
+                n++;
+            }
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("count", items.size());
+        root.put("truncated", n > ARTIFACT_LIST_CAP);
+        root.put("artifacts", items);
+        return toJson(root);
+    }
+
+    private String runRepositoriesJson(List<RunRepositoryEntity> repos) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        int n = 0;
+        if (repos != null) {
+            for (RunRepositoryEntity r : repos) {
+                if (r == null || n >= RUN_REPO_CAP) {
+                    n++;
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("alias", r.getAlias());
+                m.put("targetBranch", r.getTargetBranch());
+                m.put("workBranch", r.getWorkBranch());
+                m.put("publishStatus", r.getPublishStatus() == null ? null : r.getPublishStatus().name());
+                m.put("pushStatus", r.getPushStatus() == null ? null : r.getPushStatus().name());
+                m.put("prStatus", r.getPrStatus() == null ? null : r.getPrStatus().name());
+                m.put("publishCommitSha", r.getPublishCommitSha());
+                m.put("prUrl", r.getPrUrl());
+                m.put("prNumber", r.getPrNumber());
+                items.add(m);
+                n++;
+            }
+        }
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("count", items.size());
+        root.put("repositories", items);
+        return toJson(root);
+    }
+
+    private String extractGateAsk(String payloadJson) {
+        if (payloadJson == null || payloadJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(payloadJson);
+            JsonNode instr = node.get("user_instructions");
+            if (instr != null && instr.isTextual()) {
+                return instr.asText();
+            }
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+        return null;
+    }
+
+    private String gateAskJson(String ask) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("userInstructions", redactedTextField(ask));
+        return toJson(m);
+    }
+
+    private String gateChangesJson(GateChangesResult changes) {
+        Map<String, Object> root = new LinkedHashMap<>();
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("filesChanged", changes.filesChanged());
+        summary.put("addedLines", changes.addedLines());
+        summary.put("removedLines", changes.removedLines());
+        summary.put("statusLabel", changes.statusLabel());
+        root.put("gitSummary", summary);
+        List<Map<String, Object>> gitChanges = new ArrayList<>();
+        int gn = 0;
+        if (changes.gitChanges() != null) {
+            for (GitChangeEntry g : changes.gitChanges()) {
+                if (g == null || gn >= GATE_CHANGE_CAP) {
+                    gn++;
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("repoAlias", g.repoAlias());
+                m.put("path", g.path());
+                m.put("status", g.status());
+                m.put("added", g.added());
+                m.put("removed", g.removed());
+                m.put("binary", g.binary());
+                m.put("produced", g.produced());
+                gitChanges.add(m);
+                gn++;
+            }
+        }
+        root.put("gitChanges", gitChanges);
+        List<Map<String, Object>> runScope = new ArrayList<>();
+        int rn = 0;
+        if (changes.runScopeChanges() != null) {
+            for (RunScopeChangeEntry r : changes.runScopeChanges()) {
+                if (r == null || rn >= GATE_CHANGE_CAP) {
+                    rn++;
+                    continue;
+                }
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("path", r.path());
+                m.put("status", r.status());
+                m.put("sizeBytes", r.sizeBytes());
+                runScope.add(m);
+                rn++;
+            }
+        }
+        root.put("runScopeChanges", runScope);
         return toJson(root);
     }
 

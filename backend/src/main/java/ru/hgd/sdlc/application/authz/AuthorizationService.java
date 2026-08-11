@@ -80,6 +80,17 @@ public class AuthorizationService {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can edit catalog");
     }
 
+    /**
+     * View gate for catalog entities (flow/skill/subagent) inlined into the
+     * assistant prompt. The catalog is global-read (the REST list endpoints
+     * return it to every authenticated user, with no per-team filter), so this
+     * is an authentication-only gate — it MUST still run before any per-entity
+     * fetch so an anonymous principal can never reach the use-cases.
+     */
+    public void requireCatalogView(User user) {
+        requireAuthenticated(user, "Authentication is required to view catalog");
+    }
+
     public void requireCatalogPublish(User user) {
         requirePlatformOperator(user, "Only ADMIN and FLOW_CONFIGURATOR can publish catalog");
     }

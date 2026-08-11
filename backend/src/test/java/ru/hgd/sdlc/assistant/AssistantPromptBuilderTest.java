@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.service.AssistantPageContextService;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.assistant.service.PageSkillResolver;
@@ -54,6 +55,7 @@ class AssistantPromptBuilderTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ObjectMapper objectMapper;
     private PageSkillResolver pageSkillResolver;
+    private AssistantPageContextService pageContextService;
     private AssistantPromptBuilder builder;
 
     @BeforeEach
@@ -63,10 +65,11 @@ class AssistantPromptBuilderTest {
         nodeExecutionRepository = mock(ExecutionNodeExecutionRepository.class);
         objectMapper = new ObjectMapper();
         pageSkillResolver = mock(PageSkillResolver.class);
+        pageContextService = mock(AssistantPageContextService.class);
         // No global guidance by default -> existing prompt-shape assertions stay valid.
         when(pageSkillResolver.globalGuidance()).thenReturn(Optional.empty());
         builder = new AssistantPromptBuilder(authorizationService, runtimeQueryService,
-                nodeExecutionRepository, objectMapper, pageSkillResolver);
+                nodeExecutionRepository, objectMapper, pageSkillResolver, pageContextService);
     }
 
     // -------------------- THE IDOR INVARIANT --------------------
@@ -394,6 +397,61 @@ class AssistantPromptBuilderTest {
         assertTrue(composed3.contains("PAGE-SKILL-MARKER"),
                 "null dedup must always emit the skill: " + composed3);
         assertTrue(composed3.contains("## ASSISTANT GUIDANCE FOR THIS PAGE"), composed3);
+    }
+
+    // -------------------- screen-keyed service blocks are fenced as page_data --------------------
+
+    @Test
+    void screenContextServiceBlocksAreFencedAsPageData() {
+        User user = user();
+        ChatContext context = new ChatContext(
+                "which flow should I run?",
+                new ChatContext.UiContext(AssistantScreen.RUN_LAUNCH, "/run-launch", "view", null, null),
+                List.of(),
+                List.of());
+        when(pageContextService.resolve(AssistantScreen.RUN_LAUNCH, context, user))
+                .thenReturn(List.of(new AssistantPageContextService.ContextBlock(
+                        "LAUNCH_COMPOSER", "launch", "{\"marker\":\"LAUNCH_BODY\"}")));
+
+        String composed = builder.build(List.of(), context, user);
+
+        assertTrue(composed.contains("LAUNCH_COMPOSER"), "service block source must appear: " + composed);
+        assertTrue(composed.contains("LAUNCH_BODY"), "service block body must be fenced in: " + composed);
+        assertWellFormedFences(composed);
+    }
+
+    // -------------------- run-console enrichment: node-execution timeline --------------------
+
+    @Test
+    void runConsoleInlinesNodeExecutionTimeline() {
+        UUID runId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        User user = user();
+
+        RunEntity run = RunEntity.builder()
+                .id(runId).projectId(projectId).status(RunStatus.RUNNING)
+                .currentNodeId(null).flowCanonicalName("flow-A")
+                .createdAt(Instant.now()).build();
+        Project project = Project.builder().id(projectId).name("P").status(ProjectStatus.ACTIVE).build();
+        NodeExecutionEntity exec = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).nodeId("node-2").nodeKind("command")
+                .attemptNo(1).status(NodeExecutionStatus.FAILED)
+                .startedAt(Instant.now()).finishedAt(Instant.now())
+                .errorCode("CMD_FAIL").build();
+
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(authorizationService.requireProjectView(projectId, user)).thenReturn(project);
+        when(runtimeQueryService.findCurrentGate(any())).thenReturn(Optional.empty());
+        when(runtimeQueryService.findAuditEvents(any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new AuditQueryResult(List.of(), null, false));
+        when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(exec));
+
+        String composed = builder.build(List.of(), runContext(runId), user);
+
+        assertTrue(composed.contains("NODE_EXECUTIONS"), "timeline block must emit: " + composed);
+        assertTrue(composed.contains("node-2"), composed);
+        assertTrue(composed.contains("CMD_FAIL"), composed);
+        assertWellFormedFences(composed);
     }
 
     /** Minimal in-memory {@link ContextDedup} (HashSet-backed) for builder tests. */
