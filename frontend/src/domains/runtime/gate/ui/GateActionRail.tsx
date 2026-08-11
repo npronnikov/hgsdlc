@@ -267,7 +267,7 @@ export function GateActionRail({
 
                 <Text className="muted">Instruction</Text>
                 <Input.TextArea
-                  rows={3}
+                  autoSize={{ minRows: 4, maxRows: 12 }}
                   data-testid={TESTIDS.gate.reworkInstruction}
                   value={reworkInstruction}
                   onChange={(event) => onReworkInstructionChange(event.target.value)}
