@@ -42,15 +42,58 @@ function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Ele
   const nodeData = data ?? ({} as FlowNodeData);
   const visuals = NODE_KIND_META[nodeData.nodeKind ?? ('' as FlowNodeKind)] ?? { label: '', variant: '' };
   const statusClass = nodeData.runStatus ? (RUN_STATUS_CLASS[nodeData.runStatus] ?? '') : '';
-  const isVerticalFlow = nodeData.edgeDirection === 'TB';
+  const isVerticalFlow = nodeData.edgeDirection !== 'LR';
   const targetPosition = isVerticalFlow ? Position.Top : Position.Left;
   const sourcePosition = isVerticalFlow ? Position.Bottom : Position.Right;
+  const reworkPosition = isVerticalFlow ? Position.Left : Position.Bottom;
+  const loopPosition = isVerticalFlow ? Position.Right : Position.Top;
+  const reworkTargetStyle = isVerticalFlow ? { top: '38%' } : { left: '38%' };
+  const reworkSourceStyle = isVerticalFlow ? { top: '62%' } : { left: '62%' };
+  const loopTargetStyle = isVerticalFlow ? { top: '38%' } : { left: '38%' };
+  const loopSourceStyle = isVerticalFlow ? { top: '62%' } : { left: '62%' };
+  const handleRouteTypes = nodeData.handleRouteTypes ?? {};
+  const hasCustomRoute = Object.values(handleRouteTypes).includes('custom');
+  const getHandleRouteClass = (key: keyof NonNullable<FlowNodeData['handleRouteTypes']>): string => {
+    const routeType = handleRouteTypes[key];
+    if (routeType === 'rework') {
+      return 'flow-node-handle-rework';
+    }
+    if (routeType === 'custom') {
+      return 'flow-node-handle-custom';
+    }
+    if (routeType === 'outcome') {
+      return 'flow-node-handle-outcome';
+    }
+    if (routeType) {
+      return 'flow-node-handle-main';
+    }
+    return '';
+  };
   const titleAttr = typeof nodeData.title === 'string' ? nodeData.title : undefined;
   return (
     <div
-      className={`flow-node ${visuals.variant || nodeData.variant || ''} ${statusClass} ${selected ? 'is-selected' : ''}`}
+      className={`flow-node ${visuals.variant || nodeData.variant || ''} ${hasCustomRoute ? 'flow-node-has-custom-route' : ''} ${statusClass} ${selected ? 'is-selected' : ''}`}
     >
-      <Handle type="target" position={targetPosition} />
+      <Handle
+        id="main-target"
+        type="target"
+        position={targetPosition}
+        className={getHandleRouteClass('mainTarget')}
+      />
+      <Handle
+        id="rework-target"
+        type="target"
+        position={reworkPosition}
+        className={`flow-node-side-handle flow-node-rework-target ${getHandleRouteClass('reworkTarget')}`}
+        style={reworkTargetStyle}
+      />
+      <Handle
+        id="loop-target"
+        type="target"
+        position={loopPosition}
+        className={`flow-node-side-handle flow-node-loop-target ${getHandleRouteClass('loopTarget')}`}
+        style={loopTargetStyle}
+      />
       <div className="flow-node-header">
         <div>
           <div className="flow-node-title" title={titleAttr}>{nodeData.title}</div>
@@ -69,7 +112,26 @@ function FlowNodeComponent({ data, selected }: NodeProps<FlowNodeData>): JSX.Ele
       </div>
       <div className="flow-node-id">{nodeData.id}</div>
       {nodeData.isTerminal && <span className="flow-node-stop">Stop</span>}
-      <Handle type="source" position={sourcePosition} />
+      <Handle
+        id="rework-source"
+        type="source"
+        position={reworkPosition}
+        className={`flow-node-side-handle flow-node-rework-source ${getHandleRouteClass('reworkSource')}`}
+        style={reworkSourceStyle}
+      />
+      <Handle
+        id="loop-source"
+        type="source"
+        position={loopPosition}
+        className={`flow-node-side-handle flow-node-loop-source ${getHandleRouteClass('loopSource')}`}
+        style={loopSourceStyle}
+      />
+      <Handle
+        id="main-source"
+        type="source"
+        position={sourcePosition}
+        className={getHandleRouteClass('mainSource')}
+      />
     </div>
   );
 }

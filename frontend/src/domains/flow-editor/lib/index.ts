@@ -29,6 +29,7 @@ export {
   DEFAULT_REWORK,
   DEFAULT_AI_ROUTING_TYPE,
   buildEdges,
+  annotateNodeHandleRouteTypes,
   addParallelEdgeMetadata,
   addLoopBackEdgeMetadata,
   toNodeData,

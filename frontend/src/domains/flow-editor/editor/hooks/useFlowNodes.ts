@@ -15,6 +15,7 @@ import { useNodesState, type ReactFlowInstance } from 'reactflow';
 import { message } from '@shared/index';
 
 import {
+  annotateNodeHandleRouteTypes,
   buildEdges,
   relayoutEditorNodes,
   syncHumanInputManagedOutputs,
@@ -113,11 +114,12 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
   const flowWrapperRef = useRef<HTMLDivElement>(null);
 
   const edges = useMemo(() => buildEdges(nodes), [nodes]);
+  const renderedNodes = useMemo(() => annotateNodeHandleRouteTypes(nodes, edges), [nodes, edges]);
   const nodeIdOptions = useMemo<SelectOption[]>(
     () => nodes.map((node) => ({ value: node.id, label: node.id })),
     [nodes],
   );
-  const selectedNode = nodes.find((node) => node.id === selectedNodeId);
+  const selectedNode = renderedNodes.find((node) => node.id === selectedNodeId);
   const selectedNodeKind = (selectedNode?.data?.nodeKind || selectedNode?.data?.type || '') as string;
   const showExecutionContextEditor = ['ai', 'human_approval', 'human_input'].includes(selectedNodeKind);
   const canEditNodeId = deps.flowMeta ? false : false; // placeholder; real value set in composer via deps
@@ -485,7 +487,7 @@ export function useFlowNodes(deps: UseFlowNodesDeps): UseFlowNodesResult {
   };
 
   return {
-    nodes,
+    nodes: renderedNodes,
     setNodes,
     onNodesChange,
     edges,

@@ -5,41 +5,18 @@
 
 import dagre from 'dagre';
 
-import { buildEdges, toNodeData } from './flowSerializer';
+import {
+  alignMainEdgeContinuations,
+  annotateNodeHandleRouteTypes,
+  buildEdges,
+  toNodeData,
+} from './flowSerializer';
 import type { FlowGraphNode, FlowGraphEdge, FlowSnapshot, EdgeDirection } from './types';
 
 // Must match the rendered `.flow-node` box (fixed width + clamped 2-line title) so dagre reserves
 // exactly the space a node occupies — otherwise wide nodes overlap their neighbours in LR layout.
 const NODE_WIDTH = 300;
 const NODE_HEIGHT = 104;
-
-type NodeWithPos = FlowGraphNode;
-
-function alignNodesOnAxis(nodes: NodeWithPos[], direction: EdgeDirection): NodeWithPos[] {
-  if (nodes.length === 0) {
-    return nodes;
-  }
-
-  if (direction === 'LR') {
-    const baselineY = nodes[0]!.position.y;
-    return nodes.map((node) => ({
-      ...node,
-      position: {
-        ...node.position,
-        y: baselineY,
-      },
-    }));
-  }
-
-  const baselineX = nodes[0]!.position.x;
-  return nodes.map((node) => ({
-    ...node,
-    position: {
-      ...node.position,
-      x: baselineX,
-    },
-  }));
-}
 
 function layoutWithDagre(
   nodes: FlowGraphNode[],
@@ -69,7 +46,7 @@ function layoutWithDagre(
     };
   });
 
-  return alignNodesOnAxis(laidOutNodes, direction);
+  return alignMainEdgeContinuations(laidOutNodes, edges, direction);
 }
 
 type SnapshotNode = Record<string, unknown>;
@@ -95,8 +72,10 @@ export function buildFlowLayout(
     },
   }));
 
-  const edges = buildEdges(rfNodes);
-  const laidOutNodes = rfNodes.length > 0 ? layoutWithDagre(rfNodes, edges, direction) : rfNodes;
+  const layoutEdges = buildEdges(rfNodes);
+  const laidOutNodes = rfNodes.length > 0 ? layoutWithDagre(rfNodes, layoutEdges, direction) : rfNodes;
+  const edges = buildEdges(laidOutNodes);
+  const renderedNodes = annotateNodeHandleRouteTypes(laidOutNodes, edges);
 
-  return { nodes: laidOutNodes, edges };
+  return { nodes: renderedNodes, edges };
 }

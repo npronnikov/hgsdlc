@@ -4918,6 +4918,13 @@ body {
   border-left: 4px solid var(--text-muted);
 }
 
+.flow-node.flow-node-has-custom-route {
+  border-left: 4px solid var(--text-muted);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--text-muted) 9%, transparent), transparent 42%),
+    var(--surface);
+}
+
 .flow-node-header {
   display: flex;
   align-items: flex-start;
@@ -5031,8 +5038,14 @@ body {
 
 .react-flow__edge.edge-rework path {
   stroke: var(--danger);
-  stroke-width: 2;
-  stroke-dasharray: 2 4;
+  stroke-width: 2.5;
+  stroke-dasharray: 8 5;
+}
+
+.react-flow__edge.edge-custom path {
+  stroke: var(--text-muted);
+  stroke-width: 2.25;
+  stroke-dasharray: 7 5;
 }
 
 .react-flow__edge-text {
@@ -5057,6 +5070,27 @@ body {
 
 .flow-node .react-flow__handle.react-flow__handle-right {
   right: -5px;
+}
+
+.flow-node .react-flow__handle.flow-node-side-handle {
+  width: 9px;
+  height: 9px;
+}
+
+.flow-node .react-flow__handle.flow-node-handle-main {
+  background: var(--primary);
+}
+
+.flow-node .react-flow__handle.flow-node-handle-rework {
+  background: var(--danger);
+}
+
+.flow-node .react-flow__handle.flow-node-handle-custom {
+  background: var(--text-muted);
+}
+
+.flow-node .react-flow__handle.flow-node-handle-outcome {
+  background: var(--warning);
 }
 
 .flow-canvas .react-flow__controls {
