@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
+import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -58,6 +59,7 @@ public class RunPublishService {
     private final RunBranchSyncService runBranchSyncService;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private final RunRepositoryRepository runRepositoryRepository;
+    private final WorkspaceFs workspaceFs;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
@@ -79,6 +81,7 @@ public class RunPublishService {
             RunBranchSyncService runBranchSyncService,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             RunRepositoryRepository runRepositoryRepository,
+            WorkspaceFs workspaceFs,
             ProjectPublicationTemplateService projectPublicationTemplateService,
             StepContextResolver stepContextResolver,
             ObjectMapper objectMapper,
@@ -98,6 +101,7 @@ public class RunPublishService {
         this.runBranchSyncService = runBranchSyncService;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.runRepositoryRepository = runRepositoryRepository;
+        this.workspaceFs = workspaceFs;
         this.projectPublicationTemplateService = projectPublicationTemplateService;
         this.stepContextResolver = stepContextResolver;
         this.objectMapper = objectMapper;
@@ -300,7 +304,7 @@ public class RunPublishService {
         }
         List<String> commitCommand = new ArrayList<>(List.of("git", "-C", root.toString(), "commit"));
         commitCommand.add("--allow-empty");
-        commitCommand.addAll(List.of("-m", renderPublishCommitMessage(run)));
+        commitCommand.addAll(List.of("--file", writePublishCommitMessage(run, repository)));
         runGitOrThrow(run, root, "final_commit", commitCommand, "commit");
         CommandResult sha = runGitOrThrow(
                 run,
@@ -314,6 +318,30 @@ public class RunPublishService {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
         return commitSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String writePublishCommitMessage(RunEntity run, RunRepositoryWorkspace repository) {
+        Path messagePath = resolvePublishOperationRoot(run)
+                .resolve("final-commit-message-" + safeFileToken(repository.alias()) + ".txt");
+        String message = renderPublishCommitMessage(run);
+        try {
+            workspaceFs.writeFile(messagePath, message.getBytes(StandardCharsets.UTF_8));
+            return messagePath.toString();
+        } catch (RuntimeException ex) {
+            throw new PublishException(
+                    "commit",
+                    "PUBLISH_COMMIT_MESSAGE_WRITE_FAILED",
+                    "Failed to write publish commit message: " + ex.getMessage()
+            );
+        }
+    }
+
+    private String safeFileToken(String value) {
+        String normalized = TextUtil.trimToNull(value);
+        if (normalized == null) {
+            return "repository";
+        }
+        return normalized.replaceAll("[^A-Za-z0-9._-]", "_");
     }
 
     private void pushWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {
