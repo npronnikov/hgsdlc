@@ -489,6 +489,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       </Space>
     ),
   } : null;
+  const canStopRun = ACTIVE_RUN_STATUSES.includes(run.status);
 
   const centerTabs = [
     { key: 'graph', label: 'Graph' },
@@ -553,15 +554,16 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 Retry node
               </Button>
             )}
-            <Button
-              type="default"
-              danger
-              onClick={() => void cancelRunAction()}
-              icon={<MinusCircleOutlined />}
-              disabled={['completed', 'failed', 'cancelled', 'crashed'].includes(run.status)}
-            >
-              Stop
-            </Button>
+            {canStopRun && (
+              <Button
+                type="default"
+                danger
+                onClick={() => void cancelRunAction()}
+                icon={<MinusCircleOutlined />}
+              >
+                Stop
+              </Button>
+            )}
             <Dropdown trigger={['click']} menu={viewsMenu}>
               <Button>Views <DownOutlined /></Button>
             </Dropdown>
@@ -665,7 +667,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                           flowSnapshot={run.flow_snapshot}
                           nodeExecutions={nodes}
                           activeNodeId={run.current_node_id}
-                          isActive={ACTIVE_RUN_STATUSES.includes(run.status)}
+                          isActive={canStopRun}
                           onNodeClick={handleNodeClick}
                         />
                       ) : (

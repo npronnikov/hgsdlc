@@ -165,6 +165,29 @@ describe('RunDetailView run summary', () => {
     expect(screen.queryByText('Publish Status')).not.toBeInTheDocument();
   });
 
+  it('hides stop action when the run is not active', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') {
+        return buildRunResponse();
+      }
+      if (path === '/runs/run-1/nodes') {
+        return [];
+      }
+      if (path === '/settings/runtime') {
+        return { workspace_root: '/tmp/workspace' };
+      }
+      if (path === '/runs/run-1/audit/count') {
+        return { count: 0 };
+      }
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+
+    render(<RunDetailView runId="run-1" />);
+
+    expect(await screen.findByText('Team')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /stop/i })).not.toBeInTheDocument();
+  });
+
   it('hides retry action when backend retryable codes exclude failed error', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
       if (path === '/runs/run-1') {
