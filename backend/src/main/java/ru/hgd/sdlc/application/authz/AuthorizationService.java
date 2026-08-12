@@ -275,10 +275,11 @@ public class AuthorizationService {
 
     public List<RunEntity> listAccessibleRunsByProject(UUID projectId, User user, int limit) {
         requireProjectView(projectId, user);
+        PageRequest pageRequest = PageRequest.of(0, limit <= 0 ? 10 : limit);
         if (isPlatformOperator(user)) {
-            return runRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
+            return runRepository.findByProjectIdOrderByCreatedAtDesc(projectId, pageRequest);
         }
-        return runRepository.findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(projectId, requireTeamId(user));
+        return runRepository.findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(projectId, requireTeamId(user), pageRequest);
     }
 
     public List<RunEntity> listAccessibleDebugRuns(User user, String canonicalName, int limit) {

@@ -64,7 +64,11 @@ public interface ExecutionRunRepository {
 
     List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
+    List<RunEntity> findByProjectIdOrderByCreatedAtDesc(UUID projectId, Pageable pageable);
+
     List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId);
+
+    List<RunEntity> findByProjectIdAndProjectTeamIdOrderByCreatedAtDesc(UUID projectId, UUID teamId, Pageable pageable);
 
     List<RunEntity> findCompletedProductionByProjectIdAndFinishedAtBetween(
             UUID projectId,

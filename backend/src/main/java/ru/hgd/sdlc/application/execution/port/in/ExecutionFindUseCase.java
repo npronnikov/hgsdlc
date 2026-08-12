@@ -13,6 +13,8 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -20,6 +22,8 @@ public interface ExecutionFindUseCase {
     RunEntity findRun(UUID runId);
 
     Optional<GateInstanceEntity> findCurrentGate(UUID runId);
+
+    Map<UUID, GateInstanceEntity> findCurrentGates(Collection<UUID> runIds);
 
     GateChangesResult findGateChanges(UUID gateId, User user);
 
