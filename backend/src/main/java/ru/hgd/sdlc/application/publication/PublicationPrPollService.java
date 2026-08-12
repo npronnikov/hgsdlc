@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -77,7 +76,6 @@ public class PublicationPrPollService {
             fixedDelayString = "${publication.pr-poll-interval-ms:60000}",
             initialDelayString = "${publication.pr-poll-initial-delay-ms:15000}"
     )
-    @Transactional
     public void pollPrMergeStatus() {
         List<PublicationRequest> publishing = publicationRepository.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING);
         if (publishing.isEmpty()) {
