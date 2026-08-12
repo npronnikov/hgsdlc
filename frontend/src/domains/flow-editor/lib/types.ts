@@ -32,6 +32,18 @@ type NodeRunStatus = 'running' | 'waiting_gate' | 'succeeded' | 'failed' | strin
 /** Direction для связи (TB = вертикальный, LR = горизонтальный). */
 export type EdgeDirection = 'TB' | 'LR';
 
+export type FlowHandleRouteType = 'main' | 'rework' | 'outcome' | 'custom';
+
+export type FlowHandleRouteTypes = Partial<Record<
+  'mainSource'
+  | 'mainTarget'
+  | 'reworkSource'
+  | 'reworkTarget'
+  | 'loopSource'
+  | 'loopTarget',
+  FlowHandleRouteType
+>>;
+
 /** Запись execution_context ноды (source: parseFlowYaml / buildFlowYaml). */
 export interface ExecutionContextEntry {
   type?: string;
@@ -114,6 +126,7 @@ export interface FlowNodeData {
   runStatus?: NodeRunStatus;
   errorCode?: string;
   edgeDirection?: EdgeDirection;
+  handleRouteTypes?: FlowHandleRouteTypes;
   [key: string]: unknown;
 }
 
@@ -129,6 +142,8 @@ interface FlowEdgeData {
   parallelEdgeCount?: number;
   loopBackEdgeIndex?: number;
   loopBackEdgeCount?: number;
+  avoidNodeOverlap?: boolean;
+  nodeBounds?: Array<{ x: number; y: number; width: number; height: number }>;
   [key: string]: unknown;
 }
 
