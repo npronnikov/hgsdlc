@@ -78,6 +78,14 @@ function isPublishPhaseVisible(run: NodeDetailPanelProps['run']): boolean {
   return ['waiting_publish', 'publish_failed', 'completed'].includes(run?.status ?? '');
 }
 
+async function copyTextToClipboard(text: string): Promise<void> {
+  const clipboardWrite = navigator.clipboard?.writeText;
+  if (!clipboardWrite) {
+    throw new Error('Clipboard API is unavailable');
+  }
+  await clipboardWrite.call(navigator.clipboard, text);
+}
+
 function NodeDetailPanelImpl({
   nodeModel,
   nodeExecution,
@@ -134,7 +142,7 @@ function NodeDetailPanelImpl({
       return;
     }
     try {
-      await navigator.clipboard.writeText(fullUserRequest);
+      await copyTextToClipboard(fullUserRequest);
       message.success('User request copied');
     } catch (err) {
       message.errorFrom(err, 'Failed to copy user request');
