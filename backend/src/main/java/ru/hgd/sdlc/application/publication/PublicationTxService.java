@@ -25,9 +25,11 @@ import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationJobStatus;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -57,15 +59,15 @@ public class PublicationTxService {
         if (approverId != null && approverId.equalsIgnoreCase(request.getAuthor())) {
             throw new ValidationException("Self-approval is not allowed");
         }
-        if (request.getStatus() != PublicationStatus.PENDING_APPROVAL) {
+        Instant now = Instant.now();
+        int claimed = publicationRepository.claimForApproval(request.getId(), now);
+        if (claimed == 0) {
             throw new ValidationException("Publication request is not pending approval");
         }
-        Instant now = Instant.now();
         request.setStatus(PublicationStatus.APPROVED);
         request.setApprovalCount(request.getApprovalCount() + 1);
         request.setUpdatedAt(now);
         request.setLastError(null);
-        publicationRepository.saveRequest(request);
         publicationRepository.saveApproval(PublicationApproval.builder()
                 .id(UUID.randomUUID())
                 .requestId(request.getId())
@@ -82,10 +84,18 @@ public class PublicationTxService {
         if (request.getStatus() != PublicationStatus.FAILED && request.getStatus() != PublicationStatus.APPROVED) {
             throw new ValidationException("Retry is allowed only for failed or approved requests");
         }
+        Instant now = Instant.now();
+        int transitioned = publicationRepository.transitionIfCurrent(
+                request.getId(),
+                now,
+                List.of(PublicationStatus.FAILED, PublicationStatus.APPROVED),
+                PublicationStatus.APPROVED);
+        if (transitioned == 0) {
+            throw new ValidationException("Retry is allowed only for failed or approved requests");
+        }
         request.setStatus(PublicationStatus.APPROVED);
-        request.setUpdatedAt(Instant.now());
+        request.setUpdatedAt(now);
         request.setLastError(null);
-        publicationRepository.saveRequest(request);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -251,10 +261,17 @@ public class PublicationTxService {
             PublicationRequest request
     ) {
         Instant now = Instant.now();
+        int claimed = publicationRepository.transitionIfCurrent(
+                request.getId(),
+                now,
+                List.of(PublicationStatus.APPROVED),
+                PublicationStatus.PUBLISHING);
+        if (claimed == 0) {
+            throw new ConflictException("Publication is already in progress or no longer approved");
+        }
         request.setStatus(PublicationStatus.PUBLISHING);
         request.setUpdatedAt(now);
         request.setLastError(null);
-        publicationRepository.saveRequest(request);
 
         int attempt = publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).size() + 1;
         PublicationJob job = PublicationJob.builder()

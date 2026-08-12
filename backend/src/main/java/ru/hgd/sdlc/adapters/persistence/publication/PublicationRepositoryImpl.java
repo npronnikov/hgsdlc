@@ -4,6 +4,8 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.publication.*;
 
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -40,6 +42,15 @@ public class PublicationRepositoryImpl implements PublicationRepository {
     @Override
     public PublicationRequest saveRequest(PublicationRequest publicationRequest) {
         return publicationRequestRepository.save(publicationRequest);
+    }
+    @Override
+    public int claimForApproval(UUID id, Instant now) {
+        return publicationRequestRepository.claimForApproval(
+                id, now, PublicationStatus.PENDING_APPROVAL, PublicationStatus.APPROVED);
+    }
+    @Override
+    public int transitionIfCurrent(UUID id, Instant now, Collection<PublicationStatus> current, PublicationStatus target) {
+        return publicationRequestRepository.transitionIfCurrent(id, now, current, target);
     }
     @Override
     public PublicationApproval saveApproval(PublicationApproval publicationApproval) {
